@@ -12,9 +12,7 @@ This Lambda function is built with TypeScript and uses rsbuild for efficient com
 - **rsbuild**: Fast build tool with AWS Lambda plugin
 - **AWS SDK v3**: Modular AWS services with tree-shaking
 - **Error Handling**: Comprehensive error handling for both API Gateway and custom events
-{% if cookiecutter.include_commons == 'y' %}
 - **Commons Integration**: Uses @big-boi-commons/typescript for shared utilities
-{% endif %}
 - **Lodash**: Utility library for common operations
 
 ## Project Structure
@@ -35,7 +33,7 @@ This Lambda function is built with TypeScript and uses rsbuild for efficient com
 
 ### Prerequisites
 
-- Node.js 18+ 
+- Node.js 18+
 - npm or yarn
 
 ### Installation
@@ -173,7 +171,7 @@ Create test events and invoke your function locally or use AWS SAM for testing.
 ## Performance
 
 - **Cold Start**: Optimized with rsbuild for minimal bundle size
-- **Memory**: Default 256MB, adjust in CDK construct as needed  
+- **Memory**: Default 256MB, adjust in CDK construct as needed
 - **Timeout**: Default 30 seconds, adjust in CDK construct as needed
 
 ## License

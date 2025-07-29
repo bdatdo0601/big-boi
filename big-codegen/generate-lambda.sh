@@ -10,7 +10,7 @@ LAMBDA_DESCRIPTION=""
 # Get script directory and project root
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
-TEMPLATE_PATH="$PROJECT_ROOT/templates/typescript-lambda-cookiecutter"
+TEMPLATE_PATH="$PROJECT_ROOT/big-codegen/typescript-lambda-cookiecutter"
 LAMBDAS_PATH="$PROJECT_ROOT/lambdas"
 
 show_usage() {
