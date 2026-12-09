@@ -27,7 +27,7 @@
     "highlight.js": "^11.11.1",
     "lodash": "^4.17.21",
     "next": "15.5.29",
-    "next-mdx-remote": "^5.0.0",
+    "next-mdx-remote": "^6.0.0",
     "prop-types": "^15.8.1",
     "react": "~19.0.9",
     "react-digraph": "^9.1.2",
