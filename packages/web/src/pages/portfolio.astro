@@ -31,7 +31,7 @@ const portfolio = loadPublicPortfolio();
                       class="h-10 w-10 rounded-full border border-border bg-popover object-cover"
                     />
                   )}
-                  <h3 class="text-lg font-semibold text-card-foreground">
+                  <h3 class="text-lg font-bold text-input">
                     {item.position} — {item.company}
                   </h3>
                 </div>
@@ -57,7 +57,7 @@ const portfolio = loadPublicPortfolio();
         {portfolio.projects.map((project) => (
           <article class="rounded-lg border border-border bg-card p-5 shadow-md">
             <div class="flex items-baseline justify-between gap-2">
-              <h3 class="text-lg font-semibold text-card-foreground">{project.name}</h3>
+              <h3 class="text-lg font-bold text-input">{project.name}</h3>
               <span class="text-xs text-muted-foreground">
                 {project.startDate} – {project.endDate}
               </span>
@@ -105,7 +105,7 @@ const portfolio = loadPublicPortfolio();
                     class="mb-2 h-24 w-full rounded border border-border bg-popover object-contain p-1"
                   />
                 )}
-                <figcaption class="text-sm font-medium text-card-foreground">{art.title}</figcaption>
+                <figcaption class="text-sm font-medium text-input">{art.title}</figcaption>
                 {art.caption && <p class="mt-1 text-sm text-input">{art.caption}</p>}
               </figure>
             );

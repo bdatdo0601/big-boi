@@ -1,13 +1,85 @@
+import { animated, useSpring } from "@react-spring/web";
+import { useDrag } from "@use-gesture/react";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
+import { useGlobalAnimation } from "../lib/animation.js";
 import type { GalleryPhoto } from "../lib/content.js";
 
 export interface PhotoGalleryProps {
   readonly photos: readonly GalleryPhoto[];
 }
 
+interface DraggableGalleryImageProps {
+  readonly photo: GalleryPhoto;
+  readonly index: number;
+  readonly animate: boolean;
+  readonly onOpen: (index: number) => void;
+}
+
+function clampDrag(value: number): number {
+  return Math.max(-500, Math.min(500, value));
+}
+
+function DraggableGalleryImage(props: DraggableGalleryImageProps) {
+  const draggedRef = useRef(false);
+
+  const [springProps, api] = useSpring(() => ({
+    from: props.animate ? { x: 0, y: -80, opacity: 0 } : { x: 0, y: 0, opacity: 1 },
+    to: { x: 0, y: 0, opacity: 1 },
+    delay: props.animate ? Math.min(props.index * 40, 400) : 0,
+    config: { mass: 4, tension: 240, friction: 26 },
+  }));
+
+  const bind = useDrag(({ down, movement: [mx, my] }) => {
+    if (down && (Math.abs(mx) > 8 || Math.abs(my) > 8)) {
+      draggedRef.current = true;
+    }
+
+    void api.start({
+      x: down && props.animate ? clampDrag(mx) : 0,
+      y: down && props.animate ? clampDrag(my) : 0,
+      immediate: down,
+      config: { mass: 0.5, tension: 350, friction: 24 },
+    });
+
+    if (!down) {
+      window.setTimeout(() => {
+        draggedRef.current = false;
+      }, 60);
+    }
+  });
+
+  return (
+    <div {...bind()} style={{ touchAction: "none" }} className="break-inside-avoid">
+      <animated.div
+        style={springProps}
+        className="overflow-hidden rounded-lg border border-border bg-card shadow-lg"
+      >
+        <button
+          type="button"
+          onClick={() => {
+            if (!draggedRef.current) {
+              props.onOpen(props.index);
+            }
+          }}
+          className="block w-full cursor-pointer"
+        >
+          <img
+            src={props.photo.url}
+            alt={props.photo.key}
+            loading="lazy"
+            draggable={false}
+            className="h-auto w-full select-none object-cover transition-transform hover:scale-[1.01]"
+          />
+        </button>
+      </animated.div>
+    </div>
+  );
+}
+
 export function PhotoGallery(props: PhotoGalleryProps) {
+  const animate = useGlobalAnimation();
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
 
   if (props.photos.length === 0) {
@@ -34,19 +106,13 @@ export function PhotoGallery(props: PhotoGalleryProps) {
     <>
       <div className="columns-1 gap-4 space-y-4 sm:columns-2 lg:columns-3">
         {props.photos.map((photo, index) => (
-          <button
+          <DraggableGalleryImage
             key={photo.key}
-            type="button"
-            onClick={() => setActiveIndex(index)}
-            className="block w-full cursor-pointer break-inside-avoid overflow-hidden rounded-lg border border-border bg-card shadow-lg transition-transform hover:-translate-y-0.5"
-          >
-            <img
-              src={photo.url}
-              alt={photo.key}
-              loading="lazy"
-              className="h-auto w-full object-cover"
-            />
-          </button>
+            photo={photo}
+            index={index}
+            animate={animate}
+            onOpen={setActiveIndex}
+          />
         ))}
       </div>
 
@@ -55,8 +121,12 @@ export function PhotoGallery(props: PhotoGalleryProps) {
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
           role="dialog"
           aria-modal="true"
+          onClick={() => setActiveIndex(null)}
         >
-          <div className="relative flex max-h-[90vh] max-w-4xl flex-col items-center gap-3 rounded-xl border border-border bg-card p-4 shadow-2xl">
+          <div
+            className="relative flex max-h-[90vh] max-w-4xl flex-col items-center gap-3 rounded-xl border border-border bg-card p-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex w-full items-center justify-between text-xs text-muted-foreground">
               <span>
                 {activePhoto.key} ({String(activeIndex + 1)} / {String(props.photos.length)})

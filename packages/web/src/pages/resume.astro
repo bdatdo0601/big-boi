@@ -3,127 +3,202 @@ import BaseLayout from "../layouts/BaseLayout.astro";
 import { loadPublicResume } from "../lib/content.js";
 
 const resume = loadPublicResume();
+const githubUsername = resume.basic.profiles.find((p) => p.network === "GitHub")?.username;
+const cleanWebsite = resume.basic.website.replace(/^https?:\/\/|\/$/g, "");
+const topWork = resume.work.slice(0, 3);
+const topProjects = resume.projects.slice(0, 4);
 ---
 
 <BaseLayout title={`Resume — ${resume.basic.name}`}>
-  <div class="no-print mb-4 flex items-center justify-between">
+  <div class="no-print mb-4 flex items-center justify-between gap-3">
     <h1 class="text-3xl font-bold text-primary">Single-Page A4 Resume</h1>
-    <div class="flex items-center gap-2">
-      <button
-        type="button"
-        onclick="window.print()"
-        class="cursor-pointer rounded-xl border border-border bg-popover px-3.5 py-1.5 text-sm font-medium text-popover-foreground shadow-sm hover:border-primary"
-      >
-        Print A4
-      </button>
-      <a
-        href="/resume.pdf"
-        class="rounded-xl bg-secondary px-3.5 py-1.5 text-sm font-medium text-secondary-foreground shadow-lg hover:opacity-90"
-      >
-        Download PDF
-      </a>
-    </div>
+    <button
+      type="button"
+      onclick="window.print()"
+      class="cursor-pointer rounded-xl bg-secondary px-4 py-2 text-sm font-semibold text-secondary-foreground shadow-lg transition-colors hover:bg-primary"
+    >
+      Print / Save A4 PDF
+    </button>
   </div>
 
-  <article class="mx-auto max-w-[210mm] rounded-lg border border-border bg-white p-8 text-slate-900 shadow-xl">
-    <header class="border-b border-slate-300 pb-4 text-center">
-      <h2 class="text-2xl font-bold">{resume.basic.name}</h2>
-      <p class="text-sm text-slate-600">{resume.basic.label}</p>
-      <p class="mt-1 text-xs text-slate-600">
-        {resume.basic.location.city}, {resume.basic.location.region} · {resume.basic.email} ·{" "}
-        {resume.basic.website}
-      </p>
-    </header>
+  <div class="overflow-x-auto pb-4">
+    <article
+      class="resume-sheet mx-auto flex w-[210mm] flex-col gap-[2mm] bg-white p-[7mm] text-black shadow-xl"
+      style="font-family: 'Poppins', ui-sans-serif, system-ui, sans-serif; line-height: 1.3;"
+    >
+      <header class="text-center">
+        <h2 class="text-xl font-extrabold tracking-tight text-black">
+          {resume.basic.name.toLocaleUpperCase()}
+        </h2>
+        <p class="mt-0.5 flex flex-wrap items-center justify-center gap-x-2 text-[11px] text-black">
+          <span>{resume.basic.email}</span>
+          {githubUsername && (
+            <>
+              <span>|</span>
+              <span>github.com/{githubUsername}</span>
+            </>
+          )}
+          <span>|</span>
+          <span>{cleanWebsite}</span>
+          <span>|</span>
+          <span>
+            {resume.basic.location.city}, {resume.basic.location.region}
+          </span>
+        </p>
+      </header>
 
-    <section class="mt-4">
-      <h3 class="border-b border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-700">
-        Summary
-      </h3>
-      <p class="mt-1.5 text-xs leading-relaxed text-slate-700">{resume.basic.summary}</p>
-    </section>
-
-    <section class="mt-4">
-      <h3 class="border-b border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-700">
-        Experience
-      </h3>
-      <div class="mt-2 space-y-3">
-        {resume.work.map((w) => (
-          <div>
-            <div class="flex justify-between text-xs font-semibold">
-              <span>
-                {w.position} — {w.company}
-              </span>
-              <span class="text-slate-600">
-                {w.startDate} – {w.endDate}
-              </span>
-            </div>
-            <ul class="mt-1 list-disc pl-4 text-xs text-slate-700">
-              {w.highlights.map((h) => (
-                <li>{h}</li>
+      {resume.skills.length > 0 && (
+        <section>
+          <h3 class="mb-1 border-b-2 border-black text-center text-xs font-bold tracking-wide text-black">
+            COMPETENCIES
+          </h3>
+          <table class="w-full border-collapse text-[10.5px] leading-[1.3]">
+            <tbody>
+              {resume.skills.map((skillset) => (
+                <tr>
+                  <th class="w-1/5 pr-2 text-left align-top font-bold whitespace-nowrap">
+                    {skillset.name}:
+                  </th>
+                  <td class="w-4/5 align-top">{skillset.keywords.join(", ")}</td>
+                </tr>
               ))}
-            </ul>
-          </div>
-        ))}
-      </div>
-    </section>
+              {resume.languages.length > 0 && (
+                <tr>
+                  <th class="w-1/5 pr-2 text-left align-top font-bold whitespace-nowrap">
+                    Language:
+                  </th>
+                  <td class="w-4/5 align-top">
+                    {resume.languages.map((l) => l.language).join(", ")}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </section>
+      )}
 
-    {resume.projects.length > 0 && (
-      <section class="mt-4">
-        <h3 class="border-b border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-700">
-          Projects
-        </h3>
-        <div class="mt-2 space-y-2">
-          {resume.projects.map((p) => (
-            <div>
-              <div class="flex justify-between text-xs font-semibold">
-                <span>{p.name}</span>
-                <span class="text-slate-600">
-                  {p.startDate} – {p.endDate}
+      {topWork.length > 0 && (
+        <section>
+          <h3 class="mb-1 border-b-2 border-black text-center text-xs font-bold tracking-wide text-black">
+            EXPERIENCE
+          </h3>
+          <div class="flex flex-col gap-1.5">
+            {topWork.map((w) => (
+              <div>
+                <div class="flex items-baseline justify-between gap-2 text-xs">
+                  <span>
+                    <strong class="font-bold">{w.position}</strong>
+                    <span> | </span>
+                    <span>{w.company}</span>
+                  </span>
+                  <span class="shrink-0 text-[11px] italic">
+                    {w.startDate} - {w.endDate}
+                  </span>
+                </div>
+                <ul class="mt-0.5 list-disc pl-4 text-[10.5px] leading-[1.32] text-black">
+                  {w.highlights.map((h) => (
+                    <li>{h}</li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {topProjects.length > 0 && (
+        <section>
+          <h3 class="mb-1 border-b-2 border-black text-center text-xs font-bold tracking-wide text-black">
+            RESEARCH &amp; SIDE PROJECTS
+          </h3>
+          <div class="flex flex-col gap-1">
+            {topProjects.map((p) => (
+              <div>
+                <div class="flex items-baseline justify-between gap-2 text-xs">
+                  <span>
+                    <strong class="font-bold">{p.name}</strong>
+                    {p.entity && (
+                      <>
+                        <span> | </span>
+                        <span>{p.entity}</span>
+                      </>
+                    )}
+                  </span>
+                  <span class="shrink-0 text-[11px] italic">
+                    {p.startDate} - {p.endDate}
+                  </span>
+                </div>
+                <p class="text-[10.5px] leading-[1.3] text-black">{p.description}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {resume.education.length > 0 && (
+        <section>
+          <h3 class="mb-1 border-b-2 border-black text-center text-xs font-bold tracking-wide text-black">
+            EDUCATION
+          </h3>
+          <div class="flex flex-col gap-1">
+            {resume.education.map((e) => (
+              <div>
+                <div class="flex items-baseline justify-between gap-2 text-xs">
+                  <span>
+                    <strong class="font-bold">
+                      {e.studyType}: {e.area}
+                    </strong>
+                    <span> | </span>
+                    <span>{e.institution}</span>
+                  </span>
+                  <span class="shrink-0 text-[11px] italic">
+                    {e.startDate} - {e.endDate}
+                  </span>
+                </div>
+                <div class="flex justify-between text-[10.5px] italic text-black">
+                  <span>
+                    {e.minors.length > 0 ? `Minors: ${e.minors.join(" & ")}` : ""}
+                  </span>
+                  <span>{e.gpa ? `GPA: ${e.gpa}` : ""}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {(resume.awards.length > 0 || resume.custom.affiliations.length > 0) && (
+        <section>
+          <h3 class="mb-1 border-b-2 border-black text-center text-xs font-bold tracking-wide text-black">
+            AWARDS &amp; AFFILIATIONS
+          </h3>
+          <div class="flex flex-col gap-0.5 text-[11px]">
+            {resume.awards.map((a) => (
+              <div class="flex items-baseline justify-between gap-2">
+                <span>
+                  <strong class="font-bold">{a.title}</strong>
+                  <span> | </span>
+                  <span>{a.entity}</span>
+                </span>
+                <span class="shrink-0">
+                  {a.snippet ? `${a.snippet} | ` : ""}
+                  <span class="italic">{a.year}</span>
                 </span>
               </div>
-              <p class="text-xs text-slate-700">{p.description}</p>
-            </div>
-          ))}
-        </div>
-      </section>
-    )}
-
-    {resume.skills.length > 0 && (
-      <section class="mt-4">
-        <h3 class="border-b border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-700">
-          Skills
-        </h3>
-        <div class="mt-1.5 space-y-1 text-xs text-slate-700">
-          {resume.skills.map((s) => (
-            <p>
-              <strong>{s.name}:</strong> {s.keywords.join(", ")}
-            </p>
-          ))}
-        </div>
-      </section>
-    )}
-
-    {resume.education.length > 0 && (
-      <section class="mt-4">
-        <h3 class="border-b border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-700">
-          Education
-        </h3>
-        <div class="mt-1.5 space-y-1 text-xs text-slate-700">
-          {resume.education.map((e) => (
-            <div class="flex justify-between">
-              <span>
-                <strong>
-                  {e.studyType} in {e.area}
-                </strong>{" "}
-                — {e.institution}
-              </span>
-              <span class="text-slate-600">
-                {e.startDate} – {e.endDate}
-              </span>
-            </div>
-          ))}
-        </div>
-      </section>
-    )}
-  </article>
+            ))}
+            {resume.custom.affiliations.map((af) => (
+              <div class="flex items-baseline justify-between gap-2">
+                <span>
+                  <strong class="font-bold">{af.title}</strong>
+                  <span> | </span>
+                  <span>{af.entity}</span>
+                </span>
+                <span class="shrink-0 italic">{af.year}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+    </article>
+  </div>
 </BaseLayout>

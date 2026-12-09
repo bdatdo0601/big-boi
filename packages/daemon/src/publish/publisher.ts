@@ -160,11 +160,19 @@ export async function exportPublicBundle(
     "utf8",
   );
 
-  const events = repo.listPublicEvents(100);
+  const pageSize = 50;
+  const totalCount = repo.countPublicEvents();
+  const pageZeroEvents = repo.listPublicEvents(pageSize, 0);
+  const firstHasMore = totalCount > pageSize;
 
   const feed = PublicEventFeedSchema.parse({
     generatedAt: nowIso,
-    events,
+    events: pageZeroEvents,
+    totalCount,
+    page: 0,
+    pageSize,
+    hasMore: firstHasMore,
+    nextPageUrl: firstHasMore ? "/data/events/page-1.json" : undefined,
   });
 
   await fs.writeFile(
@@ -173,8 +181,37 @@ export async function exportPublicBundle(
     "utf8",
   );
 
+  let exportedEventsCount = pageZeroEvents.length;
+  let pageIndex = 1;
+
+  while (pageIndex * pageSize < totalCount) {
+    const offset = pageIndex * pageSize;
+    const chunk = repo.listPublicEvents(pageSize, offset);
+    const hasMore = (pageIndex + 1) * pageSize < totalCount;
+
+    const pageFeed = PublicEventFeedSchema.parse({
+      generatedAt: nowIso,
+      events: chunk,
+      totalCount,
+      page: pageIndex,
+      pageSize,
+      hasMore,
+      nextPageUrl: hasMore ? `/data/events/page-${String(pageIndex + 1)}.json` : undefined,
+    });
+
+    await fs.writeFile(
+      path.join(eventsDir, `page-${String(pageIndex)}.json`),
+      `${JSON.stringify(pageFeed, null, 2)}\n`,
+      "utf8",
+    );
+
+    exportedEventsCount += chunk.length;
+    pageIndex += 1;
+  }
+
+  const recentForMonth = repo.listPublicEvents(100, 0);
   const currentMonth = nowIso.slice(0, 7);
-  const monthEvents = events.filter((e) => e.timestamp.startsWith(currentMonth));
+  const monthEvents = recentForMonth.filter((e) => e.timestamp.startsWith(currentMonth));
 
   await fs.writeFile(
     path.join(eventsDir, `${currentMonth}.json`),
@@ -198,7 +235,7 @@ export async function exportPublicBundle(
     exportedPosts: publicPosts.length,
     exportedDocs: docs.length,
     exportedReferences: publicRefs.length,
-    exportedEvents: events.length,
+    exportedEvents: exportedEventsCount,
   };
 }
 

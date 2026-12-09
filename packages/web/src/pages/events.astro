@@ -20,7 +20,7 @@ const apiKey = import.meta.env.PUBLIC_APPSYNC_API_KEY ?? "";
 
     <LiveEventsStream
       client:load
-      initialEvents={feed.events}
+      initialFeed={feed}
       realtimeDns={realtimeDns}
       httpDns={httpDns}
       apiKey={apiKey}

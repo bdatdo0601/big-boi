@@ -15,6 +15,11 @@ export function getStaticPaths() {
 
 const { post } = Astro.props;
 const renderedHtml = renderMarkdownHtml(post.bodyMdx);
+const igMatch =
+  post.frontmatter.source === "instagram" && post.frontmatter.externalUrl !== undefined
+    ? /\/(?:p|reel)\/([A-Za-z0-9_-]+)/.exec(post.frontmatter.externalUrl)
+    : null;
+const igShortcode = igMatch?.[1];
 const giscusRepo = import.meta.env.PUBLIC_GISCUS_REPO ?? "";
 const giscusRepoId = import.meta.env.PUBLIC_GISCUS_REPO_ID ?? "";
 const giscusCategory = import.meta.env.PUBLIC_GISCUS_CATEGORY ?? "General";
@@ -23,28 +28,54 @@ const giscusCategoryId = import.meta.env.PUBLIC_GISCUS_CATEGORY_ID ?? "";
 
 <BaseLayout title={`${post.frontmatter.title} — Dat Do`} description={post.frontmatter.summary}>
   <article
-    class="space-y-6 rounded-lg border border-border bg-card p-6 shadow-xl"
+    class="mx-auto max-w-4xl space-y-6 rounded-lg border border-border bg-card p-6 shadow-xl"
     data-pagefind-body
   >
-    <header class="space-y-2 border-b border-border pb-4">
-      <div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        <span class="font-bold uppercase text-primary">{post.frontmatter.source}</span>
-        <span>·</span>
-        <time datetime={post.frontmatter.publishedAt}>
-          {post.frontmatter.publishedAt.slice(0, 10)}
-        </time>
-        <span>·</span>
-        <span>{String(post.readingTimeMinutes)} min read</span>
+    <header class="space-y-3 border-b border-border pb-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+        <div class="flex items-center gap-2">
+          <span class="rounded bg-popover px-2 py-0.5 font-bold uppercase text-primary">
+            {post.frontmatter.source}
+          </span>
+          <time datetime={post.frontmatter.publishedAt}>
+            {post.frontmatter.publishedAt.slice(0, 10)}
+          </time>
+          <span>·</span>
+          <span>{String(post.readingTimeMinutes)} min read</span>
+        </div>
+        {post.frontmatter.externalUrl !== undefined && (
+          <a
+            href={post.frontmatter.externalUrl}
+            target="_blank"
+            rel="noreferrer"
+            class="font-semibold text-primary underline hover:opacity-80"
+          >
+            View Original Source ↗
+          </a>
+        )}
       </div>
+
       <h1 class="text-3xl font-bold text-primary sm:text-4xl">{post.frontmatter.title}</h1>
+
       <div class="flex flex-wrap gap-1.5">
         {post.frontmatter.tags.map((tag) => (
-          <span class="rounded border border-border bg-popover px-2 py-0.5 text-xs text-popover-foreground">
+          <span class="rounded-full bg-secondary px-2.5 py-0.5 text-xs font-medium text-secondary-foreground">
             #{tag}
           </span>
         ))}
       </div>
     </header>
+
+    {igShortcode !== undefined && (
+      <div class="mx-auto max-w-[540px] overflow-hidden rounded-lg border border-border bg-white shadow-sm">
+        <iframe
+          src={`https://www.instagram.com/p/${igShortcode}/embed/captioned/`}
+          title={post.frontmatter.title}
+          loading="lazy"
+          class="h-[540px] w-full border-0"
+        />
+      </div>
+    )}
 
     <div class="prose-content max-w-none" set:html={renderedHtml} />
 

@@ -63,6 +63,11 @@ export type PublicEvent = z.infer<typeof PublicEventSchema>;
 export const PublicEventFeedSchema = z.object({
   generatedAt: IsoDateTimeSchema,
   events: z.array(PublicEventSchema),
+  totalCount: z.number().int().nonnegative().optional(),
+  page: z.number().int().nonnegative().optional(),
+  pageSize: z.number().int().positive().optional(),
+  hasMore: z.boolean().optional(),
+  nextPageUrl: z.string().optional(),
 });
 
 export type PublicEventFeed = z.infer<typeof PublicEventFeedSchema>;

@@ -298,13 +298,32 @@
 
 @media print {
   @page {
-    size: A4;
-    margin: 12mm;
+    size: A4 portrait;
+    margin: 5mm;
   }
 
   body {
     background: #ffffff !important;
-    color: #111827 !important;
+    color: #000000 !important;
+  }
+
+  main {
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
+  }
+
+  .resume-sheet {
+    width: 100% !important;
+    max-width: 200mm !important;
+    max-height: 286mm !important;
+    overflow: hidden !important;
+    padding: 0 !important;
+    margin: 0 auto !important;
+    box-shadow: none !important;
+    border: none !important;
+    font-size: 9.5pt;
+    line-height: 1.25;
   }
 
   nav,

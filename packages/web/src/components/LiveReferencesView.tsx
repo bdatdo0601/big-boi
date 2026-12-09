@@ -117,7 +117,7 @@ export function LiveReferencesView(props: LiveReferencesViewProps) {
         className="flex flex-col justify-between rounded-lg border border-border bg-card p-4 shadow-md"
       >
         <div>
-          <h3 className="text-lg font-semibold text-card-foreground">{ref.title}</h3>
+          <h3 className="text-lg font-bold text-input">{ref.title}</h3>
           {ref.description !== undefined && (
             <p className="mt-1 text-sm text-input">{ref.description}</p>
           )}

@@ -82,15 +82,39 @@ describe("CloudFront subdomain router", () => {
 
   it("passes through shared static assets and API paths untouched", () => {
     const asset = invokeRouter("reference.datbdo.com", "/assets/logo.webp");
+    const image = invokeRouter("blogs.datbdo.com", "/images/main_picture.jpg");
     const api = invokeRouter("reference.datbdo.com", "/api/ingest/share");
     const data = invokeRouter("blogs.datbdo.com", "/data/events/latest.json");
     const resumePdf = invokeRouter("datbdo.com", "/resume.pdf");
     const resumePage = invokeRouter("datbdo.com", "/resume");
 
     expect("uri" in asset && asset.uri).toBe("/assets/logo.webp");
+    expect("uri" in image && image.uri).toBe("/images/main_picture.jpg");
     expect("uri" in api && api.uri).toBe("/api/ingest/share");
     expect("uri" in data && data.uri).toBe("/data/events/latest.json");
     expect("uri" in resumePdf && resumePdf.uri).toBe("/resume.pdf");
     expect("uri" in resumePage && resumePage.uri).toBe("/resume/index.html");
+  });
+
+  it("supports legacy v1 route aliases and redirects cross-section links to apex", () => {
+    const legacyDocs = invokeRouter("datbdo.com", "/documentations");
+    const legacyLogs = invokeRouter("datbdo.com", "/change-logs");
+    const blogToResume = invokeRouter("blogs.datbdo.com", "/resume");
+    const docToBlog = invokeRouter("docs.datbdo.com", "/blogs");
+
+    expect("uri" in legacyDocs && legacyDocs.uri).toBe("/docs/index.html");
+    expect("uri" in legacyLogs && legacyLogs.uri).toBe("/changelogs/index.html");
+    expect(blogToResume).toMatchObject({
+      statusCode: 302,
+      headers: {
+        location: { value: "https://datbdo.com/resume" },
+      },
+    });
+    expect(docToBlog).toMatchObject({
+      statusCode: 302,
+      headers: {
+        location: { value: "https://datbdo.com/blogs" },
+      },
+    });
   });
 });

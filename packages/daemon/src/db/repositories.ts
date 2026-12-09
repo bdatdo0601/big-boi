@@ -858,10 +858,17 @@ export class BigBoiRepository {
     return validated;
   }
 
-  public listPublicEvents(limit = 100): PublicEvent[] {
+  public countPublicEvents(): number {
+    const row = this.db.prepare("SELECT COUNT(*) AS count FROM public_events").get();
+    const parsed = z.object({ count: z.number() }).parse(row);
+
+    return parsed.count;
+  }
+
+  public listPublicEvents(limit = 100, offset = 0): PublicEvent[] {
     const rows = this.db
-      .prepare("SELECT * FROM public_events ORDER BY timestamp DESC LIMIT ?")
-      .all(limit);
+      .prepare("SELECT * FROM public_events ORDER BY timestamp DESC LIMIT ? OFFSET ?")
+      .all(limit, offset);
 
     return rows.map((raw) => {
       const row = PublicEventRowSchema.parse(raw);

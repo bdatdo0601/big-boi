@@ -1,20 +1,46 @@
-import { PublicEventFeedSchema, type PublicEvent } from "@big-boi/schema";
-import { Radio } from "lucide-react";
-import { useEffect, useState } from "react";
+import { PublicEventFeedSchema, type PublicEvent, type PublicEventFeed } from "@big-boi/schema";
+import { Loader2, Radio } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { subscribeAppSyncEvents } from "../lib/appsync-events.js";
 
 export interface LiveEventsStreamProps {
-  readonly initialEvents: readonly PublicEvent[];
+  readonly initialFeed: PublicEventFeed;
   readonly realtimeDns?: string;
   readonly httpDns?: string;
   readonly apiKey?: string;
 }
 
+function mergeEvents(
+  existing: readonly PublicEvent[],
+  incoming: readonly PublicEvent[],
+): PublicEvent[] {
+  const seen = new Set(existing.map((e) => e.id));
+  const merged = [...existing];
+
+  for (const item of incoming) {
+    if (!seen.has(item.id)) {
+      seen.add(item.id);
+      merged.push(item);
+    }
+  }
+
+  return merged;
+}
+
 export function LiveEventsStream(props: LiveEventsStreamProps) {
-  const [events, setEvents] = useState<PublicEvent[]>([...props.initialEvents]);
+  const [events, setEvents] = useState<PublicEvent[]>([...props.initialFeed.events]);
+
+  const [totalCount, setTotalCount] = useState(
+    props.initialFeed.totalCount ?? props.initialFeed.events.length,
+  );
+
+  const [nextPageUrl, setNextPageUrl] = useState<string | undefined>(props.initialFeed.nextPageUrl);
+  const [hasMore, setHasMore] = useState(Boolean(props.initialFeed.hasMore));
+  const [loadingMore, setLoadingMore] = useState(false);
   const [typeFilter, setTypeFilter] = useState<string>("all");
   const [liveConnected, setLiveConnected] = useState(false);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     fetch("/data/events/latest.json")
@@ -27,6 +53,9 @@ export function LiveEventsStream(props: LiveEventsStreamProps) {
 
         if (parsed.success) {
           setEvents(parsed.data.events);
+          setTotalCount(parsed.data.totalCount ?? parsed.data.events.length);
+          setNextPageUrl(parsed.data.nextPageUrl);
+          setHasMore(Boolean(parsed.data.hasMore));
         }
       })
       .catch((error: Error) => {
@@ -43,11 +72,73 @@ export function LiveEventsStream(props: LiveEventsStreamProps) {
       (msg) => {
         if (msg.kind === "public.event") {
           setEvents((prev) => [msg.event, ...prev.filter((item) => item.id !== msg.event.id)]);
+          setTotalCount((prev) => prev + 1);
         }
       },
       setLiveConnected,
     );
   }, [props.realtimeDns, props.httpDns, props.apiKey]);
+
+  const loadNextPage = useCallback(async (): Promise<void> => {
+    if (loadingMore || !hasMore || nextPageUrl === undefined) {
+      return;
+    }
+
+    setLoadingMore(true);
+
+    try {
+      const res = await fetch(nextPageUrl);
+
+      if (!res.ok) {
+        setHasMore(false);
+
+        return;
+      }
+
+      const parsed = PublicEventFeedSchema.safeParse(await res.json());
+
+      if (!parsed.success) {
+        setHasMore(false);
+
+        return;
+      }
+
+      setEvents((prev) => mergeEvents(prev, parsed.data.events));
+      setNextPageUrl(parsed.data.nextPageUrl);
+      setHasMore(Boolean(parsed.data.hasMore));
+
+      if (parsed.data.totalCount !== undefined) {
+        setTotalCount(parsed.data.totalCount);
+      }
+    } catch (error) {
+      console.debug("Failed loading next event page", error);
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [loadingMore, hasMore, nextPageUrl]);
+
+  useEffect(() => {
+    const sentinel = sentinelRef.current;
+
+    if (sentinel === null || !hasMore) {
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          void loadNextPage();
+        }
+      },
+      { root: null, rootMargin: "200px", threshold: 0 },
+    );
+
+    observer.observe(sentinel);
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [hasMore, loadNextPage]);
 
   const filtered =
     typeFilter === "all" ? events : events.filter((event) => event.type === typeFilter);
@@ -67,7 +158,7 @@ export function LiveEventsStream(props: LiveEventsStreamProps) {
                 : "border border-border bg-popover text-popover-foreground"
             }`}
           >
-            All
+            All ({String(totalCount)})
           </button>
           {eventTypes.map((evtType) => (
             <button
@@ -89,7 +180,8 @@ export function LiveEventsStream(props: LiveEventsStreamProps) {
           <Radio
             className={`h-3.5 w-3.5 ${liveConnected ? "text-success" : "text-muted-foreground"}`}
           />
-          {liveConnected ? "AppSync Live" : "Static Snapshot"}
+          {liveConnected ? "AppSync Live" : "Static Snapshot"} · {String(events.length)} /{" "}
+          {String(totalCount)} loaded
         </span>
       </div>
 
@@ -100,7 +192,7 @@ export function LiveEventsStream(props: LiveEventsStreamProps) {
               <span className="font-bold text-primary">{evt.type}</span>
               <time dateTime={evt.timestamp}>{evt.timestamp.slice(0, 16).replace("T", " ")}</time>
             </div>
-            <h3 className="mt-1 text-base font-medium text-card-foreground">
+            <h3 className="mt-1 text-base font-semibold text-input">
               {evt.url !== undefined ? (
                 <a
                   href={evt.url}
@@ -117,6 +209,25 @@ export function LiveEventsStream(props: LiveEventsStreamProps) {
             {evt.summary !== undefined && <p className="mt-1 text-sm text-input">{evt.summary}</p>}
           </article>
         ))}
+      </div>
+
+      <div ref={sentinelRef} className="flex justify-center py-4 text-xs text-muted-foreground">
+        {loadingMore ? (
+          <span className="inline-flex items-center gap-2">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            Loading older events...
+          </span>
+        ) : hasMore ? (
+          <button
+            type="button"
+            onClick={() => void loadNextPage()}
+            className="cursor-pointer rounded-lg border border-border bg-popover px-4 py-1.5 font-medium text-popover-foreground hover:border-primary"
+          >
+            Load more ({String(events.length)} / {String(totalCount)})
+          </button>
+        ) : (
+          <span>End of event stream ({String(events.length)} total)</span>
+        )}
       </div>
     </div>
   );

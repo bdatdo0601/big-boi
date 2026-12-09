@@ -1,31 +1,23 @@
 ---
 import "../styles/global.css";
-import { FleetMeshBanner } from "../components/FleetMeshBanner.tsx";
+import { SiteHeader } from "../components/SiteHeader.tsx";
 
 export interface Props {
   title?: string;
   description?: string;
+  wide?: boolean;
 }
 
 const {
   title = "Dat Do — Software Engineer",
   description = "Personal site, portfolio, digital garden, and public event stream.",
+  wide = false,
 } = Astro.props;
 
 const umamiSrc = import.meta.env.PUBLIC_UMAMI_SCRIPT_URL ?? "";
 const umamiWebsiteId = import.meta.env.PUBLIC_UMAMI_WEBSITE_ID ?? "";
 const currentPath = Astro.url.pathname;
-
-const navLinks = [
-  { href: "/portfolio", label: "Portfolio" },
-  { href: "/resume", label: "Resume" },
-  { href: "/blogs", label: "Blogs" },
-  { href: "/docs", label: "Docs" },
-  { href: "/changelogs", label: "Changelogs" },
-  { href: "/reference", label: "References" },
-  { href: "/events", label: "Events" },
-  { href: "/faq", label: "FAQ" },
-];
+const mainMaxWidth = wide ? "max-w-[1600px]" : "max-w-6xl";
 ---
 
 <!doctype html>
@@ -68,45 +60,9 @@ const navLinks = [
     }
   </head>
   <body class="flex min-h-screen flex-col bg-background text-input antialiased">
-    <header class="no-print sticky top-0 z-30 border-b border-border/60 bg-muted shadow-xl">
-      <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-3.5">
-        <a href="/" class="text-2xl font-bold tracking-tight text-primary hover:opacity-90">
-          Dat Do
-        </a>
-        <nav class="flex flex-wrap items-center gap-5 text-base font-medium">
-          {navLinks.map((link) => {
-            const active =
-              currentPath === link.href ||
-              (link.href !== "/" && currentPath.startsWith(`${link.href}/`));
-            return (
-              <a
-                href={link.href}
-                class={
-                  active
-                    ? "border-b-2 border-primary pb-0.5 font-bold text-primary"
-                    : "pb-0.5 text-muted-foreground transition-colors hover:text-primary"
-                }
-              >
-                {link.label}
-              </a>
-            );
-          })}
-        </nav>
-        <div class="flex items-center gap-2.5">
-          <FleetMeshBanner client:load />
-          <button
-            id="theme-toggle"
-            type="button"
-            aria-label="Toggle color theme"
-            class="cursor-pointer rounded-lg border border-border bg-popover px-2.5 py-1 text-xs font-medium text-popover-foreground shadow-sm transition-colors hover:border-primary"
-          >
-            Theme
-          </button>
-        </div>
-      </div>
-    </header>
+    <SiteHeader client:load currentPath={currentPath} />
 
-    <main class="mx-auto w-full max-w-6xl grow px-5 py-8">
+    <main class={`mx-auto w-full ${mainMaxWidth} grow px-4 py-8 sm:px-6`}>
       <slot />
     </main>
 
@@ -118,28 +74,9 @@ const navLinks = [
     </footer>
 
     <script is:inline>
-      (function () {
-        var btn = document.getElementById("theme-toggle");
-        function syncLabel() {
-          if (!btn) return;
-          var isDark = document.documentElement.classList.contains("dark");
-          btn.textContent = isDark ? "Light" : "Dark";
-        }
-        syncLabel();
-        if (btn) {
-          btn.addEventListener("click", function () {
-            var next = !document.documentElement.classList.contains("dark");
-            document.documentElement.classList.toggle("dark", next);
-            try {
-              localStorage.setItem("darkMode", JSON.stringify(next));
-            } catch (_e) {}
-            syncLabel();
-          });
-        }
-        if ("serviceWorker" in navigator) {
-          navigator.serviceWorker.register("/sw.js").catch(function () {});
-        }
-      })();
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.register("/sw.js").catch(function () {});
+      }
     </script>
   </body>
 </html>
