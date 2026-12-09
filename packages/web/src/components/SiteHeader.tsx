@@ -1,4 +1,4 @@
-import { Menu, Moon, Sparkles, Sun, X } from "lucide-react";
+import { Menu, Moon, Rss, Sparkles, Sun, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { readGlobalAnimation, setGlobalAnimation } from "../lib/animation.js";
@@ -25,6 +25,8 @@ const NAV_ITEMS: readonly NavItem[] = [
   { label: "Events", path: "/events", section: "nerds" },
   { label: "Portfolio", path: "/portfolio", section: "nerds" },
 ];
+
+const SCROLL_THRESHOLD_PX = 40;
 
 function getSubdomainLabel(hostname: string): string | null {
   if (hostname === "blogs.datbdo.com") {
@@ -75,11 +77,23 @@ export function SiteHeader(props: SiteHeaderProps) {
   const [isDark, setIsDark] = useState(false);
   const [animationEnabled, setAnimationEnabled] = useState(true);
   const [hostname, setHostname] = useState("");
+  const [scrolled, setScrolled] = useState(false);
 
   useEffect(() => {
     setHostname(window.location.hostname.toLowerCase());
     setIsDark(document.documentElement.classList.contains("dark"));
     setAnimationEnabled(readGlobalAnimation());
+
+    const handleScroll = (): void => {
+      setScrolled(window.scrollY > SCROLL_THRESHOLD_PX);
+    };
+
+    handleScroll();
+    window.addEventListener("scroll", handleScroll, { passive: true });
+
+    return () => {
+      window.removeEventListener("scroll", handleScroll);
+    };
   }, []);
 
   function toggleDarkMode(): void {
@@ -115,63 +129,73 @@ export function SiteHeader(props: SiteHeaderProps) {
 
   return (
     <>
-      <header className="no-print sticky top-0 z-30 border-b border-border/60 bg-muted shadow-xl">
-        <div className="mx-auto flex max-w-[1600px] items-center justify-between gap-4 px-5 py-3.5">
-          <div className="flex items-center gap-3">
+      {scrolled ? (
+        <header className="no-print fixed inset-x-0 top-0 z-30 border-b border-border/40 bg-muted/95 px-4 py-2 shadow-md backdrop-blur-md transition-all">
+          <div className="mx-auto flex max-w-[1600px] items-center justify-between gap-4">
+            <div className="flex items-center gap-5">
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(true)}
+                aria-label="Open navigation menu"
+                className="cursor-pointer rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-popover/40 hover:text-primary"
+              >
+                <Menu className="h-5 w-5" />
+              </button>
+
+              <a
+                href={brandHref}
+                className="flex items-baseline gap-1 text-lg font-bold tracking-tight text-primary hover:opacity-90"
+              >
+                <span>Dat Do</span>
+                {subdomainLabel !== null && (
+                  <span className="text-base font-bold text-input">: {subdomainLabel}</span>
+                )}
+              </a>
+
+              <nav className="hidden items-center gap-5 text-sm font-semibold lg:flex">
+                {primaryItems.map((item) => {
+                  const active = isPathActive(item.path);
+
+                  return (
+                    <a
+                      key={item.path}
+                      href={resolveNavHref(item.path, hostname)}
+                      className={
+                        active
+                          ? "border-b-2 border-primary pb-0.5 font-bold text-primary"
+                          : "pb-0.5 text-muted-foreground transition-colors hover:text-primary"
+                      }
+                    >
+                      {item.label}
+                    </a>
+                  );
+                })}
+              </nav>
+            </div>
+
+            <div className="ml-auto flex items-center gap-2">
+              <FleetMeshBanner />
+            </div>
+          </div>
+        </header>
+      ) : (
+        <header className="no-print pointer-events-none fixed inset-x-0 top-0 z-30 px-4 py-3">
+          <div className="mx-auto flex max-w-[1600px] items-center justify-between">
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
               aria-label="Open navigation menu"
-              className="cursor-pointer rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-popover/40 hover:text-primary"
+              className="pointer-events-auto cursor-pointer rounded-full border border-border/40 bg-muted/75 p-2 text-muted-foreground shadow-md backdrop-blur-sm transition-colors hover:text-primary"
             >
-              <Menu className="h-6 w-6" />
+              <Menu className="h-5 w-5" />
             </button>
 
-            <a
-              href={brandHref}
-              className="flex items-baseline gap-1 text-2xl font-bold tracking-tight text-primary hover:opacity-90"
-            >
-              <span>Dat Do</span>
-              {subdomainLabel !== null && (
-                <span className="text-xl font-bold text-input">: {subdomainLabel}</span>
-              )}
-            </a>
+            <div className="pointer-events-auto flex items-center gap-2">
+              <FleetMeshBanner />
+            </div>
           </div>
-
-          <nav className="hidden items-center gap-8 text-lg font-medium lg:flex">
-            {primaryItems.map((item) => {
-              const active = isPathActive(item.path);
-
-              return (
-                <a
-                  key={item.path}
-                  href={resolveNavHref(item.path, hostname)}
-                  className={
-                    active
-                      ? "border-b-2 border-primary pb-0.5 font-bold text-primary"
-                      : "pb-0.5 text-muted-foreground transition-colors hover:text-primary"
-                  }
-                >
-                  {item.label}
-                </a>
-              );
-            })}
-          </nav>
-
-          <div className="flex items-center gap-2.5">
-            <FleetMeshBanner />
-            <button
-              type="button"
-              onClick={toggleDarkMode}
-              aria-label="Toggle color theme"
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-popover px-2.5 py-1.5 text-xs font-semibold text-popover-foreground shadow-sm transition-colors hover:border-primary"
-            >
-              {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-              <span className="hidden sm:inline">{isDark ? "Light" : "Dark"}</span>
-            </button>
-          </div>
-        </div>
-      </header>
+        </header>
+      )}
 
       {drawerOpen && (
         <div
@@ -278,12 +302,18 @@ export function SiteHeader(props: SiteHeaderProps) {
                 </button>
               </div>
 
-              <a
-                href={resolveNavHref("/changelogs", hostname)}
-                className="block px-2 text-sm text-input hover:text-primary"
-              >
-                <span className="font-bold italic">v2.0.0</span> - The Big Boi Project
-              </a>
+              <div className="flex items-center justify-between gap-2 px-2 text-sm text-input">
+                <a href={resolveNavHref("/changelogs", hostname)} className="hover:text-primary">
+                  <span className="font-bold italic">v2.0.0</span> - Big Boi
+                </a>
+                <a
+                  href="/rss.xml"
+                  className="inline-flex items-center gap-1 rounded-lg bg-secondary px-2.5 py-1 text-xs font-semibold text-secondary-foreground shadow-sm transition-colors hover:bg-primary hover:text-primary-foreground"
+                >
+                  <Rss className="h-3 w-3" />
+                  RSS
+                </a>
+              </div>
             </div>
           </aside>
         </div>

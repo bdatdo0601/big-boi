@@ -27,7 +27,7 @@ const bioParagraphs =
   description={portfolio.basic.summary}
   wide={true}
 >
-  <div class="mx-auto flex w-full flex-col items-center gap-16 text-center">
+  <div class="mx-auto flex w-full flex-col items-center gap-20 text-center">
     {/* 1. Hero: Draggable spring avatar + ruled 3D index-card stack */}
     <section class="flex w-full flex-col items-center">
       <HeroProfile
@@ -40,7 +40,7 @@ const bioParagraphs =
     </section>
 
     {/* 2. Welcome & Contact ProfileCards */}
-    <section class="grid w-full grid-cols-1 items-start gap-12 lg:grid-cols-2">
+    <section class="grid w-full grid-cols-1 items-start gap-14 lg:grid-cols-2">
       <ProfileCard client:visible title="Hello There!">
         <div class="space-y-3 text-left text-base leading-relaxed text-input">
           {bioParagraphs.map((paragraph) => (
@@ -51,13 +51,13 @@ const bioParagraphs =
         <div class="mt-6 flex flex-wrap items-center justify-center gap-3">
           <a
             href="/resume"
-            class="rounded-xl bg-secondary px-4 py-2.5 text-sm font-semibold text-secondary-foreground shadow-lg transition-colors hover:bg-primary"
+            class="rounded-xl bg-secondary px-4 py-2.5 text-sm font-semibold text-secondary-foreground shadow-lg transition-colors hover:bg-primary hover:text-primary-foreground"
           >
             My Latest Resume
           </a>
           <a
             href="/faq"
-            class="rounded-xl bg-secondary px-4 py-2.5 text-sm font-semibold text-secondary-foreground shadow-lg transition-colors hover:bg-primary"
+            class="rounded-xl bg-secondary px-4 py-2.5 text-sm font-semibold text-secondary-foreground shadow-lg transition-colors hover:bg-primary hover:text-primary-foreground"
           >
             My FAQ
           </a>
@@ -71,7 +71,7 @@ const bioParagraphs =
               href={contact.link}
               target="_blank"
               rel="noreferrer"
-              class="inline-flex items-center gap-2 rounded-lg bg-secondary px-4 py-2.5 text-sm font-semibold text-secondary-foreground shadow-lg transition-colors hover:bg-primary"
+              class="inline-flex items-center gap-2 rounded-lg bg-secondary px-4 py-2.5 text-sm font-semibold text-secondary-foreground shadow-lg transition-colors hover:bg-primary hover:text-primary-foreground"
             >
               <span>{contact.key}:</span>
               <span>{contact.value}</span>
@@ -95,11 +95,11 @@ const bioParagraphs =
     </section>
 
     {/* 4. Background / Full 2-Column Resume Display */}
-    <section id="background" class="w-full space-y-8">
+    <section id="background" class="w-full space-y-10">
       <span class="block text-2xl italic text-input">A little bit more info 👀</span>
 
-      <div class="grid grid-cols-1 gap-8 text-left lg:grid-cols-3">
-        <div class="space-y-10 lg:col-span-1">
+      <div class="grid grid-cols-1 gap-10 text-left lg:grid-cols-3">
+        <div class="space-y-14 lg:col-span-1">
           <ProfileCard
             client:visible
             title={portfolio.basic.name}
@@ -223,7 +223,7 @@ const bioParagraphs =
           )}
         </div>
 
-        <div class="space-y-10 lg:col-span-2">
+        <div class="space-y-14 lg:col-span-2">
           <ProfileCard client:visible title="Experiences">
             <div class="space-y-6">
               {portfolio.work.map((item) => {

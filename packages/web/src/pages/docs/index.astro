@@ -8,12 +8,12 @@ const graph = loadDocGraph();
 ---
 
 <BaseLayout title="Documentations — Dat Do">
-  <div class="space-y-8">
+  <div class="fn-headings space-y-8">
     <header class="space-y-2">
       <h1 class="text-4xl font-bold text-primary">Documentation &amp; Architecture Garden</h1>
-      <p class="text-base text-muted-foreground">
-        Interlinked notes with build-time wikilink graph resolution.
-      </p>
+      <h4 class="text-lg text-success">
+        Interlinked notes with build-time wikilink graph resolution
+      </h4>
     </header>
 
     <GraphView client:visible graph={graph} />

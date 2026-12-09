@@ -152,10 +152,10 @@ export function LiveEventsStream(props: LiveEventsStreamProps) {
           <button
             type="button"
             onClick={() => setTypeFilter("all")}
-            className={`cursor-pointer rounded-full px-3 py-1 text-xs font-medium ${
+            className={`cursor-pointer rounded-full px-3 py-1 text-xs font-semibold shadow-sm transition-colors ${
               typeFilter === "all"
                 ? "bg-primary text-primary-foreground"
-                : "border border-border bg-popover text-popover-foreground"
+                : "bg-secondary text-secondary-foreground hover:bg-primary hover:text-primary-foreground"
             }`}
           >
             All ({String(totalCount)})
@@ -165,10 +165,10 @@ export function LiveEventsStream(props: LiveEventsStreamProps) {
               key={evtType}
               type="button"
               onClick={() => setTypeFilter(evtType)}
-              className={`cursor-pointer rounded-full px-3 py-1 text-xs font-medium ${
+              className={`cursor-pointer rounded-full px-3 py-1 text-xs font-semibold shadow-sm transition-colors ${
                 typeFilter === evtType
                   ? "bg-primary text-primary-foreground"
-                  : "border border-border bg-popover text-popover-foreground"
+                  : "bg-secondary text-secondary-foreground hover:bg-primary hover:text-primary-foreground"
               }`}
             >
               {evtType}
@@ -221,7 +221,7 @@ export function LiveEventsStream(props: LiveEventsStreamProps) {
           <button
             type="button"
             onClick={() => void loadNextPage()}
-            className="cursor-pointer rounded-lg border border-border bg-popover px-4 py-1.5 font-medium text-popover-foreground hover:border-primary"
+            className="cursor-pointer rounded-lg bg-secondary px-4 py-1.5 font-semibold text-secondary-foreground shadow-md transition-colors hover:bg-primary hover:text-primary-foreground"
           >
             Load more ({String(events.length)} / {String(totalCount)})
           </button>

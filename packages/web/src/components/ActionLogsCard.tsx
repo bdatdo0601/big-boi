@@ -233,7 +233,7 @@ export function ActionLogsCard(props: ActionLogsCardProps) {
             <button
               type="button"
               onClick={() => void loadNextPage()}
-              className="cursor-pointer rounded border border-border bg-popover px-3 py-1 text-popover-foreground hover:border-primary"
+              className="cursor-pointer rounded-lg bg-secondary px-3 py-1 font-semibold text-secondary-foreground shadow-md transition-colors hover:bg-primary hover:text-primary-foreground"
             >
               Load more events
             </button>

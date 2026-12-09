@@ -1,8 +1,6 @@
 import type { PublicPost } from "@big-boi/schema";
-import { ExternalLink, Search } from "lucide-react";
-import { useState } from "react";
-
-import { ProfileCard } from "./ProfileCard.js";
+import { Search } from "lucide-react";
+import { useEffect, useState } from "react";
 
 export interface BlogStreamViewProps {
   readonly posts: readonly PublicPost[];
@@ -12,6 +10,7 @@ type PostTab = "all" | "articles" | "thoughts";
 
 const IMAGE_URL_REGEX = /!\[[^\]]*\]\(([^)\s]+)\)/;
 const INSTAGRAM_CODE_REGEX = /\/(?:p|reel)\/([A-Za-z0-9_-]+)/;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 function extractThumbnailUrl(post: PublicPost): string | undefined {
   const match = IMAGE_URL_REGEX.exec(post.bodyMdx);
@@ -29,13 +28,27 @@ function extractInstagramShortcode(url: string | undefined): string | undefined 
   return match?.[1];
 }
 
+function formatReadableDate(iso: string): string {
+  const parsed = new Date(iso);
+
+  if (Number.isNaN(parsed.getTime())) {
+    return iso.slice(0, 10);
+  }
+
+  const day = parsed.getUTCDate();
+  const month = MONTHS[parsed.getUTCMonth()] ?? "Jan";
+  const year = parsed.getUTCFullYear();
+
+  return `${String(day)}-${month}-${String(year)}`;
+}
+
 function formatSourceLabel(source: PublicPost["frontmatter"]["source"]): string {
   if (source === "instagram") {
     return "Instagram";
   }
 
   if (source === "x") {
-    return "X / Twitter";
+    return "Twitter";
   }
 
   if (source === "notion") {
@@ -61,7 +74,47 @@ function formatSourceLabel(source: PublicPost["frontmatter"]["source"]): string 
   return "Blog";
 }
 
-function renderCardBody(post: PublicPost) {
+function useMasonryColumns(): number {
+  const [cols, setCols] = useState(3);
+
+  useEffect(() => {
+    const update = (): void => {
+      if (window.innerWidth < 900) {
+        setCols(1);
+      } else if (window.innerWidth < 1200) {
+        setCols(2);
+      } else {
+        setCols(3);
+      }
+    };
+
+    update();
+    window.addEventListener("resize", update);
+
+    return () => {
+      window.removeEventListener("resize", update);
+    };
+  }, []);
+
+  return cols;
+}
+
+function distributePosts(posts: readonly PublicPost[], colCount: number): PublicPost[][] {
+  const cols: PublicPost[][] = Array.from({ length: colCount }, () => []);
+
+  posts.forEach((post, index) => {
+    const bucket = cols[index % colCount];
+
+    if (bucket !== undefined) {
+      bucket.push(post);
+    }
+  });
+
+  return cols;
+}
+
+function BlogMasonryCard(props: { readonly post: PublicPost }) {
+  const { post } = props;
   const thumbUrl = extractThumbnailUrl(post);
 
   const igShortcode =
@@ -69,60 +122,122 @@ function renderCardBody(post: PublicPost) {
       ? extractInstagramShortcode(post.frontmatter.externalUrl)
       : undefined;
 
+  const formattedDate = formatReadableDate(post.frontmatter.publishedAt);
+  const internalHref = `/blogs/${post.frontmatter.slug}`;
+
   if (igShortcode !== undefined) {
     return (
-      <div className="mx-auto max-w-[540px] space-y-4 text-left">
-        <div className="overflow-hidden rounded-lg border border-border bg-white shadow-sm">
+      <article className="rounded-xl bg-popover p-4 text-left shadow-2xl transition-transform hover:-translate-y-0.5">
+        <div className="mb-3 overflow-hidden rounded-lg border border-border bg-white shadow-sm">
           <iframe
             src={`https://www.instagram.com/p/${igShortcode}/embed/captioned/`}
             title={post.frontmatter.title}
             loading="lazy"
-            className="h-[520px] w-full border-0"
+            className="h-[500px] w-full border-0"
           />
         </div>
-        {post.bodyMdx.trim().length > 0 && (
-          <p className="whitespace-pre-wrap text-sm leading-relaxed text-input">{post.bodyMdx}</p>
-        )}
-      </div>
+
+        <a
+          href={post.frontmatter.externalUrl ?? internalHref}
+          target={post.frontmatter.externalUrl !== undefined ? "_blank" : undefined}
+          rel={post.frontmatter.externalUrl !== undefined ? "noreferrer" : undefined}
+          className="block space-y-3"
+        >
+          <time className="block text-sm text-muted-foreground">{formattedDate}</time>
+          {post.bodyMdx.trim().length > 0 && (
+            <blockquote className="my-2 border-l-4 border-primary pl-3 text-sm italic text-input">
+              {post.bodyMdx}
+            </blockquote>
+          )}
+          <h5 className="text-base font-bold text-success">Go to Instagram</h5>
+        </a>
+      </article>
     );
   }
 
   if (post.frontmatter.source === "x") {
     return (
-      <div className="space-y-3 text-left">
-        <p className="whitespace-pre-wrap text-base leading-relaxed text-input">
-          {post.bodyMdx.trim().length > 0 ? post.bodyMdx : post.frontmatter.summary}
-        </p>
-      </div>
+      <article className="rounded-xl bg-popover p-5 text-left shadow-2xl transition-transform hover:-translate-y-0.5">
+        <a
+          href={post.frontmatter.externalUrl ?? internalHref}
+          target={post.frontmatter.externalUrl !== undefined ? "_blank" : undefined}
+          rel={post.frontmatter.externalUrl !== undefined ? "noreferrer" : undefined}
+          className="block space-y-3"
+        >
+          <div className="space-y-1.5">
+            <h4 className="text-xl font-bold text-muted-foreground">{post.frontmatter.title}</h4>
+            <time className="block text-sm text-muted-foreground">{formattedDate}</time>
+          </div>
+          <blockquote className="my-2 whitespace-pre-wrap border-l-4 border-primary pl-3 text-sm italic text-input">
+            {post.bodyMdx.trim().length > 0 ? post.bodyMdx : post.frontmatter.summary}
+          </blockquote>
+          <h5 className="text-base font-bold text-success">Go to Twitter</h5>
+        </a>
+      </article>
     );
   }
 
+  const targetHref =
+    post.frontmatter.source === "notion" && post.frontmatter.externalUrl !== undefined
+      ? post.frontmatter.externalUrl
+      : internalHref;
+
+  const isExternal = targetHref !== internalHref;
+
   return (
-    <div className="space-y-3 text-left">
-      {thumbUrl !== undefined && (
-        <a href={`/blogs/${post.frontmatter.slug}`} className="block overflow-hidden">
+    <article className="rounded-xl bg-popover p-5 text-left shadow-2xl transition-transform hover:-translate-y-0.5">
+      <a
+        href={targetHref}
+        target={isExternal ? "_blank" : undefined}
+        rel={isExternal ? "noreferrer" : undefined}
+        className="block space-y-4"
+      >
+        <div className="space-y-1.5">
+          <h4 className="text-xl font-bold text-muted-foreground">{post.frontmatter.title}</h4>
+          <time className="block text-sm text-muted-foreground">{formattedDate}</time>
+        </div>
+
+        {thumbUrl !== undefined && (
           <img
             src={thumbUrl}
             alt={post.frontmatter.title}
             loading="lazy"
-            className="max-h-72 w-full rounded-lg border border-border object-cover"
+            className="max-h-60 w-full rounded-lg border border-border object-cover"
           />
-        </a>
-      )}
+        )}
 
-      {post.frontmatter.summary !== undefined &&
-      post.frontmatter.summary !== post.frontmatter.title ? (
-        <p className="text-base leading-relaxed text-input">{post.frontmatter.summary}</p>
-      ) : (
-        <p className="line-clamp-4 text-sm leading-relaxed text-input">{post.bodyMdx}</p>
-      )}
-    </div>
+        <blockquote className="my-2 border-l-4 border-primary pl-3 text-sm italic text-input">
+          {post.frontmatter.summary !== undefined &&
+          post.frontmatter.summary !== post.frontmatter.title
+            ? post.frontmatter.summary
+            : post.bodyMdx.slice(0, 220)}
+        </blockquote>
+
+        {post.frontmatter.tags.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {post.frontmatter.tags.map((tag) => (
+              <span
+                key={tag}
+                className="rounded-full bg-secondary px-2.5 py-0.5 text-xs font-semibold text-secondary-foreground"
+              >
+                {tag}
+              </span>
+            ))}
+          </div>
+        )}
+
+        <h5 className="text-base font-bold text-success">
+          {isExternal ? `Go to ${formatSourceLabel(post.frontmatter.source)}` : "View Post"}
+        </h5>
+      </a>
+    </article>
   );
 }
 
 export function BlogStreamView(props: BlogStreamViewProps) {
   const [activeTab, setActiveTab] = useState<PostTab>("all");
   const [query, setQuery] = useState("");
+  const colCount = useMasonryColumns();
 
   const articlesCount = props.posts.filter((p) => p.frontmatter.kind === "article").length;
   const thoughtsCount = props.posts.filter((p) => p.frontmatter.kind === "thought").length;
@@ -153,9 +268,11 @@ export function BlogStreamView(props: BlogStreamViewProps) {
     { id: "thoughts", label: `Thoughts & Social (${String(thoughtsCount)})` },
   ];
 
+  const masonryCols = distributePosts(filteredPosts, colCount);
+
   return (
-    <div className="mx-auto max-w-3xl space-y-10">
-      <div className="rounded-lg border border-border bg-muted p-4 shadow-md">
+    <div className="space-y-8">
+      <div className="rounded-lg bg-muted p-4 shadow-md">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-3">
           <div className="flex flex-wrap gap-6">
             {tabs.map((tab) => {
@@ -191,62 +308,13 @@ export function BlogStreamView(props: BlogStreamViewProps) {
         </div>
       </div>
 
-      <div className="space-y-12 pt-2">
-        {filteredPosts.map((post) => (
-          <ProfileCard
-            key={post.frontmatter.id}
-            header={
-              <a
-                href={`/blogs/${post.frontmatter.slug}`}
-                className="text-xl font-bold text-input hover:text-primary"
-              >
-                {post.frontmatter.title}
-              </a>
-            }
-            footer={
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/40 pt-3 text-xs">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="rounded-full bg-secondary px-2.5 py-0.5 font-bold text-secondary-foreground">
-                    {formatSourceLabel(post.frontmatter.source)}
-                  </span>
-                  {post.frontmatter.tags.map((tag) => (
-                    <span
-                      key={tag}
-                      className="rounded-full bg-secondary/80 px-2.5 py-0.5 text-secondary-foreground"
-                    >
-                      #{tag}
-                    </span>
-                  ))}
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <span className="italic text-muted-foreground">
-                    Updated: {post.frontmatter.publishedAt.slice(0, 10)} ·{" "}
-                    {String(post.readingTimeMinutes)} min read
-                  </span>
-                  {post.frontmatter.externalUrl !== undefined && (
-                    <a
-                      href={post.frontmatter.externalUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 font-semibold text-muted-foreground underline hover:text-primary"
-                    >
-                      Original
-                      <ExternalLink className="h-3 w-3" />
-                    </a>
-                  )}
-                  <a
-                    href={`/blogs/${post.frontmatter.slug}`}
-                    className="font-bold text-primary underline hover:opacity-80"
-                  >
-                    Open →
-                  </a>
-                </div>
-              </div>
-            }
-          >
-            {renderCardBody(post)}
-          </ProfileCard>
+      <div className="flex w-full items-start gap-6">
+        {masonryCols.map((colPosts, colIdx) => (
+          <div key={String(colIdx)} className="flex min-w-0 flex-1 flex-col gap-6">
+            {colPosts.map((post) => (
+              <BlogMasonryCard key={post.frontmatter.id} post={post} />
+            ))}
+          </div>
         ))}
       </div>
     </div>

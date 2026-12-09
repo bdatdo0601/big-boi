@@ -40,14 +40,14 @@ export function ProfileCard(props: ProfileCardProps) {
   return (
     <animated.article
       style={cardSpring}
-      className={`relative mt-5 w-full rounded-lg border border-border bg-card px-5 pb-5 pt-11 text-input shadow-xl ${
+      className={`relative mt-8 w-full rounded-lg bg-card px-6 pb-6 pt-12 text-input shadow-xl ${
         props.className ?? ""
       }`}
     >
       {hasHeader && (
         <animated.div
           style={headerSpring}
-          className="absolute -top-5 left-[8%] z-10 flex min-h-[52px] w-[84%] flex-col items-center justify-center rounded-lg border border-border bg-popover px-4 py-2 text-center text-popover-foreground shadow-lg"
+          className="absolute -top-5 left-[8%] z-10 flex min-h-[55px] w-[84%] flex-col items-center justify-center rounded-lg bg-popover px-4 py-2 text-center text-popover-foreground shadow-lg"
         >
           {props.header !== undefined ? (
             props.header

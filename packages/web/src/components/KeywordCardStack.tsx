@@ -1,7 +1,6 @@
 import { animated, to as interpolate, useSprings } from "@react-spring/web";
 import { useDrag } from "@use-gesture/react";
-import { RotateCcw } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { useGlobalAnimation } from "../lib/animation.js";
 
@@ -37,11 +36,27 @@ function buildTransform(r: number, s: number): string {
   return `perspective(1500px) rotateX(30deg) rotateY(${String(r / 10)}deg) rotateZ(${String(r)}deg) scale(${String(s)})`;
 }
 
+function resolveFlickDirection(xDir: number, mx: number, index: number): number {
+  if (xDir !== 0) {
+    return xDir < 0 ? -1 : 1;
+  }
+
+  if (mx < -4) {
+    return -1;
+  }
+
+  if (mx > 4) {
+    return 1;
+  }
+
+  return index % 2 === 0 ? 1 : -1;
+}
+
 export function KeywordCardStack(props: KeywordCardStackProps) {
   const items = props.keywords.length > 0 ? props.keywords : ["Software Engineer", "Builder"];
   const animate = useGlobalAnimation();
-  const [gone] = useState<Set<number>>(() => new Set());
-  const [remainingCount, setRemainingCount] = useState(items.length);
+  const goneRef = useRef<Set<number>>(new Set());
+  const [, setGoneVersion] = useState(0);
 
   const [springs, api] = useSprings(items.length, (i) => ({
     ...targetSpringForIndex(i),
@@ -49,87 +64,56 @@ export function KeywordCardStack(props: KeywordCardStackProps) {
   }));
 
   function resetCards(): void {
-    gone.clear();
-    setRemainingCount(items.length);
+    goneRef.current.clear();
+    setGoneVersion((v) => v + 1);
     void api.start((i) => targetSpringForIndex(i));
   }
 
-  function flickTopCard(): void {
-    const topIndex = items.findLastIndex((_, idx) => !gone.has(idx));
-
-    if (topIndex === -1) {
-      resetCards();
-
-      return;
-    }
-
-    gone.add(topIndex);
-    setRemainingCount(items.length - gone.size);
-
-    void api.start((i) => {
-      if (i !== topIndex) {
-        return {};
-      }
-
-      return {
-        x: (i % 2 === 0 ? 1 : -1) * (300 + window.innerWidth),
-        rot: (i % 2 === 0 ? 1 : -1) * 18,
-        scale: 1,
-        delay: 0,
-        config: { friction: 50, tension: 200 },
-      };
-    });
-
-    if (gone.size === items.length) {
-      window.setTimeout(() => {
-        resetCards();
-      }, 300);
-    }
-  }
-
   const bind = useDrag(
-    ({ args: [rawIndex], down, movement: [mx], direction: [xDir], velocity: [vx] }) => {
+    ({ args: [rawIndex], active, movement: [mx], direction: [xDir], velocity: [vx] }) => {
       const index = Number(rawIndex);
-      const dir = xDir < 0 ? -1 : 1;
-      const triggered = !down && (Math.abs(mx) > 40 || vx > 0.2);
+      const dir = resolveFlickDirection(xDir, mx, index);
 
-      if (triggered) {
-        gone.add(index);
-        setRemainingCount(items.length - gone.size);
+      if (!active) {
+        goneRef.current.add(index);
+        setGoneVersion((v) => v + 1);
       }
 
       void api.start((i) => {
         if (index !== i) {
-          return {};
+          return undefined;
         }
 
-        const isGone = gone.has(index);
-        const x = isGone ? (240 + window.innerWidth) * dir : down ? mx : 0;
-        const rot = mx / 100 + (isGone ? dir * 10 * Math.max(0.4, vx) : deterministicTilt(i));
-        const scale = down ? 1.1 : 1;
+        const isGone = goneRef.current.has(index);
+        const flyDist = (typeof window !== "undefined" ? window.innerWidth : 1200) + 280;
+        const x = isGone ? flyDist * dir : active ? mx : 0;
+        const rot = mx / 100 + (isGone ? dir * 14 * Math.max(0.5, vx) : deterministicTilt(i));
+        const scale = active ? 1.08 : 1;
 
         return {
           x,
           rot,
           scale,
           delay: 0,
-          config: { friction: 50, tension: down ? 800 : isGone ? 200 : 500 },
+          config: { friction: 50, tension: active ? 800 : isGone ? 200 : 500 },
         };
       });
 
-      if (!down && gone.size === items.length) {
+      if (!active && goneRef.current.size === items.length) {
         window.setTimeout(() => {
           resetCards();
-        }, 250);
+        }, 260);
       }
     },
+    { pointer: { touch: true } },
   );
 
   return (
-    <div className="mx-auto mt-8 flex w-full flex-col items-center overflow-hidden py-4">
-      <div className="relative h-[220px] w-full max-w-[380px]">
+    <div className="mx-auto mt-8 flex w-full flex-col items-center overflow-visible py-4">
+      <div className="relative h-[220px] w-full max-w-[380px] overflow-visible">
         {springs.map((spring, i) => {
           const keyword = items[i] ?? "Builder";
+          const isGone = goneRef.current.has(i);
 
           return (
             <animated.div
@@ -140,6 +124,8 @@ export function KeywordCardStack(props: KeywordCardStackProps) {
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
+                pointerEvents: "none",
+                zIndex: i + 1,
                 willChange: "transform",
                 transform: interpolate(
                   [spring.x, spring.y],
@@ -147,60 +133,36 @@ export function KeywordCardStack(props: KeywordCardStackProps) {
                 ),
               }}
             >
-              <div
+              <animated.div
                 {...bind(i)}
-                style={{ touchAction: "none" }}
-                className="cursor-grab active:cursor-grabbing"
+                onDragStart={(e) => e.preventDefault()}
+                style={{
+                  height: 144,
+                  width: 340,
+                  touchAction: "none",
+                  pointerEvents: isGone ? "none" : "auto",
+                  transform: interpolate([spring.rot, spring.scale], buildTransform),
+                  backgroundColor: "var(--popover)",
+                  backgroundImage:
+                    "linear-gradient(to bottom, var(--popover-foreground) 0.5px, transparent 0.3px), linear-gradient(var(--popover) 42px, var(--popover-foreground) 0.5px)",
+                  backgroundSize: "28px 28px, 28px 28px",
+                  backgroundPosition: "0 0, 0 1px",
+                  boxShadow: "0 6px 18px rgba(0, 0, 0, 0.35)",
+                  border: "2.5px solid var(--accent-foreground)",
+                  borderRadius: "24px",
+                }}
+                className="flex cursor-grab select-none items-center justify-center px-4 text-center active:cursor-grabbing"
               >
-                <animated.div
-                  style={{
-                    height: 144,
-                    width: 340,
-                    transform: interpolate([spring.rot, spring.scale], buildTransform),
-                    backgroundColor: "var(--popover)",
-                    backgroundImage:
-                      "linear-gradient(to bottom, var(--popover-foreground) 0.5px, transparent 0.3px), linear-gradient(var(--popover) 42px, var(--popover-foreground) 0.5px)",
-                    backgroundSize: "28px 28px, 28px 28px",
-                    backgroundPosition: "0 0, 0 1px",
-                    boxShadow: "0 6px 18px rgba(0, 0, 0, 0.35)",
-                    border: "2.5px solid var(--accent-foreground)",
-                    borderRadius: "24px",
-                  }}
-                  className="flex select-none items-center justify-center px-4 text-center"
+                <h4
+                  className="text-3xl font-bold text-input"
+                  style={{ fontFamily: "'Kalam', cursive" }}
                 >
-                  <h4
-                    className="text-3xl font-bold text-input"
-                    style={{ fontFamily: "'Kalam', cursive" }}
-                  >
-                    {keyword}
-                  </h4>
-                </animated.div>
-              </div>
+                  {keyword}
+                </h4>
+              </animated.div>
             </animated.div>
           );
         })}
-      </div>
-
-      <div className="mt-2 flex items-center gap-3 text-xs text-muted-foreground">
-        <span>Drag &amp; toss card ({String(remainingCount)} left)</span>
-        <button
-          type="button"
-          onClick={flickTopCard}
-          className="cursor-pointer rounded-full border border-border bg-popover px-2.5 py-0.5 font-semibold text-popover-foreground hover:border-primary"
-        >
-          Flip Next
-        </button>
-        {remainingCount < items.length && (
-          <button
-            type="button"
-            onClick={resetCards}
-            aria-label="Reset cards"
-            className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border bg-popover px-2 py-0.5 text-popover-foreground hover:border-primary"
-          >
-            <RotateCcw className="h-3 w-3" />
-            Reset
-          </button>
-        )}
       </div>
     </div>
   );

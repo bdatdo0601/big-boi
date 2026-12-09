@@ -178,6 +178,55 @@
   }
 }
 
+/* Function-style headings matching v1 bigger-brain aesthetic */
+.fn-headings h1::before {
+  content: "$~";
+  color: var(--success);
+  margin-right: 0.5rem;
+}
+
+.fn-headings h1::after {
+  content: "()";
+  color: var(--muted-foreground);
+}
+
+.fn-headings h2::before {
+  content: ">";
+  color: var(--success);
+  margin-right: 0.5rem;
+}
+
+.fn-headings h2::after {
+  content: "()";
+  color: var(--muted-foreground);
+}
+
+.fn-headings h3::before,
+.fn-headings h4::before {
+  content: "#";
+  margin-right: 4px;
+  color: var(--primary);
+}
+
+.fn-headings h3::after,
+.fn-headings h4::after {
+  content: "()";
+  margin-left: 2px;
+  color: var(--primary);
+}
+
+.fn-link {
+  border-bottom: 1px solid var(--primary);
+  padding-bottom: 1px;
+  transition:
+    border-color 0.2s linear,
+    box-shadow 0.2s linear;
+}
+
+.fn-link:hover {
+  border-bottom-color: var(--input);
+}
+
 .prose-content {
   color: var(--input);
   font-size: 1rem;

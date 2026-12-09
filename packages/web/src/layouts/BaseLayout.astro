@@ -59,19 +59,12 @@ const mainMaxWidth = wide ? "max-w-[1600px]" : "max-w-6xl";
       )
     }
   </head>
-  <body class="flex min-h-screen flex-col bg-background text-input antialiased">
+  <body class="flex min-h-screen flex-col overflow-x-clip bg-background text-input antialiased">
     <SiteHeader client:load currentPath={currentPath} />
 
-    <main class={`mx-auto w-full ${mainMaxWidth} grow px-4 py-8 sm:px-6`}>
+    <main class={`mx-auto w-full ${mainMaxWidth} grow px-4 pb-12 pt-16 sm:px-6 sm:pt-20`}>
       <slot />
     </main>
-
-    <footer class="no-print border-t border-border/60 bg-muted/60 px-5 py-5 text-center text-xs text-muted-foreground">
-      <p>
-        Built with Astro, AWS CDK &amp; Fleet Lighthouse ·{" "}
-        <a href="/rss.xml" class="font-medium text-primary underline hover:opacity-80">RSS</a>
-      </p>
-    </footer>
 
     <script is:inline>
       if ("serviceWorker" in navigator) {
