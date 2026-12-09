@@ -37,16 +37,22 @@ jobs:
           role-to-assume: ${{ secrets.AWS_PUBLISHER_ROLE_ARN }}
           aws-region: us-east-1
 
-      - name: Build static site
+      - name: Export public bundle from S3 SQLite backup and build static site
         run: |
           pnpm install --frozen-lockfile
           pnpm --filter @big-boi/schema build
-          pnpm --filter @big-boi/web build
+          pnpm --filter @big-boi/daemon build
+          BACKUP_BUCKET="big-private-backup-${{ inputs.stage }}"
+          aws s3 cp "s3://${BACKUP_BUCKET}/bootstrap/bigboi.db" /tmp/bigboi.db --region us-east-1
+          node packages/daemon/dist/bin/cli.js export-bundle --db /tmp/bigboi.db --out /tmp/public-bundle
+          BIGBOI_BUNDLE_DIR=/tmp/public-bundle pnpm --filter @big-boi/web build
+          mkdir -p packages/web/dist/data
+          cp -R /tmp/public-bundle/data/. packages/web/dist/data/
 
-      - name: Sync to S3 and invalidate CloudFront
+      - name: Sync to S3 (preserving legacy media) and invalidate CloudFront
         run: |
           BUCKET="big-public-site-${{ inputs.stage }}"
-          aws s3 sync packages/web/dist "s3://${BUCKET}" --delete
+          aws s3 sync packages/web/dist "s3://${BUCKET}" --delete --exclude "assets/legacy/*"
           if [ -n "${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }}" ]; then
             aws cloudfront create-invalidation \
               --distribution-id "${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }}" \

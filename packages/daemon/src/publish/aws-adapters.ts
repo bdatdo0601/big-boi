@@ -72,6 +72,22 @@ async function collectFiles(currentDir: string): Promise<string[]> {
   return results;
 }
 
+async function pathExists(targetPath: string): Promise<boolean> {
+  try {
+    await fs.access(targetPath);
+
+    return true;
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+
+    if (!msg.includes("ENOENT")) {
+      console.debug(`Path access failed for ${targetPath}: ${msg}`);
+    }
+
+    return false;
+  }
+}
+
 export function createAstroSiteBuilder(
   webPackageDir: string,
   extraEnv?: Readonly<Record<string, string | undefined>>,
@@ -86,6 +102,25 @@ export function createAstroSiteBuilder(
             childEnv[k] = v;
           }
         }
+      }
+
+      const webModules = path.join(webPackageDir, "node_modules");
+
+      if (!(await pathExists(webModules))) {
+        const candidateRoot = path.resolve(webPackageDir, "../..");
+
+        const installRoot = (await pathExists(path.join(candidateRoot, "pnpm-workspace.yaml")))
+          ? candidateRoot
+          : webPackageDir;
+
+        await execFileAsync(
+          "pnpm",
+          ["--dir", installRoot, "install", "--filter", "@big-boi/web...", "--frozen-lockfile"],
+          {
+            env: childEnv,
+            maxBuffer: 16 * 1024 * 1024,
+          },
+        );
       }
 
       await execFileAsync("pnpm", ["--dir", webPackageDir, "build"], {

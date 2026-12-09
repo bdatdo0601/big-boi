@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: ["develop", "main", "v2/*"]
+    branches: ["develop", "main"]
   pull_request:
 
 jobs:
@@ -32,3 +32,97 @@ jobs:
         run: |
           pnpm --filter @big-boi/infra exec cdk synth --quiet
           pnpm --filter @big-boi/infra exec cdk synth --quiet -c stage=prod -c attachCustomDomains=true
+
+      - name: Package and smoke-test plugin release bundle
+        run: |
+          node scripts/package-plugin-release.mjs --version "ci-${GITHUB_SHA::7}"
+          node dist-release/stage/runtime/cli.mjs doctor
+
+  deploy-infra:
+    needs: [verify]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    concurrency:
+      group: big-boi-cdk-deploy-prod
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.28.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.24.0"
+          cache: "pnpm"
+
+      - name: Configure AWS credentials via GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Install dependencies and build
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @big-boi/schema build
+          pnpm --filter @big-boi/infra build
+
+      - name: Deploy CDK production stack
+        run: |
+          pnpm --filter @big-boi/infra exec cdk deploy BigBoiPublicStack-prod \
+            -c stage=prod \
+            -c attachCustomDomains=true \
+            --require-approval never
+
+  release-plugin:
+    needs: [verify, deploy-infra]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: big-boi-plugin-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.28.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.24.0"
+          cache: "pnpm"
+
+      - name: Build and package plugin release tarball
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @big-boi/schema build
+          pnpm build
+          TAG="develop-$(date -u +%Y%m%d%H%M%S)-${GITHUB_SHA::7}"
+          echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
+          node scripts/package-plugin-release.mjs --version "${TAG}"
+
+      - name: Publish GitHub Release and prune older releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${RELEASE_TAG}" \
+            "dist-release/big-boi-plugin-${RELEASE_TAG}.tar.gz" \
+            "dist-release/SHA256SUMS" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --target "${GITHUB_SHA}" \
+            --title "${RELEASE_TAG}" \
+            --notes "Automated plugin build from ${GITHUB_SHA}." \
+            --latest
+          gh release list --repo "${GITHUB_REPOSITORY}" --limit 100 --json tagName,createdAt \
+            --jq 'map(select(.tagName | startswith("develop-"))) | sort_by(.createdAt) | reverse | .[20:][] | .tagName' |
+            while read -r old; do
+              [ -n "$old" ] && gh release delete "$old" --repo "${GITHUB_REPOSITORY}" --yes --cleanup-tag || true
+            done

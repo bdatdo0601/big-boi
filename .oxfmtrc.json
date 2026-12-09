@@ -5,6 +5,9 @@
     "**/dist/**",
     "**/cdk.out/**",
     "**/.astro/**",
+    "**/.next/**",
+    "commons/**",
+    "dist-release/**",
     "CHANGELOG.md"
   ]
 }
