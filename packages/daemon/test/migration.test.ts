@@ -71,12 +71,16 @@ describe("Legacy v1 data migration", () => {
     const postsCsv = [
       '"id","__typename","createdAt","data","description","externalLink","owner","postType","status","tags","title","updatedAt"',
       '"p1","Post","2024-01-01T00:00:00Z","{""text"":{""S"":""Hello world""}}","Summary","","owner-1","blog","PUBLISHED","[{""S"":""aws""}]","Hello V1","2024-01-02T00:00:00Z"',
+      '"p2","Post","2024-01-03T00:00:00Z","{""text"":{""S"":""Life in a picture""}}","Life in a picture","https://instagr.am/p/abc","owner-1","Instagram","PUBLISHED","[]","acf1621f-4deb-4009-a862-a9a0c8b684e4 Instgram Post","2024-01-03T00:00:00Z"',
     ].join("\n");
 
     const posts = migrateLegacyPostsCsv(postsCsv);
-    expect(posts).toHaveLength(1);
+    expect(posts).toHaveLength(2);
     expect(posts[0]?.frontmatter.publish).toBe(true);
     expect(posts[0]?.bodyMdx).toBe("Hello world");
+    expect(posts[1]?.frontmatter.kind).toBe("thought");
+    expect(posts[1]?.frontmatter.source).toBe("instagram");
+    expect(posts[1]?.frontmatter.title).toBe("Life in a picture");
 
     const refsCsv = [
       '"id","__typename","clickCount","createdAt","owner","tags","title","type","updatedAt","url"',

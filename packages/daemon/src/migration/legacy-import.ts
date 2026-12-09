@@ -249,6 +249,7 @@ async function extractDataUrlIcon(
     assetKey: `asset://${id}`,
     kind: "image",
     title: `${companySlug} icon`,
+    url: `https://datbdo.com/assets/${fileName}`,
     mimeType,
     filePath,
     sha256,
@@ -596,6 +597,67 @@ function normalizeIsoTimestamp(raw: string | undefined, fallback: string): strin
   return date.toISOString();
 }
 
+const UUID_FRAGMENT_REGEX = /[0-9a-f]{8}-[0-9a-f]{4}/i;
+
+interface ClassifiedLegacyPost {
+  readonly kind: PostDocument["frontmatter"]["kind"];
+  readonly source: PostDocument["frontmatter"]["source"];
+}
+
+function classifyLegacyPost(rawPostType: string | undefined): ClassifiedLegacyPost {
+  const normalized = rawPostType?.trim().toLowerCase() ?? "";
+
+  if (normalized === "instagram") {
+    return { kind: "thought", source: "instagram" };
+  }
+
+  if (normalized === "twitter" || normalized === "x") {
+    return { kind: "thought", source: "x" };
+  }
+
+  if (normalized === "notion") {
+    return { kind: "article", source: "notion" };
+  }
+
+  return { kind: "article", source: "manual" };
+}
+
+function deriveLegacyPostTitle(
+  rawTitle: string,
+  description: string | undefined,
+  bodyMdx: string,
+  kind: PostDocument["frontmatter"]["kind"],
+  source: PostDocument["frontmatter"]["source"],
+): string {
+  const cleaned = rawTitle.trim();
+
+  if (kind !== "thought" || !UUID_FRAGMENT_REGEX.test(cleaned)) {
+    return cleaned.length > 0 ? cleaned : "Untitled Post";
+  }
+
+  const candidateText =
+    description !== undefined && description.trim().length > 0 ? description : bodyMdx;
+
+  const firstLine = candidateText
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+
+  if (firstLine !== undefined) {
+    return firstLine.length > 88 ? `${firstLine.slice(0, 87).trimEnd()}…` : firstLine;
+  }
+
+  if (source === "instagram") {
+    return "Instagram Post";
+  }
+
+  if (source === "x") {
+    return "Tweet";
+  }
+
+  return "Thought";
+}
+
 export function migrateLegacyPostsCsv(
   csvText: string,
   nowIso: string = new Date().toISOString(),
@@ -606,10 +668,26 @@ export function migrateLegacyPostsCsv(
 
   for (const row of records) {
     const id = row["id"] ?? "";
-    const title = row["title"]?.trim() || "Untitled Post";
+    const rawTitle = row["title"]?.trim() || "Untitled Post";
 
     if (id.length === 0) {
       continue;
+    }
+
+    const { kind, source } = classifyLegacyPost(row["postType"]);
+    const description = row["description"]?.trim() || undefined;
+    const externalUrl = optionalHttpUrl(row["externalLink"]);
+
+    const dataObj = z
+      .object({ text: z.string().optional() })
+      .safeParse(parseDdbJsonField(row["data"]));
+
+    const rawBodyMdx = dataObj.success && dataObj.data.text !== undefined ? dataObj.data.text : "";
+    let bodyMdx = rewriteLegacyMediaUrls(rawBodyMdx, "/assets/legacy/");
+    const title = deriveLegacyPostTitle(rawTitle, description, bodyMdx, kind, source);
+
+    if (source === "notion" && bodyMdx.trim().length === 0 && externalUrl !== undefined) {
+      bodyMdx = `Originally written in Notion: [${title}](${externalUrl})`;
     }
 
     let slug = slugify(title);
@@ -619,13 +697,6 @@ export function migrateLegacyPostsCsv(
     }
 
     usedSlugs.add(slug);
-
-    const dataObj = z
-      .object({ text: z.string().optional() })
-      .safeParse(parseDdbJsonField(row["data"]));
-
-    const rawBodyMdx = dataObj.success && dataObj.data.text !== undefined ? dataObj.data.text : "";
-    const bodyMdx = rewriteLegacyMediaUrls(rawBodyMdx, "/assets/legacy/");
 
     const rawTags = z.array(z.string()).safeParse(parseDdbJsonField(row["tags"]));
     const tags = rawTags.success ? rawTags.data.filter((t) => t.trim().length > 0) : [];
@@ -645,13 +716,13 @@ export function migrateLegacyPostsCsv(
           id,
           title,
           slug,
-          kind: "article",
-          source: "manual",
+          kind,
+          source,
           status,
           publish,
-          summary: row["description"]?.trim() || undefined,
+          summary: description,
           tags,
-          externalUrl: optionalHttpUrl(row["externalLink"]),
+          externalUrl,
           publishedAt,
           updatedAt,
           giscusEnabled: true,

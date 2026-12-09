@@ -1,135 +1,290 @@
 ---
+import { ActionLogsCard } from "../components/ActionLogsCard.tsx";
+import { KeywordCardStack } from "../components/KeywordCardStack.tsx";
+import { PhotoGallery } from "../components/PhotoGallery.tsx";
 import BaseLayout from "../layouts/BaseLayout.astro";
-import { loadLatestPublicEvents, loadPublicPortfolio, loadPublicPosts } from "../lib/content.js";
+import {
+  loadGalleryPhotos,
+  loadLatestPublicEvents,
+  loadPublicPortfolio,
+  resolveArtifactUrl,
+} from "../lib/content.js";
 
 const portfolio = loadPublicPortfolio();
-const posts = loadPublicPosts().slice(0, 4);
-const events = loadLatestPublicEvents().events.slice(0, 5);
-const featuredProjects = portfolio.projects.filter((p) => p.featured);
+const events = loadLatestPublicEvents().events;
+const galleryPhotos = loadGalleryPhotos();
+const realtimeDns = import.meta.env.PUBLIC_APPSYNC_REALTIME_DNS ?? "";
+const httpDns = import.meta.env.PUBLIC_APPSYNC_HTTP_DNS ?? "";
+const apiKey = import.meta.env.PUBLIC_APPSYNC_API_KEY ?? "";
+const bioParagraphs =
+  portfolio.custom.bio.length > 0 ? portfolio.custom.bio : [portfolio.basic.summary];
 ---
 
-<BaseLayout title={`${portfolio.basic.name} — ${portfolio.basic.label}`} description={portfolio.basic.summary}>
-  <section class="relative mt-4 rounded-lg border border-border bg-card px-6 pb-8 pt-10 shadow-xl">
-    <div class="mx-auto mb-6 -mt-14 w-fit rounded-lg border border-border bg-popover px-6 py-2.5 text-center shadow-lg">
-      <span class="text-xl font-bold text-popover-foreground">
-        {portfolio.basic.location.city}, {portfolio.basic.location.region}
-      </span>
-    </div>
+<BaseLayout
+  title={`${portfolio.basic.name} — ${portfolio.basic.label}`}
+  description={portfolio.basic.summary}
+>
+  <div class="mx-auto flex w-full flex-col items-center gap-16 text-center">
+    {/* 1. Hero: Profile avatar + ruled index-card keyword stack */}
+    <section class="mt-4 flex w-full flex-col items-center">
+      <img
+        src="/images/main_picture.jpg"
+        alt={portfolio.basic.name}
+        class="mb-6 h-56 w-56 rounded-full border-8 border-foreground object-cover shadow-2xl"
+      />
+      <h1 class="text-5xl font-bold tracking-tight text-primary">{portfolio.basic.name}</h1>
+      <p class="mt-2 text-xl text-muted-foreground">{portfolio.basic.label}</p>
+      <KeywordCardStack client:load keywords={portfolio.custom.keywordTags} />
+    </section>
 
-    <div class="space-y-4 text-center">
-      <h1 class="text-4xl font-bold tracking-tight text-primary sm:text-5xl">
-        {portfolio.basic.name}
-      </h1>
-      <p class="text-xl font-medium text-muted-foreground">{portfolio.basic.label}</p>
-      <p class="mx-auto max-w-2xl text-base leading-relaxed text-input">{portfolio.basic.summary}</p>
-    </div>
+    {/* 2. Welcome & Contact Cards */}
+    <section class="grid w-full grid-cols-1 items-start gap-10 lg:grid-cols-2">
+      <div class="relative mt-4 rounded-lg border border-border bg-card px-6 pb-6 pt-12 shadow-xl">
+        <div class="absolute -top-5 left-[8%] flex min-h-[52px] w-[84%] items-center justify-center rounded-lg border border-border bg-popover px-4 text-popover-foreground shadow-lg">
+          <span class="text-2xl font-bold text-input">Hello There!</span>
+        </div>
 
-    <div class="mt-5 flex flex-wrap justify-center gap-2">
-      {portfolio.custom.keywordTags.map((tag) => (
-        <span class="rounded-full border border-border bg-popover px-3 py-1 text-xs font-medium text-popover-foreground shadow-sm">
-          {tag}
-        </span>
-      ))}
-    </div>
+        <div class="space-y-3 text-left text-base leading-relaxed text-input">
+          {bioParagraphs.map((paragraph) => (
+            <p>{paragraph}</p>
+          ))}
+        </div>
 
-    <div class="mt-6 flex flex-wrap justify-center gap-3 text-sm">
-      <a
-        href="/resume"
-        class="rounded-xl bg-secondary px-4 py-2 font-semibold text-secondary-foreground shadow-lg transition-opacity hover:opacity-90"
-      >
-        My Latest Resume
-      </a>
-      <a
-        href="/portfolio"
-        class="rounded-xl bg-primary px-4 py-2 font-semibold text-primary-foreground shadow-lg transition-opacity hover:opacity-90"
-      >
-        Explore Portfolio
-      </a>
-      <a
-        href="/faq"
-        class="rounded-xl border border-border bg-popover px-4 py-2 font-semibold text-popover-foreground shadow-sm transition-colors hover:border-primary"
-      >
-        My FAQ
-      </a>
-      {portfolio.custom.contacts.map((contact) => (
-        <a
-          href={contact.link}
-          target="_blank"
-          rel="noreferrer"
-          class="rounded-xl border border-border bg-popover px-3.5 py-2 text-input shadow-sm transition-colors hover:border-primary"
-        >
-          {contact.key}: {contact.value}
-        </a>
-      ))}
-    </div>
-  </section>
-
-  <section class="mt-10 grid grid-cols-1 gap-8 md:grid-cols-2">
-    <div class="space-y-4">
-      <div class="flex items-center justify-between border-b border-border/60 pb-2">
-        <h2 class="text-2xl font-normal text-muted-foreground">Featured Projects</h2>
-        <a href="/portfolio" class="text-sm font-medium text-primary underline hover:opacity-80">
-          All projects →
-        </a>
+        <div class="mt-6 flex flex-wrap items-center justify-center gap-3">
+          <a
+            href="/resume"
+            class="rounded-xl bg-secondary px-4 py-2.5 text-sm font-semibold text-secondary-foreground shadow-lg transition-opacity hover:opacity-90"
+          >
+            My Latest Resume
+          </a>
+          <a
+            href="/faq"
+            class="rounded-xl bg-secondary px-4 py-2.5 text-sm font-semibold text-secondary-foreground shadow-lg transition-opacity hover:opacity-90"
+          >
+            My FAQ
+          </a>
+        </div>
       </div>
-      <div class="space-y-3">
-        {featuredProjects.map((project) => (
-          <article class="rounded-lg border border-border bg-card p-4 shadow-md">
-            <h3 class="text-lg font-semibold text-card-foreground">{project.name}</h3>
-            <p class="mt-1 text-sm text-input">{project.description}</p>
-            <div class="mt-2.5 flex flex-wrap gap-1.5">
-              {project.keywords.map((kw) => (
-                <span class="rounded border border-border bg-popover px-2 py-0.5 text-xs text-popover-foreground">
-                  {kw}
-                </span>
-              ))}
+
+      <div class="relative mt-4 rounded-lg border border-border bg-card px-6 pb-6 pt-12 shadow-xl">
+        <div class="absolute -top-5 left-[8%] flex min-h-[52px] w-[84%] items-center justify-center rounded-lg border border-border bg-popover px-4 text-popover-foreground shadow-lg">
+          <span class="text-2xl font-bold text-input">Contact Me!</span>
+        </div>
+
+        <div class="flex flex-wrap justify-start gap-3">
+          {portfolio.custom.contacts.map((contact) => (
+            <a
+              href={contact.link}
+              target="_blank"
+              rel="noreferrer"
+              class="inline-flex items-center gap-2 rounded-lg bg-secondary px-4 py-2.5 text-sm font-semibold text-secondary-foreground shadow-lg transition-colors hover:bg-primary"
+            >
+              <span>{contact.key}:</span>
+              <span>{contact.value}</span>
+            </a>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    {/* 3. What I've been doing */}
+    <section class="relative mt-4 w-full rounded-lg border border-border bg-card px-6 pb-6 pt-12 shadow-xl">
+      <div class="absolute -top-5 left-[8%] flex min-h-[52px] w-[84%] items-center justify-center rounded-lg border border-border bg-popover px-4 text-popover-foreground shadow-lg">
+        <span class="text-2xl font-bold text-input">What I've been doing</span>
+      </div>
+
+      <ActionLogsCard
+        client:load
+        initialEvents={events}
+        realtimeDns={realtimeDns}
+        httpDns={httpDns}
+        apiKey={apiKey}
+      />
+    </section>
+
+    {/* 4. Background / Full 2-Column Resume Display */}
+    <section id="background" class="w-full space-y-8">
+      <span class="block text-2xl italic text-input">A little bit more info 👀</span>
+
+      <div class="grid grid-cols-1 gap-8 text-left lg:grid-cols-3">
+        <div class="space-y-8 lg:col-span-1">
+          <article class="relative mt-4 rounded-lg border border-border bg-card px-5 pb-5 pt-11 shadow-xl">
+            <div class="absolute -top-4 left-[8%] flex min-h-[48px] w-[84%] items-center justify-center rounded-lg border border-border bg-popover px-3 text-popover-foreground shadow-lg">
+              <h3 class="text-xl font-bold text-input">Basic Info</h3>
+            </div>
+            <div class="space-y-1.5 text-sm text-input">
+              <p class="font-bold text-primary">{portfolio.basic.name}</p>
+              <p class="text-muted-foreground">{portfolio.basic.label}</p>
+              <p>
+                {portfolio.basic.location.city}, {portfolio.basic.location.region}
+              </p>
+              <p>{portfolio.basic.email}</p>
+              <p class="pt-1 leading-relaxed">{portfolio.basic.summary}</p>
             </div>
           </article>
-        ))}
-      </div>
-    </div>
 
-    <div class="space-y-4">
-      <div class="flex items-center justify-between border-b border-border/60 pb-2">
-        <h2 class="text-2xl font-normal text-muted-foreground">Latest Writing</h2>
-        <a href="/blogs" class="text-sm font-medium text-primary underline hover:opacity-80">
-          All posts →
-        </a>
-      </div>
-      <div class="space-y-3">
-        {posts.map((post) => (
-          <a
-            href={`/blogs/${post.frontmatter.slug}`}
-            class="block rounded-lg border border-border bg-card p-4 shadow-md transition-colors hover:border-primary"
-          >
-            <h3 class="text-lg font-semibold text-card-foreground">{post.frontmatter.title}</h3>
-            {post.frontmatter.summary && (
-              <p class="mt-1 text-sm text-input">{post.frontmatter.summary}</p>
-            )}
-          </a>
-        ))}
-      </div>
-    </div>
-  </section>
+          {portfolio.education.length > 0 && (
+            <article class="relative mt-4 rounded-lg border border-border bg-card px-5 pb-5 pt-11 shadow-xl">
+              <div class="absolute -top-4 left-[8%] flex min-h-[48px] w-[84%] items-center justify-center rounded-lg border border-border bg-popover px-3 text-popover-foreground shadow-lg">
+                <h3 class="text-xl font-bold text-input">Education</h3>
+              </div>
+              <div class="space-y-3 text-sm text-input">
+                {portfolio.education.map((edu) => (
+                  <div class="border-b border-border/40 pb-2 last:border-b-0 last:pb-0">
+                    <p class="font-bold text-card-foreground">{edu.institution}</p>
+                    <p>
+                      {edu.studyType} in {edu.area}
+                    </p>
+                    <p class="text-xs italic text-muted-foreground">
+                      {edu.startDate} – {edu.endDate}
+                      {edu.gpa ? ` · GPA ${edu.gpa}` : ""}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </article>
+          )}
 
-  <section class="mt-10 space-y-3">
-    <div class="flex items-center justify-between border-b border-border/60 pb-2">
-      <h2 class="text-2xl font-normal text-muted-foreground">Live Public Event Stream</h2>
-      <a href="/events" class="text-sm font-medium text-primary underline hover:opacity-80">
-        Open stream →
-      </a>
-    </div>
-    <div class="space-y-2">
-      {events.map((evt) => (
-        <div class="flex items-center justify-between gap-4 rounded-lg border border-border bg-card px-4 py-2.5 text-sm shadow-sm">
-          <div class="min-w-0 truncate">
-            <span class="font-bold text-primary">{evt.type}</span>
-            <span class="mx-2 text-border">·</span>
-            <span class="text-input">{evt.title}</span>
-          </div>
-          <span class="shrink-0 text-xs text-muted-foreground">{evt.timestamp.slice(0, 10)}</span>
+          {portfolio.skills.length > 0 && (
+            <article class="relative mt-4 rounded-lg border border-border bg-card px-5 pb-5 pt-11 shadow-xl">
+              <div class="absolute -top-4 left-[8%] flex min-h-[48px] w-[84%] items-center justify-center rounded-lg border border-border bg-popover px-3 text-popover-foreground shadow-lg">
+                <h3 class="text-xl font-bold text-input">Competencies</h3>
+              </div>
+              <div class="space-y-3 text-sm text-input">
+                {portfolio.skills.map((skill) => (
+                  <div>
+                    <p class="font-bold text-primary">{skill.name}</p>
+                    <div class="mt-1 flex flex-wrap gap-1.5">
+                      {skill.keywords.map((kw) => (
+                        <span class="rounded border border-border bg-popover px-2 py-0.5 text-xs text-popover-foreground">
+                          {kw}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </article>
+          )}
+
+          {portfolio.projects.length > 0 && (
+            <article class="relative mt-4 rounded-lg border border-border bg-card px-5 pb-5 pt-11 shadow-xl">
+              <div class="absolute -top-4 left-[8%] flex min-h-[48px] w-[84%] items-center justify-center rounded-lg border border-border bg-popover px-3 text-popover-foreground shadow-lg">
+                <h3 class="text-xl font-bold text-input">Projects</h3>
+              </div>
+              <div class="space-y-3 text-sm text-input">
+                {portfolio.projects.map((proj) => (
+                  <div class="border-b border-border/40 pb-2.5 last:border-b-0 last:pb-0">
+                    <div class="flex items-baseline justify-between gap-2">
+                      <p class="font-bold text-card-foreground">{proj.name}</p>
+                      <span class="text-xs text-muted-foreground">
+                        {proj.startDate} – {proj.endDate}
+                      </span>
+                    </div>
+                    <p class="mt-0.5 text-xs">{proj.description}</p>
+                  </div>
+                ))}
+              </div>
+            </article>
+          )}
+
+          {portfolio.interests.length > 0 && (
+            <article class="relative mt-4 rounded-lg border border-border bg-card px-5 pb-5 pt-11 shadow-xl">
+              <div class="absolute -top-4 left-[8%] flex min-h-[48px] w-[84%] items-center justify-center rounded-lg border border-border bg-popover px-3 text-popover-foreground shadow-lg">
+                <h3 class="text-xl font-bold text-input">Interests</h3>
+              </div>
+              <div class="space-y-2 text-sm text-input">
+                {portfolio.interests.map((interest) => (
+                  <div>
+                    <p class="font-bold text-card-foreground">{interest.name}</p>
+                    {interest.keywords.length > 0 && (
+                      <p class="text-xs text-muted-foreground">{interest.keywords.join(" · ")}</p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </article>
+          )}
         </div>
-      ))}
-    </div>
-  </section>
+
+        <div class="space-y-8 lg:col-span-2">
+          <article class="relative mt-4 rounded-lg border border-border bg-card px-6 pb-6 pt-12 shadow-xl">
+            <div class="absolute -top-4 left-[8%] flex min-h-[48px] w-[84%] items-center justify-center rounded-lg border border-border bg-popover px-3 text-popover-foreground shadow-lg">
+              <h3 class="text-xl font-bold text-input">Experiences</h3>
+            </div>
+
+            <div class="space-y-6">
+              {portfolio.work.map((item) => {
+                const iconUrl = resolveArtifactUrl(portfolio, item.iconAssetKey);
+
+                return (
+                  <div class="flex gap-4 border-l-2 border-border pl-4">
+                    <div class="shrink-0">
+                      {iconUrl !== undefined ? (
+                        <img
+                          src={iconUrl}
+                          alt={item.company}
+                          class="h-12 w-12 rounded-full border-2 border-border bg-popover object-cover"
+                        />
+                      ) : (
+                        <div class="flex h-12 w-12 items-center justify-center rounded-full border-2 border-border bg-popover text-base font-bold text-primary">
+                          {item.company.slice(0, 2).toUpperCase()}
+                        </div>
+                      )}
+                    </div>
+
+                    <div class="min-w-0 flex-1 space-y-1">
+                      <h4 class="text-xl font-bold text-muted-foreground">{item.company}</h4>
+                      <p class="text-sm font-medium text-success">
+                        {item.position}
+                        {item.summary ? ` | ${item.summary}` : ""}
+                        {item.website !== undefined ? ` - ${item.website}` : ""}
+                      </p>
+                      <p class="text-xs italic text-muted-foreground">
+                        {item.startDate} – {item.endDate}
+                      </p>
+                      <ul class="mt-2 list-disc space-y-1 pl-4 text-sm text-input">
+                        {item.highlights.map((h) => (
+                          <li>{h}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </article>
+
+          {portfolio.volunteer.length > 0 && (
+            <article class="relative mt-4 rounded-lg border border-border bg-card px-6 pb-6 pt-12 shadow-xl">
+              <div class="absolute -top-4 left-[8%] flex min-h-[48px] w-[84%] items-center justify-center rounded-lg border border-border bg-popover px-3 text-popover-foreground shadow-lg">
+                <h3 class="text-xl font-bold text-input">Volunteer</h3>
+              </div>
+
+              <div class="space-y-4">
+                {portfolio.volunteer.map((vol) => (
+                  <div class="border-l-2 border-border pl-4">
+                    <h4 class="text-lg font-bold text-muted-foreground">{vol.organization}</h4>
+                    <p class="text-sm font-medium text-success">{vol.position}</p>
+                    <p class="text-xs italic text-muted-foreground">
+                      {vol.startDate} – {vol.endDate}
+                    </p>
+                    {vol.summary && <p class="mt-1 text-sm text-input">{vol.summary}</p>}
+                  </div>
+                ))}
+              </div>
+            </article>
+          )}
+        </div>
+      </div>
+    </section>
+
+    {/* 5. Gallery */}
+    <section id="gallery" class="w-full space-y-6">
+      <span class="block text-2xl italic text-input">
+        Oh and here are some of my best memories 🫶
+      </span>
+      <PhotoGallery client:visible photos={galleryPhotos} />
+    </section>
+  </div>
 </BaseLayout>

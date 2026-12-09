@@ -150,4 +150,51 @@ export function loadLatestPublicEvents(): PublicEventFeed {
   return readJsonValidated(filePath, PublicEventFeedSchema);
 }
 
+export const GalleryPhotoSchema = z.object({
+  key: z.string(),
+  url: z.string(),
+});
+
+export type GalleryPhoto = z.infer<typeof GalleryPhotoSchema>;
+
+export function loadGalleryPhotos(): GalleryPhoto[] {
+  const filePath = resolveBundleDataFile("data/gallery.json", "gallery.json");
+
+  if (!fs.existsSync(filePath)) {
+    return [];
+  }
+
+  return readJsonValidated(filePath, z.array(GalleryPhotoSchema));
+}
+
+export function resolveArtifactUrl(
+  portfolio: PublicPortfolio,
+  assetKey: string | undefined,
+): string | undefined {
+  if (assetKey === undefined) {
+    return undefined;
+  }
+
+  const allArtifacts = [
+    ...portfolio.artifacts,
+    ...portfolio.work.flatMap((w) => w.artifacts),
+    ...portfolio.projects.flatMap((p) => p.artifacts),
+    ...portfolio.awards.flatMap((a) => a.artifacts),
+  ];
+
+  const found = allArtifacts.find((art) => art.assetKey === assetKey);
+
+  if (found?.url === undefined) {
+    return undefined;
+  }
+
+  const prefix = "https://datbdo.com/assets/";
+
+  if (found.url.startsWith(prefix)) {
+    return `/assets/${found.url.slice(prefix.length)}`;
+  }
+
+  return found.url;
+}
+
 export type PublicDocNode = DocNode;

@@ -1,4 +1,5 @@
 ---
+import { BlogStreamView } from "../../components/BlogStreamView.tsx";
 import BaseLayout from "../../layouts/BaseLayout.astro";
 import { loadPublicPosts } from "../../lib/content.js";
 
@@ -10,71 +11,12 @@ const posts = loadPublicPosts();
     <header class="space-y-2">
       <h1 class="text-4xl font-bold text-primary">Blogs &amp; Thoughts</h1>
       <p class="text-base text-muted-foreground">
-        Articles and social notes rendered statically with Pagefind full-text search.
+        Articles, Instagram &amp; X thoughts, and Notion notes synced statically with full-text search.
       </p>
     </header>
 
-    <div id="pagefind-search" class="rounded-lg border border-border bg-card p-3 shadow-md">
-      <input
-        id="blog-filter-input"
-        type="search"
-        placeholder="Search posts..."
-        class="w-full rounded border border-border bg-popover px-3 py-2 text-sm text-popover-foreground placeholder:text-muted-foreground"
-      />
-      <div id="pagefind-results" class="mt-2 space-y-2 text-sm text-input"></div>
-    </div>
-
-    <div class="space-y-3" data-pagefind-body>
-      {posts.map((post) => (
-        <a
-          href={`/blogs/${post.frontmatter.slug}`}
-          class="block rounded-lg border border-border bg-card p-5 shadow-md transition-colors hover:border-primary"
-        >
-          <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span class="font-bold uppercase tracking-wider text-primary">
-              {post.frontmatter.kind} · {post.frontmatter.source}
-            </span>
-            <span>
-              {post.frontmatter.publishedAt.slice(0, 10)} · {String(post.readingTimeMinutes)} min
-              read
-            </span>
-          </div>
-          <h2 class="mt-1.5 text-xl font-semibold text-card-foreground">{post.frontmatter.title}</h2>
-          {post.frontmatter.summary && (
-            <p class="mt-1 text-sm text-input">{post.frontmatter.summary}</p>
-          )}
-        </a>
-      ))}
+    <div data-pagefind-body>
+      <BlogStreamView client:load posts={posts} />
     </div>
   </div>
-
-  <script is:inline>
-    const input = document.getElementById("blog-filter-input");
-    const resultsEl = document.getElementById("pagefind-results");
-    if (input && resultsEl) {
-      input.addEventListener("input", async function (evt) {
-        const query = evt.target.value.trim();
-        if (!query) {
-          resultsEl.replaceChildren();
-          return;
-        }
-        try {
-          const pagefind = await import("/pagefind/pagefind.js");
-          const search = await pagefind.search(query);
-          const items = await Promise.all(search.results.slice(0, 5).map((r) => r.data()));
-          resultsEl.replaceChildren(
-            ...items.map((item) => {
-              const a = document.createElement("a");
-              a.href = item.url;
-              a.className = "block rounded border border-border bg-popover p-2 text-popover-foreground hover:border-primary";
-              a.textContent = item.meta.title || item.url;
-              return a;
-            })
-          );
-        } catch (_err) {
-          resultsEl.textContent = "Search index available after build.";
-        }
-      });
-    }
-  </script>
 </BaseLayout>

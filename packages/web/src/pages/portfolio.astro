@@ -1,6 +1,6 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
-import { loadPublicPortfolio } from "../lib/content.js";
+import { loadPublicPortfolio, resolveArtifactUrl } from "../lib/content.js";
 
 const portfolio = loadPublicPortfolio();
 ---
@@ -17,24 +17,37 @@ const portfolio = loadPublicPortfolio();
     <section class="space-y-4">
       <h2 class="text-2xl font-normal text-muted-foreground">Work Experience</h2>
       <div class="space-y-4">
-        {portfolio.work.map((item) => (
-          <article class="rounded-lg border border-border bg-card p-5 shadow-md">
-            <div class="flex flex-wrap items-baseline justify-between gap-2">
-              <h3 class="text-lg font-semibold text-card-foreground">
-                {item.position} — {item.company}
-              </h3>
-              <span class="text-sm text-muted-foreground">
-                {item.startDate} – {item.endDate}
-              </span>
-            </div>
-            <p class="mt-1 text-sm text-muted-foreground">{item.summary}</p>
-            <ul class="mt-3 list-disc space-y-1 pl-5 text-sm text-input">
-              {item.highlights.map((h) => (
-                <li>{h}</li>
-              ))}
-            </ul>
-          </article>
-        ))}
+        {portfolio.work.map((item) => {
+          const iconUrl = resolveArtifactUrl(portfolio, item.iconAssetKey);
+
+          return (
+            <article class="rounded-lg border border-border bg-card p-5 shadow-md">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="flex items-center gap-3">
+                  {iconUrl !== undefined && (
+                    <img
+                      src={iconUrl}
+                      alt={item.company}
+                      class="h-10 w-10 rounded-full border border-border bg-popover object-cover"
+                    />
+                  )}
+                  <h3 class="text-lg font-semibold text-card-foreground">
+                    {item.position} — {item.company}
+                  </h3>
+                </div>
+                <span class="text-sm text-muted-foreground">
+                  {item.startDate} – {item.endDate}
+                </span>
+              </div>
+              <p class="mt-1 text-sm text-muted-foreground">{item.summary}</p>
+              <ul class="mt-3 list-disc space-y-1 pl-5 text-sm text-input">
+                {item.highlights.map((h) => (
+                  <li>{h}</li>
+                ))}
+              </ul>
+            </article>
+          );
+        })}
       </div>
     </section>
 
@@ -79,13 +92,24 @@ const portfolio = loadPublicPortfolio();
     {portfolio.artifacts.length > 0 && (
       <section class="space-y-3">
         <h2 class="text-2xl font-normal text-muted-foreground">Public Artifacts</h2>
-        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          {portfolio.artifacts.map((art) => (
-            <figure class="rounded-lg border border-border bg-card p-4 shadow-sm">
-              <figcaption class="text-sm font-medium text-card-foreground">{art.title}</figcaption>
-              {art.caption && <p class="mt-1 text-sm text-input">{art.caption}</p>}
-            </figure>
-          ))}
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          {portfolio.artifacts.map((art) => {
+            const artUrl = resolveArtifactUrl(portfolio, art.assetKey);
+
+            return (
+              <figure class="rounded-lg border border-border bg-card p-4 shadow-sm">
+                {artUrl !== undefined && (
+                  <img
+                    src={artUrl}
+                    alt={art.title}
+                    class="mb-2 h-24 w-full rounded border border-border bg-popover object-contain p-1"
+                  />
+                )}
+                <figcaption class="text-sm font-medium text-card-foreground">{art.title}</figcaption>
+                {art.caption && <p class="mt-1 text-sm text-input">{art.caption}</p>}
+              </figure>
+            );
+          })}
         </div>
       </section>
     )}

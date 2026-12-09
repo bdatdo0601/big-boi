@@ -13,6 +13,7 @@ export const PostSourceSchema = z.enum([
   "linkedin",
   "instagram",
   "x",
+  "notion",
   "github",
   "manual",
 ]);
