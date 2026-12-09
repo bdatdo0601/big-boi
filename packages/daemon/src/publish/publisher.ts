@@ -259,6 +259,28 @@ export interface PublishSiteOutcome {
   readonly invalidated: boolean;
 }
 
+async function copyDirRecursive(srcDir: string, dstDir: string): Promise<void> {
+  try {
+    await fs.access(srcDir);
+  } catch {
+    return;
+  }
+
+  await fs.mkdir(dstDir, { recursive: true });
+  const entries = await fs.readdir(srcDir, { withFileTypes: true });
+
+  for (const entry of entries) {
+    const srcPath = path.join(srcDir, entry.name);
+    const dstPath = path.join(dstDir, entry.name);
+
+    if (entry.isDirectory()) {
+      await copyDirRecursive(srcPath, dstPath);
+    } else if (entry.isFile()) {
+      await fs.copyFile(srcPath, dstPath);
+    }
+  }
+}
+
 export async function publishPublicSite(deps: PublishSiteDeps): Promise<PublishSiteOutcome> {
   const nowIso = deps.nowIso ?? new Date().toISOString();
 
@@ -273,6 +295,11 @@ export async function publishPublicSite(deps: PublishSiteDeps): Promise<PublishS
     deps.siteBuilder !== undefined
       ? await deps.siteBuilder.build(deps.bundleOutDir)
       : deps.bundleOutDir;
+
+  if (path.resolve(builtDir) !== path.resolve(deps.bundleOutDir)) {
+    await copyDirRecursive(path.join(deps.bundleOutDir, "data"), path.join(builtDir, "data"));
+    await copyDirRecursive(path.join(deps.bundleOutDir, "assets"), path.join(builtDir, "assets"));
+  }
 
   let uploadedFiles = 0;
 

@@ -3,10 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "lint": "oxlint --type-aware",
+    "lint": "pnpm --filter @big-boi/schema build && oxlint --type-aware",
     "fmt": "oxfmt --write .",
     "fmt:check": "oxfmt --check .",
-    "typecheck": "pnpm -r typecheck",
+    "typecheck": "pnpm --filter @big-boi/schema build && pnpm -r typecheck",
     "test": "pnpm -r test",
     "build": "pnpm -r build",
     "check": "pnpm fmt:check && pnpm lint && pnpm typecheck && pnpm test"
