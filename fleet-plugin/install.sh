@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Smooth one-command onboarding installer for Big Boi on Fleet Lighthouse.
 # Usage:
-#   ./fleet-plugin/install.sh [--bootstrap] [--with-1password] [--op-vault Fleet-Agent] [--op-item Big-Boi-Prod] [--backup-bucket big-private-backup-prod] [--update-config] [--no-load]
+#   ./fleet-plugin/install.sh [--bootstrap] [--with-1password] [--op-vault FleetAgent] [--op-item Big-Boi-Prod] [--backup-bucket big-private-backup-prod] [--update-config] [--no-load]
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -12,7 +12,7 @@ BOOTSTRAP=false
 LOAD_LAUNCHD=true
 UPDATE_CONFIG=false
 OP_MODE="auto"
-OP_VAULT="${BIGBOI_OP_VAULT:-Fleet-Agent}"
+OP_VAULT="${BIGBOI_OP_VAULT:-FleetAgent}"
 OP_ITEM="${BIGBOI_OP_ITEM:-Big-Boi-Prod}"
 
 while [[ $# -gt 0 ]]; do
@@ -60,7 +60,7 @@ Options:
   --backup-bucket <name>   Private S3 backup bucket (default: big-private-backup-prod)
   --with-1password         Write op:// and op-optional:// references into ~/.config/big-boi/config.env (auto-enabled when ~/.fleet/op-service-account.token exists)
   --no-1password           Disable 1Password ref generation in config.env
-  --op-vault <name>        1Password vault name (default: Fleet-Agent)
+  --op-vault <name>        1Password vault name (default: FleetAgent)
   --op-item <title>        1Password item title (default: Big-Boi-Prod)
   --update-config          Overwrite ~/.config/big-boi/config.env even if it already exists
   --no-load                Install files without calling launchctl bootstrap/load

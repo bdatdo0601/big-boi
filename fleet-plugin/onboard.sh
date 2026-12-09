@@ -6,7 +6,7 @@ set -euo pipefail
 # preserves or generates session secrets, optionally creates a scoped IAM publisher user,
 # and idempotently stores everything in a single 1Password item.
 
-VAULT="Fleet-Agent"
+VAULT="FleetAgent"
 ITEM="Big-Boi-Prod"
 STAGE="prod"
 REGION="us-east-1"
@@ -46,7 +46,7 @@ Usage:
   ./fleet-plugin/onboard.sh [options]
 
 Options:
-  --vault <name>       1Password vault name (default: Fleet-Agent)
+  --vault <name>       1Password vault name (default: FleetAgent)
   --item <title>       1Password item title (default: Big-Boi-Prod)
   --stage <stage>      CDK deployment stage (default: prod)
   --region <region>    AWS region (default: us-east-1)

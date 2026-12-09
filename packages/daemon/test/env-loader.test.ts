@@ -87,13 +87,13 @@ describe("1Password runtime env loader and integration helpers", () => {
       PLAIN=hello
       export QUOTED_DOUBLE="value=with=equals"
       QUOTED_SINGLE='single-value'
-      OP_SECRET=op://Fleet-Agent/Big-Boi-Prod/session_secret
+      OP_SECRET=op://FleetAgent/Big-Boi-Prod/session_secret
     `);
 
     expect(parsed.get("PLAIN")).toBe("hello");
     expect(parsed.get("QUOTED_DOUBLE")).toBe("value=with=equals");
     expect(parsed.get("QUOTED_SINGLE")).toBe("single-value");
-    expect(parsed.get("OP_SECRET")).toBe("op://Fleet-Agent/Big-Boi-Prod/session_secret");
+    expect(parsed.get("OP_SECRET")).toBe("op://FleetAgent/Big-Boi-Prod/session_secret");
   });
 
   it("resolves op:// refs using ~/.fleet/op-service-account.token via real CLI invocation, deduplicates reads, and skips missing optional refs", async () => {
@@ -111,8 +111,8 @@ describe("1Password runtime env loader and integration helpers", () => {
         "#!/usr/bin/env bash",
         'printf "%s|%s\\n" "$3" "${OP_SERVICE_ACCOUNT_TOKEN:-}" >> "$BIGBOI_TEST_OP_LOG"',
         'case "$3" in',
-        '  "op://Fleet-Agent/Big-Boi-Prod/session_secret") printf "resolved-session-secret" ;;',
-        '  "op://Fleet-Agent/Big-Boi-Prod/appsync_api_key") printf "resolved-appsync-key" ;;',
+        '  "op://FleetAgent/Big-Boi-Prod/session_secret") printf "resolved-session-secret" ;;',
+        '  "op://FleetAgent/Big-Boi-Prod/appsync_api_key") printf "resolved-appsync-key" ;;',
         '  *) echo "field not found" >&2; exit 1 ;;',
         "esac",
       ].join("\n"),
@@ -125,10 +125,10 @@ describe("1Password runtime env loader and integration helpers", () => {
     await fs.writeFile(
       configPath,
       [
-        "BIGBOI_SESSION_SECRET=op://Fleet-Agent/Big-Boi-Prod/session_secret",
-        "DUP_SECRET=op://Fleet-Agent/Big-Boi-Prod/session_secret",
-        "BIGBOI_APPSYNC_API_KEY=op-optional://Fleet-Agent/Big-Boi-Prod/appsync_api_key",
-        "OPTIONAL_MISSING=op-optional://Fleet-Agent/Big-Boi-Prod/not_set",
+        "BIGBOI_SESSION_SECRET=op://FleetAgent/Big-Boi-Prod/session_secret",
+        "DUP_SECRET=op://FleetAgent/Big-Boi-Prod/session_secret",
+        "BIGBOI_APPSYNC_API_KEY=op-optional://FleetAgent/Big-Boi-Prod/appsync_api_key",
+        "OPTIONAL_MISSING=op-optional://FleetAgent/Big-Boi-Prod/not_set",
         "BIGBOI_SITE_BUCKET=from-file-bucket",
       ].join("\n"),
     );
@@ -151,14 +151,14 @@ describe("1Password runtime env loader and integration helpers", () => {
     expect(loaded.values.get("BIGBOI_APPSYNC_API_KEY")).toBe("resolved-appsync-key");
     expect(loaded.values.has("OPTIONAL_MISSING")).toBe(false);
     expect(loaded.values.get("BIGBOI_SITE_BUCKET")).toBe("override-bucket");
-    expect(loaded.skippedOptionalOpRefs).toEqual(["op://Fleet-Agent/Big-Boi-Prod/not_set"]);
+    expect(loaded.skippedOptionalOpRefs).toEqual(["op://FleetAgent/Big-Boi-Prod/not_set"]);
 
     const loggedLines = (await fs.readFile(opCallsLog, "utf8")).trim().split("\n");
     expect(loggedLines).toHaveLength(3);
-    expect(loggedLines[0]).toBe("op://Fleet-Agent/Big-Boi-Prod/session_secret|ops_tok_123");
+    expect(loggedLines[0]).toBe("op://FleetAgent/Big-Boi-Prod/session_secret|ops_tok_123");
 
     const procEnv: NodeJS.ProcessEnv = {
-      BIGBOI_SESSION_SECRET: "op://Fleet-Agent/Big-Boi-Prod/session_secret",
+      BIGBOI_SESSION_SECRET: "op://FleetAgent/Big-Boi-Prod/session_secret",
     };
 
     applyLoadedEnvToProcess(loaded, procEnv);
@@ -168,7 +168,7 @@ describe("1Password runtime env loader and integration helpers", () => {
   it("throws an actionable error without leaking service account token on required op:// failure", async () => {
     const tmpHome = await fs.mkdtemp(path.join(os.tmpdir(), "bigboi-env-err-"));
     const configPath = path.join(tmpHome, "config.env");
-    await fs.writeFile(configPath, "BIGBOI_SESSION_SECRET=op://Fleet-Agent/Missing/secret\n");
+    await fs.writeFile(configPath, "BIGBOI_SESSION_SECRET=op://FleetAgent/Missing/secret\n");
 
     const opFailShimPath = path.join(tmpHome, "op-fail.sh");
     await fs.writeFile(
@@ -191,7 +191,7 @@ describe("1Password runtime env loader and integration helpers", () => {
     }
 
     expect(thrownMessage).toContain(
-      "Failed to resolve 1Password ref op://Fleet-Agent/Missing/secret",
+      "Failed to resolve 1Password ref op://FleetAgent/Missing/secret",
     );
     expect(thrownMessage).not.toContain("super-secret-sa-token");
   });
