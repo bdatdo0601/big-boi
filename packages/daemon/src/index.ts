@@ -1,5 +1,7 @@
 export * from "./auth/pocket-id.js";
 
+export * from "./config/env-loader.js";
+
 export * from "./content/git-mirror.js";
 
 export * from "./content/obsidian-sync.js";
@@ -17,6 +19,8 @@ export * from "./ingest/url-metadata.js";
 export * from "./mcp/server.js";
 
 export * from "./migration/legacy-import.js";
+
+export * from "./publish/aws-adapters.js";
 
 export * from "./publish/publisher.js";
 

@@ -14,6 +14,7 @@ export type SessionUser = z.infer<typeof SessionUserSchema>;
 export interface PocketIdConfig {
   readonly issuerUrl: string;
   readonly clientId: string;
+  readonly clientSecret?: string | undefined;
   readonly redirectUri: string;
   readonly sessionSecret: string;
   readonly devBypassAuth: boolean;
@@ -93,6 +94,10 @@ export async function exchangeAuthorizationCode(
     code,
     code_verifier: codeVerifier,
   });
+
+  if (config.clientSecret !== undefined && config.clientSecret.length > 0) {
+    body.set("client_secret", config.clientSecret);
+  }
 
   const response = await fetchFn(`${normalizedIssuer}/api/oidc/token`, {
     method: "POST",

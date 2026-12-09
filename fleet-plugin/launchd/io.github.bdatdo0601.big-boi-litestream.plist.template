@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>io.github.bdatdo0601.big-boi-litestream</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__REPO_DIR__/fleet-plugin/bin/run-with-op.sh</string>
+    <string>__LITESTREAM_BIN__</string>
+    <string>replicate</string>
+    <string>-config</string>
+    <string>__HOME__/.config/big-boi/litestream.yml</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    <key>BIGBOI_CONFIG_FILE</key>
+    <string>__HOME__/.config/big-boi/config.env</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>__HOME__/Library/Logs/big-boi-litestream.log</string>
+  <key>StandardErrorPath</key>
+  <string>__HOME__/Library/Logs/big-boi-litestream.err.log</string>
+</dict>
+</plist>
