@@ -74,9 +74,8 @@ function DraggableGalleryImage(props: DraggableGalleryImageProps) {
   }, [props.animate]);
 
   const [springProps, api] = useSpring(() => ({
-    from: props.animate ? { x: 0, y: -60, opacity: 0 } : { x: 0, y: 0, opacity: 1 },
+    from: { x: 0, y: 0, opacity: 1 },
     to: { x: 0, y: 0, opacity: 1 },
-    delay: props.animate ? Math.min(props.index * 35, 360) : 0,
     config: { mass: 2, tension: 240, friction: 22 },
   }));
 

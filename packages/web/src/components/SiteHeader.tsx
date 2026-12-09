@@ -118,6 +118,8 @@ export function SiteHeader(props: SiteHeaderProps) {
   const brandHref = subdomainLabel !== null ? "https://datbdo.com/" : "/";
   const primaryItems = NAV_ITEMS.filter((item) => item.section === "primary");
   const nerdItems = NAV_ITEMS.filter((item) => item.section === "nerds");
+  const isHomePage = props.currentPath === "/" && subdomainLabel === null;
+  const showBar = !isHomePage || scrolled;
 
   function isPathActive(itemPath: string): boolean {
     if (itemPath === "/") {
@@ -129,10 +131,10 @@ export function SiteHeader(props: SiteHeaderProps) {
 
   return (
     <>
-      {scrolled ? (
-        <header className="no-print fixed inset-x-0 top-0 z-30 border-b border-border/40 bg-muted/95 px-4 py-2 shadow-md backdrop-blur-md transition-all">
+      {showBar ? (
+        <header className="no-print fixed inset-x-0 top-0 z-30 border-b border-border/40 bg-muted/95 px-5 py-2.5 shadow-md backdrop-blur-md transition-all">
           <div className="mx-auto flex max-w-[1600px] items-center justify-between gap-4">
-            <div className="flex items-center gap-5">
+            <div className="flex items-center gap-4">
               <button
                 type="button"
                 onClick={() => setDrawerOpen(true)}
@@ -151,8 +153,10 @@ export function SiteHeader(props: SiteHeaderProps) {
                   <span className="text-base font-bold text-input">: {subdomainLabel}</span>
                 )}
               </a>
+            </div>
 
-              <nav className="hidden items-center gap-5 text-sm font-semibold lg:flex">
+            <div className="ml-auto flex items-center gap-6">
+              <nav className="hidden items-center gap-6 text-sm font-semibold lg:flex">
                 {primaryItems.map((item) => {
                   const active = isPathActive(item.path);
 
@@ -171,9 +175,7 @@ export function SiteHeader(props: SiteHeaderProps) {
                   );
                 })}
               </nav>
-            </div>
 
-            <div className="ml-auto flex items-center gap-2">
               <FleetMeshBanner />
             </div>
           </div>
