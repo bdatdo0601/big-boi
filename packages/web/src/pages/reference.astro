@@ -1,0 +1,37 @@
+---
+import { LiveReferencesView } from "../components/LiveReferencesView.tsx";
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { loadPublicReferences } from "../lib/content.js";
+
+const references = loadPublicReferences();
+const realtimeDns = import.meta.env.PUBLIC_APPSYNC_REALTIME_DNS ?? "";
+const httpDns = import.meta.env.PUBLIC_APPSYNC_HTTP_DNS ?? "";
+const apiKey = import.meta.env.PUBLIC_APPSYNC_API_KEY ?? "";
+---
+
+<BaseLayout title="References — Dat Do">
+  <div class="space-y-6">
+    <header class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 class="text-2xl font-bold text-slate-100">Curated References</h1>
+        <p class="text-sm text-slate-400">
+          Public bookmarks, articles, and tools updated live via AppSync Events.
+        </p>
+      </div>
+      <a
+        href="/share-target"
+        class="rounded border border-slate-700 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-900"
+      >
+        Mobile Share Target
+      </a>
+    </header>
+
+    <LiveReferencesView
+      client:load
+      initialReferences={references}
+      realtimeDns={realtimeDns}
+      httpDns={httpDns}
+      apiKey={apiKey}
+    />
+  </div>
+</BaseLayout>

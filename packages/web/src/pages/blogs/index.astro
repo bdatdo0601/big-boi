@@ -1,0 +1,80 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import { loadPublicPosts } from "../../lib/content.js";
+
+const posts = loadPublicPosts();
+---
+
+<BaseLayout title="Blogs & Thoughts — Dat Do">
+  <div class="space-y-6">
+    <header class="space-y-2">
+      <h1 class="text-2xl font-bold text-slate-100">Blogs &amp; Thoughts</h1>
+      <p class="text-sm text-slate-400">
+        Articles and social notes rendered statically with Pagefind full-text search.
+      </p>
+    </header>
+
+    <div id="pagefind-search" class="rounded-lg border border-slate-800 bg-slate-900/50 p-3">
+      <input
+        id="blog-filter-input"
+        type="search"
+        placeholder="Search posts..."
+        class="w-full rounded border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+      />
+      <div id="pagefind-results" class="mt-2 space-y-2 text-xs text-slate-300"></div>
+    </div>
+
+    <div class="space-y-3" data-pagefind-body>
+      {posts.map((post) => (
+        <a
+          href={`/blogs/${post.frontmatter.slug}`}
+          class="block rounded-lg border border-slate-800 bg-slate-900/50 p-5 hover:border-slate-700"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+            <span class="uppercase tracking-wider text-emerald-400">
+              {post.frontmatter.kind} · {post.frontmatter.source}
+            </span>
+            <span>
+              {post.frontmatter.publishedAt.slice(0, 10)} · {String(post.readingTimeMinutes)} min
+              read
+            </span>
+          </div>
+          <h2 class="mt-1.5 text-base font-semibold text-slate-100">{post.frontmatter.title}</h2>
+          {post.frontmatter.summary && (
+            <p class="mt-1 text-xs text-slate-400">{post.frontmatter.summary}</p>
+          )}
+        </a>
+      ))}
+    </div>
+  </div>
+
+  <script is:inline>
+    const input = document.getElementById("blog-filter-input");
+    const resultsEl = document.getElementById("pagefind-results");
+    if (input && resultsEl) {
+      input.addEventListener("input", async function (evt) {
+        const query = evt.target.value.trim();
+        if (!query) {
+          resultsEl.replaceChildren();
+          return;
+        }
+        try {
+          const pagefind = await import("/pagefind/pagefind.js");
+          const search = await pagefind.search(query);
+          const items = await Promise.all(search.results.slice(0, 5).map((r) => r.data()));
+          resultsEl.replaceChildren(
+            ...items.map((item) => {
+              const a = document.createElement("a");
+              a.href = item.url;
+              a.className = "block rounded border border-slate-800 bg-slate-950 p-2 hover:border-emerald-600";
+              a.textContent = item.meta.title || item.url;
+              return a;
+            })
+          );
+        } catch (_err) {
+          resultsEl.textContent = "Search index available after build.";
+        }
+      });
+    }
+  </script>
+</BaseLayout>

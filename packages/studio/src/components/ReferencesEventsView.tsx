@@ -1,0 +1,169 @@
+import type { PublicEvent, Reference } from "@big-boi/schema";
+import { BookmarkPlus, Eye, Radio } from "lucide-react";
+import { useState } from "react";
+
+import { createReference, patchReference } from "../api/client.js";
+
+export interface ReferencesEventsViewProps {
+  readonly references: readonly Reference[];
+  readonly events: readonly PublicEvent[];
+  readonly onRefresh: () => Promise<void>;
+}
+
+export function ReferencesEventsView(props: ReferencesEventsViewProps) {
+  const [url, setUrl] = useState("");
+  const [note, setNote] = useState("");
+  const [visibility, setVisibility] = useState<"private" | "public">("private");
+  const [filterVis, setFilterVis] = useState<"all" | "private" | "public">("all");
+
+  async function handleSaveReference() {
+    if (url.trim().length === 0 && note.trim().length === 0) {
+      return;
+    }
+
+    await createReference({
+      url: url.trim().length > 0 ? url.trim() : undefined,
+      note: note.trim().length > 0 ? note.trim() : undefined,
+      tags: [],
+      visibility,
+    });
+    setUrl("");
+    setNote("");
+    await props.onRefresh();
+  }
+
+  const filteredRefs =
+    filterVis === "all"
+      ? props.references
+      : props.references.filter((r) => r.visibility === filterVis);
+
+  return (
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      <section className="space-y-3 rounded-lg border border-slate-800 bg-slate-900/50 p-4 lg:col-span-7">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-slate-100">References &amp; Read Later</h2>
+          <select
+            value={filterVis}
+            onChange={(e) => {
+              const val = e.target.value;
+
+              if (val === "private" || val === "public" || val === "all") {
+                setFilterVis(val);
+              }
+            }}
+            className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-200"
+          >
+            <option value="all">All</option>
+            <option value="private">Private only</option>
+            <option value="public">Public only</option>
+          </select>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2 rounded border border-slate-800 bg-slate-950/60 p-3 sm:grid-cols-12">
+          <input
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            placeholder="https://..."
+            className="rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 sm:col-span-5"
+          />
+          <input
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="Optional note"
+            className="rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 sm:col-span-4"
+          />
+          <select
+            value={visibility}
+            onChange={(e) => setVisibility(e.target.value === "public" ? "public" : "private")}
+            className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 sm:col-span-2"
+          >
+            <option value="private">Private</option>
+            <option value="public">Public</option>
+          </select>
+          <button
+            type="button"
+            onClick={() => void handleSaveReference()}
+            className="inline-flex items-center justify-center rounded bg-emerald-600 px-2 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 sm:col-span-1"
+            aria-label="Save reference"
+          >
+            <BookmarkPlus className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="max-h-[28rem] space-y-2 overflow-y-auto">
+          {filteredRefs.map((ref) => (
+            <div
+              key={ref.id}
+              className="flex items-start justify-between gap-3 rounded border border-slate-800 bg-slate-950/60 p-3 text-xs"
+            >
+              <div className="space-y-1">
+                <p className="font-medium text-slate-100">{ref.title}</p>
+                {ref.url !== undefined && (
+                  <a
+                    href={ref.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="block truncate text-emerald-400 hover:underline"
+                  >
+                    {ref.url}
+                  </a>
+                )}
+                {ref.note !== undefined && <p className="text-slate-400">{ref.note}</p>}
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    void patchReference(ref.id, {
+                      visibility: ref.visibility === "public" ? "private" : "public",
+                    }).then(props.onRefresh)
+                  }
+                  className="inline-flex items-center gap-1 rounded border border-slate-700 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-800"
+                >
+                  <Eye className="h-3 w-3" />
+                  {ref.visibility}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void patchReference(ref.id, {
+                      readState: ref.readState === "archived" ? "unread" : "archived",
+                    }).then(props.onRefresh)
+                  }
+                  className="rounded border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
+                >
+                  {ref.readState}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="space-y-3 rounded-lg border border-slate-800 bg-slate-900/50 p-4 lg:col-span-5">
+        <div className="flex items-center gap-2">
+          <Radio className="h-4 w-4 text-emerald-400" />
+          <h2 className="text-sm font-semibold text-slate-100">Public Event Allowlist Preview</h2>
+        </div>
+        <p className="text-xs text-slate-400">
+          Only allowlisted public repos and explicitly public Big Boi events appear here before
+          pushing to AppSync Events.
+        </p>
+        <div className="max-h-[30rem] space-y-2 overflow-y-auto">
+          {props.events.map((evt) => (
+            <div
+              key={evt.id}
+              className="rounded border border-slate-800 bg-slate-950/60 p-2.5 text-xs"
+            >
+              <div className="flex items-center justify-between text-[11px] text-slate-400">
+                <span>{evt.type}</span>
+                <span>{evt.timestamp.slice(0, 16)}</span>
+              </div>
+              <p className="mt-1 font-medium text-slate-100">{evt.title}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}

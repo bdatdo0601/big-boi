@@ -1,0 +1,249 @@
+import {
+  ArtifactSchema,
+  MasterPortfolioSchema,
+  PostDocumentSchema,
+  PublicEventSchema,
+  ReferenceSchema,
+  ResumeVersionSchema,
+  type Artifact,
+  type MasterPortfolio,
+  type PostDocument,
+  type PublicEvent,
+  type Reference,
+  type ResumeVersion,
+} from "@big-boi/schema";
+import { z } from "zod";
+
+const AuthMeSchema = z.object({
+  authenticated: z.boolean(),
+  fleetUrl: z.string().default("https://fleet.datbdo.com"),
+  user: z
+    .object({
+      sub: z.string(),
+      email: z.string().optional(),
+      name: z.string().optional(),
+    })
+    .nullable(),
+});
+
+export type AuthMeResponse = z.infer<typeof AuthMeSchema>;
+
+const PostsListSchema = z.object({ posts: z.array(PostDocumentSchema) });
+const PostSingleSchema = z.object({ post: PostDocumentSchema });
+
+const PortfolioGetSchema = z.object({
+  portfolio: MasterPortfolioSchema.nullable(),
+  contentHash: z.string().nullable(),
+});
+
+const ArtifactsListSchema = z.object({ artifacts: z.array(ArtifactSchema) });
+const ResumesListSchema = z.object({ resumes: z.array(ResumeVersionSchema) });
+const ResumeTailorResultSchema = z.object({ version: ResumeVersionSchema });
+const ReferencesListSchema = z.object({ references: z.array(ReferenceSchema) });
+const ReferenceSingleSchema = z.object({ reference: ReferenceSchema });
+const EventsPreviewSchema = z.object({ events: z.array(PublicEventSchema) });
+
+const PublishResultSchema = z.object({
+  uploadedFiles: z.number(),
+  invalidated: z.boolean(),
+  bundle: z.object({
+    exportedPosts: z.number(),
+    exportedDocs: z.number(),
+    exportedReferences: z.number(),
+    exportedEvents: z.number(),
+  }),
+});
+
+export type PublishResult = z.infer<typeof PublishResultSchema>;
+
+export interface PostBadge {
+  readonly label: string;
+  readonly tone: "green" | "amber" | "slate" | "zinc";
+}
+
+export function resolvePostBadge(post: PostDocument): PostBadge {
+  if (post.frontmatter.status === "archived") {
+    return { label: "Archived", tone: "zinc" };
+  }
+
+  if (post.frontmatter.publish && post.frontmatter.status === "published") {
+    return post.hasUnpublishedChanges
+      ? { label: "Unpublished Changes", tone: "amber" }
+      : { label: "Published", tone: "green" };
+  }
+
+  return { label: "Draft", tone: "slate" };
+}
+
+async function fetchJson<T>(url: string, schema: z.ZodType<T>, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, {
+    credentials: "include",
+    ...init,
+  });
+
+  if (!response.ok) {
+    throw new Error(`Request ${url} failed (${String(response.status)})`);
+  }
+
+  return schema.parse(await response.json());
+}
+
+export async function getAuthStatus(): Promise<AuthMeResponse | null> {
+  const response = await fetch("/auth/me", { credentials: "include" });
+
+  if (response.status === 401) {
+    return null;
+  }
+
+  if (!response.ok) {
+    throw new Error(`Auth check failed (${String(response.status)})`);
+  }
+
+  return AuthMeSchema.parse(await response.json());
+}
+
+export async function listPosts(): Promise<PostDocument[]> {
+  return (await fetchJson("/api/posts", PostsListSchema)).posts;
+}
+
+export async function createPost(input: {
+  readonly title: string;
+  readonly kind: "article" | "thought";
+  readonly bodyMdx: string;
+  readonly tags: readonly string[];
+  readonly summary?: string;
+}): Promise<PostDocument> {
+  return (
+    await fetchJson("/api/posts", PostSingleSchema, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    })
+  ).post;
+}
+
+export async function updatePost(
+  id: string,
+  patch: {
+    readonly title?: string;
+    readonly summary?: string;
+    readonly tags?: readonly string[];
+    readonly status?: "draft" | "published" | "archived";
+    readonly publish?: boolean;
+    readonly giscusEnabled?: boolean;
+    readonly bodyMdx?: string;
+  },
+): Promise<PostDocument> {
+  return (
+    await fetchJson(`/api/posts/${encodeURIComponent(id)}`, PostSingleSchema, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(patch),
+    })
+  ).post;
+}
+
+export async function getPortfolio(): Promise<MasterPortfolio | null> {
+  return (await fetchJson("/api/portfolio", PortfolioGetSchema)).portfolio;
+}
+
+export async function savePortfolio(portfolio: MasterPortfolio): Promise<void> {
+  await fetchJson("/api/portfolio", z.object({ ok: z.boolean() }), {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(portfolio),
+  });
+}
+
+export async function listArtifacts(): Promise<Artifact[]> {
+  return (await fetchJson("/api/artifacts", ArtifactsListSchema)).artifacts;
+}
+
+export async function uploadArtifact(input: {
+  readonly title: string;
+  readonly kind: "image" | "diagram" | "video" | "pdf";
+  readonly visibility: "private" | "public";
+  readonly file: File;
+}): Promise<Artifact> {
+  const form = new FormData();
+  form.set("title", input.title);
+  form.set("kind", input.kind);
+  form.set("visibility", input.visibility);
+  form.set("file", input.file);
+
+  const response = await fetch("/api/artifacts", {
+    method: "POST",
+    credentials: "include",
+    body: form,
+  });
+
+  if (!response.ok) {
+    throw new Error(`Artifact upload failed (${String(response.status)})`);
+  }
+
+  return z.object({ artifact: ArtifactSchema }).parse(await response.json()).artifact;
+}
+
+export async function listResumes(): Promise<ResumeVersion[]> {
+  return (await fetchJson("/api/resumes", ResumesListSchema)).resumes;
+}
+
+export async function tailorResume(input: {
+  readonly jdText: string;
+  readonly company?: string | undefined;
+  readonly roleTitle?: string | undefined;
+  readonly prompt?: string | undefined;
+  readonly isPublicDefault: boolean;
+}): Promise<ResumeVersion> {
+  return (
+    await fetchJson("/api/resumes/tailor", ResumeTailorResultSchema, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    })
+  ).version;
+}
+
+export async function listReferences(): Promise<Reference[]> {
+  return (await fetchJson("/api/references", ReferencesListSchema)).references;
+}
+
+export async function createReference(input: {
+  readonly url?: string | undefined;
+  readonly title?: string | undefined;
+  readonly note?: string | undefined;
+  readonly tags: readonly string[];
+  readonly visibility: "private" | "public";
+}): Promise<Reference> {
+  return (
+    await fetchJson("/api/references", ReferenceSingleSchema, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    })
+  ).reference;
+}
+
+export async function patchReference(
+  id: string,
+  patch: {
+    readonly readState?: "unread" | "reading" | "archived";
+    readonly visibility?: "private" | "public";
+  },
+): Promise<Reference> {
+  return (
+    await fetchJson(`/api/references/${encodeURIComponent(id)}`, ReferenceSingleSchema, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(patch),
+    })
+  ).reference;
+}
+
+export async function listPublicEventsPreview(): Promise<PublicEvent[]> {
+  return (await fetchJson("/api/events/public-preview", EventsPreviewSchema)).events;
+}
+
+export async function publishSiteNow(): Promise<PublishResult> {
+  return fetchJson("/api/publish", PublishResultSchema, { method: "POST" });
+}

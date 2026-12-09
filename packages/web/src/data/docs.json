@@ -1,0 +1,38 @@
+[
+  {
+    "node": {
+      "id": "welcome",
+      "slug": "welcome",
+      "title": "Welcome to Big Boi Docs",
+      "section": "root",
+      "tags": ["architecture"],
+      "updatedAt": "2026-12-09T12:00:00Z"
+    },
+    "bodyMdx": "This digital garden documents the architecture behind Big Boi v2, [[private-realm-fleet]], and [[public-realm-aws]].",
+    "contentHash": "seed-welcome"
+  },
+  {
+    "node": {
+      "id": "private-realm-fleet",
+      "slug": "architecture/private-realm-fleet",
+      "title": "Private Realm on Fleet Lighthouse",
+      "section": "architecture",
+      "tags": ["fleet", "sqlite", "mcp"],
+      "updatedAt": "2026-12-09T12:00:00Z"
+    },
+    "bodyMdx": "All private notes, references, brag evidence, and Typst A4 resumes stay inside the Nebula mesh and push sanitized bundles to [[public-realm-aws]].",
+    "contentHash": "seed-private"
+  },
+  {
+    "node": {
+      "id": "public-realm-aws",
+      "slug": "architecture/public-realm-aws",
+      "title": "Public Realm on AWS CDK",
+      "section": "architecture",
+      "tags": ["aws", "cloudfront", "appsync"],
+      "updatedAt": "2026-12-09T12:00:00Z"
+    },
+    "bodyMdx": "Served statically from S3 + CloudFront with AppSync Events for live updates and SQS for off-VPN mobile shares.",
+    "contentHash": "seed-public"
+  }
+]

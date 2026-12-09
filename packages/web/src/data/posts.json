@@ -1,0 +1,20 @@
+[
+  {
+    "frontmatter": {
+      "id": "post-v2-launch",
+      "title": "Rebuilding Big Boi with Fleet Lighthouse and Zero-DB AWS CDK",
+      "slug": "rebuilding-big-boi-v2",
+      "kind": "article",
+      "source": "obsidian",
+      "status": "published",
+      "publish": true,
+      "summary": "Moving the private realm onto Fleet Lighthouse while keeping the public realm static, real-time with AppSync Events, and under $1/month.",
+      "tags": ["aws", "cdk", "fleet", "architecture"],
+      "publishedAt": "2026-12-09T12:00:00Z",
+      "updatedAt": "2026-12-09T12:00:00Z",
+      "giscusEnabled": true
+    },
+    "bodyMdx": "Splitting Big Boi into a mesh-only Fleet plugin and a zero-database AWS CDK public edge removes 12 DynamoDB tables, Cognito, and Secrets Manager while making publishing instant.",
+    "readingTimeMinutes": 2
+  }
+]

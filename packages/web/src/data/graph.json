@@ -1,0 +1,31 @@
+{
+  "generatedAt": "2026-12-09T12:00:00Z",
+  "nodes": [
+    {
+      "id": "welcome",
+      "slug": "welcome",
+      "title": "Welcome to Big Boi Docs",
+      "section": "root",
+      "tags": ["architecture"]
+    },
+    {
+      "id": "private-realm-fleet",
+      "slug": "architecture/private-realm-fleet",
+      "title": "Private Realm on Fleet Lighthouse",
+      "section": "architecture",
+      "tags": ["fleet", "sqlite", "mcp"]
+    },
+    {
+      "id": "public-realm-aws",
+      "slug": "architecture/public-realm-aws",
+      "title": "Public Realm on AWS CDK",
+      "section": "architecture",
+      "tags": ["aws", "cloudfront", "appsync"]
+    }
+  ],
+  "edges": [
+    { "source": "welcome", "target": "private-realm-fleet" },
+    { "source": "welcome", "target": "public-realm-aws" },
+    { "source": "private-realm-fleet", "target": "public-realm-aws" }
+  ]
+}

@@ -1,0 +1,54 @@
+name: Emergency Static Publish (Escape Hatch)
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: "Target stage (staging or prod)"
+        required: true
+        default: "prod"
+        type: choice
+        options:
+          - staging
+          - prod
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.28.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.24.0"
+          cache: "pnpm"
+
+      - name: Configure AWS Credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_PUBLISHER_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Build static site
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @big-boi/schema build
+          pnpm --filter @big-boi/web build
+
+      - name: Sync to S3 and invalidate CloudFront
+        run: |
+          BUCKET="big-public-site-${{ inputs.stage }}"
+          aws s3 sync packages/web/dist "s3://${BUCKET}" --delete
+          if [ -n "${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }}" ]; then
+            aws cloudfront create-invalidation \
+              --distribution-id "${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }}" \
+              --paths "/*"
+          fi

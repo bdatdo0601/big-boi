@@ -1,0 +1,68 @@
+---
+import "../styles/global.css";
+import { FleetMeshBanner } from "../components/FleetMeshBanner.tsx";
+
+export interface Props {
+  title?: string;
+  description?: string;
+}
+
+const {
+  title = "Dat Do — Software Engineer",
+  description = "Personal site, portfolio, digital garden, and public event stream.",
+} = Astro.props;
+
+const umamiSrc = import.meta.env.PUBLIC_UMAMI_SCRIPT_URL ?? "";
+const umamiWebsiteId = import.meta.env.PUBLIC_UMAMI_WEBSITE_ID ?? "";
+---
+
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="alternate" type="application/rss+xml" title="Big Boi RSS" href="/rss.xml" />
+    {
+      umamiSrc && umamiWebsiteId && (
+        <script defer src={umamiSrc} data-website-id={umamiWebsiteId}></script>
+      )
+    }
+  </head>
+  <body class="min-h-screen bg-slate-950 text-slate-100 antialiased">
+    <header class="no-print sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur">
+      <div class="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-3">
+        <a href="/" class="text-sm font-bold tracking-tight text-slate-100">
+          datbdo<span class="text-emerald-400">.com</span>
+        </a>
+        <nav class="flex flex-wrap items-center gap-4 text-xs font-medium text-slate-300">
+          <a href="/portfolio" class="hover:text-emerald-400">Portfolio</a>
+          <a href="/resume" class="hover:text-emerald-400">Resume</a>
+          <a href="/blogs" class="hover:text-emerald-400">Blogs</a>
+          <a href="/docs" class="hover:text-emerald-400">Docs</a>
+          <a href="/changelogs" class="hover:text-emerald-400">Changelogs</a>
+          <a href="/reference" class="hover:text-emerald-400">References</a>
+          <a href="/events" class="hover:text-emerald-400">Events</a>
+          <a href="/faq" class="hover:text-emerald-400">FAQ</a>
+        </nav>
+        <FleetMeshBanner client:load />
+      </div>
+    </header>
+
+    <main class="mx-auto max-w-5xl px-4 py-8">
+      <slot />
+    </main>
+
+    <footer class="no-print border-t border-slate-900 px-4 py-6 text-center text-xs text-slate-500">
+      <p>Built with Astro, AWS CDK &amp; Fleet Lighthouse · <a href="/rss.xml" class="hover:text-slate-300">RSS</a></p>
+    </footer>
+
+    <script is:inline>
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.register("/sw.js").catch(function () {});
+      }
+    </script>
+  </body>
+</html>

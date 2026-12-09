@@ -1,0 +1,129 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { loadPublicResume } from "../lib/content.js";
+
+const resume = loadPublicResume();
+---
+
+<BaseLayout title={`Resume — ${resume.basic.name}`}>
+  <div class="no-print mb-4 flex items-center justify-between">
+    <h1 class="text-lg font-semibold text-slate-100">Single-Page A4 Resume</h1>
+    <div class="flex items-center gap-2">
+      <button
+        type="button"
+        onclick="window.print()"
+        class="rounded border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
+      >
+        Print A4
+      </button>
+      <a
+        href="/resume.pdf"
+        class="rounded bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500"
+      >
+        Download PDF
+      </a>
+    </div>
+  </div>
+
+  <article class="mx-auto max-w-[210mm] rounded-lg bg-white p-8 text-slate-900 shadow-xl">
+    <header class="border-b border-slate-300 pb-4 text-center">
+      <h2 class="text-2xl font-bold">{resume.basic.name}</h2>
+      <p class="text-sm text-slate-600">{resume.basic.label}</p>
+      <p class="mt-1 text-xs text-slate-600">
+        {resume.basic.location.city}, {resume.basic.location.region} · {resume.basic.email} ·{" "}
+        {resume.basic.website}
+      </p>
+    </header>
+
+    <section class="mt-4">
+      <h3 class="border-b border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-700">
+        Summary
+      </h3>
+      <p class="mt-1.5 text-xs leading-relaxed text-slate-700">{resume.basic.summary}</p>
+    </section>
+
+    <section class="mt-4">
+      <h3 class="border-b border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-700">
+        Experience
+      </h3>
+      <div class="mt-2 space-y-3">
+        {resume.work.map((w) => (
+          <div>
+            <div class="flex justify-between text-xs font-semibold">
+              <span>
+                {w.position} — {w.company}
+              </span>
+              <span class="text-slate-600">
+                {w.startDate} – {w.endDate}
+              </span>
+            </div>
+            <ul class="mt-1 list-disc pl-4 text-xs text-slate-700">
+              {w.highlights.map((h) => (
+                <li>{h}</li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </section>
+
+    {resume.projects.length > 0 && (
+      <section class="mt-4">
+        <h3 class="border-b border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-700">
+          Projects
+        </h3>
+        <div class="mt-2 space-y-2">
+          {resume.projects.map((p) => (
+            <div>
+              <div class="flex justify-between text-xs font-semibold">
+                <span>{p.name}</span>
+                <span class="text-slate-600">
+                  {p.startDate} – {p.endDate}
+                </span>
+              </div>
+              <p class="text-xs text-slate-700">{p.description}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+    )}
+
+    {resume.skills.length > 0 && (
+      <section class="mt-4">
+        <h3 class="border-b border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-700">
+          Skills
+        </h3>
+        <div class="mt-1.5 space-y-1 text-xs text-slate-700">
+          {resume.skills.map((s) => (
+            <p>
+              <strong>{s.name}:</strong> {s.keywords.join(", ")}
+            </p>
+          ))}
+        </div>
+      </section>
+    )}
+
+    {resume.education.length > 0 && (
+      <section class="mt-4">
+        <h3 class="border-b border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-700">
+          Education
+        </h3>
+        <div class="mt-1.5 space-y-1 text-xs text-slate-700">
+          {resume.education.map((e) => (
+            <div class="flex justify-between">
+              <span>
+                <strong>
+                  {e.studyType} in {e.area}
+                </strong>{" "}
+                — {e.institution}
+              </span>
+              <span class="text-slate-600">
+                {e.startDate} – {e.endDate}
+              </span>
+            </div>
+          ))}
+        </div>
+      </section>
+    )}
+  </article>
+</BaseLayout>

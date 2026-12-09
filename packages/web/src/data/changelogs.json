@@ -1,0 +1,11 @@
+[
+  {
+    "id": "v2.0.0",
+    "repo": "bdatdo0601/big-boi",
+    "version": "2.0.0",
+    "title": "Big Boi v2 Rebuild",
+    "bodyMarkdown": "Split Private Realm to Fleet Lighthouse plugin + consolidated Astro static site and zero-DB AWS CDK stack.",
+    "releaseUrl": "https://github.com/bdatdo0601/big-boi/releases",
+    "publishedAt": "2026-12-09T12:00:00Z"
+  }
+]

@@ -1,0 +1,14 @@
+{
+  "generatedAt": "2026-12-09T12:00:00Z",
+  "events": [
+    {
+      "id": "pub-evt-1",
+      "type": "blog.published",
+      "source": "obsidian",
+      "title": "Published Rebuilding Big Boi with Fleet Lighthouse and Zero-DB AWS CDK",
+      "url": "https://datbdo.com/blogs/rebuilding-big-boi-v2",
+      "tags": ["aws", "fleet"],
+      "timestamp": "2026-12-09T12:00:00Z"
+    }
+  ]
+}

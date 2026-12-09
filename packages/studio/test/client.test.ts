@@ -1,0 +1,54 @@
+import type { PostDocument } from "@big-boi/schema";
+import { describe, expect, it } from "vitest";
+
+import { resolvePostBadge } from "../src/api/client.js";
+
+function makePost(overrides: {
+  readonly status: "draft" | "published" | "archived";
+  readonly publish: boolean;
+  readonly hasUnpublishedChanges: boolean;
+}): PostDocument {
+  return {
+    frontmatter: {
+      id: "p1",
+      title: "Sample",
+      slug: "sample",
+      kind: "article",
+      source: "obsidian",
+      status: overrides.status,
+      publish: overrides.publish,
+      tags: [],
+      updatedAt: "2026-12-09T12:00:00Z",
+      giscusEnabled: true,
+    },
+    bodyMdx: "Hello",
+    contentHash: "sha256:1",
+    hasUnpublishedChanges: overrides.hasUnpublishedChanges,
+  };
+}
+
+describe("Studio client helpers", () => {
+  it("computes clear Obsidian sync badges for every post state", () => {
+    expect(
+      resolvePostBadge(makePost({ status: "draft", publish: false, hasUnpublishedChanges: false })),
+    ).toEqual({ label: "Draft", tone: "slate" });
+
+    expect(
+      resolvePostBadge(
+        makePost({ status: "published", publish: true, hasUnpublishedChanges: false }),
+      ),
+    ).toEqual({ label: "Published", tone: "green" });
+
+    expect(
+      resolvePostBadge(
+        makePost({ status: "published", publish: true, hasUnpublishedChanges: true }),
+      ),
+    ).toEqual({ label: "Unpublished Changes", tone: "amber" });
+
+    expect(
+      resolvePostBadge(
+        makePost({ status: "archived", publish: false, hasUnpublishedChanges: false }),
+      ),
+    ).toEqual({ label: "Archived", tone: "zinc" });
+  });
+});

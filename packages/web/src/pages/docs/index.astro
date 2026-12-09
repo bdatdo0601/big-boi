@@ -1,0 +1,35 @@
+---
+import { GraphView } from "../../components/GraphView.tsx";
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import { loadDocGraph, loadDocs } from "../../lib/content.js";
+
+const docs = loadDocs();
+const graph = loadDocGraph();
+---
+
+<BaseLayout title="Documentations — Dat Do">
+  <div class="space-y-8">
+    <header class="space-y-2">
+      <h1 class="text-2xl font-bold text-slate-100">Documentation &amp; Architecture Garden</h1>
+      <p class="text-sm text-slate-400">
+        Interlinked notes with build-time wikilink graph resolution.
+      </p>
+    </header>
+
+    <GraphView client:visible graph={graph} />
+
+    <section class="grid grid-cols-1 gap-3 md:grid-cols-2">
+      {docs.map((doc) => (
+        <a
+          href={`/docs/${doc.node.slug}`}
+          class="rounded-lg border border-slate-800 bg-slate-900/50 p-4 hover:border-emerald-600"
+        >
+          <span class="text-[11px] uppercase tracking-wider text-emerald-400">
+            {doc.node.section}
+          </span>
+          <h2 class="mt-1 text-sm font-semibold text-slate-100">{doc.node.title}</h2>
+        </a>
+      ))}
+    </section>
+  </div>
+</BaseLayout>

@@ -1,0 +1,114 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { loadLatestPublicEvents, loadPublicPortfolio, loadPublicPosts } from "../lib/content.js";
+
+const portfolio = loadPublicPortfolio();
+const posts = loadPublicPosts().slice(0, 4);
+const events = loadLatestPublicEvents().events.slice(0, 5);
+const featuredProjects = portfolio.projects.filter((p) => p.featured);
+---
+
+<BaseLayout title={`${portfolio.basic.name} — ${portfolio.basic.label}`} description={portfolio.basic.summary}>
+  <section class="space-y-4 border-b border-slate-800 pb-8">
+    <div class="space-y-2">
+      <p class="text-xs font-medium uppercase tracking-widest text-emerald-400">
+        {portfolio.basic.location.city}, {portfolio.basic.location.region}
+      </p>
+      <h1 class="text-3xl font-bold tracking-tight text-slate-100 sm:text-4xl">
+        {portfolio.basic.name}
+      </h1>
+      <p class="text-lg text-slate-300">{portfolio.basic.label}</p>
+      <p class="max-w-2xl text-sm leading-relaxed text-slate-400">{portfolio.basic.summary}</p>
+    </div>
+
+    <div class="flex flex-wrap gap-2">
+      {portfolio.custom.keywordTags.map((tag) => (
+        <span class="rounded-full border border-slate-800 bg-slate-900 px-3 py-1 text-xs text-slate-300">
+          {tag}
+        </span>
+      ))}
+    </div>
+
+    <div class="flex flex-wrap gap-3 pt-2 text-xs">
+      <a href="/resume" class="rounded-lg bg-emerald-600 px-3.5 py-2 font-medium text-white hover:bg-emerald-500">
+        View A4 Resume
+      </a>
+      <a href="/portfolio" class="rounded-lg border border-slate-700 px-3.5 py-2 font-medium text-slate-200 hover:bg-slate-900">
+        Explore Portfolio
+      </a>
+      {portfolio.custom.contacts.map((contact) => (
+        <a
+          href={contact.link}
+          target="_blank"
+          rel="noreferrer"
+          class="rounded-lg border border-slate-800 px-3 py-2 text-slate-300 hover:border-slate-700"
+        >
+          {contact.key}: {contact.value}
+        </a>
+      ))}
+    </div>
+  </section>
+
+  <section class="mt-8 grid grid-cols-1 gap-8 md:grid-cols-2">
+    <div class="space-y-4">
+      <div class="flex items-center justify-between">
+        <h2 class="text-base font-semibold text-slate-100">Featured Projects</h2>
+        <a href="/portfolio" class="text-xs text-emerald-400 hover:underline">All projects →</a>
+      </div>
+      <div class="space-y-3">
+        {featuredProjects.map((project) => (
+          <article class="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
+            <h3 class="text-sm font-semibold text-slate-100">{project.name}</h3>
+            <p class="mt-1 text-xs text-slate-400">{project.description}</p>
+            <div class="mt-2 flex flex-wrap gap-1.5">
+              {project.keywords.map((kw) => (
+                <span class="rounded border border-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+                  {kw}
+                </span>
+              ))}
+            </div>
+          </article>
+        ))}
+      </div>
+    </div>
+
+    <div class="space-y-4">
+      <div class="flex items-center justify-between">
+        <h2 class="text-base font-semibold text-slate-100">Latest Writing</h2>
+        <a href="/blogs" class="text-xs text-emerald-400 hover:underline">All posts →</a>
+      </div>
+      <div class="space-y-3">
+        {posts.map((post) => (
+          <a
+            href={`/blogs/${post.frontmatter.slug}`}
+            class="block rounded-lg border border-slate-800 bg-slate-900/50 p-4 hover:border-slate-700"
+          >
+            <h3 class="text-sm font-semibold text-slate-100">{post.frontmatter.title}</h3>
+            {post.frontmatter.summary && (
+              <p class="mt-1 text-xs text-slate-400">{post.frontmatter.summary}</p>
+            )}
+          </a>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <section class="mt-10 space-y-3">
+    <div class="flex items-center justify-between">
+      <h2 class="text-base font-semibold text-slate-100">Live Public Event Stream</h2>
+      <a href="/events" class="text-xs text-emerald-400 hover:underline">Open stream →</a>
+    </div>
+    <div class="space-y-2">
+      {events.map((evt) => (
+        <div class="flex items-center justify-between rounded border border-slate-800 bg-slate-900/40 px-4 py-2.5 text-xs">
+          <div>
+            <span class="font-mono text-emerald-400">{evt.type}</span>
+            <span class="mx-2 text-slate-600">·</span>
+            <span class="text-slate-200">{evt.title}</span>
+          </div>
+          <span class="text-slate-500">{evt.timestamp.slice(0, 10)}</span>
+        </div>
+      ))}
+    </div>
+  </section>
+</BaseLayout>

@@ -1,0 +1,24 @@
+{
+  "name": "big-boi",
+  "version": "2.0.0",
+  "description": "Private second-brain studio, portfolio & A4 resume engine, and public publisher plugin",
+  "service": {
+    "upstream": "http://127.0.0.1:7810",
+    "health": "/healthz"
+  },
+  "edge": {
+    "subdomain": "bigboi",
+    "exposure": "mesh_only"
+  },
+  "mcp": {
+    "url": "http://127.0.0.1:7810/mcp",
+    "transport": "streamable-http",
+    "tags": ["personal"]
+  },
+  "events": {
+    "emits_prefix": "bigboi.",
+    "subscribes": ["bigboi.*", "github.*"],
+    "webhook": "http://127.0.0.1:7810/internal/fleet-events"
+  },
+  "skills": ["./skills/big-boi"]
+}

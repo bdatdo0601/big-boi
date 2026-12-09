@@ -1,0 +1,35 @@
+---
+import { GraphView } from "../../components/GraphView.tsx";
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import { loadDocGraph, loadDocs } from "../../lib/content.js";
+import { renderMarkdownHtml } from "../../lib/markdown.js";
+
+export function getStaticPaths() {
+  const docs = loadDocs();
+
+  return docs.map((doc) => ({
+    params: { slug: doc.node.slug },
+    props: { doc },
+  }));
+}
+
+const { doc } = Astro.props;
+const renderedHtml = renderMarkdownHtml(doc.bodyMdx);
+const graph = loadDocGraph();
+---
+
+<BaseLayout title={`${doc.node.title} — Docs`}>
+  <div class="space-y-6">
+    <div class="flex items-center justify-between text-xs text-slate-400">
+      <a href="/docs" class="text-emerald-400 hover:underline">← All Docs</a>
+      <span>Section: {doc.node.section}</span>
+    </div>
+
+    <article class="space-y-4 rounded-lg border border-slate-800 bg-slate-900/50 p-6" data-pagefind-body>
+      <h1 class="text-2xl font-bold text-slate-100">{doc.node.title}</h1>
+      <div class="prose-content" set:html={renderedHtml} />
+    </article>
+
+    <GraphView client:visible graph={graph} />
+  </div>
+</BaseLayout>

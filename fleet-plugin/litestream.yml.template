@@ -1,0 +1,12 @@
+# Litestream continuous SQLite replication to private encrypted S3 bucket
+# Run on Lighthouse via: litestream replicate -config ~/.config/big-boi/litestream.yml
+dbs:
+  - path: ${HOME}/.local/share/big-boi/bigboi.db
+    replicas:
+      - type: s3
+        bucket: ${BIGBOI_BACKUP_BUCKET:-big-private-backup-prod}
+        path: litestream/bigboi.db
+        region: us-east-1
+        sync-interval: 10s
+        snapshot-interval: 24h
+        retention: 168h

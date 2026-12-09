@@ -1,0 +1,10 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "ignorePatterns": [
+    "tools/oxlint/anti-slop/**",
+    "**/dist/**",
+    "**/cdk.out/**",
+    "**/.astro/**",
+    "CHANGELOG.md"
+  ]
+}
