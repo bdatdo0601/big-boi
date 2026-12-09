@@ -25,7 +25,7 @@
     }
   },
   "secrets": {
-    "vault": "Fleet-Agent",
+    "vault": "FleetAgent",
     "item": "plugin-big-boi",
     "fields": [
       {
