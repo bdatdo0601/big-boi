@@ -8,30 +8,30 @@ const posts = loadPublicPosts();
 <BaseLayout title="Blogs & Thoughts — Dat Do">
   <div class="space-y-6">
     <header class="space-y-2">
-      <h1 class="text-2xl font-bold text-slate-100">Blogs &amp; Thoughts</h1>
-      <p class="text-sm text-slate-400">
+      <h1 class="text-4xl font-bold text-primary">Blogs &amp; Thoughts</h1>
+      <p class="text-base text-muted-foreground">
         Articles and social notes rendered statically with Pagefind full-text search.
       </p>
     </header>
 
-    <div id="pagefind-search" class="rounded-lg border border-slate-800 bg-slate-900/50 p-3">
+    <div id="pagefind-search" class="rounded-lg border border-border bg-card p-3 shadow-md">
       <input
         id="blog-filter-input"
         type="search"
         placeholder="Search posts..."
-        class="w-full rounded border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+        class="w-full rounded border border-border bg-popover px-3 py-2 text-sm text-popover-foreground placeholder:text-muted-foreground"
       />
-      <div id="pagefind-results" class="mt-2 space-y-2 text-xs text-slate-300"></div>
+      <div id="pagefind-results" class="mt-2 space-y-2 text-sm text-input"></div>
     </div>
 
     <div class="space-y-3" data-pagefind-body>
       {posts.map((post) => (
         <a
           href={`/blogs/${post.frontmatter.slug}`}
-          class="block rounded-lg border border-slate-800 bg-slate-900/50 p-5 hover:border-slate-700"
+          class="block rounded-lg border border-border bg-card p-5 shadow-md transition-colors hover:border-primary"
         >
-          <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-            <span class="uppercase tracking-wider text-emerald-400">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span class="font-bold uppercase tracking-wider text-primary">
               {post.frontmatter.kind} · {post.frontmatter.source}
             </span>
             <span>
@@ -39,9 +39,9 @@ const posts = loadPublicPosts();
               read
             </span>
           </div>
-          <h2 class="mt-1.5 text-base font-semibold text-slate-100">{post.frontmatter.title}</h2>
+          <h2 class="mt-1.5 text-xl font-semibold text-card-foreground">{post.frontmatter.title}</h2>
           {post.frontmatter.summary && (
-            <p class="mt-1 text-xs text-slate-400">{post.frontmatter.summary}</p>
+            <p class="mt-1 text-sm text-input">{post.frontmatter.summary}</p>
           )}
         </a>
       ))}
@@ -66,7 +66,7 @@ const posts = loadPublicPosts();
             ...items.map((item) => {
               const a = document.createElement("a");
               a.href = item.url;
-              a.className = "block rounded border border-slate-800 bg-slate-950 p-2 hover:border-emerald-600";
+              a.className = "block rounded border border-border bg-popover p-2 text-popover-foreground hover:border-primary";
               a.textContent = item.meta.title || item.url;
               return a;
             })

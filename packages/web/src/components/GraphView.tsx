@@ -43,12 +43,12 @@ export function GraphView(props: GraphViewProps) {
   }, [props.graph.nodes]);
 
   return (
-    <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
-      <div className="mb-2 flex items-center justify-between text-xs text-slate-400">
+    <div className="rounded-lg border border-border bg-card p-4 shadow-md">
+      <div className="mb-2 flex items-center justify-between text-xs text-muted-foreground">
         <span>Knowledge Graph ({String(props.graph.nodes.length)} notes)</span>
         <span>Click any node to open</span>
       </div>
-      <svg viewBox="0 0 400 320" className="h-72 w-full rounded bg-slate-950/70">
+      <svg viewBox="0 0 400 320" className="h-72 w-full rounded border border-border bg-popover">
         {props.graph.edges.map((edge) => {
           const from = layout.positions.get(edge.source);
           const to = layout.positions.get(edge.target);
@@ -66,7 +66,7 @@ export function GraphView(props: GraphViewProps) {
               y1={from.y}
               x2={to.x}
               y2={to.y}
-              stroke={highlighted ? "#34d399" : "#334155"}
+              stroke={highlighted ? "var(--primary)" : "var(--border)"}
               strokeWidth={highlighted ? 2 : 1.2}
             />
           );
@@ -86,13 +86,13 @@ export function GraphView(props: GraphViewProps) {
                   cx={node.x}
                   cy={node.y}
                   r={isHovered ? 8 : 6}
-                  fill={isHovered ? "#34d399" : "#10b981"}
+                  fill={isHovered ? "var(--primary)" : "var(--secondary)"}
                 />
                 <text
                   x={node.x}
                   y={node.y + 18}
                   textAnchor="middle"
-                  fill={isHovered ? "#f8fafc" : "#94a3b8"}
+                  fill={isHovered ? "var(--primary)" : "var(--input)"}
                   fontSize="10"
                 >
                   {node.title.slice(0, 22)}

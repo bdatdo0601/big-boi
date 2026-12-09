@@ -8,21 +8,21 @@ const changelogs = loadChangelogs();
 <BaseLayout title="Changelogs — Dat Do">
   <div class="space-y-6">
     <header class="space-y-2">
-      <h1 class="text-2xl font-bold text-slate-100">Changelogs</h1>
-      <p class="text-sm text-slate-400">Release history across public projects.</p>
+      <h1 class="text-4xl font-bold text-primary">Changelogs</h1>
+      <p class="text-base text-muted-foreground">Release history across public projects.</p>
     </header>
 
     <div class="space-y-4">
       {changelogs.map((entry) => (
-        <article class="rounded-lg border border-slate-800 bg-slate-900/50 p-5">
-          <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-            <span class="font-mono text-emerald-400">
+        <article class="rounded-lg border border-border bg-card p-5 shadow-md">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span class="font-bold text-primary">
               {entry.repo} · {entry.version}
             </span>
             <span>{entry.publishedAt.slice(0, 10)}</span>
           </div>
-          <h2 class="mt-1 text-base font-semibold text-slate-100">{entry.title}</h2>
-          <p class="mt-2 whitespace-pre-wrap text-xs text-slate-300">{entry.bodyMarkdown}</p>
+          <h2 class="mt-1 text-xl font-semibold text-card-foreground">{entry.title}</h2>
+          <p class="mt-2 whitespace-pre-wrap text-sm text-input">{entry.bodyMarkdown}</p>
         </article>
       ))}
     </div>

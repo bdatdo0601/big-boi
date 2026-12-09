@@ -35,13 +35,13 @@ export function GiscusComments(props: GiscusCommentsProps) {
     script.setAttribute("data-term", props.term);
     script.setAttribute("data-reactions-enabled", "1");
     script.setAttribute("data-emit-metadata", "0");
-    script.setAttribute("data-theme", "dark");
+    script.setAttribute("data-theme", "preferred_color_scheme");
     container.appendChild(script);
   }, [repo, repoId, category, categoryId, props.term]);
 
   if (repo.length === 0 || repoId.length === 0 || categoryId.length === 0) {
     return (
-      <div className="rounded-lg border border-slate-800 bg-slate-900/40 p-4 text-xs text-slate-400">
+      <div className="rounded-lg border border-border bg-popover p-4 text-xs text-popover-foreground">
         Giscus comments enabled for this post (configure <code>PUBLIC_GISCUS_REPO</code>,{" "}
         <code>PUBLIC_GISCUS_REPO_ID</code>, and <code>PUBLIC_GISCUS_CATEGORY_ID</code> to connect
         GitHub Discussions).

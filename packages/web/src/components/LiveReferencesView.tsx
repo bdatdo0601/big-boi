@@ -76,18 +76,18 @@ export function LiveReferencesView(props: LiveReferencesViewProps) {
     <div className="space-y-4">
       <div className="flex flex-col gap-2 sm:flex-row">
         <div className="relative flex-1">
-          <Search className="absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
+          <Search className="absolute top-2.5 left-3 h-4 w-4 text-muted-foreground" />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Filter references..."
-            className="w-full rounded-lg border border-slate-700 bg-slate-900 py-2 pr-3 pl-9 text-sm text-slate-100"
+            className="w-full rounded-lg border border-border bg-popover py-2 pr-3 pl-9 text-sm text-popover-foreground placeholder:text-muted-foreground"
           />
         </div>
         <select
           value={selectedTag}
           onChange={(e) => setSelectedTag(e.target.value)}
-          className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100"
+          className="rounded-lg border border-border bg-popover px-3 py-2 text-sm text-popover-foreground"
         >
           <option value="all">All tags</option>
           {tags.map((tag) => (
@@ -102,15 +102,15 @@ export function LiveReferencesView(props: LiveReferencesViewProps) {
         {filtered.map((ref) => (
           <article
             key={ref.id}
-            className="flex flex-col justify-between rounded-lg border border-slate-800 bg-slate-900/50 p-4"
+            className="flex flex-col justify-between rounded-lg border border-border bg-card p-4 shadow-md"
           >
             <div>
-              <h3 className="text-sm font-semibold text-slate-100">{ref.title}</h3>
+              <h3 className="text-lg font-semibold text-card-foreground">{ref.title}</h3>
               {ref.description !== undefined && (
-                <p className="mt-1 text-xs text-slate-400">{ref.description}</p>
+                <p className="mt-1 text-sm text-input">{ref.description}</p>
               )}
               {ref.note !== undefined && (
-                <p className="mt-2 rounded bg-slate-950/70 p-2 text-xs text-slate-300">
+                <p className="mt-2 rounded border border-border bg-popover p-2 text-xs text-popover-foreground">
                   {ref.note}
                 </p>
               )}
@@ -120,7 +120,7 @@ export function LiveReferencesView(props: LiveReferencesViewProps) {
                 {ref.tags.map((tag) => (
                   <span
                     key={tag}
-                    className="rounded border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-300"
+                    className="rounded border border-border bg-popover px-1.5 py-0.5 text-xs text-popover-foreground"
                   >
                     #{tag}
                   </span>
@@ -131,7 +131,7 @@ export function LiveReferencesView(props: LiveReferencesViewProps) {
                   href={ref.url}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex shrink-0 items-center gap-1 text-emerald-400 hover:underline"
+                  className="inline-flex shrink-0 items-center gap-1 font-semibold text-primary underline hover:opacity-80"
                 >
                   Open
                   <ExternalLink className="h-3 w-3" />

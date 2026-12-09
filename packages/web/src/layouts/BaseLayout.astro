@@ -14,55 +14,132 @@ const {
 
 const umamiSrc = import.meta.env.PUBLIC_UMAMI_SCRIPT_URL ?? "";
 const umamiWebsiteId = import.meta.env.PUBLIC_UMAMI_WEBSITE_ID ?? "";
+const currentPath = Astro.url.pathname;
+
+const navLinks = [
+  { href: "/portfolio", label: "Portfolio" },
+  { href: "/resume", label: "Resume" },
+  { href: "/blogs", label: "Blogs" },
+  { href: "/docs", label: "Docs" },
+  { href: "/changelogs", label: "Changelogs" },
+  { href: "/reference", label: "References" },
+  { href: "/events", label: "Events" },
+  { href: "/faq", label: "FAQ" },
+];
 ---
 
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{title}</title>
     <meta name="description" content={description} />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inconsolata:ital,wght@0,200;0,300;0,400;0,500;0,600;0,700;0,800;0,900;1,400;1,700&family=Poppins:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&display=swap"
+      rel="stylesheet"
+    />
     <link rel="manifest" href="/manifest.json" />
     <link rel="alternate" type="application/rss+xml" title="Big Boi RSS" href="/rss.xml" />
+    <script is:inline>
+      (function () {
+        try {
+          var stored = localStorage.getItem("darkMode");
+          var prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+          var isDark = stored !== null ? JSON.parse(stored) : prefersDark;
+          if (isDark) {
+            document.documentElement.classList.add("dark");
+          } else {
+            document.documentElement.classList.remove("dark");
+          }
+        } catch (_e) {
+          if (window.matchMedia("(prefers-color-scheme: dark)").matches) {
+            document.documentElement.classList.add("dark");
+          }
+        }
+      })();
+    </script>
     {
       umamiSrc && umamiWebsiteId && (
         <script defer src={umamiSrc} data-website-id={umamiWebsiteId}></script>
       )
     }
   </head>
-  <body class="min-h-screen bg-slate-950 text-slate-100 antialiased">
-    <header class="no-print sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur">
-      <div class="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-        <a href="/" class="text-sm font-bold tracking-tight text-slate-100">
-          datbdo<span class="text-emerald-400">.com</span>
+  <body class="flex min-h-screen flex-col bg-background text-input antialiased">
+    <header class="no-print sticky top-0 z-30 border-b border-border/60 bg-muted shadow-xl">
+      <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-3.5">
+        <a href="/" class="text-2xl font-bold tracking-tight text-primary hover:opacity-90">
+          Dat Do
         </a>
-        <nav class="flex flex-wrap items-center gap-4 text-xs font-medium text-slate-300">
-          <a href="/portfolio" class="hover:text-emerald-400">Portfolio</a>
-          <a href="/resume" class="hover:text-emerald-400">Resume</a>
-          <a href="/blogs" class="hover:text-emerald-400">Blogs</a>
-          <a href="/docs" class="hover:text-emerald-400">Docs</a>
-          <a href="/changelogs" class="hover:text-emerald-400">Changelogs</a>
-          <a href="/reference" class="hover:text-emerald-400">References</a>
-          <a href="/events" class="hover:text-emerald-400">Events</a>
-          <a href="/faq" class="hover:text-emerald-400">FAQ</a>
+        <nav class="flex flex-wrap items-center gap-5 text-base font-medium">
+          {navLinks.map((link) => {
+            const active =
+              currentPath === link.href ||
+              (link.href !== "/" && currentPath.startsWith(`${link.href}/`));
+            return (
+              <a
+                href={link.href}
+                class={
+                  active
+                    ? "border-b-2 border-primary pb-0.5 font-bold text-primary"
+                    : "pb-0.5 text-muted-foreground transition-colors hover:text-primary"
+                }
+              >
+                {link.label}
+              </a>
+            );
+          })}
         </nav>
-        <FleetMeshBanner client:load />
+        <div class="flex items-center gap-2.5">
+          <FleetMeshBanner client:load />
+          <button
+            id="theme-toggle"
+            type="button"
+            aria-label="Toggle color theme"
+            class="cursor-pointer rounded-lg border border-border bg-popover px-2.5 py-1 text-xs font-medium text-popover-foreground shadow-sm transition-colors hover:border-primary"
+          >
+            Theme
+          </button>
+        </div>
       </div>
     </header>
 
-    <main class="mx-auto max-w-5xl px-4 py-8">
+    <main class="mx-auto w-full max-w-6xl grow px-5 py-8">
       <slot />
     </main>
 
-    <footer class="no-print border-t border-slate-900 px-4 py-6 text-center text-xs text-slate-500">
-      <p>Built with Astro, AWS CDK &amp; Fleet Lighthouse · <a href="/rss.xml" class="hover:text-slate-300">RSS</a></p>
+    <footer class="no-print border-t border-border/60 bg-muted/60 px-5 py-5 text-center text-xs text-muted-foreground">
+      <p>
+        Built with Astro, AWS CDK &amp; Fleet Lighthouse ·{" "}
+        <a href="/rss.xml" class="font-medium text-primary underline hover:opacity-80">RSS</a>
+      </p>
     </footer>
 
     <script is:inline>
-      if ("serviceWorker" in navigator) {
-        navigator.serviceWorker.register("/sw.js").catch(function () {});
-      }
+      (function () {
+        var btn = document.getElementById("theme-toggle");
+        function syncLabel() {
+          if (!btn) return;
+          var isDark = document.documentElement.classList.contains("dark");
+          btn.textContent = isDark ? "Light" : "Dark";
+        }
+        syncLabel();
+        if (btn) {
+          btn.addEventListener("click", function () {
+            var next = !document.documentElement.classList.contains("dark");
+            document.documentElement.classList.toggle("dark", next);
+            try {
+              localStorage.setItem("darkMode", JSON.stringify(next));
+            } catch (_e) {}
+            syncLabel();
+          });
+        }
+        if ("serviceWorker" in navigator) {
+          navigator.serviceWorker.register("/sw.js").catch(function () {});
+        }
+      })();
     </script>
   </body>
 </html>

@@ -73,40 +73,42 @@ export function ShareTargetClient() {
   return (
     <form
       onSubmit={(e) => void handleSubmit(e)}
-      className="mx-auto max-w-xl space-y-4 rounded-xl border border-slate-800 bg-slate-900/60 p-6"
+      className="mx-auto max-w-xl space-y-4 rounded-xl border border-border bg-card p-6 shadow-xl"
     >
       <div className="flex items-center gap-2">
-        <BookmarkPlus className="h-5 w-5 text-emerald-400" />
-        <h1 className="text-lg font-semibold text-slate-100">Share to Big Boi</h1>
+        <BookmarkPlus className="h-5 w-5 text-primary" />
+        <h1 className="text-2xl font-bold text-primary">Share to Big Boi</h1>
       </div>
 
       <div className="space-y-2">
-        <label className="block text-xs text-slate-400">URL</label>
+        <label className="block text-xs font-medium text-muted-foreground">URL</label>
         <input
           value={url}
           onChange={(e) => setUrl(e.target.value)}
           placeholder="https://..."
-          className="w-full rounded border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+          className="w-full rounded border border-border bg-popover px-3 py-2 text-sm text-popover-foreground"
         />
       </div>
 
       <div className="space-y-2">
-        <label className="block text-xs text-slate-400">Title</label>
+        <label className="block text-xs font-medium text-muted-foreground">Title</label>
         <input
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           placeholder="Title"
-          className="w-full rounded border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+          className="w-full rounded border border-border bg-popover px-3 py-2 text-sm text-popover-foreground"
         />
       </div>
 
       <div className="space-y-2">
-        <label className="block text-xs text-slate-400">Note / Highlighted Text</label>
+        <label className="block text-xs font-medium text-muted-foreground">
+          Note / Highlighted Text
+        </label>
         <textarea
           value={text}
           onChange={(e) => setText(e.target.value)}
           rows={4}
-          className="w-full rounded border border-slate-700 bg-slate-950 p-3 text-sm text-slate-100"
+          className="w-full rounded border border-border bg-popover p-3 text-sm text-popover-foreground"
         />
       </div>
 
@@ -115,12 +117,12 @@ export function ShareTargetClient() {
           value={tagsText}
           onChange={(e) => setTagsText(e.target.value)}
           placeholder="Tags (comma-separated)"
-          className="rounded border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+          className="rounded border border-border bg-popover px-3 py-2 text-sm text-popover-foreground"
         />
         <select
           value={visibility}
           onChange={(e) => setVisibility(e.target.value === "public" ? "public" : "private")}
-          className="rounded border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+          className="rounded border border-border bg-popover px-3 py-2 text-sm text-popover-foreground"
         >
           <option value="private">Private (default)</option>
           <option value="public">Public</option>
@@ -128,7 +130,7 @@ export function ShareTargetClient() {
       </div>
 
       <div className="space-y-1">
-        <label className="flex items-center gap-1.5 text-xs text-slate-400">
+        <label className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
           <KeyRound className="h-3.5 w-3.5" />
           Off-VPN Device Token (stored locally on this device)
         </label>
@@ -137,12 +139,12 @@ export function ShareTargetClient() {
           value={deviceToken}
           onChange={(e) => setDeviceToken(e.target.value)}
           placeholder="Bearer device token"
-          className="w-full rounded border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+          className="w-full rounded border border-border bg-popover px-3 py-2 text-sm text-popover-foreground"
         />
       </div>
 
       {statusMessage.length > 0 && (
-        <p className="flex items-center gap-1.5 text-xs text-emerald-300">
+        <p className="flex items-center gap-1.5 text-xs font-medium text-success">
           <CheckCircle2 className="h-4 w-4" />
           {statusMessage}
         </p>
@@ -151,7 +153,7 @@ export function ShareTargetClient() {
       <button
         type="submit"
         disabled={submitting}
-        className="w-full rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+        className="w-full cursor-pointer rounded-xl bg-secondary px-4 py-2 text-sm font-semibold text-secondary-foreground shadow-lg hover:opacity-90 disabled:opacity-50"
       >
         {submitting ? "Sending..." : "Save Reference"}
       </button>

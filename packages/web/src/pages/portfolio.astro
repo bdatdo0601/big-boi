@@ -8,27 +8,27 @@ const portfolio = loadPublicPortfolio();
 <BaseLayout title={`Portfolio — ${portfolio.basic.name}`}>
   <div class="space-y-10">
     <header class="space-y-2">
-      <h1 class="text-2xl font-bold text-slate-100">Portfolio &amp; Experience</h1>
-      <p class="text-sm text-slate-400">
+      <h1 class="text-4xl font-bold text-primary">Portfolio &amp; Experience</h1>
+      <p class="text-base text-muted-foreground">
         Structured work history, projects, skills, and public artifacts.
       </p>
     </header>
 
     <section class="space-y-4">
-      <h2 class="text-base font-semibold text-slate-100">Work Experience</h2>
+      <h2 class="text-2xl font-normal text-muted-foreground">Work Experience</h2>
       <div class="space-y-4">
         {portfolio.work.map((item) => (
-          <article class="rounded-lg border border-slate-800 bg-slate-900/50 p-5">
+          <article class="rounded-lg border border-border bg-card p-5 shadow-md">
             <div class="flex flex-wrap items-baseline justify-between gap-2">
-              <h3 class="text-sm font-semibold text-slate-100">
+              <h3 class="text-lg font-semibold text-card-foreground">
                 {item.position} — {item.company}
               </h3>
-              <span class="text-xs text-slate-400">
+              <span class="text-sm text-muted-foreground">
                 {item.startDate} – {item.endDate}
               </span>
             </div>
-            <p class="mt-1 text-xs text-slate-400">{item.summary}</p>
-            <ul class="mt-3 list-disc space-y-1 pl-5 text-xs text-slate-300">
+            <p class="mt-1 text-sm text-muted-foreground">{item.summary}</p>
+            <ul class="mt-3 list-disc space-y-1 pl-5 text-sm text-input">
               {item.highlights.map((h) => (
                 <li>{h}</li>
               ))}
@@ -39,19 +39,19 @@ const portfolio = loadPublicPortfolio();
     </section>
 
     <section class="space-y-4">
-      <h2 class="text-base font-semibold text-slate-100">Projects</h2>
+      <h2 class="text-2xl font-normal text-muted-foreground">Projects</h2>
       <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
         {portfolio.projects.map((project) => (
-          <article class="rounded-lg border border-slate-800 bg-slate-900/50 p-5">
+          <article class="rounded-lg border border-border bg-card p-5 shadow-md">
             <div class="flex items-baseline justify-between gap-2">
-              <h3 class="text-sm font-semibold text-slate-100">{project.name}</h3>
-              <span class="text-xs text-slate-500">
+              <h3 class="text-lg font-semibold text-card-foreground">{project.name}</h3>
+              <span class="text-xs text-muted-foreground">
                 {project.startDate} – {project.endDate}
               </span>
             </div>
-            <p class="mt-1 text-xs text-slate-400">{project.description}</p>
+            <p class="mt-1 text-sm text-input">{project.description}</p>
             {project.highlights.length > 0 && (
-              <ul class="mt-2 list-disc space-y-1 pl-4 text-xs text-slate-300">
+              <ul class="mt-2 list-disc space-y-1 pl-4 text-sm text-input">
                 {project.highlights.map((h) => (
                   <li>{h}</li>
                 ))}
@@ -63,14 +63,14 @@ const portfolio = loadPublicPortfolio();
     </section>
 
     <section class="space-y-3">
-      <h2 class="text-base font-semibold text-slate-100">Skills</h2>
+      <h2 class="text-2xl font-normal text-muted-foreground">Skills</h2>
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {portfolio.skills.map((skill) => (
-          <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
-            <h3 class="text-xs font-semibold uppercase tracking-wider text-emerald-400">
+          <div class="rounded-lg border border-border bg-card p-4 shadow-sm">
+            <h3 class="text-sm font-bold uppercase tracking-wider text-primary">
               {skill.name}
             </h3>
-            <p class="mt-2 text-xs text-slate-300">{skill.keywords.join(" · ")}</p>
+            <p class="mt-2 text-sm text-input">{skill.keywords.join(" · ")}</p>
           </div>
         ))}
       </div>
@@ -78,12 +78,12 @@ const portfolio = loadPublicPortfolio();
 
     {portfolio.artifacts.length > 0 && (
       <section class="space-y-3">
-        <h2 class="text-base font-semibold text-slate-100">Public Artifacts</h2>
+        <h2 class="text-2xl font-normal text-muted-foreground">Public Artifacts</h2>
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
           {portfolio.artifacts.map((art) => (
-            <figure class="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
-              <figcaption class="text-xs font-medium text-slate-200">{art.title}</figcaption>
-              {art.caption && <p class="mt-1 text-xs text-slate-400">{art.caption}</p>}
+            <figure class="rounded-lg border border-border bg-card p-4 shadow-sm">
+              <figcaption class="text-sm font-medium text-card-foreground">{art.title}</figcaption>
+              {art.caption && <p class="mt-1 text-sm text-input">{art.caption}</p>}
             </figure>
           ))}
         </div>

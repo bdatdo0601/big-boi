@@ -61,10 +61,10 @@ export function LiveEventsStream(props: LiveEventsStreamProps) {
           <button
             type="button"
             onClick={() => setTypeFilter("all")}
-            className={`rounded-full px-3 py-1 text-xs ${
+            className={`cursor-pointer rounded-full px-3 py-1 text-xs font-medium ${
               typeFilter === "all"
-                ? "bg-emerald-600 text-white"
-                : "border border-slate-700 text-slate-300"
+                ? "bg-primary text-primary-foreground"
+                : "border border-border bg-popover text-popover-foreground"
             }`}
           >
             All
@@ -74,10 +74,10 @@ export function LiveEventsStream(props: LiveEventsStreamProps) {
               key={evtType}
               type="button"
               onClick={() => setTypeFilter(evtType)}
-              className={`rounded-full px-3 py-1 text-xs ${
+              className={`cursor-pointer rounded-full px-3 py-1 text-xs font-medium ${
                 typeFilter === evtType
-                  ? "bg-emerald-600 text-white"
-                  : "border border-slate-700 text-slate-300"
+                  ? "bg-primary text-primary-foreground"
+                  : "border border-border bg-popover text-popover-foreground"
               }`}
             >
               {evtType}
@@ -85,9 +85,9 @@ export function LiveEventsStream(props: LiveEventsStreamProps) {
           ))}
         </div>
 
-        <span className="inline-flex items-center gap-1.5 text-xs text-slate-400">
+        <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
           <Radio
-            className={`h-3.5 w-3.5 ${liveConnected ? "text-emerald-400" : "text-slate-500"}`}
+            className={`h-3.5 w-3.5 ${liveConnected ? "text-success" : "text-muted-foreground"}`}
           />
           {liveConnected ? "AppSync Live" : "Static Snapshot"}
         </span>
@@ -95,23 +95,26 @@ export function LiveEventsStream(props: LiveEventsStreamProps) {
 
       <div className="space-y-2">
         {filtered.map((evt) => (
-          <article key={evt.id} className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
-            <div className="flex items-center justify-between text-xs text-slate-400">
-              <span className="font-mono text-emerald-400">{evt.type}</span>
+          <article key={evt.id} className="rounded-lg border border-border bg-card p-4 shadow-sm">
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <span className="font-bold text-primary">{evt.type}</span>
               <time dateTime={evt.timestamp}>{evt.timestamp.slice(0, 16).replace("T", " ")}</time>
             </div>
-            <h3 className="mt-1 text-sm font-medium text-slate-100">
+            <h3 className="mt-1 text-base font-medium text-card-foreground">
               {evt.url !== undefined ? (
-                <a href={evt.url} target="_blank" rel="noreferrer" className="hover:underline">
+                <a
+                  href={evt.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="underline hover:text-primary"
+                >
                   {evt.title}
                 </a>
               ) : (
                 evt.title
               )}
             </h3>
-            {evt.summary !== undefined && (
-              <p className="mt-1 text-xs text-slate-400">{evt.summary}</p>
-            )}
+            {evt.summary !== undefined && <p className="mt-1 text-sm text-input">{evt.summary}</p>}
           </article>
         ))}
       </div>

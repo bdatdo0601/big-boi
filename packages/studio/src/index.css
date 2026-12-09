@@ -1,1 +1,50 @@
+@import url("https://fonts.googleapis.com/css2?family=Inconsolata:wght@200..900&family=Poppins:wght@300;400;500;600;700&display=swap");
 @import "tailwindcss";
+
+@custom-variant dark (&:is(.dark *));
+
+@layer base {
+  :root {
+    --background: #c5cdde;
+    --foreground: #395252;
+    --muted: #7bc5c5;
+    --muted-foreground: #395252;
+    --popover: #eeeeff;
+    --popover-foreground: #395252;
+    --border: #7394a4;
+    --input: #395252;
+    --card: #fafafa;
+    --card-foreground: #395252;
+    --primary: #e65239;
+    --primary-foreground: #eeeeff;
+    --secondary: #7b8bac;
+    --secondary-foreground: #eeeeff;
+    --accent: #5ab46a;
+    --accent-foreground: #395252;
+    --radius: 0.5rem;
+  }
+
+  .dark {
+    --background: #292029;
+    --foreground: #395a9c;
+    --muted: #292010;
+    --muted-foreground: #5a83cd;
+    --popover: #413941;
+    --popover-foreground: #5a83cd;
+    --border: #525252;
+    --input: #fafafa;
+    --card: #622041;
+    --card-foreground: #bd527b;
+    --primary: #bd527b;
+    --primary-foreground: #fafafa;
+    --secondary: #18316a;
+    --secondary-foreground: #fafafa;
+    --accent: #525252;
+    --accent-foreground: #8b2962;
+    --radius: 0.5rem;
+  }
+
+  body {
+    font-family: "Inconsolata", monospace;
+  }
+}

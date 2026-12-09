@@ -69,17 +69,17 @@ export function FleetMeshBanner(props: FleetMeshBannerProps) {
 
   return (
     <>
-      <div className="no-print flex items-center gap-2 rounded-full border border-emerald-700/60 bg-emerald-950/70 px-3 py-1 text-xs text-emerald-200">
-        <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+      <div className="no-print flex items-center gap-2 rounded-full border border-border bg-popover px-3 py-1 text-xs text-popover-foreground shadow-sm">
+        <ShieldCheck className="h-3.5 w-3.5 text-success" />
         <span className="hidden sm:inline">Nebula Connected</span>
-        <a href={studioUrl} className="font-medium underline hover:text-white">
+        <a href={studioUrl} className="font-semibold text-primary underline hover:opacity-80">
           Studio
         </a>
         <span>·</span>
         <button
           type="button"
           onClick={() => setIframeOpen(true)}
-          className="inline-flex items-center gap-1 font-medium underline hover:text-white"
+          className="inline-flex cursor-pointer items-center gap-1 font-semibold text-primary underline hover:opacity-80"
         >
           <MessageSquare className="h-3 w-3" />
           Assistant
@@ -88,15 +88,15 @@ export function FleetMeshBanner(props: FleetMeshBannerProps) {
 
       {iframeOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-end bg-black/60">
-          <div className="flex h-full w-full max-w-lg flex-col border-l border-slate-800 bg-slate-950">
-            <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
-              <span className="text-sm font-semibold text-slate-100">Fleet Assistant</span>
+          <div className="flex h-full w-full max-w-lg flex-col border-l border-border bg-background">
+            <div className="flex items-center justify-between border-b border-border bg-muted px-4 py-3">
+              <span className="text-sm font-semibold text-primary">Fleet Assistant</span>
               <div className="flex items-center gap-2">
                 <a
                   href={fleetUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 rounded border border-slate-700 px-2 py-1 text-xs text-slate-300"
+                  className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-1 text-xs text-popover-foreground hover:border-primary"
                 >
                   Open Tab
                   <ExternalLink className="h-3 w-3" />
@@ -104,14 +104,14 @@ export function FleetMeshBanner(props: FleetMeshBannerProps) {
                 <button
                   type="button"
                   onClick={() => setIframeOpen(false)}
-                  className="rounded p-1 text-slate-400 hover:bg-slate-800"
+                  className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-popover"
                   aria-label="Close Fleet Assistant"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
             </div>
-            <iframe title="Fleet Assistant" src={fleetUrl} className="flex-1 bg-slate-900" />
+            <iframe title="Fleet Assistant" src={fleetUrl} className="flex-1 bg-card" />
           </div>
         </div>
       )}

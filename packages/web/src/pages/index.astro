@@ -9,39 +9,54 @@ const featuredProjects = portfolio.projects.filter((p) => p.featured);
 ---
 
 <BaseLayout title={`${portfolio.basic.name} — ${portfolio.basic.label}`} description={portfolio.basic.summary}>
-  <section class="space-y-4 border-b border-slate-800 pb-8">
-    <div class="space-y-2">
-      <p class="text-xs font-medium uppercase tracking-widest text-emerald-400">
+  <section class="relative mt-4 rounded-lg border border-border bg-card px-6 pb-8 pt-10 shadow-xl">
+    <div class="mx-auto mb-6 -mt-14 w-fit rounded-lg border border-border bg-popover px-6 py-2.5 text-center shadow-lg">
+      <span class="text-xl font-bold text-popover-foreground">
         {portfolio.basic.location.city}, {portfolio.basic.location.region}
-      </p>
-      <h1 class="text-3xl font-bold tracking-tight text-slate-100 sm:text-4xl">
-        {portfolio.basic.name}
-      </h1>
-      <p class="text-lg text-slate-300">{portfolio.basic.label}</p>
-      <p class="max-w-2xl text-sm leading-relaxed text-slate-400">{portfolio.basic.summary}</p>
+      </span>
     </div>
 
-    <div class="flex flex-wrap gap-2">
+    <div class="space-y-4 text-center">
+      <h1 class="text-4xl font-bold tracking-tight text-primary sm:text-5xl">
+        {portfolio.basic.name}
+      </h1>
+      <p class="text-xl font-medium text-muted-foreground">{portfolio.basic.label}</p>
+      <p class="mx-auto max-w-2xl text-base leading-relaxed text-input">{portfolio.basic.summary}</p>
+    </div>
+
+    <div class="mt-5 flex flex-wrap justify-center gap-2">
       {portfolio.custom.keywordTags.map((tag) => (
-        <span class="rounded-full border border-slate-800 bg-slate-900 px-3 py-1 text-xs text-slate-300">
+        <span class="rounded-full border border-border bg-popover px-3 py-1 text-xs font-medium text-popover-foreground shadow-sm">
           {tag}
         </span>
       ))}
     </div>
 
-    <div class="flex flex-wrap gap-3 pt-2 text-xs">
-      <a href="/resume" class="rounded-lg bg-emerald-600 px-3.5 py-2 font-medium text-white hover:bg-emerald-500">
-        View A4 Resume
+    <div class="mt-6 flex flex-wrap justify-center gap-3 text-sm">
+      <a
+        href="/resume"
+        class="rounded-xl bg-secondary px-4 py-2 font-semibold text-secondary-foreground shadow-lg transition-opacity hover:opacity-90"
+      >
+        My Latest Resume
       </a>
-      <a href="/portfolio" class="rounded-lg border border-slate-700 px-3.5 py-2 font-medium text-slate-200 hover:bg-slate-900">
+      <a
+        href="/portfolio"
+        class="rounded-xl bg-primary px-4 py-2 font-semibold text-primary-foreground shadow-lg transition-opacity hover:opacity-90"
+      >
         Explore Portfolio
+      </a>
+      <a
+        href="/faq"
+        class="rounded-xl border border-border bg-popover px-4 py-2 font-semibold text-popover-foreground shadow-sm transition-colors hover:border-primary"
+      >
+        My FAQ
       </a>
       {portfolio.custom.contacts.map((contact) => (
         <a
           href={contact.link}
           target="_blank"
           rel="noreferrer"
-          class="rounded-lg border border-slate-800 px-3 py-2 text-slate-300 hover:border-slate-700"
+          class="rounded-xl border border-border bg-popover px-3.5 py-2 text-input shadow-sm transition-colors hover:border-primary"
         >
           {contact.key}: {contact.value}
         </a>
@@ -49,20 +64,22 @@ const featuredProjects = portfolio.projects.filter((p) => p.featured);
     </div>
   </section>
 
-  <section class="mt-8 grid grid-cols-1 gap-8 md:grid-cols-2">
+  <section class="mt-10 grid grid-cols-1 gap-8 md:grid-cols-2">
     <div class="space-y-4">
-      <div class="flex items-center justify-between">
-        <h2 class="text-base font-semibold text-slate-100">Featured Projects</h2>
-        <a href="/portfolio" class="text-xs text-emerald-400 hover:underline">All projects →</a>
+      <div class="flex items-center justify-between border-b border-border/60 pb-2">
+        <h2 class="text-2xl font-normal text-muted-foreground">Featured Projects</h2>
+        <a href="/portfolio" class="text-sm font-medium text-primary underline hover:opacity-80">
+          All projects →
+        </a>
       </div>
       <div class="space-y-3">
         {featuredProjects.map((project) => (
-          <article class="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
-            <h3 class="text-sm font-semibold text-slate-100">{project.name}</h3>
-            <p class="mt-1 text-xs text-slate-400">{project.description}</p>
-            <div class="mt-2 flex flex-wrap gap-1.5">
+          <article class="rounded-lg border border-border bg-card p-4 shadow-md">
+            <h3 class="text-lg font-semibold text-card-foreground">{project.name}</h3>
+            <p class="mt-1 text-sm text-input">{project.description}</p>
+            <div class="mt-2.5 flex flex-wrap gap-1.5">
               {project.keywords.map((kw) => (
-                <span class="rounded border border-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+                <span class="rounded border border-border bg-popover px-2 py-0.5 text-xs text-popover-foreground">
                   {kw}
                 </span>
               ))}
@@ -73,19 +90,21 @@ const featuredProjects = portfolio.projects.filter((p) => p.featured);
     </div>
 
     <div class="space-y-4">
-      <div class="flex items-center justify-between">
-        <h2 class="text-base font-semibold text-slate-100">Latest Writing</h2>
-        <a href="/blogs" class="text-xs text-emerald-400 hover:underline">All posts →</a>
+      <div class="flex items-center justify-between border-b border-border/60 pb-2">
+        <h2 class="text-2xl font-normal text-muted-foreground">Latest Writing</h2>
+        <a href="/blogs" class="text-sm font-medium text-primary underline hover:opacity-80">
+          All posts →
+        </a>
       </div>
       <div class="space-y-3">
         {posts.map((post) => (
           <a
             href={`/blogs/${post.frontmatter.slug}`}
-            class="block rounded-lg border border-slate-800 bg-slate-900/50 p-4 hover:border-slate-700"
+            class="block rounded-lg border border-border bg-card p-4 shadow-md transition-colors hover:border-primary"
           >
-            <h3 class="text-sm font-semibold text-slate-100">{post.frontmatter.title}</h3>
+            <h3 class="text-lg font-semibold text-card-foreground">{post.frontmatter.title}</h3>
             {post.frontmatter.summary && (
-              <p class="mt-1 text-xs text-slate-400">{post.frontmatter.summary}</p>
+              <p class="mt-1 text-sm text-input">{post.frontmatter.summary}</p>
             )}
           </a>
         ))}
@@ -94,19 +113,21 @@ const featuredProjects = portfolio.projects.filter((p) => p.featured);
   </section>
 
   <section class="mt-10 space-y-3">
-    <div class="flex items-center justify-between">
-      <h2 class="text-base font-semibold text-slate-100">Live Public Event Stream</h2>
-      <a href="/events" class="text-xs text-emerald-400 hover:underline">Open stream →</a>
+    <div class="flex items-center justify-between border-b border-border/60 pb-2">
+      <h2 class="text-2xl font-normal text-muted-foreground">Live Public Event Stream</h2>
+      <a href="/events" class="text-sm font-medium text-primary underline hover:opacity-80">
+        Open stream →
+      </a>
     </div>
     <div class="space-y-2">
       {events.map((evt) => (
-        <div class="flex items-center justify-between rounded border border-slate-800 bg-slate-900/40 px-4 py-2.5 text-xs">
-          <div>
-            <span class="font-mono text-emerald-400">{evt.type}</span>
-            <span class="mx-2 text-slate-600">·</span>
-            <span class="text-slate-200">{evt.title}</span>
+        <div class="flex items-center justify-between gap-4 rounded-lg border border-border bg-card px-4 py-2.5 text-sm shadow-sm">
+          <div class="min-w-0 truncate">
+            <span class="font-bold text-primary">{evt.type}</span>
+            <span class="mx-2 text-border">·</span>
+            <span class="text-input">{evt.title}</span>
           </div>
-          <span class="text-slate-500">{evt.timestamp.slice(0, 10)}</span>
+          <span class="shrink-0 text-xs text-muted-foreground">{evt.timestamp.slice(0, 10)}</span>
         </div>
       ))}
     </div>
