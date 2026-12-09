@@ -102,7 +102,7 @@ export function BlogEditorView(props: BlogEditorViewProps) {
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-      <section className="space-y-3 rounded-lg border border-slate-800 bg-slate-900/50 p-3 lg:col-span-4">
+      <section className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-slate-800 bg-slate-900/50 p-3 lg:col-span-4">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold text-slate-200">Posts &amp; Thoughts</h2>
           <button
@@ -129,7 +129,7 @@ export function BlogEditorView(props: BlogEditorViewProps) {
           <option value="manual">Manual</option>
         </select>
 
-        <div className="max-h-[34rem] space-y-2 overflow-y-auto">
+        <div className="max-h-[34rem] space-y-2 overflow-y-auto overflow-x-hidden">
           {filteredPosts.map((post) => {
             const badge = resolvePostBadge(post);
             const active = selectedPost?.frontmatter.id === post.frontmatter.id;
@@ -139,14 +139,14 @@ export function BlogEditorView(props: BlogEditorViewProps) {
                 key={post.frontmatter.id}
                 type="button"
                 onClick={() => selectPost(post)}
-                className={`w-full rounded border p-2.5 text-left transition ${
+                className={`w-full overflow-hidden rounded border p-2.5 text-left transition ${
                   active
                     ? "border-emerald-500 bg-slate-800/80"
                     : "border-slate-800 bg-slate-950/60 hover:border-slate-700"
                 }`}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <span className="text-sm font-medium text-slate-100">
+                <div className="flex min-w-0 items-start justify-between gap-2">
+                  <span className="min-w-0 flex-1 break-words text-sm font-medium text-slate-100 [overflow-wrap:anywhere]">
                     {post.frontmatter.title}
                   </span>
                   <span
@@ -166,14 +166,17 @@ export function BlogEditorView(props: BlogEditorViewProps) {
         </div>
       </section>
 
-      <section className="space-y-3 rounded-lg border border-slate-800 bg-slate-900/50 p-4 lg:col-span-8">
+      <section className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-slate-800 bg-slate-900/50 p-4 lg:col-span-8">
         {selectedPost === null ? (
           <p className="text-sm text-slate-400">Select or create a draft to start editing.</p>
         ) : (
           <>
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
-              <div>
-                <p className="text-xs text-slate-400">
+              <div className="min-w-0 flex-1">
+                <p
+                  title={selectedPost.sourceFilePath ?? "Studio only"}
+                  className="truncate text-xs text-slate-400"
+                >
                   Synced file: {selectedPost.sourceFilePath ?? "Studio only"}
                 </p>
               </div>

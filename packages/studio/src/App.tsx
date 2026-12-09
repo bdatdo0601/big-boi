@@ -142,7 +142,7 @@ export function App() {
   const fleetUrl = auth.fleetUrl;
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
+    <div className="min-h-screen overflow-x-hidden bg-slate-950 text-slate-100">
       <header className="border-b border-slate-800 bg-slate-950/90 px-4 py-3">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -235,7 +235,7 @@ export function App() {
 
       <main className="mx-auto max-w-7xl space-y-4 p-4">
         {statusBanner.length > 0 && (
-          <div className="rounded border border-emerald-700 bg-emerald-950/60 px-3 py-2 text-xs text-emerald-200">
+          <div className="break-words rounded border border-emerald-700 bg-emerald-950/60 px-3 py-2 text-xs text-emerald-200 [overflow-wrap:anywhere]">
             {statusBanner}
           </div>
         )}

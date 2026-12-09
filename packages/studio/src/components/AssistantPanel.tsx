@@ -12,7 +12,7 @@ export function AssistantPanel(props: AssistantPanelProps) {
   }
 
   return (
-    <aside className="fixed inset-y-0 right-0 z-40 flex w-full max-w-md flex-col border-l border-slate-800 bg-slate-950 shadow-2xl">
+    <aside className="fixed inset-y-0 right-0 z-40 flex w-full max-w-lg flex-col border-l border-slate-800 bg-slate-950 shadow-2xl sm:w-[32rem]">
       <header className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
         <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
           <MessageSquare className="h-4 w-4 text-emerald-400" />
@@ -41,7 +41,8 @@ export function AssistantPanel(props: AssistantPanelProps) {
       <iframe
         title="Fleet Assistant"
         src={props.fleetUrl}
-        className="h-full w-full flex-1 bg-slate-900"
+        allow="clipboard-read; clipboard-write"
+        className="h-full w-full flex-1 border-0 bg-slate-900"
       />
     </aside>
   );

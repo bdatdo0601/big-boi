@@ -46,7 +46,7 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-      <section className="space-y-3 rounded-lg border border-slate-800 bg-slate-900/50 p-4 lg:col-span-5">
+      <section className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-slate-800 bg-slate-900/50 p-4 lg:col-span-5">
         <h2 className="text-sm font-semibold text-slate-100">Tailor Single-Page A4 Resume</h2>
         <div className="grid grid-cols-2 gap-2">
           <input
@@ -75,7 +75,7 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
           placeholder="Paste Job Description here..."
           className="w-full rounded border border-slate-700 bg-slate-950 p-2.5 text-xs text-slate-100"
         />
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <label className="flex items-center gap-1.5 text-xs text-slate-300">
             <input
               type="checkbox"
@@ -88,7 +88,7 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
             type="button"
             disabled={generating}
             onClick={() => void handleGenerate()}
-            className="inline-flex items-center gap-1.5 rounded bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
           >
             <Sparkles className="h-3.5 w-3.5" />
             {generating ? "Generating..." : "Generate A4"}
@@ -102,20 +102,22 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
               key={rv.id}
               type="button"
               onClick={() => setSelectedId(rv.id)}
-              className={`flex w-full items-center justify-between rounded border px-3 py-2 text-left text-xs ${
+              className={`flex w-full min-w-0 items-center justify-between gap-2 overflow-hidden rounded border px-3 py-2 text-left text-xs ${
                 selectedVersion?.id === rv.id
                   ? "border-emerald-500 bg-slate-800"
                   : "border-slate-800 bg-slate-950/60"
               }`}
             >
-              <div>
-                <p className="font-medium text-slate-100">{rv.slug}</p>
+              <div className="min-w-0 flex-1">
+                <p title={rv.slug} className="truncate font-medium text-slate-100">
+                  {rv.slug}
+                </p>
                 <p className="text-[11px] text-slate-400">
                   {rv.pageCount} page(s) · {rv.updatedAt.slice(0, 10)}
                 </p>
               </div>
               {rv.isPublicDefault && (
-                <span className="rounded border border-emerald-700 bg-emerald-950 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                <span className="shrink-0 rounded border border-emerald-700 bg-emerald-950 px-1.5 py-0.5 text-[10px] text-emerald-300">
                   Public Default
                 </span>
               )}
@@ -124,14 +126,19 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
         </div>
       </section>
 
-      <section className="space-y-3 rounded-lg border border-slate-800 bg-slate-900/50 p-4 lg:col-span-7">
+      <section className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-slate-800 bg-slate-900/50 p-4 lg:col-span-7">
         {selectedVersion === null ? (
           <p className="text-sm text-slate-400">No tailored resume versions generated yet.</p>
         ) : (
           <>
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-semibold text-slate-100">{selectedVersion.slug}</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <h3
+                  title={selectedVersion.slug}
+                  className="truncate text-sm font-semibold text-slate-100"
+                >
+                  {selectedVersion.slug}
+                </h3>
                 <p className="text-xs text-slate-400">
                   A4 Preview ({String(selectedVersion.pageCount)} page)
                 </p>
@@ -141,7 +148,7 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
                   href={`/api/resumes/${encodeURIComponent(selectedVersion.id)}/pdf`}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-100 hover:bg-slate-700"
+                  className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-100 hover:bg-slate-700"
                 >
                   <Download className="h-3.5 w-3.5" />
                   Download PDF

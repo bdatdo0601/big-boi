@@ -39,7 +39,7 @@ export function ReferencesEventsView(props: ReferencesEventsViewProps) {
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-      <section className="space-y-3 rounded-lg border border-slate-800 bg-slate-900/50 p-4 lg:col-span-7">
+      <section className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-slate-800 bg-slate-900/50 p-4 lg:col-span-7">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold text-slate-100">References &amp; Read Later</h2>
           <select
@@ -90,25 +90,30 @@ export function ReferencesEventsView(props: ReferencesEventsViewProps) {
           </button>
         </div>
 
-        <div className="max-h-[28rem] space-y-2 overflow-y-auto">
+        <div className="max-h-[28rem] space-y-2 overflow-y-auto overflow-x-hidden">
           {filteredRefs.map((ref) => (
             <div
               key={ref.id}
-              className="flex items-start justify-between gap-3 rounded border border-slate-800 bg-slate-950/60 p-3 text-xs"
+              className="flex min-w-0 items-start justify-between gap-3 overflow-hidden rounded border border-slate-800 bg-slate-950/60 p-3 text-xs"
             >
-              <div className="space-y-1">
-                <p className="font-medium text-slate-100">{ref.title}</p>
+              <div className="min-w-0 flex-1 space-y-1">
+                <p className="break-words font-medium text-slate-100 [overflow-wrap:anywhere]">
+                  {ref.title}
+                </p>
                 {ref.url !== undefined && (
                   <a
                     href={ref.url}
                     target="_blank"
                     rel="noreferrer"
-                    className="block truncate text-emerald-400 hover:underline"
+                    title={ref.url}
+                    className="block max-w-full truncate text-emerald-400 hover:underline"
                   >
                     {ref.url}
                   </a>
                 )}
-                {ref.note !== undefined && <p className="text-slate-400">{ref.note}</p>}
+                {ref.note !== undefined && (
+                  <p className="break-words text-slate-400 [overflow-wrap:anywhere]">{ref.note}</p>
+                )}
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
                 <button
@@ -140,7 +145,7 @@ export function ReferencesEventsView(props: ReferencesEventsViewProps) {
         </div>
       </section>
 
-      <section className="space-y-3 rounded-lg border border-slate-800 bg-slate-900/50 p-4 lg:col-span-5">
+      <section className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-slate-800 bg-slate-900/50 p-4 lg:col-span-5">
         <div className="flex items-center gap-2">
           <Radio className="h-4 w-4 text-emerald-400" />
           <h2 className="text-sm font-semibold text-slate-100">Public Event Allowlist Preview</h2>
@@ -149,17 +154,19 @@ export function ReferencesEventsView(props: ReferencesEventsViewProps) {
           Only allowlisted public repos and explicitly public Big Boi events appear here before
           pushing to AppSync Events.
         </p>
-        <div className="max-h-[30rem] space-y-2 overflow-y-auto">
+        <div className="max-h-[30rem] space-y-2 overflow-y-auto overflow-x-hidden">
           {props.events.map((evt) => (
             <div
               key={evt.id}
-              className="rounded border border-slate-800 bg-slate-950/60 p-2.5 text-xs"
+              className="min-w-0 overflow-hidden rounded border border-slate-800 bg-slate-950/60 p-2.5 text-xs"
             >
-              <div className="flex items-center justify-between text-[11px] text-slate-400">
-                <span>{evt.type}</span>
-                <span>{evt.timestamp.slice(0, 16)}</span>
+              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                <span className="min-w-0 truncate">{evt.type}</span>
+                <span className="shrink-0">{evt.timestamp.slice(0, 16)}</span>
               </div>
-              <p className="mt-1 font-medium text-slate-100">{evt.title}</p>
+              <p className="mt-1 break-words font-medium text-slate-100 [overflow-wrap:anywhere]">
+                {evt.title}
+              </p>
             </div>
           ))}
         </div>
