@@ -18,7 +18,6 @@
       "BIGBOI_WEB_PACKAGE_DIR": "${PLUGIN_DIR}/runtime/web-workspace/packages/web",
       "AWS_REGION": "us-east-1",
       "POCKET_ID_ISSUER": "https://auth.fleet.datbdo.com",
-      "POCKET_ID_CLIENT_ID": "big-boi-studio",
       "POCKET_ID_REDIRECT_URI": "https://bigboi.fleet.datbdo.com/auth/callback",
       "FLEET_API_URL": "http://127.0.0.1:7443",
       "FLEET_UI_URL": "https://fleet.datbdo.com"
@@ -98,6 +97,13 @@
         "env": "BIGBOI_INGEST_WEBHOOK_SECRET",
         "field": "ingest_webhook_secret",
         "provider": "aws_ssm:/big-boi/prod/ingest-webhook-secret"
+      },
+      {
+        "env": "POCKET_ID_CLIENT_ID",
+        "field": "pocket_id_client_id",
+        "required": false,
+        "concealed": false,
+        "description": "Pocket ID OIDC Client ID (UUID from Pocket ID admin UI)"
       },
       {
         "env": "POCKET_ID_CLIENT_SECRET",
