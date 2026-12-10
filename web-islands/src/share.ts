@@ -1,4 +1,5 @@
 import { queryHtml } from "./dom.js";
+import { uiIconSvg } from "./icons.js";
 
 const TOKEN_STORAGE_KEY = "bigboi_ingest_device_token";
 
@@ -103,6 +104,50 @@ export function initShareAndComments(): void {
             statusEl.classList.remove("hidden");
           }
         });
+    });
+  }
+
+  const copyShareBtn = queryHtml("[data-share-copy]");
+
+  if (copyShareBtn !== null && copyShareBtn.dataset["wired"] !== "true") {
+    copyShareBtn.dataset["wired"] = "true";
+
+    copyShareBtn.addEventListener("click", () => {
+      const shareUrl = copyShareBtn.dataset["shareUrl"] || window.location.href;
+
+      if (navigator.clipboard === undefined) {
+        return;
+      }
+
+      void navigator.clipboard.writeText(shareUrl).then(() => {
+        const prevHtml = copyShareBtn.innerHTML;
+        copyShareBtn.innerHTML = `${uiIconSvg("check", "h-3.5 w-3.5 shrink-0 text-success")}<span class="text-success">Copied</span>`;
+
+        window.setTimeout(() => {
+          copyShareBtn.innerHTML = prevHtml;
+        }, 1800);
+      });
+    });
+  }
+
+  const nativeShareBtn = queryHtml("[data-share-native]");
+
+  if (
+    nativeShareBtn !== null &&
+    nativeShareBtn.dataset["wired"] !== "true" &&
+    navigator.share !== undefined
+  ) {
+    nativeShareBtn.dataset["wired"] = "true";
+    nativeShareBtn.classList.remove("hidden");
+    nativeShareBtn.classList.add("inline-flex");
+
+    nativeShareBtn.addEventListener("click", () => {
+      const shareUrl = nativeShareBtn.dataset["shareUrl"] || window.location.href;
+      const shareTitle = nativeShareBtn.dataset["shareTitle"] || document.title;
+
+      void navigator.share({ title: shareTitle, url: shareUrl }).catch((err: Error) => {
+        console.debug("Native share dismissed", err.message);
+      });
     });
   }
 

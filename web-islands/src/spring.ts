@@ -96,6 +96,19 @@ function wireDraggableAvatar(avatar: HTMLElement): void {
   avatar.addEventListener("pointercancel", release);
 }
 
+export function resolveCardDismissDirection(
+  clickX: number,
+  rectLeft: number,
+  rectWidth: number,
+  idx: number,
+): -1 | 1 {
+  if (rectWidth > 0) {
+    return clickX < rectLeft + rectWidth / 2 ? -1 : 1;
+  }
+
+  return idx % 2 === 0 ? 1 : -1;
+}
+
 function wireKeywordCardStack(stack: HTMLElement): void {
   if (stack.dataset["wired"] === "true") {
     return;
@@ -107,11 +120,8 @@ function wireKeywordCardStack(stack: HTMLElement): void {
 
   const applyRestingCard = (idx: number, wrapper: HTMLElement, card: HTMLElement): void => {
     const tilt = deterministicTilt(idx);
-    const flipped = card.dataset["flipped"] === "true";
-    const rotY = flipped ? 180 : tilt / 10;
-    const rotX = flipped ? 20 : 30;
     wrapper.style.transform = `translate3d(0px, ${String(idx * -4)}px, 0)`;
-    card.style.transform = `perspective(1500px) rotateX(${String(rotX)}deg) rotateY(${String(rotY)}deg) rotateZ(${String(tilt)}deg) scale(1)`;
+    card.style.transform = `perspective(1500px) rotateX(30deg) rotateY(${String(tilt / 10)}deg) rotateZ(${String(tilt)}deg) scale(1)`;
   };
 
   const resetAll = (): void => {
@@ -122,9 +132,21 @@ function wireKeywordCardStack(stack: HTMLElement): void {
 
       if (card !== null) {
         card.style.pointerEvents = "auto";
-        card.dataset["flipped"] = "false";
         applyRestingCard(idx, wrapper, card);
       }
+    }
+  };
+
+  const dismissCard = (idx: number, wrapper: HTMLElement, card: HTMLElement, dir: -1 | 1): void => {
+    const tilt = deterministicTilt(idx) + dir * 16;
+    const flyDist = currentViewportWidth() + 320;
+    gone.add(idx);
+    wrapper.style.transform = `translate3d(${String(flyDist * dir)}px, ${String(idx * -4)}px, 0)`;
+    card.style.transform = `perspective(1500px) rotateX(30deg) rotateY(${String(tilt / 10)}deg) rotateZ(${String(tilt)}deg) scale(1.06)`;
+    card.style.pointerEvents = "none";
+
+    if (gone.size >= wrappers.length) {
+      window.setTimeout(resetAll, 280);
     }
   };
 
@@ -202,7 +224,7 @@ function wireKeywordCardStack(stack: HTMLElement): void {
       applyRestingCard(idx, wrapper, card);
     });
 
-    card.addEventListener("pointerup", () => {
+    card.addEventListener("pointerup", (e) => {
       if (!active) {
         return;
       }
@@ -211,9 +233,9 @@ function wireKeywordCardStack(stack: HTMLElement): void {
 
       if (!horizontalLocked) {
         if (!cancelled && Math.abs(dx) < 8 && Math.abs(dy) < 8) {
-          const flipped = card.dataset["flipped"] === "true";
-          card.dataset["flipped"] = flipped ? "false" : "true";
-          applyRestingCard(idx, wrapper, card);
+          const rect = card.getBoundingClientRect();
+          const dir = resolveCardDismissDirection(e.clientX, rect.left, rect.width, idx);
+          dismissCard(idx, wrapper, card, dir);
         } else {
           applyRestingCard(idx, wrapper, card);
         }
@@ -222,15 +244,7 @@ function wireKeywordCardStack(stack: HTMLElement): void {
       }
 
       horizontalLocked = false;
-      const dir = dx < 0 ? -1 : 1;
-      const flyDist = currentViewportWidth() + 320;
-      gone.add(idx);
-      wrapper.style.transform = `translate3d(${String(flyDist * dir)}px, ${String(idx * -4)}px, 0)`;
-      card.style.pointerEvents = "none";
-
-      if (gone.size >= wrappers.length) {
-        window.setTimeout(resetAll, 280);
-      }
+      dismissCard(idx, wrapper, card, dx < 0 ? -1 : 1);
     });
   }
 }

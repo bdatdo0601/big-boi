@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { clampCarouselIndex, masonryColsForWidth, resolveBlogsColumnCount } from "../src/blogs.js";
 import { resolveViewportWidth, scaledVisualViewportWidth } from "../src/dom.js";
 import { buildAppSyncSubprotocolHeader } from "../src/events.js";
+import { eventIconSvg, uiIconSvg } from "../src/icons.js";
 import {
   computeBubblePosition,
   fuzzyTextMatches,
@@ -10,6 +11,7 @@ import {
   mediaMasonryColsForWidth,
 } from "../src/media.js";
 import { buildReferenceTree } from "../src/references.js";
+import { resolveCardDismissDirection } from "../src/spring.js";
 
 describe("web-islands utilities", () => {
   it("builds nested reference trees from dotted tags", () => {
@@ -215,5 +217,22 @@ describe("web-islands utilities", () => {
 
     expect(clampedRight.left).toBe(948);
     expect(clampedRight.arrowX).toBe(300);
+  });
+
+  it("computes click fling direction for keyword cards and builds SVG icons", () => {
+    expect(resolveCardDismissDirection(120, 100, 340, 0)).toBe(-1);
+    expect(resolveCardDismissDirection(320, 100, 340, 0)).toBe(1);
+    expect(resolveCardDismissDirection(0, 0, 0, 0)).toBe(1);
+    expect(resolveCardDismissDirection(0, 0, 0, 1)).toBe(-1);
+
+    expect(eventIconSvg("github.pr.merged", "github").startsWith("<svg")).toBe(true);
+    expect(eventIconSvg("github.release.published", "github").startsWith("<svg")).toBe(true);
+    expect(eventIconSvg("bluesky.post", "bluesky").startsWith("<svg")).toBe(true);
+    expect(eventIconSvg("thought.posted", "instagram").startsWith("<svg")).toBe(true);
+    expect(eventIconSvg("unknown.event", "custom").startsWith("<svg")).toBe(true);
+
+    expect(uiIconSvg("copy").startsWith("<svg")).toBe(true);
+    expect(uiIconSvg("tree").startsWith("<svg")).toBe(true);
+    expect(uiIconSvg("external-link").startsWith("<svg")).toBe(true);
   });
 });

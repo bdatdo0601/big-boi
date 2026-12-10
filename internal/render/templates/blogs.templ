@@ -130,106 +130,175 @@ templ BlogsPage(posts []RenderedPost, cfg SiteConfig) {
 				<h1 class="text-3xl font-bold text-primary sm:text-5xl">Dat Do Blogs &amp; Thoughts</h1>
 				<h4 class="text-lg text-success sm:text-2xl">Aggregation of my thoughts from various sources</h4>
 			</header>
-			<div data-blogs-stream class="space-y-8">
-				<div class="rounded-lg bg-muted p-3 shadow-md sm:p-4">
-					<div class="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3 sm:gap-4">
-						<div class="flex flex-wrap gap-3 sm:gap-6">
-							<button type="button" data-blog-tab="all" class="cursor-pointer border-b-2 border-primary pb-2 text-sm font-bold text-primary">
+			<div data-blogs-stream class="overflow-hidden rounded-2xl border border-border/60 bg-card/55 shadow-lg">
+				<div class="border-b border-border/60 bg-popover/60 px-4 py-3 sm:px-5">
+					<div class="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+						<div class="flex flex-wrap gap-4 sm:gap-6">
+							<button type="button" data-blog-tab="all" class="cursor-pointer border-b-2 border-primary pb-1.5 text-sm font-bold text-primary">
 								All ({ fmt.Sprintf("%d", len(posts)) })
 							</button>
-							<button type="button" data-blog-tab="articles" class="cursor-pointer pb-2 text-sm font-bold text-muted-foreground transition-colors hover:text-primary">
+							<button type="button" data-blog-tab="articles" class="cursor-pointer pb-1.5 text-sm font-bold text-muted-foreground transition-colors hover:text-primary">
 								Articles ({ fmt.Sprintf("%d", countKind(posts, "article")) })
 							</button>
-							<button type="button" data-blog-tab="thoughts" class="cursor-pointer pb-2 text-sm font-bold text-muted-foreground transition-colors hover:text-primary">
+							<button type="button" data-blog-tab="thoughts" class="cursor-pointer pb-1.5 text-sm font-bold text-muted-foreground transition-colors hover:text-primary">
 								Thoughts &amp; Social ({ fmt.Sprintf("%d", countKind(posts, "thought")) })
 							</button>
 						</div>
-						<div class="relative w-full sm:w-auto sm:min-w-[220px] sm:max-w-xs">
+						<div class="relative w-full sm:w-auto sm:min-w-[240px] sm:max-w-xs">
+							<span class="pointer-events-none absolute inset-y-0 left-3 flex items-center text-muted-foreground">
+								@UIcon("search", "h-4 w-4")
+							</span>
 							<input
 								type="search"
 								data-blogs-search
 								placeholder="Search articles & thoughts..."
-								class="w-full rounded-lg border border-border bg-popover px-3 py-1.5 text-sm text-popover-foreground placeholder:text-muted-foreground"
+								class="w-full rounded-lg border border-border/80 bg-background/80 py-1.5 pl-9 pr-3 text-sm text-input placeholder:text-muted-foreground focus:border-primary focus:outline-none"
 							/>
 						</div>
 					</div>
 				</div>
-				<div data-blogs-masonry class="grid w-full grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3 sm:gap-6">
-					for _, rp := range posts {
-						<article
-							data-blog-card
-							data-post-kind={ rp.Post.Kind }
-							data-post-search={ rp.Post.Title + " " + rp.Post.Summary + " " + strings.Join(rp.Post.Tags, " ") + " " + rp.Post.Source }
-							class="min-w-0 w-full overflow-hidden rounded-xl border border-border/60 bg-popover p-4 text-left shadow-lg transition-transform duration-200 hover:-translate-y-0.5 sm:p-5"
-						>
-							if rp.IGShortcode != "" && rp.Post.EmbedStatus != "deactivated" {
-								<div class="mb-3 overflow-hidden rounded-lg border border-border bg-white shadow-sm">
-									<iframe
-										src={ "https://www.instagram.com/p/" + rp.IGShortcode + "/embed/captioned/" }
-										title={ rp.Post.Title }
-										loading="lazy"
-										class="h-[500px] w-full border-0"
-									></iframe>
-								</div>
-							} else if len(rp.MediaURLs) > 0 {
-								<div class="mb-3">
-									@MediaCarousel(rp, "card")
-								</div>
-							}
-							if isInstagramArchivePost(rp) {
-								<div class="space-y-3">
-									<div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-										<span class="rounded-md border border-border/70 bg-background/70 px-2 py-0.5 font-semibold text-input">{ FormatSourceLabel(rp.Post.Source) }</span>
+				<div class="p-4 sm:p-5">
+					<div data-blogs-masonry class="grid w-full grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3 sm:gap-6">
+						for _, rp := range posts {
+							<article
+								data-blog-card
+								data-post-kind={ rp.Post.Kind }
+								data-post-source={ rp.Post.Source }
+								data-post-search={ rp.Post.Title + " " + rp.Post.Summary + " " + strings.Join(rp.Post.Tags, " ") + " " + rp.Post.Source + " " + ExtractSocialHandle(rp.Post.Source, rp.Post.ExternalURL) }
+								class={ blogCardClass(rp) }
+							>
+								if socialPlatform(rp.Post.Source) == "instagram" {
+									<div class="mb-3 flex items-center justify-between gap-2 text-xs text-muted-foreground">
+										<div class="flex items-center gap-2">
+											<span class="social-ig-ring inline-flex shrink-0">
+												<span class="flex h-6 w-6 items-center justify-center rounded-full bg-popover text-[#c13584] dark:text-[#f472b6]">
+													@BrandIcon("instagram", "h-3.5 w-3.5")
+												</span>
+											</span>
+											<span class={ "rounded-md border px-2 py-0.5 font-semibold " + sourceBadgeClass(rp.Post.Source) }>Instagram</span>
+										</div>
 										<time class="font-medium">{ rp.FormattedDate }</time>
 									</div>
-									if rp.ThumbnailURL != "" && len(rp.MediaURLs) == 0 {
-										<img src={ rp.ThumbnailURL } alt={ rp.Post.Title } loading="lazy" class="max-h-60 w-full rounded-lg border border-border object-cover"/>
-									}
-									<a href={ templ.SafeURL(cardHref(rp)) } class="block break-words text-lg font-bold leading-snug text-input transition-colors hover:text-primary sm:text-xl [overflow-wrap:anywhere]">
-										{ rp.Post.Title }
+								}
+								if rp.IGShortcode != "" && rp.Post.EmbedStatus != "deactivated" {
+									<div class="mb-3 overflow-hidden rounded-lg border border-border bg-white shadow-sm">
+										<iframe
+											src={ "https://www.instagram.com/p/" + rp.IGShortcode + "/embed/captioned/" }
+											title={ rp.Post.Title }
+											loading="lazy"
+											class="h-[500px] w-full border-0"
+										></iframe>
+									</div>
+								} else if len(rp.MediaURLs) > 0 {
+									<div class="mb-3">
+										@MediaCarousel(rp, "card")
+									</div>
+								}
+								if isInstagramArchivePost(rp) {
+									<div class="space-y-3">
+										if rp.ThumbnailURL != "" && len(rp.MediaURLs) == 0 {
+											<img src={ rp.ThumbnailURL } alt={ rp.Post.Title } loading="lazy" class="max-h-60 w-full rounded-lg border border-border object-cover"/>
+										}
+										<a href={ templ.SafeURL(cardHref(rp)) } class="block break-words text-lg font-bold leading-snug text-input transition-colors hover:text-primary sm:text-xl [overflow-wrap:anywhere]">
+											{ rp.Post.Title }
+										</a>
+										if excerpt := cardExcerpt(rp); excerpt != "" {
+											<p class="my-1.5 break-words text-sm leading-relaxed text-input/90 [overflow-wrap:anywhere]">
+												{ excerpt }
+											</p>
+										}
+										if len(rp.Post.Tags) > 0 {
+											<div class="flex flex-wrap gap-1.5">
+												for _, tag := range rp.Post.Tags {
+													<span class="rounded-full bg-secondary px-2.5 py-0.5 text-xs font-semibold text-secondary-foreground">{ tag }</span>
+												}
+											</div>
+										}
+									</div>
+								} else if isExternalCardLink(rp) {
+									<a href={ templ.SafeURL(cardHref(rp)) } target="_blank" rel="noreferrer" class="block space-y-3">
+										if socialPlatform(rp.Post.Source) != "instagram" {
+											<div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+												<span class={ "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-semibold " + sourceBadgeClass(rp.Post.Source) }>
+													@BrandIcon(rp.Post.Source, "h-3.5 w-3.5 shrink-0")
+													<span>{ FormatSourceLabel(rp.Post.Source) }</span>
+													if handle := ExtractSocialHandle(rp.Post.Source, rp.Post.ExternalURL); handle != "" {
+														<span class="opacity-75">· { handle }</span>
+													}
+												</span>
+												<time class="font-medium">{ rp.FormattedDate }</time>
+											</div>
+										}
+										<h4 class="break-words text-lg font-bold leading-snug text-input sm:text-xl [overflow-wrap:anywhere]">{ rp.Post.Title }</h4>
+										if rp.ThumbnailURL != "" && len(rp.MediaURLs) == 0 && !(rp.IGShortcode != "" && rp.Post.EmbedStatus != "deactivated") {
+											<img src={ rp.ThumbnailURL } alt={ rp.Post.Title } loading="lazy" class="max-h-60 w-full rounded-lg border border-border object-cover"/>
+										}
+										if excerpt := cardExcerpt(rp); excerpt != "" {
+											if socialPlatform(rp.Post.Source) != "" {
+												<p class="my-1.5 break-words text-sm leading-relaxed text-input/90 [overflow-wrap:anywhere]">
+													{ excerpt }
+												</p>
+											} else {
+												<blockquote class="my-2 break-words border-l-4 border-primary pl-3 text-sm italic text-input/90 [overflow-wrap:anywhere]">
+													{ excerpt }
+												</blockquote>
+											}
+										}
+										if len(rp.Post.Tags) > 0 {
+											<div class="flex flex-wrap gap-1.5">
+												for _, tag := range rp.Post.Tags {
+													<span class="rounded-full bg-secondary px-2.5 py-0.5 text-xs font-semibold text-secondary-foreground">{ tag }</span>
+												}
+											</div>
+										}
+										if actionLabel := cardActionLabel(rp); actionLabel != "" {
+											<div class="inline-flex items-center gap-1.5 pt-1 text-sm font-bold text-primary">
+												<span>{ actionLabel }</span>
+												@UIcon("external-link", "h-3.5 w-3.5 shrink-0")
+											</div>
+										}
 									</a>
-									if excerpt := cardExcerpt(rp); excerpt != "" {
-										<blockquote class="my-2 break-words border-l-4 border-primary pl-3 text-sm italic text-input/90 [overflow-wrap:anywhere]">
-											{ excerpt }
-										</blockquote>
-									}
-									if len(rp.Post.Tags) > 0 {
-										<div class="flex flex-wrap gap-1.5">
-											for _, tag := range rp.Post.Tags {
-												<span class="rounded-full bg-secondary px-2.5 py-0.5 text-xs font-semibold text-secondary-foreground">{ tag }</span>
-											}
-										</div>
-									}
-								</div>
-							} else {
-								<a href={ templ.SafeURL(cardHref(rp)) } class="block space-y-3">
-									<div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-										<span class="rounded-md border border-border/70 bg-background/70 px-2 py-0.5 font-semibold text-input">{ FormatSourceLabel(rp.Post.Source) }</span>
-										<time class="font-medium">{ rp.FormattedDate }</time>
-									</div>
-									<h4 class="break-words text-lg font-bold leading-snug text-input sm:text-xl [overflow-wrap:anywhere]">{ rp.Post.Title }</h4>
-									if rp.ThumbnailURL != "" && len(rp.MediaURLs) == 0 && !(rp.IGShortcode != "" && rp.Post.EmbedStatus != "deactivated") {
-										<img src={ rp.ThumbnailURL } alt={ rp.Post.Title } loading="lazy" class="max-h-60 w-full rounded-lg border border-border object-cover"/>
-									}
-									if excerpt := cardExcerpt(rp); excerpt != "" {
-										<blockquote class="my-2 break-words border-l-4 border-primary pl-3 text-sm italic text-input/90 [overflow-wrap:anywhere]">
-											{ excerpt }
-										</blockquote>
-									}
-									if len(rp.Post.Tags) > 0 {
-										<div class="flex flex-wrap gap-1.5">
-											for _, tag := range rp.Post.Tags {
-												<span class="rounded-full bg-secondary px-2.5 py-0.5 text-xs font-semibold text-secondary-foreground">{ tag }</span>
-											}
-										</div>
-									}
-									if actionLabel := cardActionLabel(rp); actionLabel != "" {
-										<div class="pt-1 text-sm font-bold text-success">{ actionLabel } →</div>
-									}
-								</a>
-							}
-						</article>
-					}
+								} else {
+									<a href={ templ.SafeURL(cardHref(rp)) } class="block space-y-3">
+										if socialPlatform(rp.Post.Source) != "instagram" {
+											<div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+												<span class={ "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-semibold " + sourceBadgeClass(rp.Post.Source) }>
+													@BrandIcon(rp.Post.Source, "h-3.5 w-3.5 shrink-0")
+													<span>{ FormatSourceLabel(rp.Post.Source) }</span>
+												</span>
+												<time class="font-medium">{ rp.FormattedDate }</time>
+											</div>
+										}
+										<h4 class="break-words text-lg font-bold leading-snug text-input sm:text-xl [overflow-wrap:anywhere]">{ rp.Post.Title }</h4>
+										if rp.ThumbnailURL != "" && len(rp.MediaURLs) == 0 && !(rp.IGShortcode != "" && rp.Post.EmbedStatus != "deactivated") {
+											<img src={ rp.ThumbnailURL } alt={ rp.Post.Title } loading="lazy" class="max-h-60 w-full rounded-lg border border-border object-cover"/>
+										}
+										if excerpt := cardExcerpt(rp); excerpt != "" {
+											<blockquote class="my-2 break-words border-l-4 border-primary pl-3 text-sm italic text-input/90 [overflow-wrap:anywhere]">
+												{ excerpt }
+											</blockquote>
+										}
+										if len(rp.Post.Tags) > 0 {
+											<div class="flex flex-wrap gap-1.5">
+												for _, tag := range rp.Post.Tags {
+													<span class="rounded-full bg-secondary px-2.5 py-0.5 text-xs font-semibold text-secondary-foreground">{ tag }</span>
+												}
+											</div>
+										}
+										if actionLabel := cardActionLabel(rp); actionLabel != "" {
+											<div class="inline-flex items-center gap-1.5 pt-1 text-sm font-bold text-success">
+												<span>{ actionLabel }</span>
+												@UIcon("arrow-right", "h-3.5 w-3.5 shrink-0")
+											</div>
+										}
+									</a>
+								}
+							</article>
+						}
+					</div>
+					<p data-blogs-empty class="hidden rounded-xl border border-dashed border-border bg-card/70 p-8 text-center text-sm text-muted-foreground">
+						No posts match your current search.
+					</p>
 				</div>
 			</div>
 		</div>
@@ -246,19 +315,88 @@ templ BlogPostPage(rp RenderedPost, cfg SiteConfig) {
 		<article class="mx-auto min-w-0 max-w-[860px] space-y-6 px-0 sm:px-2">
 			<div class="flex flex-wrap items-center justify-between gap-3">
 				<a href="/blogs" class="inline-flex items-center gap-1.5 rounded-lg border border-border/70 bg-popover px-3 py-1.5 text-sm font-semibold text-muted-foreground shadow-sm transition-colors hover:border-primary hover:text-primary">
-					← Back to Blogs
+					@UIcon("arrow-left", "h-4 w-4 shrink-0")
+					<span>Back to Blogs</span>
 				</a>
-				<div class="flex flex-wrap items-center gap-3 rounded-2xl border border-popover-foreground/40 bg-popover px-4 py-1.5 text-xs font-semibold text-popover-foreground shadow-sm">
-					<a href={ templ.SafeURL("https://twitter.com/intent/tweet?url=" + QueryEncode(rp.CanonicalURL) + "&text=" + QueryEncode(rp.Post.Title)) } target="_blank" rel="noreferrer" class="fn-link hover:text-primary">X</a>
-					<a href={ templ.SafeURL("https://www.linkedin.com/sharing/share-offsite/?url=" + QueryEncode(rp.CanonicalURL)) } target="_blank" rel="noreferrer" class="fn-link hover:text-primary">LinkedIn</a>
-					<a href={ templ.SafeURL("https://www.reddit.com/submit?url=" + QueryEncode(rp.CanonicalURL) + "&title=" + QueryEncode(rp.Post.Title)) } target="_blank" rel="noreferrer" class="fn-link hover:text-primary">Reddit</a>
-					<a href={ templ.SafeURL("mailto:?subject=" + QueryEncode(rp.Post.Title) + "&body=" + QueryEncode(rp.CanonicalURL)) } class="fn-link hover:text-primary">Email</a>
+				<div class="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border/70 bg-popover/95 p-1 text-xs font-semibold text-popover-foreground shadow-sm">
+					<button
+						type="button"
+						data-share-copy
+						data-share-url={ rp.CanonicalURL }
+						class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-input transition-colors hover:bg-muted/60 hover:text-primary"
+					>
+						@UIcon("copy", "h-3.5 w-3.5 shrink-0")
+						<span data-share-copy-label>Copy link</span>
+					</button>
+					<button
+						type="button"
+						data-share-native
+						data-share-url={ rp.CanonicalURL }
+						data-share-title={ rp.Post.Title }
+						class="hidden cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-input transition-colors hover:bg-muted/60 hover:text-primary"
+					>
+						@UIcon("share", "h-3.5 w-3.5 shrink-0")
+						<span>Share</span>
+					</button>
+					<span class="mx-0.5 h-4 w-px bg-border/70" aria-hidden="true"></span>
+					<a
+						href={ templ.SafeURL("https://bsky.app/intent/compose?text=" + QueryEncode(rp.Post.Title+" "+rp.CanonicalURL)) }
+						target="_blank"
+						rel="noreferrer"
+						title="Share on Bluesky"
+						aria-label="Share on Bluesky"
+						class="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-[#0085ff]/15 hover:text-[#0085ff]"
+					>
+						@BrandIcon("bluesky", "h-4 w-4")
+					</a>
+					<a
+						href={ templ.SafeURL("https://twitter.com/intent/tweet?url=" + QueryEncode(rp.CanonicalURL) + "&text=" + QueryEncode(rp.Post.Title)) }
+						target="_blank"
+						rel="noreferrer"
+						title="Share on X"
+						aria-label="Share on X"
+						class="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/70 hover:text-input"
+					>
+						@BrandIcon("x", "h-3.5 w-3.5")
+					</a>
+					<a
+						href={ templ.SafeURL("https://www.linkedin.com/sharing/share-offsite/?url=" + QueryEncode(rp.CanonicalURL)) }
+						target="_blank"
+						rel="noreferrer"
+						title="Share on LinkedIn"
+						aria-label="Share on LinkedIn"
+						class="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-[#0a66c2]/15 hover:text-[#0a66c2]"
+					>
+						@BrandIcon("linkedin", "h-4 w-4")
+					</a>
+					<a
+						href={ templ.SafeURL("https://www.reddit.com/submit?url=" + QueryEncode(rp.CanonicalURL) + "&title=" + QueryEncode(rp.Post.Title)) }
+						target="_blank"
+						rel="noreferrer"
+						title="Share on Reddit"
+						aria-label="Share on Reddit"
+						class="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-[#ff4500]/15 hover:text-[#ff4500]"
+					>
+						@BrandIcon("reddit", "h-4 w-4")
+					</a>
+					<a
+						href={ templ.SafeURL("mailto:?subject=" + QueryEncode(rp.Post.Title) + "&body=" + QueryEncode(rp.CanonicalURL)) }
+						title="Share via Email"
+						aria-label="Share via Email"
+						class="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/70 hover:text-primary"
+					>
+						@BrandIcon("mail", "h-4 w-4")
+					</a>
 				</div>
 			</div>
-			<header class="space-y-4 rounded-2xl border border-border/70 bg-popover/90 p-5 shadow-lg sm:p-8">
+			<header class={ blogDetailHeaderClass(rp) }>
 				<div class="flex flex-wrap items-center gap-2 text-xs font-semibold text-muted-foreground">
-					<span class="rounded-md border border-border/70 bg-background/70 px-2.5 py-0.5 text-input">
-						{ FormatSourceLabel(rp.Post.Source) }
+					<span class={ "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 " + sourceBadgeClass(rp.Post.Source) }>
+						@BrandIcon(rp.Post.Source, "h-3.5 w-3.5 shrink-0")
+						<span>{ FormatSourceLabel(rp.Post.Source) }</span>
+						if handle := ExtractSocialHandle(rp.Post.Source, rp.Post.ExternalURL); handle != "" {
+							<span class="opacity-75">· { handle }</span>
+						}
 					</span>
 					if rp.FormattedDate != "" {
 						<span>· { rp.FormattedDate }</span>
@@ -278,8 +416,12 @@ templ BlogPostPage(rp RenderedPost, cfg SiteConfig) {
 					</div>
 				}
 				if rp.Post.ExternalURL != "" && !isInstagramArchivePost(rp) {
-					<div class="text-sm text-input">
-						Original: <a href={ templ.SafeURL(rp.Post.ExternalURL) } target="_blank" rel="noreferrer" class="fn-link break-all font-semibold text-primary">{ rp.Post.ExternalURL }</a>
+					<div class="pt-1">
+						<a href={ templ.SafeURL(rp.Post.ExternalURL) } target="_blank" rel="noreferrer" class="inline-flex items-center gap-1.5 rounded-lg border border-border/70 bg-background/70 px-3 py-1.5 text-xs font-bold text-primary transition-colors hover:border-primary hover:bg-primary hover:text-primary-foreground">
+							@BrandIcon(rp.Post.Source, "h-3.5 w-3.5 shrink-0")
+							<span>{ externalActionLabel(rp) }</span>
+							@UIcon("external-link", "h-3.5 w-3.5 shrink-0")
+						</a>
 					</div>
 				}
 			</header>
@@ -365,8 +507,70 @@ func countKind(posts []RenderedPost, kind string) int {
 	return n
 }
 
+func socialPlatform(source string) string {
+	switch strings.ToLower(strings.TrimSpace(source)) {
+	case "bluesky":
+		return "bluesky"
+	case "instagram":
+		return "instagram"
+	case "x", "twitter":
+		return "x"
+	default:
+		return ""
+	}
+}
+
+func blogCardClass(rp RenderedPost) string {
+	base := "min-w-0 w-full overflow-hidden rounded-xl border border-border/60 bg-popover p-4 text-left shadow-lg transition-transform duration-200 hover:-translate-y-0.5 sm:p-5"
+	switch socialPlatform(rp.Post.Source) {
+	case "bluesky":
+		return base + " social-card-bluesky"
+	case "instagram":
+		return base + " social-card-instagram"
+	case "x":
+		return base + " social-card-x"
+	default:
+		return base
+	}
+}
+
+func blogDetailHeaderClass(rp RenderedPost) string {
+	base := "space-y-4 rounded-2xl border border-border/70 bg-popover/90 p-5 shadow-lg sm:p-8"
+	switch socialPlatform(rp.Post.Source) {
+	case "bluesky":
+		return base + " social-detail-bluesky"
+	case "instagram":
+		return base + " social-detail-instagram"
+	case "x":
+		return base + " social-detail-x"
+	default:
+		return base
+	}
+}
+
+func sourceBadgeClass(source string) string {
+	switch socialPlatform(source) {
+	case "bluesky":
+		return "social-badge-bluesky"
+	case "instagram":
+		return "social-badge-instagram"
+	case "x":
+		return "social-badge-x"
+	default:
+		return "border-border/70 bg-background/70 text-input"
+	}
+}
+
+func isExternalCardLink(rp RenderedPost) bool {
+	if strings.TrimSpace(rp.Post.ExternalURL) == "" {
+		return false
+	}
+	src := strings.ToLower(strings.TrimSpace(rp.Post.Source))
+	return src == "bluesky" || src == "x" || src == "twitter" || src == "notion"
+}
+
 func cardHref(rp RenderedPost) string {
-	if rp.Post.Source == "notion" && rp.Post.ExternalURL != "" {
+	if isExternalCardLink(rp) {
 		return rp.Post.ExternalURL
 	}
 	return "/blogs/" + rp.Post.Slug
@@ -400,8 +604,21 @@ func cardActionLabel(rp RenderedPost) string {
 	if isInstagramArchivePost(rp) {
 		return ""
 	}
-	if rp.Post.Source == "notion" && rp.Post.ExternalURL != "" {
-		return "Go to " + FormatSourceLabel(rp.Post.Source)
+	if isExternalCardLink(rp) {
+		return externalActionLabel(rp)
 	}
 	return "View Post"
+}
+
+func externalActionLabel(rp RenderedPost) string {
+	switch strings.ToLower(strings.TrimSpace(rp.Post.Source)) {
+	case "bluesky":
+		return "View on Bluesky"
+	case "x", "twitter":
+		return "View on X"
+	case "notion":
+		return "Go to Notion"
+	default:
+		return "View Original"
+	}
 }

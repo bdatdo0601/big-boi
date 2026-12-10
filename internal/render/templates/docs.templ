@@ -76,7 +76,10 @@ templ DocDetailPage(rd RenderedDoc, graph model.DocGraph, cfg SiteConfig) {
 	}, cfg) {
 		<div class="fn-headings space-y-6">
 			<div class="flex items-center justify-between text-sm text-muted-foreground">
-				<a href="/docs" class="font-medium text-primary underline hover:opacity-80">← All Docs</a>
+				<a href="/docs" class="inline-flex items-center gap-1.5 font-medium text-primary underline hover:opacity-80">
+					@UIcon("arrow-left", "h-3.5 w-3.5 shrink-0")
+					<span>All Docs</span>
+				</a>
 				<span>Section: { rd.Doc.Category }</span>
 			</div>
 			<article class="space-y-4 rounded-lg border border-border bg-card p-6 shadow-xl">

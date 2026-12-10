@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 import { escapeHtml, queryAllHtml, queryHtml } from "./dom.js";
+import { uiIconSvg } from "./icons.js";
+import { fuzzyTextMatches } from "./media.js";
 
 const TREE_PREF_KEY = "bigboi:referenceTreeView";
 const OVERRIDES_KEY = "bigboi:referenceTagOverrides";
@@ -152,6 +154,17 @@ function readLocalOverrides(): Record<string, string[]> {
   }
 }
 
+function parseReferencesJson(raw: string): PublicReferenceItem[] {
+  try {
+    const decoded: unknown = JSON.parse(raw || "[]");
+    const parsed = z.array(PublicReferenceItemSchema).safeParse(decoded);
+
+    return parsed.success ? parsed.data : [];
+  } catch {
+    return [];
+  }
+}
+
 function renderPillHtml(
   ref: PublicReferenceItem,
   sourceTag: string,
@@ -168,11 +181,11 @@ function renderPillHtml(
 
   const copyBtn =
     ref.url !== undefined && ref.url.length > 0
-      ? `<button type="button" data-copy-url="${escapeHtml(ref.url)}" aria-label="Copy link for ${titleText}" class="shrink-0 cursor-pointer rounded p-1 text-xs transition-colors hover:bg-primary hover:text-primary-foreground">Copy</button>`
+      ? `<button type="button" data-copy-url="${escapeHtml(ref.url)}" title="Copy link" aria-label="Copy link for ${titleText}" class="inline-flex shrink-0 cursor-pointer items-center justify-center rounded p-1 text-secondary-foreground/80 transition-colors hover:bg-primary hover:text-primary-foreground">${uiIconSvg("copy", "h-3.5 w-3.5")}</button>`
       : "";
 
   const grip = draggable
-    ? `<span aria-label="Drag to retag" class="shrink-0 cursor-move text-xs opacity-75">::</span>`
+    ? `<span title="Drag to retag" aria-label="Drag to retag" class="inline-flex shrink-0 cursor-move items-center opacity-70">${uiIconSvg("grip", "h-3.5 w-3.5")}</span>`
     : "";
 
   let tagsHtml = "";
@@ -189,7 +202,7 @@ function renderPillHtml(
     tagsHtml = `<div class="mt-1 flex flex-wrap gap-1">${spans.join("")}</div>`;
   }
 
-  return `<div draggable="${draggable ? "true" : "false"}" data-ref-pill="${escapeHtml(ref.id)}" data-source-tag="${escapeHtml(sourceTag)}" title="${tooltip}" class="inline-flex min-w-0 max-w-full items-center gap-2 overflow-hidden rounded-2xl bg-secondary px-3 py-2 text-left text-secondary-foreground shadow-lg transition-all">${grip}${copyBtn}<div class="min-w-0 flex-1 overflow-hidden">${linkHtml}${tagsHtml}</div></div>`;
+  return `<div draggable="${draggable ? "true" : "false"}" data-ref-pill="${escapeHtml(ref.id)}" data-source-tag="${escapeHtml(sourceTag)}" title="${tooltip}" class="inline-flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden rounded-2xl bg-secondary px-3 py-1.5 text-left text-secondary-foreground shadow-md transition-all">${grip}${copyBtn}<div class="min-w-0 flex-1 overflow-hidden">${linkHtml}${tagsHtml}</div></div>`;
 }
 
 function renderTreeNodeHtml(node: TreeNode, depth: number): string {
@@ -232,17 +245,12 @@ export function initReferencesIsland(): void {
   let references: PublicReferenceItem[] = [];
 
   if (dataEl !== null) {
-    const parsed = z
-      .array(PublicReferenceItemSchema)
-      .safeParse(JSON.parse(dataEl.textContent || "[]"));
+    const rawRefs = parseReferencesJson(dataEl.textContent ?? "");
+    const overrides = readLocalOverrides();
 
-    if (parsed.success) {
-      const overrides = readLocalOverrides();
-
-      references = parsed.data.map((r) =>
-        overrides[r.id] !== undefined ? { ...r, tags: overrides[r.id] ?? r.tags } : r,
-      );
-    }
+    references = rawRefs.map((r) =>
+      overrides[r.id] !== undefined ? { ...r, tags: overrides[r.id] ?? r.tags } : r,
+    );
   }
 
   let activeTab = "tags";
@@ -270,7 +278,7 @@ export function initReferencesIsland(): void {
       return;
     }
 
-    const q = query.trim().toLowerCase();
+    const q = query.trim();
     const filtered: PublicReferenceItem[] = [];
 
     for (const ref of references) {
@@ -279,10 +287,9 @@ export function initReferencesIsland(): void {
       }
 
       if (q.length > 0) {
-        const hay =
-          `${ref.title} ${ref.description ?? ""} ${ref.note ?? ""} ${ref.tags.join(" ")}`.toLowerCase();
+        const hay = `${ref.title} ${ref.description ?? ""} ${ref.note ?? ""} ${ref.tags.join(" ")}`;
 
-        if (!hay.includes(q)) {
+        if (!fuzzyTextMatches(q, hay)) {
           continue;
         }
       }
@@ -291,8 +298,16 @@ export function initReferencesIsland(): void {
     }
 
     if (treeToggle !== null) {
-      treeToggle.textContent = treeView ? "Tree View: ON" : "Tree View: OFF";
+      treeToggle.innerHTML = `${uiIconSvg(treeView ? "tree" : "list", "h-3.5 w-3.5 shrink-0")}<span>${treeView ? "Tree View" : "Flat View"}</span>`;
+      treeToggle.setAttribute("aria-pressed", treeView ? "true" : "false");
       treeToggle.classList.toggle("hidden", activeTab !== "tags");
+    }
+
+    if (filtered.length === 0) {
+      container.innerHTML =
+        '<p class="py-8 text-center text-sm text-muted-foreground">No references match your current filters.</p>';
+
+      return;
     }
 
     if (activeTab === "tags" && treeView) {
@@ -320,7 +335,7 @@ export function initReferencesIsland(): void {
       blocks.push(
         `<div class="flex min-w-0 max-w-full flex-wrap items-start gap-8">${nodesHtml.join("")}</div>`,
       );
-      container.innerHTML = `<div class="min-w-0 space-y-8 overflow-hidden rounded-lg bg-card p-6 shadow-xl">${blocks.join("")}</div>`;
+      container.innerHTML = `<div class="min-w-0 space-y-8 overflow-hidden">${blocks.join("")}</div>`;
     } else {
       const items =
         activeTab === "recent"
@@ -333,7 +348,7 @@ export function initReferencesIsland(): void {
         pills.push(renderPillHtml(ref, "flat", false, true));
       }
 
-      container.innerHTML = `<div class="flex min-w-0 flex-wrap items-start gap-3 overflow-hidden rounded-lg bg-card p-6 shadow-xl">${pills.join("")}</div>`;
+      container.innerHTML = `<div class="flex min-w-0 flex-wrap items-start gap-2.5 overflow-hidden">${pills.join("")}</div>`;
     }
   };
 
@@ -343,7 +358,7 @@ export function initReferencesIsland(): void {
 
       for (const btn of queryAllHtml("[data-ref-tab]", root)) {
         const selected = btn === tabBtn;
-        btn.className = `cursor-pointer pb-2 text-sm font-black transition-colors ${
+        btn.className = `cursor-pointer pb-1.5 text-sm font-black transition-colors ${
           selected
             ? "border-b-2 border-primary text-primary"
             : "text-muted-foreground hover:text-primary"
@@ -442,9 +457,9 @@ export function initReferencesIsland(): void {
 
       if (url.length > 0 && navigator.clipboard !== undefined) {
         void navigator.clipboard.writeText(url).then(() => {
-          copyBtn.textContent = "Copied";
+          copyBtn.innerHTML = uiIconSvg("check", "h-3.5 w-3.5 text-success");
           window.setTimeout(() => {
-            copyBtn.textContent = "Copy";
+            copyBtn.innerHTML = uiIconSvg("copy", "h-3.5 w-3.5");
           }, 1200);
         });
       }

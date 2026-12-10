@@ -1,4 +1,5 @@
 import { currentViewportWidth, mediaQueryMatches, queryAllHtml, queryHtml } from "./dom.js";
+import { fuzzyTextMatches } from "./media.js";
 
 export const BLOGS_TWO_COL_MIN_WIDTH = 768;
 export const BLOGS_THREE_COL_MIN_WIDTH = 1280;
@@ -246,6 +247,7 @@ export function initBlogsIsland(): void {
   root.dataset["wired"] = "true";
   const cards = queryAllHtml("[data-blog-card]", root);
   const grid = queryHtml("[data-blogs-masonry]", root);
+  const emptyEl = queryHtml("[data-blogs-empty]", root);
   const searchInput = root.querySelector("input[data-blogs-search]");
   const tabs = queryAllHtml("[data-blog-tab]", root);
   let activeTab = "all";
@@ -257,19 +259,19 @@ export function initBlogsIsland(): void {
       return;
     }
 
-    const q = query.trim().toLowerCase();
+    const q = query.trim();
     const visible: HTMLElement[] = [];
 
     for (const card of cards) {
       const kind = card.dataset["postKind"] ?? "article";
-      const hay = (card.dataset["postSearch"] ?? "").toLowerCase();
+      const hay = card.dataset["postSearch"] ?? "";
 
       const tabMatch =
         activeTab === "all" ||
         (activeTab === "articles" && kind === "article") ||
         (activeTab === "thoughts" && kind === "thought");
 
-      const queryMatch = q.length === 0 || hay.includes(q);
+      const queryMatch = q.length === 0 || fuzzyTextMatches(q, hay);
 
       if (tabMatch && queryMatch) {
         card.classList.remove("hidden");
@@ -277,6 +279,10 @@ export function initBlogsIsland(): void {
       } else {
         card.classList.add("hidden");
       }
+    }
+
+    if (emptyEl !== null) {
+      emptyEl.classList.toggle("hidden", visible.length > 0);
     }
 
     const colCount = resolveBlogsColumnCount(
@@ -327,7 +333,7 @@ export function initBlogsIsland(): void {
 
       for (const btn of tabs) {
         const selected = btn === tabBtn;
-        btn.className = `cursor-pointer pb-2 text-sm font-bold transition-colors ${
+        btn.className = `cursor-pointer pb-1.5 text-sm font-bold transition-colors ${
           selected
             ? "border-b-2 border-primary text-primary"
             : "text-muted-foreground hover:text-primary"

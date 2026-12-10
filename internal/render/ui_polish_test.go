@@ -2,6 +2,7 @@ package render
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -239,5 +240,177 @@ func TestSummarizeMediaThought(t *testing.T) {
 	}
 	if !strings.HasSuffix(overLimit.Excerpt, "…") {
 		t.Fatalf("expected truncated excerpt with ellipsis, got %q", overLimit.Excerpt)
+	}
+}
+
+func TestUIKnickKnacksEventsReferencesAndSocialPosts(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	if err := store.SeedLocalStoreIfEmpty(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := repo.UpsertEvent(ctx, model.Event{
+		ID:        "evt-gh-pr-1",
+		Kind:      "github.pr.merged",
+		Source:    "github",
+		Repo:      "example-user/big-boi",
+		Title:     "PR #42 merged (example-user/big-boi)",
+		Summary:   "feat(ui): tighten card spacing",
+		URL:       "https://github.com/example-user/big-boi/pull/42",
+		Public:    true,
+		Timestamp: "2026-12-10T12:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, post := range []model.Post{
+		{
+			ID:          "post-bsky-1",
+			Slug:        "bsky-update",
+			Title:       "Shipping incremental builds",
+			Kind:        "thought",
+			Source:      "bluesky",
+			Status:      "published",
+			Published:   true,
+			ExternalURL: "https://bsky.app/profile/example.bsky.social/post/3abc123",
+			Body:        "Quick note on incremental static builds.",
+			Tags:        []string{"bluesky"},
+			PublishedAt: "2026-12-10T10:00:00Z",
+			UpdatedAt:   "2026-12-10T10:00:00Z",
+		},
+		{
+			ID:          "post-x-1",
+			Slug:        "x-update",
+			Title:       "Go templ tips",
+			Kind:        "thought",
+			Source:      "x",
+			Status:      "published",
+			Published:   true,
+			ExternalURL: "https://x.com/example_dev/status/999999",
+			Body:        "Keep templates declarative.",
+			Tags:        []string{"go"},
+			PublishedAt: "2026-12-10T09:00:00Z",
+			UpdatedAt:   "2026-12-10T09:00:00Z",
+		},
+		{
+			ID:          "post-ig-1",
+			Slug:        "ig-photo-note",
+			Title:       "Weekend hike",
+			Kind:        "thought",
+			Source:      "instagram",
+			Status:      "published",
+			Published:   true,
+			ExternalURL: "https://www.instagram.com/p/Cxyz999/",
+			EmbedStatus: "deactivated",
+			Body:        "Mountain views.",
+			Tags:        []string{"instagram"},
+			PublishedAt: "2026-12-10T08:00:00Z",
+			UpdatedAt:   "2026-12-10T08:00:00Z",
+		},
+	} {
+		if _, err := repo.UpsertPost(ctx, post); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	outDir := filepath.Join(t.TempDir(), "out")
+	if _, err := NewBuilder(repo).Build(ctx, BuildOptions{
+		OutDir:   outDir,
+		CacheDir: filepath.Join(t.TempDir(), "cache"),
+	}); err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+
+	if _, err := os.Stat(filepath.Join(outDir, "events", "index.html")); !os.IsNotExist(err) {
+		t.Fatalf("expected events/index.html to be removed, got err=%v", err)
+	}
+
+	homeBytes, err := os.ReadFile(filepath.Join(outDir, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	homeHTML := string(homeBytes)
+	for _, unwanted := range []string{`href="/events"`, "Full Stream", "public events", "events loaded"} {
+		if strings.Contains(homeHTML, unwanted) {
+			t.Fatalf("home index.html should not contain %q", unwanted)
+		}
+	}
+	for _, want := range []string{
+		"data-events-status",
+		"data-events-status-ping",
+		`title="github: @example-user"`,
+		"<svg",
+	} {
+		if !strings.Contains(homeHTML, want) {
+			t.Fatalf("home index.html missing %q", want)
+		}
+	}
+	if strings.Contains(homeHTML, "<span>github:</span>") {
+		t.Fatalf("Contact Me! should render compact icon instead of redundant key prefix")
+	}
+
+	refBytes, err := os.ReadFile(filepath.Join(outDir, "reference", "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refHTML := string(refBytes)
+	if strings.Contains(refHTML, "@templ.Raw") {
+		t.Fatalf("reference/index.html must not emit literal @templ.Raw inside script tag")
+	}
+	refRe := regexp.MustCompile(`<script type="application/json" data-references-json>(.*?)</script>`)
+	m := refRe.FindStringSubmatch(refHTML)
+	if len(m) != 2 {
+		t.Fatalf("expected <script type=\"application/json\" data-references-json> in reference/index.html")
+	}
+	var decodedRefs []model.PublicReference
+	if err := json.Unmarshal([]byte(m[1]), &decodedRefs); err != nil {
+		t.Fatalf("failed to parse embedded references JSON: %v", err)
+	}
+
+	blogsBytes, err := os.ReadFile(filepath.Join(outDir, "blogs", "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	blogsHTML := string(blogsBytes)
+	for _, want := range []string{
+		"social-card-bluesky",
+		"social-card-x",
+		"social-card-instagram",
+		`href="https://bsky.app/profile/example.bsky.social/post/3abc123"`,
+		`href="https://x.com/example_dev/status/999999"`,
+		"@example.bsky.social",
+		"@example_dev",
+		`href="/blogs/ig-photo-note"`,
+		"View on Bluesky",
+		"View on X",
+	} {
+		if !strings.Contains(blogsHTML, want) {
+			t.Fatalf("blogs/index.html missing %q", want)
+		}
+	}
+	if strings.Contains(blogsHTML, `href="https://www.instagram.com/p/Cxyz999/"`) {
+		t.Fatalf("blogs/index.html must not link Instagram cards directly to instagram.com")
+	}
+
+	postBytes, err := os.ReadFile(filepath.Join(outDir, "blogs", "bsky-update", "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	postHTML := string(postBytes)
+	for _, want := range []string{
+		"data-share-copy",
+		"data-share-native",
+		"https://bsky.app/intent/compose",
+		"social-detail-bluesky",
+	} {
+		if !strings.Contains(postHTML, want) {
+			t.Fatalf("blogs/bsky-update/index.html missing %q", want)
+		}
 	}
 }

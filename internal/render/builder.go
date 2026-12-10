@@ -26,7 +26,7 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/store"
 )
 
-const templateEpochVersion = "v2.go.4"
+const templateEpochVersion = "v2.go.5"
 
 // BuildOptions configures one incremental SSG build run.
 type BuildOptions struct {
@@ -460,10 +460,6 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 	}
 	if err := renderTemplRoute("changelogs/index.html", []any{changelogs, siteCfg},
 		templates.ChangelogsPage(changelogs, siteCfg)); err != nil {
-		return report, err
-	}
-	if err := renderTemplRoute("events/index.html", []any{firstFeed, siteCfg},
-		templates.EventsPage(firstFeed, siteCfg)); err != nil {
 		return report, err
 	}
 	if err := renderTemplRoute("reference/index.html", []any{publicRefs, siteCfg},

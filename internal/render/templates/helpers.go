@@ -61,7 +61,6 @@ var PrimaryNav = []NavItem{
 var NerdNav = []NavItem{
 	{Label: "Documentations", Path: "/docs"},
 	{Label: "Change Logs", Path: "/changelogs"},
-	{Label: "Events", Path: "/events"},
 	{Label: "Portfolio", Path: "/portfolio"},
 }
 
@@ -614,20 +613,6 @@ func UniqueRefTags(refs []model.PublicReference) []string {
 	return out
 }
 
-// UniqueEventTypes extracts sorted unique event types.
-func UniqueEventTypes(evts []model.PublicEvent) []string {
-	seen := make(map[string]bool)
-	var out []string
-	for _, e := range evts {
-		if e.Type != "" && !seen[e.Type] {
-			seen[e.Type] = true
-			out = append(out, e.Type)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
 // MarshalJSONString marshals v to JSON string for inline data hydration.
 func MarshalJSONString(v any) string {
 	b, err := json.Marshal(v)
@@ -635,6 +620,12 @@ func MarshalJSONString(v any) string {
 		return "[]"
 	}
 	return string(b)
+}
+
+// ReferencesJSONScript returns a complete <script type="application/json"> tag for /reference.
+// Emitting the whole element avoids templ treating raw expressions inside <script> as literal text.
+func ReferencesJSONScript(refs []model.PublicReference) string {
+	return `<script type="application/json" data-references-json>` + MarshalJSONString(refs) + `</script>`
 }
 
 // QueryEncode escapes a string for share URLs.
@@ -732,10 +723,12 @@ func FormatEducationDegree(ed model.ResumeEducationItem) string {
 
 // FormatSourceLabel turns a post source into a readable label.
 func FormatSourceLabel(source string) string {
-	switch source {
+	switch strings.ToLower(strings.TrimSpace(source)) {
 	case "instagram":
 		return "Instagram"
 	case "x":
+		return "X"
+	case "twitter":
 		return "Twitter"
 	case "notion":
 		return "Notion"
@@ -750,6 +743,31 @@ func FormatSourceLabel(source string) string {
 	default:
 		return "Blog"
 	}
+}
+
+// ExtractSocialHandle extracts a display @handle from Bluesky or X/Twitter external URLs.
+func ExtractSocialHandle(source, externalURL string) string {
+	src := strings.ToLower(strings.TrimSpace(source))
+	if src == "instagram" {
+		return ""
+	}
+	u, err := url.Parse(strings.TrimSpace(externalURL))
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	host := strings.ToLower(strings.TrimPrefix(u.Host, "www."))
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	switch src {
+	case "bluesky":
+		if host == "bsky.app" && len(parts) >= 2 && parts[0] == "profile" && parts[1] != "" {
+			return "@" + strings.TrimPrefix(parts[1], "@")
+		}
+	case "x", "twitter":
+		if (host == "x.com" || host == "twitter.com") && len(parts) >= 1 && parts[0] != "" && parts[0] != "i" && parts[0] != "intent" {
+			return "@" + strings.TrimPrefix(parts[0], "@")
+		}
+	}
+	return ""
 }
 
 func siteCSSHref(cfg SiteConfig) string {

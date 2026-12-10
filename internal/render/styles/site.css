@@ -546,6 +546,160 @@ html.is-animating .transition-fade {
   transform-style: preserve-3d;
 }
 
+@keyframes event-card-slide-in {
+  0% {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.985);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 55%, transparent);
+  }
+  55% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 30%, transparent);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    box-shadow: none;
+  }
+}
+
+@keyframes event-card-glow {
+  0% {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 55%, transparent);
+  }
+  100% {
+    box-shadow: none;
+  }
+}
+
+.event-card-enter {
+  animation: event-card-slide-in 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.event-card-updated {
+  animation: event-card-glow 0.7s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .event-card-enter,
+  .event-card-updated {
+    animation: none !important;
+  }
+}
+
+/* Social platform design language (Bluesky, Instagram, X/Twitter) */
+.social-card-bluesky,
+.social-detail-bluesky {
+  border-color: rgba(0, 133, 255, 0.28);
+  border-top: 3px solid #0085ff;
+  background-image: linear-gradient(180deg, rgba(0, 133, 255, 0.08) 0%, transparent 90px);
+}
+
+.social-card-bluesky:hover {
+  border-color: rgba(0, 133, 255, 0.55);
+}
+
+.dark .social-card-bluesky,
+.dark .social-detail-bluesky {
+  border-color: rgba(56, 165, 255, 0.32);
+  background-image: linear-gradient(180deg, rgba(0, 133, 255, 0.14) 0%, transparent 96px);
+}
+
+.social-badge-bluesky {
+  background-color: rgba(0, 133, 255, 0.12);
+  color: #0070e0;
+  border-color: rgba(0, 133, 255, 0.28);
+}
+
+.dark .social-badge-bluesky {
+  background-color: rgba(0, 133, 255, 0.2);
+  color: #60b5ff;
+  border-color: rgba(96, 181, 255, 0.35);
+}
+
+.social-card-instagram,
+.social-detail-instagram {
+  position: relative;
+  border-color: rgba(225, 48, 108, 0.28);
+}
+
+.social-card-instagram::before,
+.social-detail-instagram::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 3px;
+  background: linear-gradient(
+    90deg,
+    #f09433 0%,
+    #e6683c 25%,
+    #dc2743 50%,
+    #cc2366 75%,
+    #bc1888 100%
+  );
+  pointer-events: none;
+}
+
+.social-card-instagram:hover {
+  border-color: rgba(225, 48, 108, 0.52);
+}
+
+.social-ig-ring {
+  padding: 2px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    135deg,
+    #f09433 0%,
+    #e6683c 25%,
+    #dc2743 50%,
+    #cc2366 75%,
+    #bc1888 100%
+  );
+}
+
+.social-badge-instagram {
+  background-color: rgba(225, 48, 108, 0.1);
+  color: #c13584;
+  border-color: rgba(225, 48, 108, 0.28);
+}
+
+.dark .social-badge-instagram {
+  background-color: rgba(225, 48, 108, 0.18);
+  color: #f472b6;
+  border-color: rgba(244, 114, 182, 0.35);
+}
+
+.social-card-x,
+.social-detail-x {
+  border-color: rgba(15, 20, 25, 0.2);
+  border-top: 3px solid #0f1419;
+  background-image: linear-gradient(180deg, rgba(15, 20, 25, 0.05) 0%, transparent 84px);
+}
+
+.social-card-x:hover {
+  border-color: rgba(29, 155, 240, 0.5);
+}
+
+.dark .social-card-x,
+.dark .social-detail-x {
+  border-color: rgba(148, 163, 184, 0.3);
+  border-top-color: #e7e9ea;
+  background-image: linear-gradient(180deg, rgba(231, 233, 234, 0.06) 0%, transparent 88px);
+}
+
+.social-badge-x {
+  background-color: rgba(15, 20, 25, 0.09);
+  color: #0f1419;
+  border-color: rgba(15, 20, 25, 0.2);
+}
+
+.dark .social-badge-x {
+  background-color: rgba(231, 233, 234, 0.14);
+  color: #e7e9ea;
+  border-color: rgba(231, 233, 234, 0.28);
+}
+
 @media print {
   @page {
     size: letter portrait;

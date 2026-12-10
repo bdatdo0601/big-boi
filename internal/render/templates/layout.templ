@@ -181,7 +181,10 @@ templ SiteHeader(currentPath string, cfg SiteConfig) {
 						data-toggle-dark
 						class="flex w-full cursor-pointer items-center justify-between text-sm font-medium text-input"
 					>
-						<span>Dark Mode</span>
+						<span class="inline-flex items-center gap-2">
+							@UIcon("moon", "h-4 w-4 text-muted-foreground")
+							<span>Dark Mode</span>
+						</span>
 						<span data-dark-badge class="rounded-full border border-border bg-card px-2.5 py-0.5 text-xs font-bold text-input">
 							OFF
 						</span>
@@ -191,7 +194,10 @@ templ SiteHeader(currentPath string, cfg SiteConfig) {
 						data-toggle-anim
 						class="flex w-full cursor-pointer items-center justify-between text-sm font-medium text-input"
 					>
-						<span>Animation</span>
+						<span class="inline-flex items-center gap-2">
+							@UIcon("sparkles", "h-4 w-4 text-muted-foreground")
+							<span>Animation</span>
+						</span>
 						<span data-anim-badge class="rounded-full bg-primary px-2.5 py-0.5 text-xs font-bold text-primary-foreground">
 							ON
 						</span>
@@ -206,7 +212,8 @@ templ SiteHeader(currentPath string, cfg SiteConfig) {
 						data-no-swup
 						class="inline-flex items-center gap-1 rounded-lg bg-secondary px-2.5 py-1 text-xs font-semibold text-secondary-foreground shadow-sm transition-colors hover:bg-primary hover:text-primary-foreground"
 					>
-						RSS
+						@UIcon("rss", "h-3.5 w-3.5 shrink-0")
+						<span>RSS</span>
 					</a>
 				</div>
 			</div>
@@ -256,15 +263,16 @@ templ FleetAssistantDrawer(cfg SiteConfig) {
 						rel="noreferrer"
 						class="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-1 text-xs text-popover-foreground hover:border-primary"
 					>
-						Open Tab
+						@UIcon("external-link", "h-3 w-3 shrink-0")
+						<span>Open Tab</span>
 					</a>
 					<button
 						type="button"
 						data-close-fleet-assistant
 						aria-label="Close Fleet Assistant"
-						class="cursor-pointer rounded p-1 text-muted-foreground hover:bg-popover"
+						class="inline-flex cursor-pointer items-center justify-center rounded p-1 text-muted-foreground hover:bg-popover"
 					>
-						✕
+						@UIcon("close", "h-4 w-4")
 					</button>
 				</div>
 			</div>

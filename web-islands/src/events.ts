@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-import { escapeHtml, queryAllHtml, queryHtml } from "./dom.js";
+import { escapeHtml, queryAllHtml, queryHtml, readAnimationEnabled } from "./dom.js";
+import { eventIconSvg, uiIconSvg } from "./icons.js";
 
 const PublicEventSchema = z.object({
   id: z.string(),
@@ -37,6 +38,8 @@ const AppSyncMessageSchema = z.discriminatedUnion("kind", [
 
 export type PublicEventItem = z.infer<typeof PublicEventSchema>;
 
+type FeedStatusState = "idle" | "live" | "reconnecting" | "paused";
+
 export function buildAppSyncSubprotocolHeader(httpDns: string, apiKey: string): string {
   const raw = JSON.stringify({ host: httpDns, "x-api-key": apiKey });
   const encoded = btoa(raw).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
@@ -72,54 +75,17 @@ function eventSignature(evt: PublicEventItem): string {
   return `${evt.title}|${evt.summary ?? ""}|${String(evt.count ?? 1)}|${bullets}|${evt.timestamp}`;
 }
 
-function renderEventCardHtml(evt: PublicEventItem): string {
-  const titleHtml =
-    evt.url !== undefined && evt.url.length > 0
-      ? `<a href="${escapeHtml(evt.url)}" target="_blank" rel="noreferrer" class="underline hover:text-primary">${escapeHtml(evt.title)}</a>`
-      : escapeHtml(evt.title);
-
-  const rawSummary = evt.summary?.trim() ?? "";
-
-  const showSummary =
-    rawSummary.length > 0 && rawSummary.toLowerCase() !== evt.title.trim().toLowerCase();
-
-  const summaryHtml = showSummary
-    ? `<p class="mt-1 break-words text-sm text-input [overflow-wrap:anywhere]">${escapeHtml(rawSummary)}</p>`
-    : "";
-
-  let bulletsHtml = "";
-
-  if (evt.bullets !== undefined && evt.bullets.length > 0) {
-    const items: string[] = [];
-
-    for (const bullet of evt.bullets) {
-      items.push(`<li class="break-words [overflow-wrap:anywhere]">${escapeHtml(bullet)}</li>`);
-    }
-
-    bulletsHtml = `<ul class="mt-2 list-disc space-y-1 pl-4 text-xs text-muted-foreground">${items.join("")}</ul>`;
-  }
-
-  const label = evt.displayLabel ?? evt.type;
-  const source = evt.displaySource ?? evt.source;
-
-  const countHtml =
-    evt.count !== undefined && evt.count > 1
-      ? `<span class="shrink-0 rounded bg-popover px-1.5 py-0.5 text-[10px] font-semibold text-primary">×${String(evt.count)}</span>`
-      : "";
-
-  const sig = escapeHtml(eventSignature(evt));
-
-  return `<article data-event-id="${escapeHtml(evt.id)}" data-event-type="${escapeHtml(evt.type)}" data-event-sig="${sig}" class="min-w-0 overflow-hidden rounded-lg border border-border bg-card p-4 shadow-sm"><div class="flex items-center justify-between gap-2 text-xs text-muted-foreground"><span class="flex min-w-0 items-center gap-1.5 truncate font-bold text-primary"><span class="truncate">${escapeHtml(label)} · ${escapeHtml(source)}</span>${countHtml}</span><time class="shrink-0" datetime="${escapeHtml(evt.timestamp)}">${escapeHtml(formatEventTimestamp(evt.timestamp))}</time></div><h3 class="mt-1 break-words text-base font-semibold text-input [overflow-wrap:anywhere]">${titleHtml}</h3>${summaryHtml}${bulletsHtml}</article>`;
-}
-
 function renderCompactEventCardHtml(evt: PublicEventItem): string {
+  const extIcon = uiIconSvg("external-link", "h-3 w-3 shrink-0 opacity-60");
+
   const titleHtml =
     evt.url !== undefined && evt.url.length > 0
-      ? `<a href="${escapeHtml(evt.url)}" target="_blank" rel="noreferrer" class="inline-flex min-w-0 max-w-full items-center gap-1 font-bold text-input underline hover:text-primary"><span class="truncate">${escapeHtml(evt.title)}</span></a>`
+      ? `<a href="${escapeHtml(evt.url)}" target="_blank" rel="noreferrer" class="inline-flex min-w-0 max-w-full items-center gap-1 font-bold text-input underline decoration-border/70 underline-offset-2 hover:text-primary hover:decoration-primary"><span class="truncate">${escapeHtml(evt.title)}</span>${extIcon}</a>`
       : `<span class="block truncate font-semibold">${escapeHtml(evt.title)}</span>`;
 
   const label = evt.displayLabel ?? evt.type;
   const source = evt.displaySource ?? evt.source;
+  const iconSvg = eventIconSvg(evt.type, evt.source, "h-4 w-4");
 
   const countHtml =
     evt.count !== undefined && evt.count > 1
@@ -128,7 +94,7 @@ function renderCompactEventCardHtml(evt: PublicEventItem): string {
 
   const sig = escapeHtml(eventSignature(evt));
 
-  return `<div data-event-id="${escapeHtml(evt.id)}" data-event-type="${escapeHtml(evt.type)}" data-event-sig="${sig}" class="flex min-w-0 items-center gap-3 overflow-hidden rounded-lg border border-input/40 bg-muted px-4 py-3 text-left text-input shadow-sm"><div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-border bg-popover text-xs font-bold text-primary">$</div><div class="min-w-0 flex-1"><div class="flex min-w-0 flex-wrap items-center gap-2 text-sm font-medium"><span class="shrink-0 rounded bg-popover px-1.5 py-0.5 text-xs font-bold text-primary">${escapeHtml(source)}</span>${countHtml}${titleHtml}</div><p class="mt-0.5 text-xs italic text-muted-foreground"><time datetime="${escapeHtml(evt.timestamp)}">${escapeHtml(formatEventTimestamp(evt.timestamp))}</time> · ${escapeHtml(label)}</p></div></div>`;
+  return `<div data-event-id="${escapeHtml(evt.id)}" data-event-type="${escapeHtml(evt.type)}" data-event-sig="${sig}" class="flex min-w-0 items-center gap-2.5 overflow-hidden rounded-lg border border-input/30 bg-muted/90 px-3 py-2 text-left text-input shadow-sm transition-colors hover:border-primary/40"><div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border/70 bg-popover text-primary">${iconSvg}</div><div class="min-w-0 flex-1"><div class="flex min-w-0 flex-wrap items-center gap-1.5 text-sm font-medium"><span class="shrink-0 rounded bg-popover px-1.5 py-0.5 text-[11px] font-bold text-primary">${escapeHtml(source)}</span>${countHtml}${titleHtml}</div><p class="mt-0.5 text-[11px] italic text-muted-foreground"><time datetime="${escapeHtml(evt.timestamp)}">${escapeHtml(formatEventTimestamp(evt.timestamp))}</time> · ${escapeHtml(label)}</p></div></div>`;
 }
 
 function parseHtmlElement(html: string): HTMLElement | null {
@@ -142,6 +108,21 @@ function parseHtmlElement(html: string): HTMLElement | null {
   return null;
 }
 
+function applyIncomingAnimation(el: HTMLElement, className: string): void {
+  if (!readAnimationEnabled()) {
+    return;
+  }
+
+  el.classList.add(className);
+
+  const cleanup = (): void => {
+    el.classList.remove(className);
+  };
+
+  el.addEventListener("animationend", cleanup, { once: true });
+  window.setTimeout(cleanup, 800);
+}
+
 export function initEventsIsland(): void {
   const root = queryHtml("[data-events-stream]");
 
@@ -153,17 +134,57 @@ export function initEventsIsland(): void {
   const listEl = queryHtml("[data-events-list]", root);
   const sentinel = queryHtml("[data-events-sentinel]", root);
   const statusEl = queryHtml("[data-events-status]", root);
+  const statusPing = statusEl !== null ? queryHtml("[data-events-status-ping]", statusEl) : null;
+  const statusCore = statusEl !== null ? queryHtml("[data-events-status-core]", statusEl) : null;
+  const statusLabel = statusEl !== null ? queryHtml("[data-events-status-label]", statusEl) : null;
   const loadBtn = queryHtml("[data-events-load-more]", root);
-  const isCompact = root.dataset["eventsLayout"] === "compact";
   let nextPageUrl = root.dataset["nextPageUrl"] ?? "";
   let loading = false;
   let reconciling = false;
-  let activeType = "all";
+  let initialReconcileDone = false;
   const seenIds = new Set<string>();
   const page0Ids = new Set<string>();
 
-  const renderCard = (evt: PublicEventItem): string =>
-    isCompact ? renderCompactEventCardHtml(evt) : renderEventCardHtml(evt);
+  const setStatusState = (state: FeedStatusState): void => {
+    if (statusEl === null) {
+      return;
+    }
+
+    statusEl.dataset["statusState"] = state;
+
+    let label = "Recent";
+    let title = "Recent activity";
+    let coreClass = "relative inline-flex h-2 w-2 rounded-full bg-muted-foreground/45";
+    let showPing = false;
+
+    if (state === "live") {
+      label = "Live";
+      title = "Connected to live updates";
+      coreClass = "relative inline-flex h-2 w-2 rounded-full bg-success";
+      showPing = readAnimationEnabled();
+    } else if (state === "reconnecting") {
+      label = "Syncing…";
+      title = "Reconnecting live updates";
+      coreClass = "relative inline-flex h-2 w-2 rounded-full bg-warning";
+    } else if (state === "paused") {
+      label = "Paused";
+      title = "Live updates paused while tab is hidden";
+    }
+
+    statusEl.title = title;
+
+    if (statusPing !== null) {
+      statusPing.classList.toggle("hidden", !showPing);
+    }
+
+    if (statusCore !== null) {
+      statusCore.className = coreClass;
+    }
+
+    if (statusLabel !== null) {
+      statusLabel.textContent = label;
+    }
+  };
 
   const findCardById = (id: string): HTMLElement | null => {
     if (listEl === null) {
@@ -198,14 +219,11 @@ export function initEventsIsland(): void {
     }
   }
 
-  const applyFilter = (): void => {
-    for (const card of queryAllHtml("[data-event-id]", root)) {
-      const t = card.dataset["eventType"] ?? "";
-      card.classList.toggle("hidden", activeType !== "all" && t !== activeType);
-    }
-  };
-
-  const upsertCard = (evt: PublicEventItem, position: "afterbegin" | "beforeend"): void => {
+  const upsertCard = (
+    evt: PublicEventItem,
+    position: "afterbegin" | "beforeend",
+    animate: boolean,
+  ): void => {
     if (listEl === null) {
       return;
     }
@@ -216,10 +234,14 @@ export function initEventsIsland(): void {
       const nextSig = eventSignature(evt);
 
       if (existing.dataset["eventSig"] !== nextSig) {
-        const replacement = parseHtmlElement(renderCard(evt));
+        const replacement = parseHtmlElement(renderCompactEventCardHtml(evt));
 
         if (replacement !== null) {
           existing.replaceWith(replacement);
+
+          if (animate) {
+            applyIncomingAnimation(replacement, "event-card-updated");
+          }
         }
       }
 
@@ -229,18 +251,23 @@ export function initEventsIsland(): void {
     }
 
     seenIds.add(evt.id);
+    const el = parseHtmlElement(renderCompactEventCardHtml(evt));
 
-    if (position === "beforeend" && sentinel !== null && sentinel.parentElement === listEl) {
-      const el = parseHtmlElement(renderCard(evt));
-
-      if (el !== null) {
-        sentinel.before(el);
-      }
-
+    if (el === null) {
       return;
     }
 
-    listEl.insertAdjacentHTML(position, renderCard(evt));
+    if (position === "beforeend" && sentinel !== null && sentinel.parentElement === listEl) {
+      sentinel.before(el);
+    } else if (position === "afterbegin") {
+      listEl.prepend(el);
+    } else {
+      listEl.append(el);
+    }
+
+    if (animate) {
+      applyIncomingAnimation(el, "event-card-enter");
+    }
   };
 
   const removeCardById = (id: string): void => {
@@ -254,19 +281,13 @@ export function initEventsIsland(): void {
     page0Ids.delete(id);
   };
 
-  for (const btn of queryAllHtml("[data-event-filter]", root)) {
-    btn.addEventListener("click", () => {
-      activeType = btn.dataset["eventFilter"] ?? "all";
-      applyFilter();
-    });
-  }
-
   const reconcileLatestPage = async (): Promise<void> => {
     if (reconciling || listEl === null) {
       return;
     }
 
     reconciling = true;
+    const shouldAnimateNew = initialReconcileDone;
 
     try {
       const res = await fetch("/data/events/page-0.json", { cache: "no-store" });
@@ -303,12 +324,13 @@ export function initEventsIsland(): void {
         const evt = parsed.data.events[i];
 
         if (evt !== undefined) {
+          const isNew = !seenIds.has(evt.id);
           page0Ids.add(evt.id);
-          upsertCard(evt, "afterbegin");
+          upsertCard(evt, "afterbegin", shouldAnimateNew && isNew);
         }
       }
 
-      applyFilter();
+      initialReconcileDone = true;
     } catch {
       // Keep static snapshot when live JSON fetch fails or offline.
     } finally {
@@ -342,7 +364,7 @@ export function initEventsIsland(): void {
 
       for (const evt of parsed.data.events) {
         if (!seenIds.has(evt.id)) {
-          upsertCard(evt, "beforeend");
+          upsertCard(evt, "beforeend", false);
         }
       }
 
@@ -351,8 +373,6 @@ export function initEventsIsland(): void {
       if (nextPageUrl.length === 0 && loadBtn !== null) {
         loadBtn.classList.add("hidden");
       }
-
-      applyFilter();
     } finally {
       loading = false;
     }
@@ -404,12 +424,6 @@ export function initEventsIsland(): void {
       }
     };
 
-    const setStatus = (text: string): void => {
-      if (statusEl !== null) {
-        statusEl.textContent = text;
-      }
-    };
-
     const scheduleReconnect = (): void => {
       if (document.hidden || reconnectTimer !== null) {
         return;
@@ -417,7 +431,7 @@ export function initEventsIsland(): void {
 
       const delayMs = Math.min(maxReconnectDelayMs, 1000 * 2 ** reconnectAttempt);
       reconnectAttempt += 1;
-      setStatus("Reconnecting…");
+      setStatusState("reconnecting");
       reconnectTimer = window.setTimeout(() => {
         reconnectTimer = null;
         connect();
@@ -469,7 +483,7 @@ export function initEventsIsland(): void {
 
         if (frame.data.type === "connection_ack") {
           reconnectAttempt = 0;
-          setStatus("AppSync Live");
+          setStatusState("live");
           ws.send(
             JSON.stringify({
               type: "subscribe",
@@ -497,8 +511,7 @@ export function initEventsIsland(): void {
           }
 
           page0Ids.add(msg.data.event.id);
-          upsertCard(msg.data.event, "afterbegin");
-          applyFilter();
+          upsertCard(msg.data.event, "afterbegin", true);
         }
       };
 
@@ -533,7 +546,7 @@ export function initEventsIsland(): void {
               intentionalClose = true;
               socket.close();
               socket = null;
-              setStatus("Paused (tab hidden)");
+              setStatusState("paused");
             }
           }, hiddenDisconnectDelayMs);
         }
@@ -554,6 +567,16 @@ export function initEventsIsland(): void {
       }
     });
 
+    window.addEventListener("bigboi:animation-change", () => {
+      const current = statusEl?.dataset["statusState"];
+
+      if (current === "live") {
+        setStatusState("live");
+      }
+    });
+
     connect();
+  } else {
+    setStatusState("idle");
   }
 }

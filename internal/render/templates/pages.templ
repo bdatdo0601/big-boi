@@ -130,17 +130,19 @@ templ ResumePage(doc model.ResumeDocument, hasPDF bool, cfg SiteConfig) {
 						target="_blank"
 						rel="noreferrer"
 						data-no-swup
-						class="rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-lg transition-colors hover:opacity-90"
+						class="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-lg transition-colors hover:opacity-90"
 					>
-						Download US Letter PDF
+						@UIcon("download", "h-4 w-4 shrink-0")
+						<span>Download US Letter PDF</span>
 					</a>
 				}
 				<button
 					type="button"
 					onclick="window.print()"
-					class="cursor-pointer rounded-xl bg-secondary px-4 py-2 text-sm font-semibold text-secondary-foreground shadow-lg transition-colors hover:bg-primary"
+					class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-secondary px-4 py-2 text-sm font-semibold text-secondary-foreground shadow-lg transition-colors hover:bg-primary hover:text-primary-foreground"
 				>
-					Print / Save PDF
+					@UIcon("printer", "h-4 w-4 shrink-0")
+					<span>Print / Save PDF</span>
 				</button>
 			</div>
 		</div>
@@ -358,8 +360,9 @@ templ NotFoundPage(cfg SiteConfig) {
 		<div class="mx-auto max-w-xl py-20 text-center space-y-4">
 			<h1 class="text-5xl font-bold text-primary">404</h1>
 			<p class="text-base text-muted-foreground">This route does not exist on Big Boi.</p>
-			<a href="/" class="inline-block rounded-xl bg-secondary px-4 py-2 text-sm font-semibold text-secondary-foreground shadow-lg hover:bg-primary">
-				Return Home
+			<a href="/" class="inline-flex items-center gap-1.5 rounded-xl bg-secondary px-4 py-2 text-sm font-semibold text-secondary-foreground shadow-lg hover:bg-primary hover:text-primary-foreground">
+				@UIcon("home", "h-4 w-4 shrink-0")
+				<span>Return Home</span>
 			</a>
 		</div>
 	}

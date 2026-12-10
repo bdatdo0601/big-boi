@@ -67,28 +67,32 @@ templ HomePage(
 					<div class="mt-6 flex flex-wrap items-center justify-center gap-3">
 						<a
 							href="/resume"
-							class="rounded-xl bg-secondary px-4 py-2.5 text-sm font-semibold text-secondary-foreground shadow-lg transition-colors hover:bg-primary hover:text-primary-foreground"
+							class="inline-flex items-center gap-1.5 rounded-xl bg-secondary px-3.5 py-2 text-sm font-semibold text-secondary-foreground shadow-lg transition-colors hover:bg-primary hover:text-primary-foreground"
 						>
-							My Latest Resume
+							@UIcon("file-text", "h-4 w-4 shrink-0")
+							<span>My Latest Resume</span>
 						</a>
 						<a
 							href="/faq"
-							class="rounded-xl bg-secondary px-4 py-2.5 text-sm font-semibold text-secondary-foreground shadow-lg transition-colors hover:bg-primary hover:text-primary-foreground"
+							class="inline-flex items-center gap-1.5 rounded-xl bg-secondary px-3.5 py-2 text-sm font-semibold text-secondary-foreground shadow-lg transition-colors hover:bg-primary hover:text-primary-foreground"
 						>
-							My FAQ
+							@UIcon("help-circle", "h-4 w-4 shrink-0")
+							<span>My FAQ</span>
 						</a>
 					</div>
 				}
 				@ProfileCard("Contact Me!", "") {
-					<div class="flex flex-wrap justify-start gap-3">
+					<div class="flex flex-wrap justify-start gap-2.5">
 						for _, contact := range portfolio.Custom.Contacts {
 							<a
 								href={ templ.SafeURL(contact.Link) }
 								target="_blank"
 								rel="noreferrer"
-								class="inline-flex items-center gap-2 rounded-lg bg-secondary px-4 py-2.5 text-sm font-semibold text-secondary-foreground shadow-lg transition-colors hover:bg-primary hover:text-primary-foreground"
+								title={ contact.Key + ": " + contact.Value }
+								aria-label={ contact.Key + ": " + contact.Value }
+								class="inline-flex items-center gap-2 rounded-lg bg-secondary px-3 py-1.5 text-sm font-semibold text-secondary-foreground shadow-md transition-colors hover:bg-primary hover:text-primary-foreground"
 							>
-								<span>{ contact.Key }:</span>
+								@ContactIcon(contact.Icon.Value, contact.Key, contact.Link, "h-4 w-4 shrink-0")
 								<span>{ contact.Value }</span>
 							</a>
 						}
@@ -117,16 +121,21 @@ templ HomePage(
 											href={ templ.SafeURL(profile.URL) }
 											target="_blank"
 											rel="noreferrer"
-											class="rounded-lg bg-secondary px-2.5 py-1 text-xs font-semibold text-secondary-foreground shadow-md transition-colors hover:bg-primary"
+											title={ profile.Network + ": " + profile.Username }
+											aria-label={ profile.Network + ": " + profile.Username }
+											class="inline-flex items-center gap-1.5 rounded-lg bg-secondary px-2.5 py-1 text-xs font-semibold text-secondary-foreground shadow-md transition-colors hover:bg-primary hover:text-primary-foreground"
 										>
-											{ profile.Network }: { profile.Username }
+											@ContactIcon(profile.Network, profile.Network, profile.URL, "h-3.5 w-3.5 shrink-0")
+											<span>{ profile.Username }</span>
 										</a>
 									}
 									<a
 										href={ templ.SafeURL("mailto:" + portfolio.Basic.Email) }
-										class="rounded-lg bg-secondary px-2.5 py-1 text-xs font-semibold text-secondary-foreground shadow-md transition-colors hover:bg-primary"
+										title={ "Email: " + portfolio.Basic.Email }
+										class="inline-flex items-center gap-1.5 rounded-lg bg-secondary px-2.5 py-1 text-xs font-semibold text-secondary-foreground shadow-md transition-colors hover:bg-primary hover:text-primary-foreground"
 									>
-										{ portfolio.Basic.Email }
+										@BrandIcon("mail", "h-3.5 w-3.5 shrink-0")
+										<span>{ portfolio.Basic.Email }</span>
 									</a>
 								</div>
 							</div>
@@ -322,9 +331,9 @@ templ HomePage(
 									type="button"
 									data-lightbox-close
 									aria-label="Close photo"
-									class="cursor-pointer rounded-lg bg-secondary p-1.5 text-secondary-foreground shadow-md transition-colors hover:bg-primary hover:text-primary-foreground"
+									class="inline-flex cursor-pointer items-center justify-center rounded-lg bg-secondary p-1.5 text-secondary-foreground shadow-md transition-colors hover:bg-primary hover:text-primary-foreground"
 								>
-									✕
+									@UIcon("close", "h-4 w-4")
 								</button>
 							</div>
 							<img src="" alt="" class="max-h-[75vh] w-auto rounded-lg object-contain"/>
@@ -332,16 +341,18 @@ templ HomePage(
 								<button
 									type="button"
 									data-lightbox-prev
-									class="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-secondary px-3.5 py-1.5 text-xs font-semibold text-secondary-foreground shadow-md transition-colors hover:bg-primary hover:text-primary-foreground"
+									class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-secondary px-3.5 py-1.5 text-xs font-semibold text-secondary-foreground shadow-md transition-colors hover:bg-primary hover:text-primary-foreground"
 								>
-									← Prev
+									@UIcon("arrow-left", "h-3.5 w-3.5 shrink-0")
+									<span>Prev</span>
 								</button>
 								<button
 									type="button"
 									data-lightbox-next
-									class="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-secondary px-3.5 py-1.5 text-xs font-semibold text-secondary-foreground shadow-md transition-colors hover:bg-primary hover:text-primary-foreground"
+									class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-secondary px-3.5 py-1.5 text-xs font-semibold text-secondary-foreground shadow-md transition-colors hover:bg-primary hover:text-primary-foreground"
 								>
-									Next →
+									<span>Next</span>
+									@UIcon("arrow-right", "h-3.5 w-3.5 shrink-0")
 								</button>
 							</div>
 						</div>
@@ -382,40 +393,48 @@ templ actionLogsCard(feed model.PublicEventFeed, cfg SiteConfig) {
 		data-appsync-realtime={ cfg.AppSyncRealtimeDNS }
 		data-appsync-http={ cfg.AppSyncHTTPDNS }
 		data-appsync-key={ cfg.AppSyncAPIKey }
-		class="space-y-3"
+		class="space-y-2"
 	>
-		<div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-			<span>Showing { fmt.Sprintf("%d", len(feed.Events)) } / { fmt.Sprintf("%d", feed.TotalCount) } public events</span>
-			<div class="flex items-center gap-3">
-				<span data-events-status class="inline-flex items-center gap-1.5">Static Snapshot</span>
-				<a href="/events" class="font-semibold text-primary underline hover:opacity-80">Full Stream →</a>
-			</div>
+		<div class="flex items-center justify-end">
+			<span
+				data-events-status
+				data-status-state="idle"
+				title="Recent activity"
+				class="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground/75 opacity-75 transition-opacity hover:opacity-100"
+			>
+				<span data-events-status-dot class="relative flex h-2 w-2">
+					<span data-events-status-ping class="hidden absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-75"></span>
+					<span data-events-status-core class="relative inline-flex h-2 w-2 rounded-full bg-muted-foreground/45"></span>
+				</span>
+				<span data-events-status-label class="sr-only sm:not-sr-only">Recent</span>
+			</span>
 		</div>
-		<div data-events-list class="h-[360px] space-y-2.5 overflow-y-auto pr-1">
+		<div data-events-list class="h-[360px] space-y-2 overflow-y-auto pr-1">
 			for _, evt := range feed.Events {
 				<div
 					data-event-id={ evt.ID }
 					data-event-type={ evt.Type }
-					class="flex min-w-0 items-center gap-3 overflow-hidden rounded-lg border border-input/40 bg-muted px-4 py-3 text-left text-input shadow-sm"
+					class="flex min-w-0 items-center gap-2.5 overflow-hidden rounded-lg border border-input/30 bg-muted/90 px-3 py-2 text-left text-input shadow-sm transition-colors hover:border-primary/40"
 				>
-					<div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-border bg-popover text-xs font-bold text-primary">
-						$
+					<div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border/70 bg-popover text-primary">
+						@EventIcon(evt.Type, evt.Source, "h-4 w-4")
 					</div>
 					<div class="min-w-0 flex-1">
-						<div class="flex min-w-0 flex-wrap items-center gap-2 text-sm font-medium">
-							<span class="shrink-0 rounded bg-popover px-1.5 py-0.5 text-xs font-bold text-primary">{ evt.EffectiveDisplaySource() }</span>
+						<div class="flex min-w-0 flex-wrap items-center gap-1.5 text-sm font-medium">
+							<span class="shrink-0 rounded bg-popover px-1.5 py-0.5 text-[11px] font-bold text-primary">{ evt.EffectiveDisplaySource() }</span>
 							if evt.Count > 1 {
 								<span class="shrink-0 rounded bg-popover px-1.5 py-0.5 text-[10px] font-semibold text-primary">×{ fmt.Sprintf("%d", evt.Count) }</span>
 							}
 							if evt.URL != "" {
-								<a href={ templ.SafeURL(evt.URL) } target="_blank" rel="noreferrer" class="inline-flex min-w-0 max-w-full items-center gap-1 font-bold text-input underline hover:text-primary">
+								<a href={ templ.SafeURL(evt.URL) } target="_blank" rel="noreferrer" class="inline-flex min-w-0 max-w-full items-center gap-1 font-bold text-input underline decoration-border/70 underline-offset-2 hover:text-primary hover:decoration-primary">
 									<span class="truncate">{ evt.Title }</span>
+									@UIcon("external-link", "h-3 w-3 shrink-0 opacity-60")
 								</a>
 							} else {
 								<span class="block truncate font-semibold">{ evt.Title }</span>
 							}
 						</div>
-						<p class="mt-0.5 text-xs italic text-muted-foreground">
+						<p class="mt-0.5 text-[11px] italic text-muted-foreground">
 							<time datetime={ evt.Timestamp }>{ FormatEventDate(evt.Timestamp) }</time> · { evt.EffectiveDisplayLabel() }
 						</p>
 					</div>
@@ -426,12 +445,11 @@ templ actionLogsCard(feed model.PublicEventFeed, cfg SiteConfig) {
 					<button
 						type="button"
 						data-events-load-more
-						class="cursor-pointer rounded-lg bg-secondary px-3 py-1 font-semibold text-secondary-foreground shadow-md transition-colors hover:bg-primary hover:text-primary-foreground"
+						class="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-secondary px-3 py-1 font-semibold text-secondary-foreground shadow-md transition-colors hover:bg-primary hover:text-primary-foreground"
 					>
-						Load more events
+						@UIcon("chevron-down", "h-3.5 w-3.5 shrink-0")
+						<span>Load more</span>
 					</button>
-				} else {
-					<span>All { fmt.Sprintf("%d", len(feed.Events)) } events loaded</span>
 				}
 			</div>
 		</div>
