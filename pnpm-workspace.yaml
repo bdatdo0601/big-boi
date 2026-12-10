@@ -3,4 +3,5 @@ packages:
   - "web-islands"
 
 allowBuilds:
+  "@parcel/watcher": false
   esbuild: true
