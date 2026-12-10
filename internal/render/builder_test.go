@@ -325,3 +325,76 @@ func TestBuilderEmitsGalleryJSONAndUploadedAndLegacyPhotos(t *testing.T) {
 		t.Fatalf("expected uploaded image copied to assets/art-custom1.png: %v", err)
 	}
 }
+
+func TestBuilderResolvesAssetAndObsidianMarkdownImagesAndSkipsS3AssetCopy(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+
+	mediaDir := t.TempDir()
+	cachedFile := filepath.Join(mediaDir, "public/media/uploads/abc123.png")
+	if err := os.MkdirAll(filepath.Dir(cachedFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cachedFile, []byte("png-data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := repo.SaveArtifact(ctx, model.Artifact{
+		ID:         "art-blog1",
+		AssetKey:   "asset://art-blog1",
+		Kind:       "image",
+		Title:      "diagram.png",
+		URL:        "/media/uploads/abc123.png",
+		FilePath:   cachedFile,
+		StorageKey: "public/media/uploads/abc123.png",
+		Visibility: "public",
+		CreatedAt:  "2026-12-09T12:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := repo.UpsertPost(ctx, model.Post{
+		ID:          "post-img-1",
+		Slug:        "post-img-1",
+		Title:       "Image Embed Post",
+		Kind:        "article",
+		Source:      "studio",
+		Status:      "published",
+		Published:   true,
+		Body:        "Direct: ![Hero](asset://art-blog1)\n\nObsidian: ![[diagram.png|Arch]]",
+		PublishedAt: "2026-12-09T12:00:00Z",
+		UpdatedAt:   "2026-12-09T12:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	outDir := filepath.Join(t.TempDir(), "site")
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+	if _, err := NewBuilder(repo).Build(ctx, BuildOptions{
+		OutDir:   outDir,
+		CacheDir: cacheDir,
+		Now:      time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+
+	postHTMLBytes, err := os.ReadFile(filepath.Join(outDir, "blogs/post-img-1/index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	postHTML := string(postHTMLBytes)
+	if !strings.Contains(postHTML, `src="/media/uploads/abc123.png"`) {
+		t.Fatalf("expected asset:// and ![[diagram.png]] resolved to /media/uploads/abc123.png, got %s", postHTML)
+	}
+	if strings.Contains(postHTML, "asset://art-blog1") || strings.Contains(postHTML, "![[diagram.png") {
+		t.Fatalf("unresolved asset reference in rendered post HTML")
+	}
+	if _, err := os.Stat(filepath.Join(outDir, "assets/abc123.png")); !os.IsNotExist(err) {
+		t.Fatalf("expected S3 /media/... artifact not copied to outDir/assets/, err=%v", err)
+	}
+}

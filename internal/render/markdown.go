@@ -17,7 +17,11 @@ import (
 	"github.com/yuin/goldmark/renderer/html"
 )
 
-var wikilinkReplacerRe = regexp.MustCompile(`\[\[([^\]|#]+)(?:#([^\]|]+))?(?:\|([^\]]+))?\]\]`)
+var (
+	wikilinkReplacerRe = regexp.MustCompile(`\[\[([^\]|#]+)(?:#([^\]|]+))?(?:\|([^\]]+))?\]\]`)
+	obsidianImgEmbedRe = regexp.MustCompile(`!\[\[([^\]|#]+)(?:\|([^\]]+))?\]\]`)
+	assetKeyURLRe      = regexp.MustCompile(`asset://[A-Za-z0-9._-]+`)
+)
 
 // MarkdownRenderer converts Markdown/MDX + Obsidian wikilinks into syntax-highlighted HTML.
 type MarkdownRenderer struct {
@@ -48,6 +52,11 @@ func NewMarkdownRenderer() *MarkdownRenderer {
 
 // RenderHTML transforms wikilinks and renders Markdown to HTML.
 func (r *MarkdownRenderer) RenderHTML(raw string, docs []model.Doc) (string, error) {
+	return r.RenderHTMLWithAssets(raw, docs, nil)
+}
+
+// RenderHTMLWithAssets transforms Obsidian image embeds, asset:// URLs, and wikilinks into HTML.
+func (r *MarkdownRenderer) RenderHTMLWithAssets(raw string, docs []model.Doc, assetURLs map[string]string) (string, error) {
 	slugByKey := make(map[string]string, len(docs)*3)
 	for _, d := range docs {
 		slugByKey[d.ID] = d.Slug
@@ -55,7 +64,32 @@ func (r *MarkdownRenderer) RenderHTML(raw string, docs []model.Doc) (string, err
 		slugByKey[content.Slugify(filepath.Base(d.Slug))] = d.Slug
 	}
 
-	expanded := wikilinkReplacerRe.ReplaceAllStringFunc(raw, func(match string) string {
+	expanded := raw
+	if len(assetURLs) > 0 {
+		expanded = obsidianImgEmbedRe.ReplaceAllStringFunc(expanded, func(match string) string {
+			parts := obsidianImgEmbedRe.FindStringSubmatch(match)
+			if len(parts) < 2 {
+				return match
+			}
+			target := strings.TrimSpace(parts[1])
+			alt := filepath.Base(target)
+			if len(parts) > 2 && strings.TrimSpace(parts[2]) != "" {
+				alt = strings.TrimSpace(parts[2])
+			}
+			if resolved := resolveAssetMatch(target, assetURLs); resolved != "" {
+				return "![" + alt + "](" + resolved + ")"
+			}
+			return match
+		})
+		expanded = assetKeyURLRe.ReplaceAllStringFunc(expanded, func(match string) string {
+			if resolved, ok := assetURLs[match]; ok && resolved != "" {
+				return resolved
+			}
+			return match
+		})
+	}
+
+	expanded = wikilinkReplacerRe.ReplaceAllStringFunc(expanded, func(match string) string {
 		parts := wikilinkReplacerRe.FindStringSubmatch(match)
 		if len(parts) < 2 {
 			return match
@@ -100,4 +134,24 @@ func ReadingTimeMinutes(raw string) int {
 		return 1
 	}
 	return mins
+}
+
+func resolveAssetMatch(target string, assetURLs map[string]string) string {
+	candidates := []string{
+		target,
+		strings.ToLower(target),
+		filepath.Base(target),
+		strings.ToLower(filepath.Base(target)),
+		content.Slugify(target),
+		content.Slugify(filepath.Base(target)),
+	}
+	for _, cand := range candidates {
+		if cand == "" {
+			continue
+		}
+		if u, ok := assetURLs[cand]; ok && u != "" {
+			return u
+		}
+	}
+	return ""
 }

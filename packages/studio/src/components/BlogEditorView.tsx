@@ -1,11 +1,19 @@
-import { Plus, Save, Send } from "lucide-react";
-import { useState } from "react";
+import { ImagePlus, Plus, Save, Send, Upload } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
 
-import { createPost, resolvePostBadge, updatePost } from "../api/client.js";
-import type { PostDocument } from "../api/schema.js";
+import {
+  artifactFileUrl,
+  createPost,
+  deriveImageTitle,
+  resolvePostBadge,
+  updatePost,
+  uploadArtifact,
+} from "../api/client.js";
+import type { Artifact, PostDocument } from "../api/schema.js";
 
 export interface BlogEditorViewProps {
   readonly posts: readonly PostDocument[];
+  readonly artifacts: readonly Artifact[];
   readonly selectedId: string | null;
   readonly onSelectId: (id: string | null) => void;
   readonly onRefresh: () => Promise<void>;
@@ -19,8 +27,12 @@ const BADGE_CLASSES = {
 } as const;
 
 export function BlogEditorView(props: BlogEditorViewProps) {
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
   const [sourceFilter, setSourceFilter] = useState<string>("all");
   const [saving, setSaving] = useState(false);
+  const [imagePickerOpen, setImagePickerOpen] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [imageError, setImageError] = useState("");
 
   const selectedPost =
     props.posts.find((p) => p.frontmatter.id === props.selectedId) ?? props.posts[0] ?? null;
@@ -95,6 +107,54 @@ export function BlogEditorView(props: BlogEditorViewProps) {
       selectPost(updated);
     } finally {
       setSaving(false);
+    }
+  }
+
+  const imageArtifacts = useMemo(() => {
+    const out: Artifact[] = [];
+
+    for (const art of props.artifacts) {
+      if (art.kind === "image") {
+        out.push(art);
+      }
+    }
+
+    return out;
+  }, [props.artifacts]);
+
+  function insertArtifactIntoBody(art: Artifact): void {
+    const snippet = `\n![${art.title}](${art.assetKey})\n`;
+    setBodyMdx((prev) => `${prev.replace(/\s+$/, "")}${snippet}`);
+    setImagePickerOpen(false);
+  }
+
+  async function handleUploadAndInsertImage(file: File | null): Promise<void> {
+    if (file === null || uploadingImage) {
+      return;
+    }
+
+    setUploadingImage(true);
+    setImageError("");
+
+    try {
+      const uploaded = await uploadArtifact({
+        title: deriveImageTitle(file.name),
+        kind: "image",
+        visibility: "public",
+        gallery: false,
+        file,
+      });
+
+      await props.onRefresh();
+      insertArtifactIntoBody(uploaded);
+
+      if (imageInputRef.current !== null) {
+        imageInputRef.current.value = "";
+      }
+    } catch (error) {
+      setImageError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setUploadingImage(false);
     }
   }
 
@@ -196,6 +256,14 @@ export function BlogEditorView(props: BlogEditorViewProps) {
                 </label>
                 <button
                   type="button"
+                  onClick={() => setImagePickerOpen((prev) => !prev)}
+                  className="inline-flex items-center gap-1 rounded border border-border bg-popover px-3 py-1.5 text-xs font-semibold text-popover-foreground hover:border-primary"
+                >
+                  <ImagePlus className="h-3.5 w-3.5 text-primary" />
+                  Insert Image
+                </button>
+                <button
+                  type="button"
                   disabled={saving}
                   onClick={() => void handleSave()}
                   className="inline-flex items-center gap-1 rounded bg-secondary px-3 py-1.5 text-xs font-semibold text-secondary-foreground hover:opacity-90"
@@ -236,6 +304,57 @@ export function BlogEditorView(props: BlogEditorViewProps) {
               placeholder="Short summary for RSS & cards"
               className="w-full rounded border border-border bg-popover px-3 py-1.5 text-sm text-popover-foreground"
             />
+
+            {imagePickerOpen && (
+              <div className="space-y-2 rounded border border-border bg-popover/70 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-primary">
+                    Insert or Upload Blog Image (`asset://`)
+                  </span>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded bg-secondary px-2.5 py-1 text-xs font-semibold text-secondary-foreground hover:opacity-90">
+                    <Upload className="h-3.5 w-3.5" />
+                    {uploadingImage ? "Uploading..." : "Upload & Insert"}
+                    <input
+                      ref={imageInputRef}
+                      type="file"
+                      accept="image/*"
+                      disabled={uploadingImage}
+                      onChange={(e) => {
+                        void handleUploadAndInsertImage(e.target.files?.[0] ?? null);
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                {imageError.length > 0 && <p className="text-xs text-destructive">{imageError}</p>}
+
+                {imageArtifacts.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    No images yet. Upload one using the button above.
+                  </p>
+                ) : (
+                  <div className="grid max-h-48 grid-cols-3 gap-2 overflow-y-auto sm:grid-cols-5">
+                    {imageArtifacts.slice(0, 20).map((art) => (
+                      <button
+                        key={art.id}
+                        type="button"
+                        onClick={() => insertArtifactIntoBody(art)}
+                        className="group overflow-hidden rounded border border-border bg-background text-left hover:border-primary"
+                      >
+                        <img
+                          src={artifactFileUrl(art.id)}
+                          alt={art.alt ?? art.title}
+                          loading="lazy"
+                          className="h-16 w-full object-cover"
+                        />
+                        <p className="truncate px-1.5 py-1 text-[10px] text-input">{art.title}</p>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             <textarea
               value={bodyMdx}

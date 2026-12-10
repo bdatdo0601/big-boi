@@ -42,6 +42,19 @@ const ArtifactsListSchema = z.object({ artifacts: z.array(ArtifactSchema) });
 const ArtifactSingleSchema = z.object({ artifact: ArtifactSchema });
 const ArtifactDeleteSchema = z.object({ ok: z.boolean(), id: z.string() });
 const RestoreLegacyGallerySchema = z.object({ restored: z.number(), total: z.number() });
+
+const MediaGCReportSchema = z.object({
+  scanned: z.number(),
+  orphanCount: z.number(),
+  cleanedCount: z.number(),
+  dryRun: z.boolean(),
+  orphanKeys: z.array(z.string()),
+});
+
+const MediaGCResponseSchema = z.object({ report: MediaGCReportSchema });
+
+export type MediaGCReport = z.infer<typeof MediaGCReportSchema>;
+
 const ResumesListSchema = z.object({ resumes: z.array(ResumeVersionSchema) });
 const ResumeTailorResultSchema = z.object({ version: ResumeVersionSchema });
 const ReferencesListSchema = z.object({ references: z.array(ReferenceSchema) });
@@ -279,6 +292,16 @@ export async function restoreLegacyGallery(): Promise<{
   return fetchJson("/api/artifacts/restore-legacy", RestoreLegacyGallerySchema, {
     method: "POST",
   });
+}
+
+export async function runMediaGC(dryRun: boolean): Promise<MediaGCReport> {
+  return (
+    await fetchJson("/api/artifacts/gc", MediaGCResponseSchema, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ dryRun }),
+    })
+  ).report;
 }
 
 export async function listResumes(): Promise<ResumeVersion[]> {

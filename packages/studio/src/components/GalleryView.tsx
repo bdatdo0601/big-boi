@@ -1,5 +1,6 @@
 import {
   Check,
+  Copy,
   Eye,
   EyeOff,
   ImagePlus,
@@ -17,8 +18,10 @@ import {
   deleteArtifact,
   deriveImageTitle,
   restoreLegacyGallery,
+  runMediaGC,
   updateArtifact,
   uploadArtifact,
+  type MediaGCReport,
 } from "../api/client.js";
 import type { Artifact } from "../api/schema.js";
 
@@ -49,6 +52,9 @@ export function GalleryView(props: GalleryViewProps) {
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState("");
   const [restoring, setRestoring] = useState(false);
+  const [gcRunning, setGcRunning] = useState(false);
+  const [gcReport, setGcReport] = useState<MediaGCReport | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
 
@@ -262,6 +268,53 @@ export function GalleryView(props: GalleryViewProps) {
     }
   }
 
+  async function handleRunGC(dryRun: boolean): Promise<void> {
+    if (gcRunning) {
+      return;
+    }
+
+    setGcRunning(true);
+    setStatusMessage("");
+    setErrorMessage("");
+
+    try {
+      const report = await runMediaGC(dryRun);
+      setGcReport(report);
+
+      if (report.orphanCount === 0) {
+        setStatusMessage(
+          `Media store clean (${String(report.scanned)} objects scanned, 0 orphans).`,
+        );
+      } else if (dryRun) {
+        setStatusMessage(
+          `Found ${String(report.orphanCount)} unreferenced object${report.orphanCount === 1 ? "" : "s"} out of ${String(report.scanned)} scanned.`,
+        );
+      } else {
+        setStatusMessage(
+          `Tagged/cleaned ${String(report.cleanedCount)} orphan object${report.cleanedCount === 1 ? "" : "s"}.`,
+        );
+      }
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setGcRunning(false);
+    }
+  }
+
+  async function handleCopyMarkdown(art: Artifact): Promise<void> {
+    const snippet = `![${art.title}](${art.assetKey})`;
+
+    try {
+      await navigator.clipboard.writeText(snippet);
+      setCopiedId(art.id);
+      window.setTimeout(() => {
+        setCopiedId((prev) => (prev === art.id ? null : prev));
+      }, 1500);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "Failed copying Markdown snippet");
+    }
+  }
+
   function startEdit(art: Artifact): void {
     setEditingId(art.id);
     setEditTitle(art.title);
@@ -360,17 +413,41 @@ export function GalleryView(props: GalleryViewProps) {
               homepage masonry gallery after publishing.
             </p>
           </div>
-          <button
-            type="button"
-            disabled={restoring}
-            onClick={() => {
-              void handleRestoreLegacy();
-            }}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border bg-popover px-3 py-1.5 text-xs font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
-          >
-            <RotateCcw className="h-3.5 w-3.5 text-primary" />
-            {restoring ? "Restoring..." : "Restore Legacy Photos"}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={gcRunning}
+              onClick={() => {
+                void handleRunGC(true);
+              }}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border bg-popover px-3 py-1.5 text-xs font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
+            >
+              {gcRunning ? "Scanning..." : "Check Orphans"}
+            </button>
+            {gcReport !== null && gcReport.orphanCount > 0 && (
+              <button
+                type="button"
+                disabled={gcRunning}
+                onClick={() => {
+                  void handleRunGC(false);
+                }}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-destructive px-3 py-1.5 text-xs font-semibold text-destructive-foreground hover:opacity-90 disabled:opacity-50"
+              >
+                Clean {String(gcReport.orphanCount)} Orphans
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={restoring}
+              onClick={() => {
+                void handleRestoreLegacy();
+              }}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border bg-popover px-3 py-1.5 text-xs font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
+            >
+              <RotateCcw className="h-3.5 w-3.5 text-primary" />
+              {restoring ? "Restoring..." : "Restore Legacy Photos"}
+            </button>
+          </div>
         </div>
 
         <div
@@ -582,6 +659,16 @@ export function GalleryView(props: GalleryViewProps) {
                       <span className="rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white">
                         {art.visibility}
                       </span>
+                      {art.url?.startsWith("/media/") === true && (
+                        <span className="rounded bg-success/85 px-1.5 py-0.5 text-[10px] font-semibold text-success-foreground">
+                          S3
+                        </span>
+                      )}
+                      {art.url?.startsWith("/assets/legacy/") === true && (
+                        <span className="rounded bg-secondary/90 px-1.5 py-0.5 text-[10px] font-semibold text-secondary-foreground">
+                          Legacy
+                        </span>
+                      )}
                     </div>
                   </button>
 
@@ -675,6 +762,18 @@ export function GalleryView(props: GalleryViewProps) {
                       </div>
 
                       <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          title="Copy Markdown image embed"
+                          aria-label={`Copy Markdown for ${art.title}`}
+                          onClick={() => {
+                            void handleCopyMarkdown(art);
+                          }}
+                          className="inline-flex items-center gap-1 rounded border border-border bg-popover px-1.5 py-1 text-[10px] text-popover-foreground hover:border-primary"
+                        >
+                          <Copy className="h-3 w-3" />
+                          {copiedId === art.id ? "Copied" : "MD"}
+                        </button>
                         <button
                           type="button"
                           aria-label={`Edit ${art.title}`}

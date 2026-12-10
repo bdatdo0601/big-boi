@@ -19,6 +19,7 @@ import (
 
 	"github.com/a-h/templ"
 	"github.com/bdatdo0601/big-boi/internal/content"
+	"github.com/bdatdo0601/big-boi/internal/media"
 	"github.com/bdatdo0601/big-boi/internal/model"
 	"github.com/bdatdo0601/big-boi/internal/render/templates"
 	"github.com/bdatdo0601/big-boi/internal/resume"
@@ -34,6 +35,7 @@ type BuildOptions struct {
 	Config      templates.SiteConfig
 	Changelogs  []model.ChangelogEntry
 	TypstRunner resume.TypstRunner
+	MediaStore  media.ObjectStore
 	Now         time.Time
 }
 
@@ -171,12 +173,27 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 	}
 
 	galleryPhotos := make([]model.GalleryPhoto, 0)
+	publicAssetURLs := make(map[string]string, len(artifacts)*4)
 	for _, art := range artifacts {
-		if art.Gallery {
-			imgURL := art.URL
-			if imgURL == "" && art.FilePath != "" {
-				imgURL = "/assets/" + filepath.Base(art.FilePath)
+		imgURL := art.URL
+		if imgURL == "" && art.FilePath != "" {
+			imgURL = "/assets/" + filepath.Base(art.FilePath)
+		}
+		if imgURL != "" {
+			publicAssetURLs[art.AssetKey] = imgURL
+			publicAssetURLs[art.ID] = imgURL
+			if art.Title != "" {
+				publicAssetURLs[art.Title] = imgURL
+				publicAssetURLs[strings.ToLower(art.Title)] = imgURL
+				publicAssetURLs[content.Slugify(art.Title)] = imgURL
 			}
+			if art.FilePath != "" {
+				base := filepath.Base(art.FilePath)
+				publicAssetURLs[base] = imgURL
+				publicAssetURLs[strings.ToLower(base)] = imgURL
+			}
+		}
+		if art.Gallery {
 			if imgURL == "" {
 				continue
 			}
@@ -200,7 +217,7 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 
 	renderedPosts := make([]templates.RenderedPost, 0, len(posts))
 	for _, p := range posts {
-		htmlStr, rErr := b.md.RenderHTML(p.Body, docs)
+		htmlStr, rErr := b.md.RenderHTMLWithAssets(p.Body, docs, publicAssetURLs)
 		if rErr != nil {
 			return BuildReport{}, fmt.Errorf("render post %s: %w", p.Slug, rErr)
 		}
@@ -208,13 +225,25 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 		if pubAt == "" {
 			pubAt = p.UpdatedAt
 		}
+		thumbURL := ""
+		if p.CoverAssetKey != "" {
+			thumbURL = publicAssetURLs[p.CoverAssetKey]
+		}
+		if thumbURL == "" {
+			thumbURL = templates.ExtractThumbnailURL(p.Body)
+			if strings.HasPrefix(thumbURL, "asset://") {
+				if resolved := publicAssetURLs[thumbURL]; resolved != "" {
+					thumbURL = resolved
+				}
+			}
+		}
 		renderedPosts = append(renderedPosts, templates.RenderedPost{
 			Post:               p,
 			HTML:               htmlStr,
 			WordCount:          WordCount(p.Body),
 			ReadingTimeMinutes: ReadingTimeMinutes(p.Body),
 			FormattedDate:      templates.FormatReadableDate(pubAt),
-			ThumbnailURL:       templates.ExtractThumbnailURL(p.Body),
+			ThumbnailURL:       thumbURL,
 			IGShortcode:        templates.ExtractInstagramShortcode(p.ExternalURL),
 			CanonicalURL:       "https://blogs.datbdo.com/" + p.Slug,
 		})
@@ -225,7 +254,7 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 		if !d.Published {
 			continue
 		}
-		htmlStr, rErr := b.md.RenderHTML(d.Body, docs)
+		htmlStr, rErr := b.md.RenderHTMLWithAssets(d.Body, docs, publicAssetURLs)
 		if rErr != nil {
 			return BuildReport{}, fmt.Errorf("render doc %s: %w", d.Slug, rErr)
 		}
@@ -259,8 +288,8 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 
 	hasResumePDF := false
 	if defaultResumeVariant != nil && defaultResumeVariant.PDFAssetKey != "" {
-		if art, aErr := b.repo.GetArtifactByKey(ctx, defaultResumeVariant.PDFAssetKey); aErr == nil && art != nil && art.FilePath != "" {
-			if rawPDF, rErr := os.ReadFile(art.FilePath); rErr == nil {
+		if art, aErr := b.repo.GetArtifactByKey(ctx, defaultResumeVariant.PDFAssetKey); aErr == nil && art != nil {
+			if rawPDF, rErr := readArtifactBytes(ctx, opts.MediaStore, *art); rErr == nil && len(rawPDF) > 0 {
 				hasResumePDF = true
 				if err := writeHashedFile(outDir, "resume.pdf", rawPDF, prevManifest, &nextManifest); err != nil {
 					return BuildReport{}, err
@@ -315,8 +344,8 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 		if rv.PDFAssetKey == "" {
 			continue
 		}
-		if art, aErr := b.repo.GetArtifactByKey(ctx, rv.PDFAssetKey); aErr == nil && art != nil && art.FilePath != "" {
-			if rawPDF, rErr := os.ReadFile(art.FilePath); rErr == nil {
+		if art, aErr := b.repo.GetArtifactByKey(ctx, rv.PDFAssetKey); aErr == nil && art != nil {
+			if rawPDF, rErr := readArtifactBytes(ctx, opts.MediaStore, *art); rErr == nil && len(rawPDF) > 0 {
 				rel := filepath.ToSlash(filepath.Join("resume", rv.Slug+".pdf"))
 				if err := writeHashedFile(outDir, rel, rawPDF, prevManifest, &nextManifest); err != nil {
 					return BuildReport{}, err
@@ -366,13 +395,13 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 		templates.HomePage(publicPortfolio, firstFeed, galleryPhotos, opts.Config)); err != nil {
 		return report, err
 	}
-	if err := renderTemplRoute("blogs/index.html", []any{posts, opts.Config},
+	if err := renderTemplRoute("blogs/index.html", []any{posts, publicAssetURLs, opts.Config},
 		templates.BlogsPage(renderedPosts, opts.Config)); err != nil {
 		return report, err
 	}
 	for _, rp := range renderedPosts {
 		rel := "blogs/" + rp.Post.Slug + "/index.html"
-		if err := renderTemplRoute(rel, []any{rp.Post, opts.Config}, templates.BlogPostPage(rp, opts.Config)); err != nil {
+		if err := renderTemplRoute(rel, []any{rp.Post, publicAssetURLs, opts.Config}, templates.BlogPostPage(rp, opts.Config)); err != nil {
 			return report, err
 		}
 	}
@@ -382,7 +411,7 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 	}
 	for _, rd := range renderedDocs {
 		rel := "docs/" + rd.Doc.Slug + "/index.html"
-		if err := renderTemplRoute(rel, []any{rd.Doc, graph, opts.Config}, templates.DocDetailPage(rd, graph, opts.Config)); err != nil {
+		if err := renderTemplRoute(rel, []any{rd.Doc, publicAssetURLs, graph, opts.Config}, templates.DocDetailPage(rd, graph, opts.Config)); err != nil {
 			return report, err
 		}
 	}
@@ -479,9 +508,10 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 		return report, err
 	}
 
-	// Public disk artifacts -> assets/<basename>.
+	// Public local-only disk artifacts -> assets/<basename>.
+	// S3-backed media artifacts carry a /media/... URL served directly by CloudFront.
 	for _, art := range artifacts {
-		if art.FilePath == "" {
+		if art.FilePath == "" || art.URL != "" {
 			continue
 		}
 		raw, rErr := os.ReadFile(art.FilePath)
@@ -601,6 +631,19 @@ func saveBuildManifest(path string, m buildManifest) error {
 		return err
 	}
 	return os.WriteFile(path, raw, 0o644)
+}
+
+func readArtifactBytes(ctx context.Context, mediaStore media.ObjectStore, art model.Artifact) ([]byte, error) {
+	if mediaStore != nil && (art.StorageKey != "" || art.FilePath != "") {
+		raw, _, err := mediaStore.Get(ctx, art.StorageKey, art.FilePath)
+		if err == nil && len(raw) > 0 {
+			return raw, nil
+		}
+	}
+	if art.FilePath != "" {
+		return os.ReadFile(art.FilePath)
+	}
+	return nil, os.ErrNotExist
 }
 
 func sha256HexBytes(b []byte) string {

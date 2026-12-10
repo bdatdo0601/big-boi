@@ -340,6 +340,7 @@ export function App() {
         {activeTab === "posts" && (
           <BlogEditorView
             posts={posts}
+            artifacts={artifacts}
             selectedId={selectedPostId}
             onSelectId={setSelectedPostId}
             onRefresh={refreshAll}

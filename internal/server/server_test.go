@@ -159,11 +159,30 @@ func TestServerAuthCRUDTailorAndPingCORS(t *testing.T) {
 		t.Fatalf("GET artifact file failed: code=%d len=%d", recFile.Code, recFile.Body.Len())
 	}
 
-	// PATCH /api/artifacts/{id} updates metadata.
+	// PATCH /api/artifacts/{id} updates metadata and moves storageKey from public gallery to private media.
 	recPatch := httptest.NewRecorder()
 	h.ServeHTTP(recPatch, httptest.NewRequest(http.MethodPatch, "/api/artifacts/"+uploadOut.Artifact.ID, strings.NewReader(`{"title":"Updated Memory","gallery":false,"visibility":"private"}`)))
 	if recPatch.Code != http.StatusOK {
 		t.Fatalf("PATCH /api/artifacts failed: %d %s", recPatch.Code, recPatch.Body.String())
+	}
+	var patchOut struct {
+		Artifact struct {
+			FilePath   string `json:"filePath"`
+			StorageKey string `json:"storageKey"`
+		} `json:"artifact"`
+	}
+	if err := json.Unmarshal(recPatch.Body.Bytes(), &patchOut); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(patchOut.Artifact.StorageKey, "private/media/") {
+		t.Fatalf("expected storageKey moved to private/media/, got %q", patchOut.Artifact.StorageKey)
+	}
+
+	// POST /api/artifacts/gc scans media store cleanly.
+	recGC := httptest.NewRecorder()
+	h.ServeHTTP(recGC, httptest.NewRequest(http.MethodPost, "/api/artifacts/gc", strings.NewReader(`{"dryRun":true}`)))
+	if recGC.Code != http.StatusOK || !strings.Contains(recGC.Body.String(), `"orphanCount":0`) {
+		t.Fatalf("POST /api/artifacts/gc failed: %d %s", recGC.Code, recGC.Body.String())
 	}
 
 	// POST /api/artifacts/restore-legacy restores all 35 legacy photos and redirects file preview.
@@ -179,13 +198,13 @@ func TestServerAuthCRUDTailorAndPingCORS(t *testing.T) {
 		t.Fatalf("expected 302 redirect for legacy photo, got code=%d loc=%q", recLegacyFile.Code, recLegacyFile.Header().Get("Location"))
 	}
 
-	// DELETE /api/artifacts/{id} removes both record and local file.
+	// DELETE /api/artifacts/{id} removes both record and moved local file.
 	recDel := httptest.NewRecorder()
 	h.ServeHTTP(recDel, httptest.NewRequest(http.MethodDelete, "/api/artifacts/"+uploadOut.Artifact.ID, nil))
 	if recDel.Code != http.StatusOK {
 		t.Fatalf("DELETE /api/artifacts failed: %d %s", recDel.Code, recDel.Body.String())
 	}
-	if _, statErr := os.Stat(uploadOut.Artifact.FilePath); !os.IsNotExist(statErr) {
-		t.Fatalf("expected deleted file %s to be removed, err=%v", uploadOut.Artifact.FilePath, statErr)
+	if _, statErr := os.Stat(patchOut.Artifact.FilePath); !os.IsNotExist(statErr) {
+		t.Fatalf("expected deleted file %s to be removed, err=%v", patchOut.Artifact.FilePath, statErr)
 	}
 }

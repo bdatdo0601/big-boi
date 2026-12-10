@@ -37,6 +37,7 @@
         "caption": { "type": "string" },
         "alt": { "type": "string" },
         "url": { "type": "string" },
+        "storageKey": { "type": "string" },
         "width": { "type": "integer", "minimum": 1 },
         "height": { "type": "integer", "minimum": 1 },
         "visibility": { "$ref": "#/$defs/visibility" },

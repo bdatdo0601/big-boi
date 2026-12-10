@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/bdatdo0601/big-boi/internal/media"
 	"github.com/bdatdo0601/big-boi/internal/store"
 )
 
@@ -89,5 +90,44 @@ Body content with **markdown**.
 	docCount, graph, err := SyncObsidianDocsFolder(ctx, docsDir, repo, "2026-12-09T12:00:00Z")
 	if err != nil || docCount != 2 || len(graph.Nodes) != 2 || len(graph.Edges) != 1 {
 		t.Fatalf("SyncObsidianDocsFolder: count=%d graph=%+v err=%v", docCount, graph, err)
+	}
+
+	// Sync Obsidian attachment image referenced by ![[diagram.png]].
+	if err := os.MkdirAll(filepath.Join(postsDir, "attachments"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(postsDir, "attachments", "diagram.png"), []byte("png-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	postWithImg := `---
+id: post-obsidian-img
+title: Post With Diagram
+slug: post-with-diagram
+kind: article
+publish: true
+updatedAt: "2026-12-09T12:00:00Z"
+---
+
+Look at this: ![[diagram.png]]
+`
+	if err := os.WriteFile(filepath.Join(postsDir, "post-with-diagram.mdx"), []byte(postWithImg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SyncObsidianPostsFolder(ctx, postsDir, repo); err != nil {
+		t.Fatal(err)
+	}
+	mediaStore := media.NewLocalObjectStore(filepath.Join(tmpDir, "media"))
+	syncedAtt, err := SyncObsidianAttachments(ctx, postsDir, docsDir, repo, mediaStore)
+	if err != nil || syncedAtt != 1 {
+		t.Fatalf("SyncObsidianAttachments: count=%d err=%v", syncedAtt, err)
+	}
+	arts, err := repo.ListArtifacts(ctx, "public")
+	if err != nil || len(arts) != 1 || arts[0].Title != "diagram.png" || arts[0].StorageKey == "" {
+		t.Fatalf("expected public obsidian attachment artifact, got %+v err=%v", arts, err)
+	}
+	// Idempotent second run.
+	syncedAtt2, err := SyncObsidianAttachments(ctx, postsDir, docsDir, repo, mediaStore)
+	if err != nil || syncedAtt2 != 0 {
+		t.Fatalf("expected 0 on idempotent SyncObsidianAttachments, got %d err=%v", syncedAtt2, err)
 	}
 }

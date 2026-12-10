@@ -14,17 +14,20 @@ import (
 	"time"
 
 	"context"
+	"net/http"
 
+	"github.com/bdatdo0601/big-boi/internal/media"
 	"github.com/bdatdo0601/big-boi/internal/model"
 	"github.com/bdatdo0601/big-boi/internal/store"
 	"gopkg.in/yaml.v3"
 )
 
 var (
-	nonSlugRe   = regexp.MustCompile(`[^a-z0-9]+`)
-	wikiLinkRe  = regexp.MustCompile(`\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]`)
-	mdLinkRe    = regexp.MustCompile(`\[[^\]]+\]\(([^)#:\s]+\.mdx?)\)`)
-	frontMatter = "---\n"
+	nonSlugRe        = regexp.MustCompile(`[^a-z0-9]+`)
+	wikiLinkRe       = regexp.MustCompile(`\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]`)
+	imgEmbedTargetRe = regexp.MustCompile(`!\[\[([^\]|#]+)(?:\|[^\]]+)?\]\]`)
+	mdLinkRe         = regexp.MustCompile(`\[[^\]]+\]\(([^)#:\s]+\.mdx?)\)`)
+	frontMatter      = "---\n"
 )
 
 // Slugify converts arbitrary text into lowercase kebab-case.
@@ -493,4 +496,184 @@ func nonEmpty(v, fallback string) string {
 		return fallback
 	}
 	return v
+}
+
+// SyncObsidianAttachments scans Obsidian posts/docs for ![[image.ext]] embeds and uploads them to mediaStore.
+func SyncObsidianAttachments(
+	ctx context.Context,
+	postsDir, docsDir string,
+	repo *store.Repository,
+	mediaStore media.ObjectStore,
+) (int, error) {
+	if mediaStore == nil || repo == nil {
+		return 0, nil
+	}
+	posts, err := repo.ListPosts(ctx, false)
+	if err != nil {
+		return 0, err
+	}
+	docs, err := repo.ListDocs(ctx)
+	if err != nil {
+		return 0, err
+	}
+
+	type attachmentRef struct {
+		target     string
+		sourceFile string
+		isPublic   bool
+	}
+	refsByPath := make(map[string]attachmentRef)
+	collect := func(body, sourcePath string, isPublic bool) {
+		for _, m := range imgEmbedTargetRe.FindAllStringSubmatch(body, -1) {
+			if len(m) < 2 {
+				continue
+			}
+			target := strings.TrimSpace(m[1])
+			if !isSupportedImageExt(filepath.Ext(target)) {
+				continue
+			}
+			resolved := findAttachmentFile(target, sourcePath, postsDir, docsDir)
+			if resolved == "" {
+				continue
+			}
+			prev, exists := refsByPath[resolved]
+			if exists {
+				if isPublic {
+					prev.isPublic = true
+					refsByPath[resolved] = prev
+				}
+				continue
+			}
+			refsByPath[resolved] = attachmentRef{
+				target:     target,
+				sourceFile: sourcePath,
+				isPublic:   isPublic,
+			}
+		}
+	}
+	for _, p := range posts {
+		collect(p.Body, p.SourceFilePath, p.Published)
+	}
+	for _, d := range docs {
+		collect(d.Body, d.SourceFilePath, d.Published)
+	}
+
+	if len(refsByPath) == 0 {
+		return 0, nil
+	}
+
+	paths := make([]string, 0, len(refsByPath))
+	for p := range refsByPath {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+
+	synced := 0
+	nowISO := time.Now().UTC().Format(time.RFC3339)
+	for _, fp := range paths {
+		ref := refsByPath[fp]
+		data, rErr := os.ReadFile(fp)
+		if rErr != nil || len(data) == 0 {
+			continue
+		}
+		sha := store.SHA256Hex(string(data))
+		id := "obs-" + sha[:12]
+		assetKey := "asset://" + id
+		vis := "private"
+		if ref.isPublic {
+			vis = "public"
+		}
+		ext := strings.ToLower(filepath.Ext(fp))
+		mimeType := http.DetectContentType(data)
+		if ext == ".svg" {
+			mimeType = "image/svg+xml"
+		}
+
+		existing, _ := repo.GetArtifactByKey(ctx, assetKey)
+		if existing != nil && existing.Visibility == vis && existing.StorageKey != "" {
+			continue
+		}
+
+		var stored media.StoredObject
+		if existing != nil && existing.StorageKey != "" {
+			newKey := media.BuildKey(media.CategoryUploads, vis, sha, ext, "")
+			moved, mErr := mediaStore.Move(ctx, existing.StorageKey, newKey, nonEmpty(existing.MimeType, mimeType))
+			if mErr != nil {
+				return synced, mErr
+			}
+			stored = moved
+		} else {
+			putRes, pErr := mediaStore.Put(ctx, media.PutInput{
+				Category:    media.CategoryUploads,
+				Visibility:  vis,
+				SHA256:      sha,
+				Ext:         ext,
+				ContentType: mimeType,
+				Data:        data,
+			})
+			if pErr != nil {
+				return synced, pErr
+			}
+			stored = putRes
+		}
+
+		createdAt := nowISO
+		if existing != nil && existing.CreatedAt != "" {
+			createdAt = existing.CreatedAt
+		}
+		art := model.Artifact{
+			ID:         id,
+			AssetKey:   assetKey,
+			Kind:       "image",
+			Title:      filepath.Base(fp),
+			URL:        stored.PublicURL,
+			MimeType:   mimeType,
+			FilePath:   stored.LocalPath,
+			StorageKey: stored.StorageKey,
+			SHA256:     "sha256:" + sha,
+			Visibility: vis,
+			CreatedAt:  createdAt,
+		}
+		if _, sErr := repo.SaveArtifact(ctx, art); sErr != nil {
+			return synced, sErr
+		}
+		synced++
+	}
+	return synced, nil
+}
+
+func isSupportedImageExt(ext string) bool {
+	switch strings.ToLower(strings.TrimSpace(ext)) {
+	case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg":
+		return true
+	default:
+		return false
+	}
+}
+
+func findAttachmentFile(target, sourceFilePath, postsDir, docsDir string) string {
+	cleanTarget := filepath.FromSlash(strings.TrimSpace(target))
+	baseTarget := filepath.Base(cleanTarget)
+	var roots []string
+	if sourceFilePath != "" {
+		dir := filepath.Dir(sourceFilePath)
+		roots = append(roots, dir, filepath.Join(dir, "attachments"))
+	}
+	for _, d := range []string{postsDir, docsDir} {
+		if d != "" {
+			roots = append(roots, d, filepath.Join(d, "attachments"))
+		}
+	}
+	for _, root := range roots {
+		for _, rel := range []string{cleanTarget, baseTarget} {
+			if rel == "" || rel == "." {
+				continue
+			}
+			cand := filepath.Join(root, rel)
+			if info, err := os.Stat(cand); err == nil && !info.IsDir() {
+				return cand
+			}
+		}
+	}
+	return ""
 }

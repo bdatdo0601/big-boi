@@ -19,6 +19,7 @@ export interface PublicSiteConstructProps {
 
 export class PublicSiteConstruct extends Construct {
   public readonly siteBucket: s3.Bucket;
+  public readonly mediaBucket: s3.Bucket;
   public readonly distribution: cloudfront.Distribution;
   public readonly routerFunction: cloudfront.Function;
   public readonly certificate?: acm.Certificate;
@@ -39,6 +40,34 @@ export class PublicSiteConstruct extends Construct {
         {
           id: "abort-incomplete-multipart-uploads",
           abortIncompleteMultipartUploadAfter: cdk.Duration.days(7),
+          enabled: true,
+        },
+      ],
+    });
+
+    this.mediaBucket = new s3.Bucket(this, "MediaBucket", {
+      bucketName: `big-media-${config.stage}`,
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      versioned: true,
+      removalPolicy: config.stage === "prod" ? cdk.RemovalPolicy.RETAIN : cdk.RemovalPolicy.DESTROY,
+      autoDeleteObjects: config.stage !== "prod",
+      lifecycleRules: [
+        {
+          id: "abort-incomplete-multipart-uploads",
+          abortIncompleteMultipartUploadAfter: cdk.Duration.days(7),
+          enabled: true,
+        },
+        {
+          id: "expire-noncurrent-media-versions",
+          noncurrentVersionExpiration: cdk.Duration.days(30),
+          enabled: true,
+        },
+        {
+          id: "expire-soft-deleted-media",
+          tagFilters: { status: "deleted" },
+          expiration: cdk.Duration.days(14),
           enabled: true,
         },
       ],
@@ -110,6 +139,10 @@ export class PublicSiteConstruct extends Construct {
 
     const s3Origin = origins.S3BucketOrigin.withOriginAccessControl(this.siteBucket);
 
+    const mediaOrigin = origins.S3BucketOrigin.withOriginAccessControl(this.mediaBucket, {
+      originPath: "/public",
+    });
+
     let hostedZone: route53.IHostedZone | undefined;
     let domainNames: string[] | undefined;
 
@@ -164,6 +197,12 @@ export class PublicSiteConstruct extends Construct {
         },
         "/assets/*": {
           origin: s3Origin,
+          viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+          cachePolicy: immutableAssetCachePolicy,
+          responseHeadersPolicy: securityHeadersPolicy,
+        },
+        "/media/*": {
+          origin: mediaOrigin,
           viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
           cachePolicy: immutableAssetCachePolicy,
           responseHeadersPolicy: securityHeadersPolicy,

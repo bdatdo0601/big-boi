@@ -15,6 +15,7 @@ import (
 
 	"github.com/bdatdo0601/big-boi/internal/content"
 	"github.com/bdatdo0601/big-boi/internal/ingest"
+	"github.com/bdatdo0601/big-boi/internal/media"
 	"github.com/bdatdo0601/big-boi/internal/model"
 	"github.com/bdatdo0601/big-boi/internal/publish"
 	"github.com/bdatdo0601/big-boi/internal/resume"
@@ -26,6 +27,7 @@ type Deps struct {
 	Repo             *store.Repository
 	ObsidianPostsDir string
 	MediaDir         string
+	MediaStore       media.ObjectStore
 	PublishConfig    publish.Config
 	FleetEmitter     publish.FleetEventEmitter
 	TypstRunner      resume.TypstRunner
@@ -593,12 +595,32 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 		if err != nil {
 			return errJSON(err), true
 		}
-		if err := os.MkdirAll(deps.MediaDir, 0o755); err != nil {
-			return errJSON(err), true
-		}
-		pdfPath := filepath.Join(deps.MediaDir, "resume-"+variant.ID+".pdf")
-		if err := os.WriteFile(pdfPath, compiled.PDFBytes, 0o644); err != nil {
-			return errJSON(err), true
+		var (
+			pdfPath    string
+			storageKey string
+		)
+		if deps.MediaStore != nil {
+			stored, sErr := deps.MediaStore.Put(ctx, media.PutInput{
+				Category:    media.CategoryResumes,
+				Visibility:  "private",
+				VariantID:   variant.ID,
+				Ext:         ".pdf",
+				ContentType: "application/pdf",
+				Data:        compiled.PDFBytes,
+			})
+			if sErr != nil {
+				return errJSON(sErr), true
+			}
+			storageKey = stored.StorageKey
+			pdfPath = stored.LocalPath
+		} else {
+			if err := os.MkdirAll(deps.MediaDir, 0o755); err != nil {
+				return errJSON(err), true
+			}
+			pdfPath = filepath.Join(deps.MediaDir, "resume-"+variant.ID+".pdf")
+			if err := os.WriteFile(pdfPath, compiled.PDFBytes, 0o644); err != nil {
+				return errJSON(err), true
+			}
 		}
 		assetKey := "asset://resume-" + variant.ID + ".pdf"
 		vis := "private"
@@ -611,6 +633,7 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 			Kind:       "pdf",
 			Title:      variant.Name,
 			FilePath:   pdfPath,
+			StorageKey: storageKey,
 			MimeType:   "application/pdf",
 			Visibility: vis,
 			CreatedAt:  nowISO,
