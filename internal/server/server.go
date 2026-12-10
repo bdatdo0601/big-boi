@@ -2905,6 +2905,14 @@ func registerFleetEventStreamAndBlueskyRoutes(
 				return
 			}
 		}
+		if offlineFallback {
+			reason := extractCompactFleetError(status, respBytes)
+			writeJSON(w, http.StatusOK, map[string]any{
+				"available": false,
+				"reason":    reason,
+			})
+			return
+		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(status)
 		_, _ = w.Write(respBytes)
@@ -3022,6 +3030,25 @@ func extractBlueskyPullStatus(statusMap map[string]any) map[string]any {
 		}
 	}
 	return nil
+}
+
+func extractCompactFleetError(status int, body []byte) string {
+	var errResp struct {
+		Error   string `json:"error"`
+		Message string `json:"message"`
+	}
+	_ = json.Unmarshal(body, &errResp)
+	msg := cmp.Or(strings.TrimSpace(errResp.Error), strings.TrimSpace(errResp.Message))
+	if msg == "" {
+		msg = strings.Join(strings.Fields(string(body)), " ")
+	}
+	if len(msg) > 200 {
+		msg = msg[:197] + "..."
+	}
+	if msg == "" {
+		return fmt.Sprintf("Fleet HTTP %d", status)
+	}
+	return fmt.Sprintf("Fleet HTTP %d: %s", status, msg)
 }
 
 func deriveTitleFromFilename(filename string) string {

@@ -19,7 +19,6 @@ import {
   getPublishStatus,
   listArtifacts,
   listCuratedEvents,
-  listEventRules,
   listMediaReviews,
   listPosts,
   listPublicEventsPreview,
@@ -32,7 +31,6 @@ import {
   PublishStatusSchema,
   type Artifact,
   type CuratedEvent,
-  type EventRule,
   type MasterPortfolio,
   type MediaReview,
   type PostDocument,
@@ -122,7 +120,6 @@ export function App() {
   const [references, setReferences] = useState<Reference[]>([]);
   const [events, setEvents] = useState<PublicEvent[]>([]);
   const [curatedEvents, setCuratedEvents] = useState<CuratedEvent[]>([]);
-  const [eventRules, setEventRules] = useState<EventRule[]>([]);
   const [mediaReviews, setMediaReviews] = useState<MediaReview[]>([]);
   const suppressEventsSseUntilRef = useRef<number>(0);
 
@@ -159,15 +156,13 @@ export function App() {
   }, []);
 
   const refreshEventsOnly = useCallback(async () => {
-    const [nextEvents, nextCuratedEvents, nextEventRules] = await Promise.all([
+    const [nextEvents, nextCuratedEvents] = await Promise.all([
       listPublicEventsPreview(),
       listCuratedEvents(),
-      listEventRules(),
     ]);
 
     setEvents(nextEvents);
     setCuratedEvents(nextCuratedEvents);
-    setEventRules(nextEventRules);
   }, []);
 
   const refreshAll = useCallback(async () => {
@@ -179,7 +174,6 @@ export function App() {
       nextRefs,
       nextEvents,
       nextCuratedEvents,
-      nextEventRules,
       nextMedia,
     ] = await Promise.all([
       listPosts(),
@@ -189,7 +183,6 @@ export function App() {
       listReferences(),
       listPublicEventsPreview(),
       listCuratedEvents(),
-      listEventRules(),
       listMediaReviews(),
     ]);
 
@@ -200,7 +193,6 @@ export function App() {
     setReferences(nextRefs);
     setEvents(nextEvents);
     setCuratedEvents(nextCuratedEvents);
-    setEventRules(nextEventRules);
     setMediaReviews(nextMedia);
   }, []);
 
@@ -400,9 +392,9 @@ export function App() {
       return {
         plugin: "big-boi",
         view: "studio_events",
-        title: "Events & Filter Rules",
+        title: "Public Stream",
         url: origin,
-        summary: `${String(eventRules.length)} filter rules, ${String(curatedEvents.length)} stored events`,
+        summary: `${String(events.length)} public events, ${String(curatedEvents.length)} stored`,
       };
     }
 
@@ -424,7 +416,6 @@ export function App() {
     mediaReviews.length,
     references.length,
     events.length,
-    eventRules.length,
     curatedEvents.length,
   ]);
 
@@ -670,10 +661,10 @@ export function App() {
             }`}
           >
             <Activity className="h-3.5 w-3.5" />
-            Events &amp; Rules
-            {eventRules.length > 0 && (
+            Public Stream
+            {events.length > 0 && (
               <span className="rounded-full border border-border bg-popover px-1.5 py-0.5 text-[10px] font-semibold text-primary">
-                {String(eventRules.length)}
+                {String(events.length)}
               </span>
             )}
           </button>
@@ -728,10 +719,7 @@ export function App() {
           <EventCuratorView
             events={curatedEvents}
             publicEvents={events}
-            rules={eventRules}
             onEventsChange={applyCuratedEventsUpdate}
-            onPublicEventsChange={setEvents}
-            onRulesChange={setEventRules}
             onRefreshEvents={refreshEventsOnly}
             onPostPromoted={refreshAll}
             onLocalEventMutation={markLocalEventMutation}
