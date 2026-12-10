@@ -11,6 +11,7 @@ export const ArtifactSchema = z.object({
   caption: z.string().optional(),
   alt: z.string().optional(),
   url: z.string().optional(),
+  mimeType: z.string().optional(),
   width: z.number().int().positive().optional(),
   height: z.number().int().positive().optional(),
   visibility: VisibilitySchema,

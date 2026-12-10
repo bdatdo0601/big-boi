@@ -39,6 +39,9 @@ const PortfolioGetSchema = z.object({
 });
 
 const ArtifactsListSchema = z.object({ artifacts: z.array(ArtifactSchema) });
+const ArtifactSingleSchema = z.object({ artifact: ArtifactSchema });
+const ArtifactDeleteSchema = z.object({ ok: z.boolean(), id: z.string() });
+const RestoreLegacyGallerySchema = z.object({ restored: z.number(), total: z.number() });
 const ResumesListSchema = z.object({ resumes: z.array(ResumeVersionSchema) });
 const ResumeTailorResultSchema = z.object({ version: ResumeVersionSchema });
 const ReferencesListSchema = z.object({ references: z.array(ReferenceSchema) });
@@ -173,20 +176,50 @@ export async function savePortfolio(portfolio: MasterPortfolio): Promise<void> {
   });
 }
 
+export function artifactFileUrl(id: string): string {
+  return `/api/artifacts/${encodeURIComponent(id)}/file`;
+}
+
+export function deriveImageTitle(filename: string): string {
+  const base = filename.split(/[/\\]/).pop() ?? filename;
+  const dotIdx = base.lastIndexOf(".");
+  const stem = dotIdx >= 0 ? base.slice(0, dotIdx) : base;
+  const cleaned = stem.replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
+
+  return cleaned.length > 0 ? cleaned : "Untitled Image";
+}
+
 export async function listArtifacts(): Promise<Artifact[]> {
   return (await fetchJson("/api/artifacts", ArtifactsListSchema)).artifacts;
 }
 
 export async function uploadArtifact(input: {
-  readonly title: string;
+  readonly title?: string | undefined;
   readonly kind: "image" | "diagram" | "video" | "pdf";
   readonly visibility: "private" | "public";
+  readonly gallery?: boolean | undefined;
+  readonly caption?: string | undefined;
+  readonly alt?: string | undefined;
   readonly file: File;
 }): Promise<Artifact> {
   const form = new FormData();
-  form.set("title", input.title);
+  const title = input.title?.trim() ?? "";
+
+  if (title.length > 0) {
+    form.set("title", title);
+  }
+
+  if (input.caption !== undefined && input.caption.trim().length > 0) {
+    form.set("caption", input.caption.trim());
+  }
+
+  if (input.alt !== undefined && input.alt.trim().length > 0) {
+    form.set("alt", input.alt.trim());
+  }
+
   form.set("kind", input.kind);
   form.set("visibility", input.visibility);
+  form.set("gallery", input.gallery === true ? "true" : "false");
   form.set("file", input.file);
 
   const response = await fetch("/api/artifacts", {
@@ -196,10 +229,56 @@ export async function uploadArtifact(input: {
   });
 
   if (!response.ok) {
-    throw new Error(`Artifact upload failed (${String(response.status)})`);
+    let detail = "";
+
+    try {
+      const parsedErr = ApiErrorBodySchema.safeParse(await response.json());
+
+      if (parsedErr.success && parsedErr.data.error !== undefined) {
+        detail = `: ${parsedErr.data.error}`;
+      }
+    } catch (parseErr) {
+      detail = parseErr instanceof Error ? "" : "";
+    }
+
+    throw new Error(`Artifact upload failed (${String(response.status)})${detail}`);
   }
 
-  return z.object({ artifact: ArtifactSchema }).parse(await response.json()).artifact;
+  return ArtifactSingleSchema.parse(await response.json()).artifact;
+}
+
+export async function updateArtifact(
+  id: string,
+  patch: {
+    readonly title?: string | undefined;
+    readonly caption?: string | undefined;
+    readonly alt?: string | undefined;
+    readonly visibility?: "private" | "public" | undefined;
+    readonly gallery?: boolean | undefined;
+  },
+): Promise<Artifact> {
+  return (
+    await fetchJson(`/api/artifacts/${encodeURIComponent(id)}`, ArtifactSingleSchema, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(patch),
+    })
+  ).artifact;
+}
+
+export async function deleteArtifact(id: string): Promise<void> {
+  await fetchJson(`/api/artifacts/${encodeURIComponent(id)}`, ArtifactDeleteSchema, {
+    method: "DELETE",
+  });
+}
+
+export async function restoreLegacyGallery(): Promise<{
+  readonly restored: number;
+  readonly total: number;
+}> {
+  return fetchJson("/api/artifacts/restore-legacy", RestoreLegacyGallerySchema, {
+    method: "POST",
+  });
 }
 
 export async function listResumes(): Promise<ResumeVersion[]> {

@@ -155,6 +155,12 @@ func runServe(args []string) error {
 	}
 	defer func() { _ = closeStore() }()
 
+	if imported, gErr := store.EnsureLegacyGalleryImported(ctx, repo); gErr != nil {
+		log.Printf("legacy gallery import warning: %v", gErr)
+	} else if imported > 0 {
+		log.Printf("imported %d legacy gallery photos", imported)
+	}
+
 	if _, err := content.SyncObsidianPostsFolder(ctx, postsDir, repo); err != nil {
 		log.Printf("obsidian posts sync warning: %v", err)
 	}

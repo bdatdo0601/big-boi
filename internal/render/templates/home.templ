@@ -294,7 +294,7 @@ templ HomePage(
 					</div>
 				} else {
 					<div data-photo-gallery class="w-full">
-						<div data-gallery-columns class="flex w-full items-start gap-5">
+						<div data-gallery-columns class="grid w-full grid-cols-1 items-start gap-5 sm:grid-cols-2 lg:grid-cols-3">
 							for _, photo := range galleryPhotos {
 								<div
 									data-gallery-item

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { resolvePostBadge } from "../src/api/client.js";
+import { artifactFileUrl, deriveImageTitle, resolvePostBadge } from "../src/api/client.js";
 import type { PostDocument } from "../src/api/schema.js";
 
 function makePost(overrides: {
@@ -50,5 +50,12 @@ describe("Studio client helpers", () => {
         makePost({ status: "archived", publish: false, hasUnpublishedChanges: false }),
       ),
     ).toEqual({ label: "Archived", tone: "zinc" });
+  });
+
+  it("derives readable image titles and artifact file URLs", () => {
+    expect(deriveImageTitle("PXL_2026-sunset_beach.jpg")).toBe("PXL 2026 sunset beach");
+    expect(deriveImageTitle("vacation")).toBe("vacation");
+    expect(deriveImageTitle(".png")).toBe("Untitled Image");
+    expect(artifactFileUrl("art-123/4")).toBe("/api/artifacts/art-123%2F4/file");
   });
 });

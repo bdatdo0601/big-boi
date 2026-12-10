@@ -170,12 +170,15 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 		return BuildReport{}, err
 	}
 
-	var galleryPhotos []model.GalleryPhoto
+	galleryPhotos := make([]model.GalleryPhoto, 0)
 	for _, art := range artifacts {
 		if art.Gallery {
 			imgURL := art.URL
-			if imgURL == "" {
+			if imgURL == "" && art.FilePath != "" {
 				imgURL = "/assets/" + filepath.Base(art.FilePath)
+			}
+			if imgURL == "" {
+				continue
 			}
 			galleryPhotos = append(galleryPhotos, model.GalleryPhoto{Key: art.Title, URL: imgURL})
 		}
@@ -428,14 +431,15 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 	// JSON data endpoints.
 	searchIndex := buildSearchIndex(posts, docs, publicRefs)
 	jsonFiles := map[string]any{
-		"data/portfolio.json":    publicPortfolio,
-		"data/resume.json":       resumePortfolio,
-		"data/posts.json":        posts,
-		"data/docs.json":         docs,
-		"data/graph.json":        graph,
-		"data/references.json":   publicRefs,
-		"data/changelogs.json":   changelogs,
-		"data/search-index.json": searchIndex,
+		"data/portfolio.json":     publicPortfolio,
+		"data/resume.json":        resumePortfolio,
+		"data/posts.json":         posts,
+		"data/docs.json":          docs,
+		"data/graph.json":         graph,
+		"data/references.json":    publicRefs,
+		"data/gallery.json":       galleryPhotos,
+		"data/changelogs.json":    changelogs,
+		"data/search-index.json":  searchIndex,
 		"data/events/latest.json": firstFeed,
 	}
 	for page := 1; page*eventPageSize < len(publicEvents); page++ {

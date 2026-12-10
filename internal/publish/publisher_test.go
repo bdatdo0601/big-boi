@@ -88,13 +88,14 @@ func TestS3DiffSyncSkipsUnchangedAndDeletesStaleManagedOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	manifestBytes, _ := json.Marshal(siteKeysManifest{Keys: []string{"index.html", "stale.html"}})
+	manifestBytes, _ := json.Marshal(siteKeysManifest{Keys: []string{"index.html", "stale.html", "assets/legacy/PHOTO_UPLOAD/paintball.jpeg"}})
 	fake := &fakeS3API{
 		objects: map[string][]byte{
-			"index.html":            []byte("<h1>Hi</h1>"),
-			"stale.html":            []byte("old"),
-			"images/legacy-pic.jpg": []byte("keep-me"),
-			s3SiteManifestKey:       manifestBytes,
+			"index.html":                                 []byte("<h1>Hi</h1>"),
+			"stale.html":                                 []byte("old"),
+			"images/legacy-pic.jpg":                      []byte("keep-me"),
+			"assets/legacy/PHOTO_UPLOAD/paintball.jpeg": []byte("keep-legacy-gallery"),
+			s3SiteManifestKey:                            manifestBytes,
 		},
 	}
 
@@ -108,6 +109,9 @@ func TestS3DiffSyncSkipsUnchangedAndDeletesStaleManagedOnly(t *testing.T) {
 	}
 	if _, ok := fake.objects["images/legacy-pic.jpg"]; !ok {
 		t.Fatal("legacy unmanaged image was unexpectedly deleted")
+	}
+	if _, ok := fake.objects["assets/legacy/PHOTO_UPLOAD/paintball.jpeg"]; !ok {
+		t.Fatal("legacy gallery image under assets/legacy/ was unexpectedly deleted")
 	}
 	if _, ok := fake.objects["stale.html"]; ok {
 		t.Fatal("stale managed file was not deleted")

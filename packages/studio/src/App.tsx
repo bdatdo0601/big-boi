@@ -2,6 +2,7 @@ import {
   Bookmark,
   Briefcase,
   FileText,
+  Images,
   Lock,
   MessageSquare,
   Rocket,
@@ -30,11 +31,12 @@ import type {
 } from "./api/schema.js";
 import { AssistantPanel, type StudioEmbedContext } from "./components/AssistantPanel.js";
 import { BlogEditorView } from "./components/BlogEditorView.js";
+import { GalleryView } from "./components/GalleryView.js";
 import { PortfolioView } from "./components/PortfolioView.js";
 import { ReferencesEventsView } from "./components/ReferencesEventsView.js";
 import { ResumeStudioView } from "./components/ResumeStudioView.js";
 
-type StudioTab = "posts" | "portfolio" | "resumes" | "references";
+type StudioTab = "posts" | "gallery" | "portfolio" | "resumes" | "references";
 
 export function App() {
   const [auth, setAuth] = useState<AuthMeResponse | null>(null);
@@ -93,6 +95,7 @@ export function App() {
     const source = new EventSource("/api/sse");
     source.addEventListener("ready", () => setSseConnected(true));
     source.addEventListener("post.updated", () => void refreshAll());
+    source.addEventListener("artifact.updated", () => void refreshAll());
     source.addEventListener("reference.saved", () => void refreshAll());
     source.addEventListener("portfolio.updated", () => void refreshAll());
     source.addEventListener("resume.generated", () => void refreshAll());
@@ -132,6 +135,16 @@ export function App() {
       };
     }
 
+    if (activeTab === "gallery") {
+      return {
+        plugin: "big-boi",
+        view: "studio_gallery",
+        title: "Gallery & Images",
+        url: origin,
+        summary: `${String(artifacts.length)} stored artifacts`,
+      };
+    }
+
     if (activeTab === "portfolio") {
       return {
         plugin: "big-boi",
@@ -157,6 +170,7 @@ export function App() {
     resumes,
     selectedResumeId,
     portfolio,
+    artifacts.length,
     references.length,
     events.length,
   ]);
@@ -262,6 +276,18 @@ export function App() {
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab("gallery")}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded px-3 py-1.5 text-xs font-semibold ${
+              activeTab === "gallery"
+                ? "bg-muted text-primary"
+                : "text-muted-foreground hover:text-primary"
+            }`}
+          >
+            <Images className="h-3.5 w-3.5" />
+            Gallery &amp; Images
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab("portfolio")}
             className={`inline-flex shrink-0 items-center gap-1.5 rounded px-3 py-1.5 text-xs font-semibold ${
               activeTab === "portfolio"
@@ -319,6 +345,7 @@ export function App() {
             onRefresh={refreshAll}
           />
         )}
+        {activeTab === "gallery" && <GalleryView artifacts={artifacts} onRefresh={refreshAll} />}
         {activeTab === "portfolio" && (
           <PortfolioView portfolio={portfolio} artifacts={artifacts} onRefresh={refreshAll} />
         )}

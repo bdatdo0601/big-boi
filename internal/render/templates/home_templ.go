@@ -1273,7 +1273,7 @@ func HomePage(
 					return templ_7745c5c3_Err
 				}
 			} else {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 122, "<div data-photo-gallery class=\"w-full\"><div data-gallery-columns class=\"flex w-full items-start gap-5\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 122, "<div data-photo-gallery class=\"w-full\"><div data-gallery-columns class=\"grid w-full grid-cols-1 items-start gap-5 sm:grid-cols-2 lg:grid-cols-3\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

@@ -221,14 +221,23 @@ function wirePhotoGallery(root: HTMLElement): void {
     }
   };
 
+  let lastColCount = 0;
+
   const relayoutMasonry = (): void => {
     const colCount = window.innerWidth < 640 ? 1 : window.innerWidth < 1024 ? 2 : 3;
+
+    if (colCount === lastColCount) {
+      return;
+    }
+
+    lastColCount = colCount;
     const grid = queryHtml("[data-gallery-columns]", root);
 
     if (grid === null) {
       return;
     }
 
+    grid.className = "flex w-full items-start gap-5";
     const cols: HTMLElement[] = [];
 
     for (let i = 0; i < colCount; i += 1) {
@@ -249,7 +258,18 @@ function wirePhotoGallery(root: HTMLElement): void {
   };
 
   relayoutMasonry();
-  window.addEventListener("resize", relayoutMasonry);
+
+  const onResize = (): void => {
+    if (!root.isConnected) {
+      window.removeEventListener("resize", onResize);
+
+      return;
+    }
+
+    relayoutMasonry();
+  };
+
+  window.addEventListener("resize", onResize);
 
   for (const [idx, item] of items.entries()) {
     let active = false;
@@ -313,6 +333,28 @@ function wirePhotoGallery(root: HTMLElement): void {
     queryHtml("[data-lightbox-next]", lightbox)?.addEventListener("click", () => {
       openAt(activeIndex + 1);
     });
+
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (!root.isConnected) {
+        window.removeEventListener("keydown", onKeyDown);
+
+        return;
+      }
+
+      if (lightbox.classList.contains("hidden")) {
+        return;
+      }
+
+      if (e.key === "Escape") {
+        closeLightbox();
+      } else if (e.key === "ArrowLeft") {
+        openAt(activeIndex - 1);
+      } else if (e.key === "ArrowRight") {
+        openAt(activeIndex + 1);
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
   }
 }
 
