@@ -49,8 +49,14 @@ export function MediaView(props: MediaViewProps) {
   const [selectedId, setSelectedId] = useState<string | null>(props.media[0]?.id ?? null);
 
   const [syncing, setSyncing] = useState(false);
+  const [retryingPosters, setRetryingPosters] = useState(false);
   const [saving, setSaving] = useState(false);
   const [refreshingPoster, setRefreshingPoster] = useState(false);
+
+  const missingPosterCount = useMemo(
+    () => props.media.filter((item) => resolvePosterSrc(item) === null).length,
+    [props.media],
+  );
 
   const selectedItem = props.media.find((item) => item.id === selectedId) ?? props.media[0] ?? null;
 
@@ -156,6 +162,20 @@ export function MediaView(props: MediaViewProps) {
     }
   }
 
+  async function handleRetryMissingPosters(): Promise<void> {
+    setRetryingPosters(true);
+
+    try {
+      const res = await syncObsidianVault({ retryMissingPosters: true });
+      await props.onRefresh();
+      props.onToast?.(
+        `Retried missing posters: ${String(res.media.postersLoaded)} poster(s) loaded.`,
+      );
+    } finally {
+      setRetryingPosters(false);
+    }
+  }
+
   async function handleSaveSelected(): Promise<void> {
     if (selectedItem === null) {
       return;
@@ -216,15 +236,31 @@ export function MediaView(props: MediaViewProps) {
             </h2>
           </div>
 
-          <button
-            type="button"
-            disabled={syncing}
-            onClick={() => void handleSyncVault()}
-            className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2.5 py-1 text-xs font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
-            {syncing ? "Syncing..." : "Sync Vault"}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {missingPosterCount > 0 ? (
+              <button
+                type="button"
+                disabled={retryingPosters || syncing}
+                onClick={() => void handleRetryMissingPosters()}
+                className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2.5 py-1 text-xs font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
+              >
+                <Sparkles className={`h-3.5 w-3.5 ${retryingPosters ? "animate-pulse" : ""}`} />
+                {retryingPosters
+                  ? "Retrying Posters..."
+                  : `Retry Missing Posters (${String(missingPosterCount)})`}
+              </button>
+            ) : null}
+
+            <button
+              type="button"
+              disabled={syncing || retryingPosters}
+              onClick={() => void handleSyncVault()}
+              className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2.5 py-1 text-xs font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
+              {syncing ? "Syncing..." : "Sync Vault"}
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">

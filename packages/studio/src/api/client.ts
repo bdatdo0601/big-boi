@@ -222,7 +222,17 @@ export async function deletePost(id: string): Promise<void> {
   );
 }
 
-export async function syncObsidianVault(): Promise<ObsidianSyncResult> {
+export async function syncObsidianVault(options?: {
+  readonly retryMissingPosters?: boolean;
+}): Promise<ObsidianSyncResult> {
+  if (options?.retryMissingPosters === true) {
+    return fetchJson("/api/obsidian/sync", ObsidianSyncResultSchema, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ retryMissingPosters: true }),
+    });
+  }
+
   return fetchJson("/api/obsidian/sync", ObsidianSyncResultSchema, {
     method: "POST",
   });

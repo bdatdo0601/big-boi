@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	_ "image/gif"
@@ -1200,6 +1201,18 @@ func NewHandler(cfg Config) http.Handler {
 	}))
 
 	mux.HandleFunc("POST /api/obsidian/sync", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			RetryMissingPosters bool `json:"retryMissingPosters"`
+		}
+		if r.Body != nil {
+			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+				return
+			}
+		}
+		qRetry := strings.TrimSpace(r.URL.Query().Get("retryMissingPosters"))
+		retryMissing := req.RetryMissingPosters || strings.EqualFold(qRetry, "true") || qRetry == "1"
+
 		syncMu.Lock()
 		defer syncMu.Unlock()
 
@@ -1208,7 +1221,14 @@ func NewHandler(cfg Config) http.Handler {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		mediaRes, err := content.SyncObsidianMediaFolder(r.Context(), cfg.ObsidianMediaDir, cfg.Repo, mediaStore, posterFetcher)
+		mediaRes, err := content.SyncObsidianMediaFolderWithOptions(
+			r.Context(),
+			cfg.ObsidianMediaDir,
+			cfg.Repo,
+			mediaStore,
+			posterFetcher,
+			content.MediaSyncOptions{RetryNotFound: retryMissing},
+		)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return

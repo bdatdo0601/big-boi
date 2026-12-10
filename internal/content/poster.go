@@ -1,13 +1,16 @@
 package content
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -17,6 +20,12 @@ import (
 )
 
 const maxPosterBytes = 10 << 20
+
+var (
+	trailingYearRe = regexp.MustCompile(`(?i)\s*(?:\(\s*((?:19|20)\d{2})\s*\)|((?:19|20)\d{2}))\s*$`)
+	parenSuffixRe  = regexp.MustCompile(`\s*\([^)]*\)\s*`)
+	partSuffixRe   = regexp.MustCompile(`(?i)\s+(?:part|pt\.?)\s+(?:\d+|i{1,3}|iv|vi{0,3}|one|two|three)\s*$`)
+)
 
 // PosterResult describes the outcome of a poster lookup and caching pass.
 type PosterResult struct {
@@ -37,6 +46,7 @@ type HTTPPosterFetcher struct {
 	TMDBImageBaseURL        string
 	TVMazeBaseURL           string
 	JikanBaseURL            string
+	AniListBaseURL          string
 	OpenLibraryBaseURL      string
 	OpenLibraryCoverBaseURL string
 	ITunesBaseURL           string
@@ -130,9 +140,85 @@ func (f *HTTPPosterFetcher) client() *http.Client {
 	return &http.Client{Timeout: 8 * time.Second}
 }
 
+type tmdbSearchCandidate struct {
+	query string
+	year  string
+}
+
+func normalizeTMDBKey(raw string) (string, bool) {
+	key := strings.TrimSpace(raw)
+	if len(key) >= 7 && strings.EqualFold(key[:7], "bearer ") {
+		key = strings.TrimSpace(key[7:])
+	}
+	if key == "" {
+		return "", false
+	}
+	isBearer := strings.Contains(key, ".") || len(key) > 40
+	return key, isBearer
+}
+
+func stripParenText(title string) string {
+	cleaned := parenSuffixRe.ReplaceAllString(title, " ")
+	return strings.Join(strings.Fields(cleaned), " ")
+}
+
+func buildTMDBSearchQueries(title string) []tmdbSearchCandidate {
+	clean := strings.TrimSpace(title)
+	if clean == "" {
+		return nil
+	}
+	var candidates []tmdbSearchCandidate
+	seen := make(map[tmdbSearchCandidate]bool)
+	add := func(q, y string) {
+		q = strings.Join(strings.Fields(q), " ")
+		if q == "" {
+			return
+		}
+		cand := tmdbSearchCandidate{query: q, year: y}
+		if !seen[cand] {
+			seen[cand] = true
+			candidates = append(candidates, cand)
+		}
+	}
+
+	add(clean, "")
+
+	if m := trailingYearRe.FindStringSubmatchIndex(clean); len(m) >= 6 {
+		year := ""
+		if m[2] >= 0 {
+			year = clean[m[2]:m[3]]
+		} else if m[4] >= 0 {
+			year = clean[m[4]:m[5]]
+		}
+		stripped := strings.TrimSpace(clean[:m[0]])
+		if stripped != "" && year != "" {
+			add(stripped, year)
+			add(stripped, "")
+		}
+	}
+
+	if noParen := stripParenText(clean); noParen != "" && noParen != clean {
+		add(noParen, "")
+	}
+
+	for _, base := range []string{clean, stripParenText(clean)} {
+		if base == "" {
+			continue
+		}
+		if loc := partSuffixRe.FindStringIndex(base); loc != nil {
+			noPart := strings.TrimSpace(base[:loc[0]])
+			if noPart != "" {
+				add(noPart, "")
+			}
+		}
+	}
+
+	return candidates
+}
+
 func (f *HTTPPosterFetcher) lookupPosterURL(ctx context.Context, title, mediaType string) string {
 	lowerType := strings.ToLower(strings.TrimSpace(mediaType))
-	if strings.TrimSpace(f.TMDBAPIKey) != "" &&
+	if key, _ := normalizeTMDBKey(f.TMDBAPIKey); key != "" &&
 		(lowerType == "" || lowerType == "media" || lowerType == "movie" || lowerType == "film" ||
 			lowerType == "tv-series" || lowerType == "tv" || lowerType == "series" || lowerType == "anime" || lowerType == "documentary") {
 		if u := f.lookupTMDB(ctx, title, lowerType); u != "" {
@@ -145,10 +231,18 @@ func (f *HTTPPosterFetcher) lookupPosterURL(ctx context.Context, title, mediaTyp
 		if u := f.lookupTVMaze(ctx, title); u != "" {
 			return u
 		}
+		if stripped := stripParenText(title); stripped != "" && stripped != title {
+			if u := f.lookupTVMaze(ctx, stripped); u != "" {
+				return u
+			}
+		}
 		if u := f.lookupJikan(ctx, title, "anime"); u != "" {
 			return u
 		}
 	case "anime":
+		if u := f.lookupAniList(ctx, title, "ANIME"); u != "" {
+			return u
+		}
 		if u := f.lookupJikan(ctx, title, "anime"); u != "" {
 			return u
 		}
@@ -156,7 +250,13 @@ func (f *HTTPPosterFetcher) lookupPosterURL(ctx context.Context, title, mediaTyp
 			return u
 		}
 	case "manga":
+		if u := f.lookupAniList(ctx, title, "MANGA"); u != "" {
+			return u
+		}
 		if u := f.lookupJikan(ctx, title, "manga"); u != "" {
+			return u
+		}
+		if u := f.lookupOpenLibrary(ctx, title); u != "" {
 			return u
 		}
 	case "book", "books", "novel":
@@ -182,7 +282,7 @@ func (f *HTTPPosterFetcher) lookupPosterURL(ctx context.Context, title, mediaTyp
 }
 
 func (f *HTTPPosterFetcher) lookupTMDB(ctx context.Context, title, lowerType string) string {
-	key := strings.TrimSpace(f.TMDBAPIKey)
+	key, isBearer := normalizeTMDBKey(f.TMDBAPIKey)
 	if key == "" {
 		return ""
 	}
@@ -197,28 +297,116 @@ func (f *HTTPPosterFetcher) lookupTMDB(ctx context.Context, title, lowerType str
 		kindPath = "movie"
 	}
 
-	target := fmt.Sprintf("%s/search/%s?query=%s&include_adult=false&language=en-US&page=1", base, kindPath, url.QueryEscape(title))
-	headers := map[string]string{"Accept": "application/json"}
-	if strings.Contains(key, ".") || len(key) > 40 {
-		headers["Authorization"] = "Bearer " + key
-	} else {
-		target += "&api_key=" + url.QueryEscape(key)
+	candidates := buildTMDBSearchQueries(title)
+	if u := f.searchTMDBPath(ctx, base, imgBase, kindPath, key, isBearer, candidates); u != "" {
+		return u
 	}
-
-	var out struct {
-		Results []struct {
-			PosterPath string `json:"poster_path"`
-		} `json:"results"`
-	}
-	if err := f.getJSON(ctx, target, headers, &out); err != nil {
-		return ""
-	}
-	for _, item := range out.Results {
-		if strings.TrimSpace(item.PosterPath) != "" {
-			return imgBase + item.PosterPath
+	if kindPath != "multi" {
+		var multiCandidates []tmdbSearchCandidate
+		seenMulti := make(map[string]bool)
+		for _, c := range candidates {
+			if !seenMulti[c.query] {
+				seenMulti[c.query] = true
+				multiCandidates = append(multiCandidates, tmdbSearchCandidate{query: c.query})
+			}
+		}
+		if u := f.searchTMDBPath(ctx, base, imgBase, "multi", key, isBearer, multiCandidates); u != "" {
+			return u
 		}
 	}
 	return ""
+}
+
+func (f *HTTPPosterFetcher) searchTMDBPath(
+	ctx context.Context,
+	base, imgBase, kindPath, key string,
+	isBearer bool,
+	candidates []tmdbSearchCandidate,
+) string {
+	for _, cand := range candidates {
+		target := fmt.Sprintf("%s/search/%s?query=%s&include_adult=false&language=en-US&page=1", base, kindPath, url.QueryEscape(cand.query))
+		if cand.year != "" {
+			switch kindPath {
+			case "movie":
+				target += "&year=" + url.QueryEscape(cand.year)
+			case "tv":
+				target += "&first_air_date_year=" + url.QueryEscape(cand.year)
+			}
+		}
+		headers := map[string]string{"Accept": "application/json"}
+		if isBearer {
+			headers["Authorization"] = "Bearer " + key
+		} else {
+			target += "&api_key=" + url.QueryEscape(key)
+		}
+
+		var out struct {
+			Results []struct {
+				MediaType  string `json:"media_type"`
+				PosterPath string `json:"poster_path"`
+			} `json:"results"`
+		}
+		if err := f.getJSON(ctx, target, headers, &out); err != nil {
+			log.Printf("tmdb poster lookup (%s %q) warning: %v", kindPath, cand.query, err)
+			continue
+		}
+		for _, item := range out.Results {
+			if strings.EqualFold(strings.TrimSpace(item.MediaType), "person") {
+				continue
+			}
+			if strings.TrimSpace(item.PosterPath) != "" {
+				return imgBase + item.PosterPath
+			}
+		}
+	}
+	return ""
+}
+
+func (f *HTTPPosterFetcher) lookupAniList(ctx context.Context, title, mediaType string) string {
+	target := strings.TrimRight(nonEmpty(f.AniListBaseURL, "https://graphql.anilist.co"), "/")
+	payload := map[string]any{
+		"query": "query ($search: String, $type: MediaType) { Media(search: $search, type: $type) { coverImage { extraLarge large } } }",
+		"variables": map[string]string{
+			"search": title,
+			"type":   mediaType,
+		},
+	}
+	bodyBytes, err := json.Marshal(payload)
+	if err != nil {
+		return ""
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "big-boi/2.0 (media-poster-lookup)")
+	resp, err := f.client().Do(req)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return ""
+	}
+	var out struct {
+		Data struct {
+			Media *struct {
+				CoverImage struct {
+					ExtraLarge string `json:"extraLarge"`
+					Large      string `json:"large"`
+				} `json:"coverImage"`
+			} `json:"Media"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&out); err != nil || out.Data.Media == nil {
+		return ""
+	}
+	if u := strings.TrimSpace(out.Data.Media.CoverImage.ExtraLarge); u != "" {
+		return u
+	}
+	return strings.TrimSpace(out.Data.Media.CoverImage.Large)
 }
 
 func (f *HTTPPosterFetcher) lookupTVMaze(ctx context.Context, title string) string {

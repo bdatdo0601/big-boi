@@ -18,7 +18,16 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/store"
 )
 
-const maxAutoPosterFetchesPerSync = 15
+const (
+	maxAutoPosterFetchesPerSync  = 15
+	maxRetryPosterFetchesPerSync = 100
+)
+
+// MediaSyncOptions controls poster retry behavior during Obsidian Hall of Media syncs.
+type MediaSyncOptions struct {
+	RetryNotFound    bool
+	MaxPosterFetches int
+}
 
 // MediaSyncResult summarizes one Hall of Media Obsidian folder sync pass.
 type MediaSyncResult struct {
@@ -127,6 +136,13 @@ func ParseMediaReviewMarkdown(raw, sourceFilePath, mediaDir, fallbackNowISO stri
 	return mr, posterRef, nil
 }
 
+func shouldQueuePosterFetch(mr model.MediaReview, retryNotFound bool) bool {
+	if mr.PosterAssetKey != "" || mr.PosterURL != "" {
+		return false
+	}
+	return mr.PosterStatus == "" || (retryNotFound && mr.PosterStatus == "not_found")
+}
+
 // SyncObsidianMediaFolder syncs Hall of Media notes, resolves posters, and prunes removed files.
 func SyncObsidianMediaFolder(
 	ctx context.Context,
@@ -134,6 +150,18 @@ func SyncObsidianMediaFolder(
 	repo *store.Repository,
 	mediaStore media.ObjectStore,
 	fetcher PosterFetcher,
+) (MediaSyncResult, error) {
+	return SyncObsidianMediaFolderWithOptions(ctx, mediaDir, repo, mediaStore, fetcher, MediaSyncOptions{})
+}
+
+// SyncObsidianMediaFolderWithOptions syncs Hall of Media notes with configurable poster retry behavior.
+func SyncObsidianMediaFolderWithOptions(
+	ctx context.Context,
+	mediaDir string,
+	repo *store.Repository,
+	mediaStore media.ObjectStore,
+	fetcher PosterFetcher,
+	opts MediaSyncOptions,
 ) (MediaSyncResult, error) {
 	var res MediaSyncResult
 	cleanDir := strings.TrimSpace(mediaDir)
@@ -161,6 +189,15 @@ func SyncObsidianMediaFolder(
 		byID[item.ID] = item
 		if item.SourceFilePath != "" {
 			byPath[filepath.Clean(item.SourceFilePath)] = item
+		}
+	}
+
+	maxFetches := opts.MaxPosterFetches
+	if maxFetches <= 0 {
+		if opts.RetryNotFound {
+			maxFetches = maxRetryPosterFetchesPerSync
+		} else {
+			maxFetches = maxAutoPosterFetchesPerSync
 		}
 	}
 
@@ -235,10 +272,8 @@ func SyncObsidianMediaFolder(
 				slices.Equal(existing.Tags, item.Tags) &&
 				slices.Equal(existing.Genres, item.Genres) {
 				if fetcher != nil &&
-					existing.PosterAssetKey == "" &&
-					existing.PosterURL == "" &&
-					existing.PosterStatus == "" &&
-					len(fetchQueue) < maxAutoPosterFetchesPerSync {
+					shouldQueuePosterFetch(*existing, opts.RetryNotFound) &&
+					len(fetchQueue) < maxFetches {
 					fetchQueue = append(fetchQueue, fetchCandidate{item: *existing})
 				}
 				res.Skipped++
@@ -253,10 +288,8 @@ func SyncObsidianMediaFolder(
 		res.Synced++
 
 		if fetcher != nil &&
-			saved.PosterAssetKey == "" &&
-			saved.PosterURL == "" &&
-			saved.PosterStatus == "" &&
-			len(fetchQueue) < maxAutoPosterFetchesPerSync {
+			shouldQueuePosterFetch(saved, opts.RetryNotFound) &&
+			len(fetchQueue) < maxFetches {
 			fetchQueue = append(fetchQueue, fetchCandidate{item: saved})
 		}
 	}

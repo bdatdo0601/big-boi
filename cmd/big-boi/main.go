@@ -190,10 +190,10 @@ func runServe(args []string) error {
 		MediaStore: mediaStore,
 		Repo:       repo,
 	}
+	log.Printf("obsidian sync config: drafts=%t media=%t docs=%t tmdbConfigured=%t",
+		draftsDir != "", mediaVaultDir != "", docsDir != "", strings.TrimSpace(os.Getenv("BIGBOI_TMDB_API_KEY")) != "")
 	obsidianSyncMu := &sync.Mutex{}
 	sseBroker := server.NewSSEBroker()
-
-	runObsidianSyncPass(ctx, obsidianSyncMu, draftsDir, mediaVaultDir, docsDir, repo, mediaStore, posterFetcher, sseBroker)
 
 	var s3Sync publish.S3SyncClient
 	var cfInv publish.CloudFrontInvalidator
@@ -323,6 +323,7 @@ func runServe(args []string) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			runObsidianSyncPass(ctx, obsidianSyncMu, draftsDir, mediaVaultDir, docsDir, repo, mediaStore, posterFetcher, sseBroker, true)
 			ticker := time.NewTicker(30 * time.Second)
 			defer ticker.Stop()
 			for {
@@ -330,7 +331,7 @@ func runServe(args []string) error {
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
-					runObsidianSyncPass(ctx, obsidianSyncMu, draftsDir, mediaVaultDir, docsDir, repo, mediaStore, posterFetcher, sseBroker)
+					runObsidianSyncPass(ctx, obsidianSyncMu, draftsDir, mediaVaultDir, docsDir, repo, mediaStore, posterFetcher, sseBroker, false)
 				}
 			}
 		}()
@@ -714,6 +715,7 @@ func runObsidianSyncPass(
 	mediaStore media.ObjectStore,
 	posterFetcher content.PosterFetcher,
 	broker *server.SSEBroker,
+	retryNotFound bool,
 ) {
 	if draftsDir == "" && mediaVaultDir == "" && docsDir == "" {
 		return
@@ -727,10 +729,23 @@ func runObsidianSyncPass(
 		broker.Publish("post.updated", "{}")
 	}
 
-	if mediaRes, err := content.SyncObsidianMediaFolder(ctx, mediaVaultDir, repo, mediaStore, posterFetcher); err != nil {
+	if mediaRes, err := content.SyncObsidianMediaFolderWithOptions(
+		ctx,
+		mediaVaultDir,
+		repo,
+		mediaStore,
+		posterFetcher,
+		content.MediaSyncOptions{RetryNotFound: retryNotFound},
+	); err != nil {
 		log.Printf("obsidian media sync warning: %v", err)
-	} else if (mediaRes.Synced > 0 || mediaRes.Deleted > 0 || mediaRes.PostersLoaded > 0) && broker != nil {
-		broker.Publish("media.updated", "{}")
+	} else {
+		if mediaRes.Synced > 0 || mediaRes.Deleted > 0 || mediaRes.PostersLoaded > 0 {
+			log.Printf("obsidian media sync: synced=%d posters=%d deleted=%d skipped=%d retryNotFound=%t",
+				mediaRes.Synced, mediaRes.PostersLoaded, mediaRes.Deleted, mediaRes.Skipped, retryNotFound)
+			if broker != nil {
+				broker.Publish("media.updated", "{}")
+			}
+		}
 	}
 
 	if _, _, err := content.SyncObsidianDocsFolder(ctx, docsDir, repo, ""); err != nil {

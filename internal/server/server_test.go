@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -214,10 +215,14 @@ func TestServerAuthCRUDTailorAndPingCORS(t *testing.T) {
 }
 
 type mockServerPosterFetcher struct {
-	url string
+	url  string
+	miss *atomic.Bool
 }
 
 func (m mockServerPosterFetcher) FetchPoster(_ context.Context, mediaID, _, _ string) (content.PosterResult, error) {
+	if m.miss != nil && m.miss.Load() {
+		return content.PosterResult{PosterStatus: "not_found"}, nil
+	}
 	return content.PosterResult{
 		PosterAssetKey: "asset://media-poster-" + mediaID,
 		PosterURL:      m.url,
@@ -348,6 +353,60 @@ func TestVaultDraftGraduationSyncDeleteAndMediaEndpoints(t *testing.T) {
 	h.ServeHTTP(recPoster, httptest.NewRequest(http.MethodPost, "/api/media/"+mediaID+"/refresh-poster", nil))
 	if recPoster.Code != http.StatusOK || !strings.Contains(recPoster.Body.String(), `"posterStatus":"found"`) {
 		t.Fatalf("POST /api/media refresh-poster failed: %d %s", recPoster.Code, recPoster.Body.String())
+	}
+}
+
+func TestObsidianSyncRetryMissingPostersRoute(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+
+	tmpDir := t.TempDir()
+	mediaVaultDir := filepath.Join(tmpDir, "vault-media")
+	if err := os.MkdirAll(mediaVaultDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mediaNotePath := filepath.Join(mediaVaultDir, "Pulp Fiction.md")
+	if err := os.WriteFile(mediaNotePath, []byte("---\ntags:\n  - Movie\n  - Media\nConsumed: true\n---\nClassic."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var miss atomic.Bool
+	miss.Store(true)
+	h := NewHandler(Config{
+		Repo: repo,
+		Auth: auth.Config{
+			SessionSecret: "test-secret",
+			DevBypassAuth: true,
+		},
+		ObsidianMediaDir: mediaVaultDir,
+		MediaDir:         filepath.Join(tmpDir, "media"),
+		PosterFetcher:    mockServerPosterFetcher{url: "/media/pulp-fiction.jpg", miss: &miss},
+	})
+
+	// Initial sync marks poster not_found.
+	rec1 := httptest.NewRecorder()
+	h.ServeHTTP(rec1, httptest.NewRequest(http.MethodPost, "/api/obsidian/sync", nil))
+	if rec1.Code != http.StatusOK || !strings.Contains(rec1.Body.String(), `"postersLoaded":0`) {
+		t.Fatalf("initial sync failed: %d %s", rec1.Code, rec1.Body.String())
+	}
+
+	miss.Store(false)
+
+	// Retry sync with retryMissingPosters=true populates the poster.
+	rec2 := httptest.NewRecorder()
+	h.ServeHTTP(rec2, httptest.NewRequest(http.MethodPost, "/api/obsidian/sync", strings.NewReader(`{"retryMissingPosters":true}`)))
+	if rec2.Code != http.StatusOK || !strings.Contains(rec2.Body.String(), `"postersLoaded":1`) {
+		t.Fatalf("retry sync failed: %d %s", rec2.Code, rec2.Body.String())
+	}
+
+	items, err := repo.ListMediaReviews(ctx)
+	if err != nil || len(items) != 1 || items[0].PosterStatus != "found" || items[0].PosterURL != "/media/pulp-fiction.jpg" {
+		t.Fatalf("expected updated media poster after retry, got %+v err=%v", items, err)
 	}
 }
 

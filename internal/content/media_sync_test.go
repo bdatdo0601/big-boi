@@ -13,10 +13,14 @@ import (
 
 type stubPosterFetcher struct {
 	calls atomic.Int64
+	miss  atomic.Bool
 }
 
 func (s *stubPosterFetcher) FetchPoster(_ context.Context, mediaID, title, _ string) (PosterResult, error) {
 	s.calls.Add(1)
+	if s.miss.Load() {
+		return PosterResult{PosterStatus: "not_found"}, nil
+	}
 	return PosterResult{
 		PosterAssetKey: "asset://media-poster-" + mediaID,
 		PosterURL:      "/media/public/" + Slugify(title) + ".jpg",
@@ -131,5 +135,52 @@ Rewatchable sci-fi classic.
 	remaining, err := repo.ListMediaReviews(ctx)
 	if err != nil || len(remaining) != 1 || remaining[0].Title != "Arrival" {
 		t.Fatalf("expected only Arrival remaining, got %+v err=%v", remaining, err)
+	}
+}
+
+func TestSyncObsidianMediaFolderRetryNotFound(t *testing.T) {
+	ctx := context.Background()
+	tmpDir := t.TempDir()
+	mediaVaultDir := filepath.Join(tmpDir, "Hall of Media")
+	if err := os.MkdirAll(mediaVaultDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	notePath := filepath.Join(mediaVaultDir, "The Dark Knight.md")
+	if err := os.WriteFile(notePath, []byte("---\ntags:\n  - Movie\n  - Media\nConsumed: true\n---\nClassic."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	mediaStore := media.NewLocalObjectStore(filepath.Join(tmpDir, "media-store"))
+
+	fetcher := &stubPosterFetcher{}
+	fetcher.miss.Store(true)
+
+	// 1. Initial sync records posterStatus="not_found".
+	res1, err := SyncObsidianMediaFolder(ctx, mediaVaultDir, repo, mediaStore, fetcher)
+	if err != nil || res1.Synced != 1 || res1.PostersLoaded != 0 {
+		t.Fatalf("expected initial miss sync=1 posters=0, got %+v err=%v", res1, err)
+	}
+
+	// 2. Default sync without RetryNotFound skips previously not_found items even once fetcher works.
+	fetcher.miss.Store(false)
+	res2, err := SyncObsidianMediaFolderWithOptions(ctx, mediaVaultDir, repo, mediaStore, fetcher, MediaSyncOptions{RetryNotFound: false})
+	if err != nil || res2.PostersLoaded != 0 || fetcher.calls.Load() != 1 {
+		t.Fatalf("expected default sync to skip not_found item, got res=%+v calls=%d err=%v", res2, fetcher.calls.Load(), err)
+	}
+
+	// 3. RetryNotFound: true re-queues not_found items and populates poster.
+	res3, err := SyncObsidianMediaFolderWithOptions(ctx, mediaVaultDir, repo, mediaStore, fetcher, MediaSyncOptions{RetryNotFound: true})
+	if err != nil || res3.PostersLoaded != 1 || fetcher.calls.Load() != 2 {
+		t.Fatalf("expected RetryNotFound sync to load 1 poster, got res=%+v calls=%d err=%v", res3, fetcher.calls.Load(), err)
+	}
+	items, err := repo.ListMediaReviews(ctx)
+	if err != nil || len(items) != 1 || items[0].PosterStatus != "found" || items[0].PosterAssetKey == "" {
+		t.Fatalf("expected poster updated to found, got %+v err=%v", items, err)
 	}
 }
