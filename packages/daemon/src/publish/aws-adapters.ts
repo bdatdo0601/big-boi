@@ -188,7 +188,29 @@ export function createAstroSiteBuilder(
 
       await runPnpmCommand(["--dir", webPackageDir, "build"], childEnv, "pnpm web build");
 
-      return path.join(webPackageDir, "dist");
+      const distDir = path.join(webPackageDir, "dist");
+      const astroAssetsDir = path.join(distDir, "_astro");
+      const assetFiles = await fs.readdir(astroAssetsDir);
+      const cssFiles = assetFiles.filter((name) => name.endsWith(".css"));
+
+      let hasTailwindUtilities = false;
+
+      for (const cssFile of cssFiles) {
+        const cssText = await fs.readFile(path.join(astroAssetsDir, cssFile), "utf8");
+
+        if (cssText.includes("@layer utilities") && cssText.includes(".bg-card")) {
+          hasTailwindUtilities = true;
+          break;
+        }
+      }
+
+      if (!hasTailwindUtilities) {
+        throw new Error(
+          `Built web CSS in ${astroAssetsDir} is missing Tailwind utilities (.bg-card); aborting S3 publish`,
+        );
+      }
+
+      return distDir;
     },
   };
 }
