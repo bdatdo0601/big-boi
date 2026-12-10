@@ -743,18 +743,14 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
                 className={`inline-flex max-w-full items-center gap-1.5 rounded border px-2.5 py-1 text-xs ${
                   selectedVersion?.id === rv.id
                     ? "border-primary bg-popover font-semibold text-primary"
-                    : "border-border bg-background/60 text-input"
+                    : "border-border bg-background/60 text-foreground"
                 }`}
               >
                 <span className="max-w-[12rem] truncate">{rv.name || rv.slug}</span>
                 <span className="text-[10px] text-muted-foreground">
                   {String(rv.render?.pageCount ?? rv.pageCount)}p
                 </span>
-                {rv.isPublicDefault && (
-                  <span className="rounded bg-success/20 px-1 text-[10px] font-semibold text-input">
-                    Public
-                  </span>
-                )}
+                {rv.isPublicDefault && <span className="badge badge-ok">Public</span>}
               </button>
             ))}
           </div>
@@ -763,7 +759,7 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
         {showTailorPanel && (
           <div className="space-y-2 rounded border border-border bg-background/50 p-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-input">
+              <span className="text-xs font-bold text-foreground">
                 Tailor with Fleet Assistant (#big-boi-resume)
               </span>
             </div>
@@ -786,16 +782,8 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
           </div>
         )}
 
-        {errorMsg.length > 0 && (
-          <p className="rounded border border-destructive bg-destructive/15 px-2.5 py-1.5 text-xs text-input">
-            {errorMsg}
-          </p>
-        )}
-        {infoMsg.length > 0 && (
-          <p className="rounded border border-success bg-success/15 px-2.5 py-1.5 text-xs text-input">
-            {infoMsg}
-          </p>
-        )}
+        {errorMsg.length > 0 && <div className="alert alert-danger">{errorMsg}</div>}
+        {infoMsg.length > 0 && <div className="alert alert-ok">{infoMsg}</div>}
 
         <div className="space-y-2 border-t border-border pt-3">
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -842,7 +830,7 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
               <option value="auto_density">Fit: Auto Density</option>
               <option value="strict">Fit: Strict</option>
             </select>
-            <label className="flex items-center gap-1.5 text-xs text-input">
+            <label className="flex items-center gap-1.5 text-xs text-foreground">
               <input
                 type="checkbox"
                 checked={doc.layout.showHeaderIcons}
@@ -855,7 +843,7 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
               />
               Header icons
             </label>
-            <label className="flex items-center gap-1.5 text-xs text-input">
+            <label className="flex items-center gap-1.5 text-xs text-foreground">
               <input
                 type="checkbox"
                 checked={isPublicDefault}
@@ -876,7 +864,7 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
           <button
             type="button"
             onClick={() => setShowHeaderEditor((prev) => !prev)}
-            className="flex w-full items-center justify-between text-xs font-bold text-input"
+            className="flex w-full items-center justify-between text-xs font-bold text-foreground"
           >
             <span>Header ({doc.header.name || "Unnamed"})</span>
             {showHeaderEditor ? (
@@ -1050,7 +1038,7 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
 
         <div className="space-y-2 border-t border-border pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1 text-xs font-bold text-input">
+            <span className="inline-flex items-center gap-1 text-xs font-bold text-foreground">
               <Layers className="h-3.5 w-3.5" />
               Ordered Sections ({String(doc.sections.length)})
             </span>
@@ -1705,13 +1693,7 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
       <section className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-border bg-card p-4 shadow-md lg:col-span-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <span
-              className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
-                fitsOnePage
-                  ? "border-success bg-success/20 text-input"
-                  : "border-destructive bg-destructive/20 text-input"
-              }`}
-            >
+            <span className={`badge ${fitsOnePage ? "badge-ok" : "badge-danger"}`}>
               {fitsOnePage
                 ? `1 page · ${fillPercent > 0 ? `${String(Math.round(fillPercent))}% full` : "fits"} · ${resolvedDensity}`
                 : `${String(pageCount)} pages · Over by ${String(Math.round(overflowPt))}pt (~${String(Math.max(1, Math.ceil(overflowPt / 11.5)))} lines)`}
@@ -1773,7 +1755,7 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
         {selectedVersion?.tailoringNotes !== undefined &&
           selectedVersion.tailoringNotes.length > 0 && (
             <p className="rounded border border-border bg-background/40 px-2.5 py-1.5 text-xs text-muted-foreground">
-              <strong className="text-input">Tailoring Notes:</strong>{" "}
+              <strong className="text-foreground">Tailoring Notes:</strong>{" "}
               {selectedVersion.tailoringNotes}
             </p>
           )}

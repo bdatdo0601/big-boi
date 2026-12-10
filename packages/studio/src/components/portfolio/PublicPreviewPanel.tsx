@@ -18,7 +18,7 @@ export function PublicPreviewPanel(props: PublicPreviewPanelProps) {
             <Eye className="h-3.5 w-3.5 text-success" />
             Public Entries
           </div>
-          <p className="mt-1 text-lg font-bold text-input">
+          <p className="mt-1 text-lg font-bold text-foreground">
             {String(redaction.publicEntriesCount)}
           </p>
         </div>
@@ -28,7 +28,7 @@ export function PublicPreviewPanel(props: PublicPreviewPanelProps) {
             <EyeOff className="h-3.5 w-3.5 text-primary" />
             Private Entries Hidden
           </div>
-          <p className="mt-1 text-lg font-bold text-input">
+          <p className="mt-1 text-lg font-bold text-foreground">
             {String(redaction.hiddenEntriesCount)}
           </p>
         </div>
@@ -38,7 +38,7 @@ export function PublicPreviewPanel(props: PublicPreviewPanelProps) {
             <Lock className="h-3.5 w-3.5 text-primary" />
             Evidence Items Stripped
           </div>
-          <p className="mt-1 text-lg font-bold text-input">
+          <p className="mt-1 text-lg font-bold text-foreground">
             {String(redaction.strippedEvidenceCount)}
           </p>
         </div>
@@ -48,7 +48,7 @@ export function PublicPreviewPanel(props: PublicPreviewPanelProps) {
             <ShieldCheck className="h-3.5 w-3.5 text-success" />
             PII Fields Redacted
           </div>
-          <p className="mt-1 text-lg font-bold text-input">
+          <p className="mt-1 text-lg font-bold text-foreground">
             {String(redaction.strippedPiiFields.length)}
           </p>
           {redaction.strippedPiiFields.length > 0 && (
@@ -66,7 +66,7 @@ export function PublicPreviewPanel(props: PublicPreviewPanelProps) {
               <Globe className="h-4 w-4 text-primary" />
               <h3 className="text-base font-bold text-primary">{publicPortfolio.basic.name}</h3>
             </div>
-            <p className="text-xs font-semibold text-input">{publicPortfolio.basic.label}</p>
+            <p className="text-xs font-semibold text-foreground">{publicPortfolio.basic.label}</p>
             <p className="text-xs text-muted-foreground">
               {publicPortfolio.basic.location.city}
               {publicPortfolio.basic.location.region.length > 0
@@ -81,20 +81,20 @@ export function PublicPreviewPanel(props: PublicPreviewPanelProps) {
               {publicPortfolio.basic.website}
             </p>
           </div>
-          <span className="rounded border border-success bg-success/15 px-2 py-0.5 text-[10px] font-semibold text-input">
+          <span className="rounded border border-success bg-success/15 px-2 py-0.5 text-[10px] font-semibold text-foreground">
             Sanitized `ToPublicPortfolio` Preview
           </span>
         </div>
 
         {publicPortfolio.custom.bio.length > 0 ? (
-          <div className="space-y-1.5 text-xs text-input">
+          <div className="space-y-1.5 text-xs text-foreground">
             {publicPortfolio.custom.bio.map((line, idx) => (
               <p key={`bio-${String(idx)}`}>{line}</p>
             ))}
           </div>
         ) : (
           publicPortfolio.basic.summary.length > 0 && (
-            <p className="text-xs text-input">{publicPortfolio.basic.summary}</p>
+            <p className="text-xs text-foreground">{publicPortfolio.basic.summary}</p>
           )
         )}
 
@@ -138,7 +138,7 @@ export function PublicPreviewPanel(props: PublicPreviewPanelProps) {
                   className="space-y-1 rounded border border-border bg-background/60 p-2.5 text-xs"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-input">
+                    <span className="font-bold text-foreground">
                       {item.position} @ {item.company}
                     </span>
                     <span className="text-[11px] text-muted-foreground">
@@ -146,7 +146,7 @@ export function PublicPreviewPanel(props: PublicPreviewPanelProps) {
                     </span>
                   </div>
                   {item.highlights.length > 0 && (
-                    <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-input">
+                    <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-foreground">
                       {item.highlights.map((hl, idx) => (
                         <li key={`hl-${String(idx)}`}>{hl}</li>
                       ))}
@@ -170,7 +170,7 @@ export function PublicPreviewPanel(props: PublicPreviewPanelProps) {
                   className="space-y-1 rounded border border-border bg-background/60 p-2.5 text-xs"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-input">
+                    <span className="font-bold text-foreground">
                       {item.name}
                       {item.featured ? " ★" : ""}
                     </span>
@@ -191,7 +191,7 @@ export function PublicPreviewPanel(props: PublicPreviewPanelProps) {
               Skills ({String(publicPortfolio.skills.length)})
             </h4>
             {publicPortfolio.skills.map((skill) => (
-              <div key={skill.id} className="text-[11px] text-input">
+              <div key={skill.id} className="text-[11px] text-foreground">
                 <span className="font-semibold">{skill.name}:</span>{" "}
                 <span className="text-muted-foreground">{skill.keywords.join(", ")}</span>
               </div>
@@ -203,7 +203,7 @@ export function PublicPreviewPanel(props: PublicPreviewPanelProps) {
               Education ({String(publicPortfolio.education.length)})
             </h4>
             {publicPortfolio.education.map((edu) => (
-              <div key={edu.id} className="text-[11px] text-input">
+              <div key={edu.id} className="text-[11px] text-foreground">
                 <p className="font-semibold">{edu.institution}</p>
                 <p className="text-muted-foreground">
                   {edu.studyType} {edu.area}

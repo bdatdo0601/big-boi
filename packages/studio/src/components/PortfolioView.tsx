@@ -450,19 +450,15 @@ export function PortfolioView(props: PortfolioViewProps) {
               Updated {draft.updatedAt.slice(0, 10)}
             </span>
             {isDirty ? (
-              <span className="rounded border border-primary bg-primary/15 px-2 py-0.5 text-[10px] font-semibold text-primary">
-                Unsaved edits
-              </span>
+              <span className="badge badge-warn">Unsaved edits</span>
             ) : (
-              <span className="rounded border border-success bg-success/15 px-2 py-0.5 text-[10px] font-semibold text-input">
-                Synced
-              </span>
+              <span className="badge badge-ok">Synced</span>
             )}
             {validationIssues.length > 0 && (
               <button
                 type="button"
                 onClick={() => setIssuesOpen((prev) => !prev)}
-                className="inline-flex items-center gap-1 rounded border border-destructive bg-destructive/15 px-2 py-0.5 text-[10px] font-semibold text-destructive"
+                className="badge badge-danger cursor-pointer"
               >
                 <AlertCircle className="h-3 w-3" />
                 {String(validationIssues.length)} issue
@@ -516,7 +512,7 @@ export function PortfolioView(props: PortfolioViewProps) {
                 type="button"
                 disabled={saving}
                 onClick={handleDiscard}
-                className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2.5 py-1.5 text-xs font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
+                className="btn btn-sm"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 Discard
@@ -529,7 +525,7 @@ export function PortfolioView(props: PortfolioViewProps) {
               onClick={() => {
                 void handleSave();
               }}
-              className="inline-flex items-center gap-1.5 rounded bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+              className="btn btn-sm btn-primary"
             >
               <Save className="h-3.5 w-3.5" />
               {saving ? "Saving..." : "Save Portfolio"}
@@ -538,23 +534,19 @@ export function PortfolioView(props: PortfolioViewProps) {
         </div>
 
         {remoteUpdateAvailable && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-primary bg-popover px-3 py-2 text-xs text-input">
+          <div className="alert alert-info">
             <span>
               Portfolio changed on the server while you had unsaved edits. Reload remote version or
               keep editing.
             </span>
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleReloadRemote}
-                className="rounded bg-primary px-2.5 py-1 text-[11px] font-semibold text-primary-foreground"
-              >
+              <button type="button" onClick={handleReloadRemote} className="btn btn-sm btn-primary">
                 Reload Remote Version
               </button>
               <button
                 type="button"
                 onClick={() => setRemoteUpdateAvailable(false)}
-                className="rounded border border-border bg-card px-2.5 py-1 text-[11px] font-semibold text-input"
+                className="btn btn-sm"
               >
                 Dismiss
               </button>
@@ -562,17 +554,9 @@ export function PortfolioView(props: PortfolioViewProps) {
           </div>
         )}
 
-        {statusMessage.length > 0 && (
-          <p className="break-words rounded border border-success bg-popover px-3 py-1.5 text-xs text-input [overflow-wrap:anywhere]">
-            {statusMessage}
-          </p>
-        )}
+        {statusMessage.length > 0 && <div className="alert alert-ok">{statusMessage}</div>}
 
-        {errorMessage.length > 0 && (
-          <p className="break-words rounded border border-destructive bg-popover px-3 py-1.5 text-xs text-destructive [overflow-wrap:anywhere]">
-            {errorMessage}
-          </p>
-        )}
+        {errorMessage.length > 0 && <div className="alert alert-danger">{errorMessage}</div>}
 
         {issuesOpen && validationIssues.length > 0 && (
           <div className="max-h-40 space-y-1 overflow-y-auto rounded border border-destructive/60 bg-background p-2.5 text-xs">
@@ -587,7 +571,7 @@ export function PortfolioView(props: PortfolioViewProps) {
                 className="flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left hover:bg-popover"
               >
                 <span className="font-mono text-[11px] text-destructive">{issue.path}</span>
-                <span className="truncate text-[11px] text-input">{issue.message}</span>
+                <span className="truncate text-[11px] text-foreground">{issue.message}</span>
               </button>
             ))}
           </div>
@@ -608,10 +592,10 @@ export function PortfolioView(props: PortfolioViewProps) {
                     key={sec.id}
                     type="button"
                     onClick={() => setActiveSection(sec.id)}
-                    className={`flex w-full items-center justify-between gap-2 rounded px-2.5 py-2 text-left text-xs font-semibold transition-colors ${
+                    className={`flex w-full items-center justify-between gap-2 rounded-[8px] border px-2.5 py-2 text-left text-xs font-semibold transition-colors ${
                       active
-                        ? "bg-muted text-primary"
-                        : "text-input hover:bg-popover/80 hover:text-primary"
+                        ? "border-accent/28 bg-accent-soft text-accent-text"
+                        : "border-transparent text-foreground hover:bg-surface-alt hover:text-accent-text"
                     }`}
                   >
                     <span className="flex min-w-0 items-center gap-2">

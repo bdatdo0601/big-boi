@@ -6,10 +6,10 @@ import (
 )
 
 templ ProfileCard(title string, subtitle string) {
-	<article class="relative mt-8 w-full rounded-lg bg-card px-6 pb-6 pt-12 text-input shadow-xl">
+	<article class="relative mt-8 w-full rounded-[12px] border border-border-subtle bg-card px-6 pb-6 pt-12 text-foreground shadow-card">
 		if title != "" {
 			<div class="absolute -top-5 left-[8%] z-10 flex min-h-[55px] w-[84%] flex-col items-center justify-center rounded-lg bg-popover px-4 py-2 text-center text-popover-foreground shadow-lg">
-				<h3 class="text-xl font-bold text-input">{ title }</h3>
+				<h3 class="text-xl font-bold text-foreground">{ title }</h3>
 				if subtitle != "" {
 					<span class="text-xs font-medium text-success">{ subtitle }</span>
 				}
@@ -55,7 +55,7 @@ templ HomePage(
 			<!-- 2. Welcome & Contact ProfileCards -->
 			<section class="grid w-full grid-cols-1 items-start gap-14 lg:grid-cols-2">
 				@ProfileCard("Hello There!", "") {
-					<div class="space-y-3 text-left text-base leading-relaxed text-input">
+					<div class="space-y-3 text-left text-base leading-relaxed text-foreground">
 						if len(portfolio.Custom.Bio) > 0 {
 							for _, paragraph := range portfolio.Custom.Bio {
 								<p>{ paragraph }</p>
@@ -65,17 +65,11 @@ templ HomePage(
 						}
 					</div>
 					<div class="mt-6 flex flex-wrap items-center justify-center gap-3">
-						<a
-							href="/resume"
-							class="inline-flex items-center gap-1.5 rounded-xl bg-secondary px-3.5 py-2 text-sm font-semibold text-secondary-foreground shadow-lg transition-colors hover:bg-primary hover:text-primary-foreground"
-						>
+						<a href="/resume" class="btn btn-primary">
 							@UIcon("file-text", "h-4 w-4 shrink-0")
 							<span>My Latest Resume</span>
 						</a>
-						<a
-							href="/faq"
-							class="inline-flex items-center gap-1.5 rounded-xl bg-secondary px-3.5 py-2 text-sm font-semibold text-secondary-foreground shadow-lg transition-colors hover:bg-primary hover:text-primary-foreground"
-						>
+						<a href="/faq" class="btn">
 							@UIcon("help-circle", "h-4 w-4 shrink-0")
 							<span>My FAQ</span>
 						</a>
@@ -90,7 +84,7 @@ templ HomePage(
 								rel="noreferrer"
 								title={ contact.Key + ": " + contact.Value }
 								aria-label={ contact.Key + ": " + contact.Value }
-								class="inline-flex items-center gap-2 rounded-lg bg-secondary px-3 py-1.5 text-sm font-semibold text-secondary-foreground shadow-md transition-colors hover:bg-primary hover:text-primary-foreground"
+								class="btn btn-sm"
 							>
 								@ContactIcon(contact.Icon.Value, contact.Key, contact.Link, "h-4 w-4 shrink-0")
 								<span>{ contact.Value }</span>
@@ -109,11 +103,11 @@ templ HomePage(
 
 			<!-- 4. Background / Full 2-Column Resume Display -->
 			<section id="background" class="w-full space-y-10">
-				<span class="block text-2xl italic text-input">A little bit more info 👀</span>
+				<span class="block text-2xl italic text-foreground">A little bit more info 👀</span>
 				<div class="grid grid-cols-1 gap-10 text-left lg:grid-cols-3">
 					<div class="space-y-14 lg:col-span-1">
 						@ProfileCard(portfolio.Basic.Name, portfolio.Basic.Label+" | "+portfolio.Basic.Location.City+", "+portfolio.Basic.Location.Region) {
-							<div class="space-y-4 pt-3 text-sm text-input">
+							<div class="space-y-4 pt-3 text-sm text-foreground">
 								<p class="leading-relaxed">{ portfolio.Basic.Summary }</p>
 								<div class="flex flex-wrap gap-1.5">
 									for _, profile := range portfolio.Basic.Profiles {
@@ -142,7 +136,7 @@ templ HomePage(
 						}
 						if len(portfolio.Education) > 0 {
 							@ProfileCard("Education", "") {
-								<div class="space-y-4 text-sm text-input">
+								<div class="space-y-4 text-sm text-foreground">
 									for _, edu := range portfolio.Education {
 										<div class="border-l-4 border-primary/70 pl-3">
 											<h4 class="font-bold text-muted-foreground">{ edu.Institution }</h4>
@@ -152,7 +146,7 @@ templ HomePage(
 													<span> (GPA: { edu.GPA })</span>
 												}
 											</p>
-											<p class="text-xs italic text-input/80">{ edu.StartDate } – { edu.EndDate }</p>
+											<p class="text-xs italic text-foreground/80">{ edu.StartDate } – { edu.EndDate }</p>
 										</div>
 									}
 								</div>
@@ -160,7 +154,7 @@ templ HomePage(
 						}
 						if len(portfolio.Skills) > 0 {
 							@ProfileCard("Competencies", "") {
-								<div class="space-y-5 text-sm text-input">
+								<div class="space-y-5 text-sm text-foreground">
 									for _, skill := range portfolio.Skills {
 										<div class="border-l-4 border-primary-foreground/60 pl-3">
 											<h5 class="mb-2 font-bold text-success">{ skill.Name } ({ skill.Level })</h5>
@@ -190,7 +184,7 @@ templ HomePage(
 						}
 						if len(portfolio.Projects) > 0 {
 							@ProfileCard("Projects", "") {
-								<div class="space-y-4 text-sm text-input">
+								<div class="space-y-4 text-sm text-foreground">
 									for _, proj := range portfolio.Projects {
 										<div class="border-l-4 border-border pl-3">
 											<h5 class="font-bold text-success">{ proj.Name } ({ proj.StartDate } – { proj.EndDate })</h5>
@@ -209,7 +203,7 @@ templ HomePage(
 						}
 						if len(portfolio.Interests) > 0 {
 							@ProfileCard("Interests", "") {
-								<div class="space-y-4 text-sm text-input">
+								<div class="space-y-4 text-sm text-foreground">
 									for _, interest := range portfolio.Interests {
 										<div class="border-l-4 border-primary-foreground/60 pl-3">
 											<h5 class="mb-1.5 font-bold text-success">{ interest.Name }</h5>
@@ -251,8 +245,8 @@ templ HomePage(
 													<span> - { item.Website }</span>
 												}
 											</p>
-											<p class="text-xs italic text-input/80">{ item.StartDate } – { item.EndDate }</p>
-											<ul class="mt-2 list-disc space-y-1 pl-4 text-sm text-input">
+											<p class="text-xs italic text-foreground/80">{ item.StartDate } – { item.EndDate }</p>
+											<ul class="mt-2 list-disc space-y-1 pl-4 text-sm text-foreground">
 												for _, h := range item.Highlights {
 													<li>{ h }</li>
 												}
@@ -275,11 +269,11 @@ templ HomePage(
 												}
 											</p>
 											if vol.Summary != "" {
-												<p class="text-sm italic text-input">{ vol.Summary }</p>
+												<p class="text-sm italic text-foreground">{ vol.Summary }</p>
 											}
-											<p class="text-xs italic text-input/80">{ vol.StartDate } – { vol.EndDate }</p>
+											<p class="text-xs italic text-foreground/80">{ vol.StartDate } – { vol.EndDate }</p>
 											if len(vol.Highlights) > 0 {
-												<ul class="mt-2 list-disc space-y-1 pl-4 text-sm text-input">
+												<ul class="mt-2 list-disc space-y-1 pl-4 text-sm text-foreground">
 													for _, h := range vol.Highlights {
 														<li>{ h }</li>
 													}
@@ -296,7 +290,7 @@ templ HomePage(
 
 			<!-- 5. Draggable Masonry Photo Gallery -->
 			<section id="gallery" class="w-full space-y-6">
-				<span class="block text-2xl italic text-input">Oh and here are some of my best memories 🫶</span>
+				<span class="block text-2xl italic text-foreground">Oh and here are some of my best memories 🫶</span>
 				if len(galleryPhotos) == 0 {
 					<div class="rounded-lg border border-border bg-card p-6 text-center text-sm text-muted-foreground">
 						No gallery memories uploaded yet.
@@ -377,7 +371,7 @@ templ keywordCardStack(keywords []string) {
 						style="pointer-events: auto;"
 						class="card-stack-card flex cursor-grab select-none items-center justify-center px-4 text-center active:cursor-grabbing"
 					>
-						<h4 class="text-3xl font-bold text-input" style="font-family: 'Kalam', cursive;">{ kw }</h4>
+						<h4 class="text-3xl font-bold text-foreground" style="font-family: 'Kalam', cursive;">{ kw }</h4>
 					</div>
 				</div>
 			}
@@ -414,7 +408,7 @@ templ actionLogsCard(feed model.PublicEventFeed, cfg SiteConfig) {
 				<div
 					data-event-id={ evt.ID }
 					data-event-type={ evt.Type }
-					class="flex min-w-0 items-center gap-2.5 overflow-hidden rounded-lg border border-input/30 bg-muted/90 px-3 py-2 text-left text-input shadow-sm transition-colors hover:border-primary/40"
+					class="flex min-w-0 items-center gap-2.5 overflow-hidden rounded-lg border border-border/30 bg-muted/90 px-3 py-2 text-left text-foreground shadow-sm transition-colors hover:border-primary/40"
 				>
 					<div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border/70 bg-popover text-primary">
 						@EventIcon(evt.Type, evt.Source, "h-4 w-4")
@@ -426,7 +420,7 @@ templ actionLogsCard(feed model.PublicEventFeed, cfg SiteConfig) {
 								<span class="shrink-0 rounded bg-popover px-1.5 py-0.5 text-[10px] font-semibold text-primary">×{ fmt.Sprintf("%d", evt.Count) }</span>
 							}
 							if evt.URL != "" {
-								<a href={ templ.SafeURL(evt.URL) } target="_blank" rel="noreferrer" class="inline-flex min-w-0 max-w-full items-center gap-1 font-bold text-input underline decoration-border/70 underline-offset-2 hover:text-primary hover:decoration-primary">
+								<a href={ templ.SafeURL(evt.URL) } target="_blank" rel="noreferrer" class="inline-flex min-w-0 max-w-full items-center gap-1 font-bold text-foreground underline decoration-border/70 underline-offset-2 hover:text-primary hover:decoration-primary">
 									<span class="truncate">{ evt.Title }</span>
 									@UIcon("external-link", "h-3 w-3 shrink-0 opacity-60")
 								</a>

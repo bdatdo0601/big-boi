@@ -304,7 +304,7 @@ export function PosterPickerModal(props: PosterPickerModalProps) {
             className={`inline-flex items-center gap-1.5 border-b-2 px-3 pb-2 text-xs font-semibold transition-colors ${
               activeTab === "search"
                 ? "border-primary text-primary"
-                : "border-transparent text-muted-foreground hover:text-input"
+                : "border-transparent text-muted-foreground hover:text-foreground"
             }`}
           >
             <Search className="h-3.5 w-3.5" />
@@ -319,7 +319,7 @@ export function PosterPickerModal(props: PosterPickerModalProps) {
             className={`inline-flex items-center gap-1.5 border-b-2 px-3 pb-2 text-xs font-semibold transition-colors ${
               activeTab === "upload"
                 ? "border-primary text-primary"
-                : "border-transparent text-muted-foreground hover:text-input"
+                : "border-transparent text-muted-foreground hover:text-foreground"
             }`}
           >
             <Upload className="h-3.5 w-3.5" />
@@ -328,11 +328,7 @@ export function PosterPickerModal(props: PosterPickerModalProps) {
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
-          {errorMessage.length > 0 && (
-            <p className="mb-3 break-words rounded border border-destructive bg-popover px-3 py-2 text-xs text-destructive [overflow-wrap:anywhere]">
-              {errorMessage}
-            </p>
-          )}
+          {errorMessage.length > 0 && <div className="alert alert-danger mb-3">{errorMessage}</div>}
 
           {activeTab === "search" ? (
             <div className="space-y-4">
@@ -441,7 +437,7 @@ export function PosterPickerModal(props: PosterPickerModalProps) {
                           )}
                         </div>
                         <div className="space-y-0.5 p-2">
-                          <p className="line-clamp-2 text-xs font-semibold text-input">
+                          <p className="line-clamp-2 text-xs font-semibold text-foreground">
                             {opt.title}
                           </p>
                           <p className="truncate text-[10px] text-muted-foreground">
@@ -461,7 +457,9 @@ export function PosterPickerModal(props: PosterPickerModalProps) {
               <div className="space-y-3 rounded-lg border border-border bg-popover/40 p-4">
                 <div className="flex items-center justify-between gap-2">
                   <div>
-                    <h4 className="text-xs font-bold text-input">Upload or Paste Poster Image</h4>
+                    <h4 className="text-xs font-bold text-foreground">
+                      Upload or Paste Poster Image
+                    </h4>
                     <p className="text-[11px] text-muted-foreground">
                       Drag &amp; drop, browse a file, or paste (Cmd/Ctrl+V) an image from your
                       clipboard.
@@ -513,12 +511,12 @@ export function PosterPickerModal(props: PosterPickerModalProps) {
                         alt={selectedFile.name}
                         className="aspect-[2/3] h-44 rounded border border-border object-cover shadow"
                       />
-                      <p className="text-xs font-medium text-input">{selectedFile.name}</p>
+                      <p className="text-xs font-medium text-foreground">{selectedFile.name}</p>
                     </div>
                   ) : (
                     <>
                       <ImagePlus className="mb-2 h-7 w-7 text-primary" />
-                      <p className="text-xs font-semibold text-input">
+                      <p className="text-xs font-semibold text-foreground">
                         Drop image here, paste from clipboard, or choose a file
                       </p>
                       <p className="mt-1 text-[11px] text-muted-foreground">
@@ -534,7 +532,7 @@ export function PosterPickerModal(props: PosterPickerModalProps) {
                       const nextFile = event.target.files?.[0] ?? null;
                       chooseFile(nextFile);
                     }}
-                    className="mt-3 text-xs text-input file:mr-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-secondary file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-secondary-foreground hover:file:opacity-90"
+                    className="mt-3 text-xs text-foreground file:mr-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-secondary file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-secondary-foreground hover:file:opacity-90"
                   />
                 </div>
 
@@ -557,7 +555,9 @@ export function PosterPickerModal(props: PosterPickerModalProps) {
 
               <div className="space-y-3 rounded-lg border border-border bg-popover/40 p-4">
                 <div>
-                  <h4 className="text-xs font-bold text-input">Fetch &amp; Apply from Image URL</h4>
+                  <h4 className="text-xs font-bold text-foreground">
+                    Fetch &amp; Apply from Image URL
+                  </h4>
                   <p className="text-[11px] text-muted-foreground">
                     Paste a direct image link. Studio downloads and caches it in media storage.
                   </p>

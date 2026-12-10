@@ -34,14 +34,14 @@ function updateToggleBadges(): void {
     el.textContent = darkOn ? "ON" : "OFF";
     el.className = darkOn
       ? "rounded-full px-2.5 py-0.5 text-xs font-bold bg-primary text-primary-foreground"
-      : "rounded-full px-2.5 py-0.5 text-xs font-bold border border-border bg-card text-input";
+      : "rounded-full px-2.5 py-0.5 text-xs font-bold border border-border bg-card text-foreground";
   }
 
   for (const el of queryAllHtml("[data-anim-badge]")) {
     el.textContent = animOn ? "ON" : "OFF";
     el.className = animOn
       ? "rounded-full px-2.5 py-0.5 text-xs font-bold bg-primary text-primary-foreground"
-      : "rounded-full px-2.5 py-0.5 text-xs font-bold border border-border bg-card text-input";
+      : "rounded-full px-2.5 py-0.5 text-xs font-bold border border-border bg-card text-foreground";
   }
 }
 
@@ -73,7 +73,7 @@ export function syncHeaderForPath(): void {
         : "pb-0.5 text-muted-foreground transition-colors hover:text-primary";
     } else {
       link.className = `block rounded-lg px-3 py-2 text-base font-medium transition-colors ${
-        active ? "bg-muted font-bold text-primary" : "text-input hover:bg-muted/50"
+        active ? "bg-muted font-bold text-primary" : "text-foreground hover:bg-muted/50"
       }`;
     }
   }

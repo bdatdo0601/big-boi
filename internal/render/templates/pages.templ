@@ -21,18 +21,18 @@ templ PortfolioPage(portfolio model.PublicPortfolio, cfg SiteConfig) {
 				<h2 class="text-2xl font-normal text-muted-foreground">Work Experience</h2>
 				<div class="space-y-4">
 					for _, item := range portfolio.Work {
-						<article class="rounded-lg border border-border bg-card p-5 shadow-md">
+						<article class="rounded-[12px] border border-border-subtle bg-card p-5 shadow-card">
 							<div class="flex flex-wrap items-center justify-between gap-3">
 								<div class="flex items-center gap-3">
 									if iconURL := ResolveArtifactURL(portfolio, item.IconAssetKey); iconURL != "" {
 										<img src={ iconURL } alt={ item.Company } class="h-10 w-10 rounded-full border border-border bg-popover object-cover"/>
 									}
-									<h3 class="text-lg font-bold text-input">{ item.Position } — { item.Company }</h3>
+									<h3 class="text-lg font-bold text-foreground">{ item.Position } — { item.Company }</h3>
 								</div>
 								<span class="text-sm text-muted-foreground">{ item.StartDate } – { item.EndDate }</span>
 							</div>
 							<p class="mt-1 text-sm text-muted-foreground">{ item.Summary }</p>
-							<ul class="mt-3 list-disc space-y-1 pl-5 text-sm text-input">
+							<ul class="mt-3 list-disc space-y-1 pl-5 text-sm text-foreground">
 								for _, h := range item.Highlights {
 									<li>{ h }</li>
 								}
@@ -45,14 +45,14 @@ templ PortfolioPage(portfolio model.PublicPortfolio, cfg SiteConfig) {
 				<h2 class="text-2xl font-normal text-muted-foreground">Projects</h2>
 				<div class="grid grid-cols-1 gap-4 md:grid-cols-2">
 					for _, project := range portfolio.Projects {
-						<article class="rounded-lg border border-border bg-card p-5 shadow-md">
+						<article class="rounded-[12px] border border-border-subtle bg-card p-5 shadow-card">
 							<div class="flex items-baseline justify-between gap-2">
-								<h3 class="text-lg font-bold text-input">{ project.Name }</h3>
+								<h3 class="text-lg font-bold text-foreground">{ project.Name }</h3>
 								<span class="text-xs text-muted-foreground">{ project.StartDate } – { project.EndDate }</span>
 							</div>
-							<p class="mt-1 text-sm text-input">{ project.Description }</p>
+							<p class="mt-1 text-sm text-foreground">{ project.Description }</p>
 							if len(project.Highlights) > 0 {
-								<ul class="mt-2 list-disc space-y-1 pl-4 text-sm text-input">
+								<ul class="mt-2 list-disc space-y-1 pl-4 text-sm text-foreground">
 									for _, h := range project.Highlights {
 										<li>{ h }</li>
 									}
@@ -66,9 +66,9 @@ templ PortfolioPage(portfolio model.PublicPortfolio, cfg SiteConfig) {
 				<h2 class="text-2xl font-normal text-muted-foreground">Skills</h2>
 				<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
 					for _, skill := range portfolio.Skills {
-						<div class="rounded-lg border border-border bg-card p-4 shadow-sm">
+						<div class="rounded-[12px] border border-border-subtle bg-card p-4 shadow-card">
 							<h3 class="text-sm font-bold uppercase tracking-wider text-primary">{ skill.Name }</h3>
-							<p class="mt-2 text-sm text-input">{ strings.Join(skill.Keywords, " · ") }</p>
+							<p class="mt-2 text-sm text-foreground">{ strings.Join(skill.Keywords, " · ") }</p>
 						</div>
 					}
 				</div>
@@ -78,13 +78,13 @@ templ PortfolioPage(portfolio model.PublicPortfolio, cfg SiteConfig) {
 					<h2 class="text-2xl font-normal text-muted-foreground">Public Artifacts</h2>
 					<div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
 						for _, art := range portfolio.Artifacts {
-							<figure class="rounded-lg border border-border bg-card p-4 shadow-sm">
+							<figure class="rounded-[12px] border border-border-subtle bg-card p-4 shadow-card">
 								if artURL := ResolveArtifactURL(portfolio, art.AssetKey); artURL != "" {
 									<img src={ artURL } alt={ art.Title } class="mb-2 h-24 w-full rounded border border-border bg-popover object-contain p-1"/>
 								}
-								<figcaption class="text-sm font-medium text-input">{ art.Title }</figcaption>
+								<figcaption class="text-sm font-medium text-foreground">{ art.Title }</figcaption>
 								if art.Caption != "" {
-									<p class="mt-1 text-sm text-input">{ art.Caption }</p>
+									<p class="mt-1 text-sm text-foreground">{ art.Caption }</p>
 								}
 							</figure>
 						}
@@ -130,7 +130,7 @@ templ ResumePage(doc model.ResumeDocument, hasPDF bool, cfg SiteConfig) {
 						target="_blank"
 						rel="noreferrer"
 						data-no-swup
-						class="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-lg transition-colors hover:opacity-90"
+						class="btn btn-primary"
 					>
 						@UIcon("download", "h-4 w-4 shrink-0")
 						<span>Download US Letter PDF</span>
@@ -139,7 +139,7 @@ templ ResumePage(doc model.ResumeDocument, hasPDF bool, cfg SiteConfig) {
 				<button
 					type="button"
 					onclick="window.print()"
-					class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-secondary px-4 py-2 text-sm font-semibold text-secondary-foreground shadow-lg transition-colors hover:bg-primary hover:text-primary-foreground"
+					class="btn"
 				>
 					@UIcon("printer", "h-4 w-4 shrink-0")
 					<span>Print / Save PDF</span>
@@ -300,7 +300,7 @@ templ FAQPage(groups []FaqGroup, cfg SiteConfig) {
 							for _, item := range group.Items {
 								<div class="border-b border-border/50 pb-5 last:border-b-0 last:pb-0">
 									<h5 class="mb-2 text-lg font-bold text-success">{ item.Question }</h5>
-									<blockquote class="border-l-4 border-primary pl-4 text-lg italic text-input">{ item.Answer }</blockquote>
+									<blockquote class="border-l-4 border-primary pl-4 text-lg italic text-foreground">{ item.Answer }</blockquote>
 								</div>
 							}
 						</div>
@@ -318,7 +318,7 @@ templ ShareTargetPage(cfg SiteConfig) {
 		CurrentPath: "/share-target",
 		EmbedJSON:   BuildEmbedJSON("share_target", "Share to Big Boi", "/share-target", "", "Mobile share ingest"),
 	}, cfg) {
-		<form data-share-form class="mx-auto max-w-xl space-y-4 rounded-xl border border-border bg-card p-6 shadow-xl">
+		<form data-share-form class="mx-auto max-w-xl space-y-4 rounded-[12px] border border-border-subtle bg-card p-6 shadow-card">
 			<h1 class="fn-heading text-2xl font-bold text-foreground">Share to Big Boi</h1>
 			<div class="space-y-2">
 				<label class="block text-xs font-medium text-muted-foreground">URL</label>
@@ -344,7 +344,7 @@ templ ShareTargetPage(cfg SiteConfig) {
 				<input name="deviceToken" type="password" placeholder="Bearer device token" class="w-full rounded border border-border bg-popover px-3 py-2 text-sm text-popover-foreground"/>
 			</div>
 			<p data-share-status class="hidden text-xs font-medium text-success"></p>
-			<button type="submit" class="w-full cursor-pointer rounded-xl bg-secondary px-4 py-2 text-sm font-semibold text-secondary-foreground shadow-lg hover:opacity-90">
+			<button type="submit" class="btn btn-primary w-full">
 				Save Reference
 			</button>
 		</form>
@@ -360,7 +360,7 @@ templ NotFoundPage(cfg SiteConfig) {
 		<div class="mx-auto max-w-xl py-20 text-center space-y-4">
 			<h1 class="fn-heading text-5xl font-bold text-foreground">404</h1>
 			<p class="text-base text-muted-foreground">This route does not exist on Big Boi.</p>
-			<a href="/" class="inline-flex items-center gap-1.5 rounded-xl bg-secondary px-4 py-2 text-sm font-semibold text-secondary-foreground shadow-lg hover:bg-primary hover:text-primary-foreground">
+			<a href="/" class="btn btn-primary">
 				@UIcon("home", "h-4 w-4 shrink-0")
 				<span>Return Home</span>
 			</a>

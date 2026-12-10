@@ -95,7 +95,7 @@ export function ReferencesEventsView(props: ReferencesEventsViewProps) {
             className="flex min-w-0 flex-wrap items-start justify-between gap-3 overflow-hidden rounded border border-border bg-background/60 p-3 text-xs"
           >
             <div className="min-w-0 flex-1 space-y-1">
-              <p className="break-words font-semibold text-input [overflow-wrap:anywhere]">
+              <p className="break-words font-semibold text-foreground [overflow-wrap:anywhere]">
                 {ref.title}
               </p>
               {ref.url !== undefined && (

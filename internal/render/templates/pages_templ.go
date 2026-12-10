@@ -48,7 +48,7 @@ func PortfolioPage(portfolio model.PublicPortfolio, cfg SiteConfig) templ.Compon
 				return templ_7745c5c3_Err
 			}
 			for _, item := range portfolio.Work {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "<article class=\"rounded-lg border border-border bg-card p-5 shadow-md\"><div class=\"flex flex-wrap items-center justify-between gap-3\"><div class=\"flex items-center gap-3\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "<article class=\"rounded-[12px] border border-border-subtle bg-card p-5 shadow-card\"><div class=\"flex flex-wrap items-center justify-between gap-3\"><div class=\"flex items-center gap-3\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -84,14 +84,14 @@ func PortfolioPage(portfolio model.PublicPortfolio, cfg SiteConfig) templ.Compon
 						return templ_7745c5c3_Err
 					}
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "<h3 class=\"text-lg font-bold text-input\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "<h3 class=\"text-lg font-bold text-foreground\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var5 string
 				templ_7745c5c3_Var5, templ_7745c5c3_Err = templ.JoinStringErrs(item.Position)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/pages.templ`, Line: 30, Col: 65}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/pages.templ`, Line: 30, Col: 70}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var5))
 				if templ_7745c5c3_Err != nil {
@@ -104,7 +104,7 @@ func PortfolioPage(portfolio model.PublicPortfolio, cfg SiteConfig) templ.Compon
 				var templ_7745c5c3_Var6 string
 				templ_7745c5c3_Var6, templ_7745c5c3_Err = templ.JoinStringErrs(item.Company)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/pages.templ`, Line: 30, Col: 86}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/pages.templ`, Line: 30, Col: 91}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var6))
 				if templ_7745c5c3_Err != nil {
@@ -149,7 +149,7 @@ func PortfolioPage(portfolio model.PublicPortfolio, cfg SiteConfig) templ.Compon
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 11, "</p><ul class=\"mt-3 list-disc space-y-1 pl-5 text-sm text-input\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 11, "</p><ul class=\"mt-3 list-disc space-y-1 pl-5 text-sm text-foreground\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -182,14 +182,14 @@ func PortfolioPage(portfolio model.PublicPortfolio, cfg SiteConfig) templ.Compon
 				return templ_7745c5c3_Err
 			}
 			for _, project := range portfolio.Projects {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, "<article class=\"rounded-lg border border-border bg-card p-5 shadow-md\"><div class=\"flex items-baseline justify-between gap-2\"><h3 class=\"text-lg font-bold text-input\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, "<article class=\"rounded-[12px] border border-border-subtle bg-card p-5 shadow-card\"><div class=\"flex items-baseline justify-between gap-2\"><h3 class=\"text-lg font-bold text-foreground\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var11 string
 				templ_7745c5c3_Var11, templ_7745c5c3_Err = templ.JoinStringErrs(project.Name)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/pages.templ`, Line: 50, Col: 63}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/pages.templ`, Line: 50, Col: 68}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var11))
 				if templ_7745c5c3_Err != nil {
@@ -221,14 +221,14 @@ func PortfolioPage(portfolio model.PublicPortfolio, cfg SiteConfig) templ.Compon
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 19, "</span></div><p class=\"mt-1 text-sm text-input\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 19, "</span></div><p class=\"mt-1 text-sm text-foreground\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var14 string
 				templ_7745c5c3_Var14, templ_7745c5c3_Err = templ.JoinStringErrs(project.Description)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/pages.templ`, Line: 53, Col: 63}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/pages.templ`, Line: 53, Col: 68}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var14))
 				if templ_7745c5c3_Err != nil {
@@ -239,7 +239,7 @@ func PortfolioPage(portfolio model.PublicPortfolio, cfg SiteConfig) templ.Compon
 					return templ_7745c5c3_Err
 				}
 				if len(project.Highlights) > 0 {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 21, "<ul class=\"mt-2 list-disc space-y-1 pl-4 text-sm text-input\">")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 21, "<ul class=\"mt-2 list-disc space-y-1 pl-4 text-sm text-foreground\">")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
@@ -277,7 +277,7 @@ func PortfolioPage(portfolio model.PublicPortfolio, cfg SiteConfig) templ.Compon
 				return templ_7745c5c3_Err
 			}
 			for _, skill := range portfolio.Skills {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 27, "<div class=\"rounded-lg border border-border bg-card p-4 shadow-sm\"><h3 class=\"text-sm font-bold uppercase tracking-wider text-primary\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 27, "<div class=\"rounded-[12px] border border-border-subtle bg-card p-4 shadow-card\"><h3 class=\"text-sm font-bold uppercase tracking-wider text-primary\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -290,14 +290,14 @@ func PortfolioPage(portfolio model.PublicPortfolio, cfg SiteConfig) templ.Compon
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 28, "</h3><p class=\"mt-2 text-sm text-input\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 28, "</h3><p class=\"mt-2 text-sm text-foreground\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var17 string
 				templ_7745c5c3_Var17, templ_7745c5c3_Err = templ.JoinStringErrs(strings.Join(skill.Keywords, " · "))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/pages.templ`, Line: 71, Col: 80}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/pages.templ`, Line: 71, Col: 85}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var17))
 				if templ_7745c5c3_Err != nil {
@@ -318,7 +318,7 @@ func PortfolioPage(portfolio model.PublicPortfolio, cfg SiteConfig) templ.Compon
 					return templ_7745c5c3_Err
 				}
 				for _, art := range portfolio.Artifacts {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 32, "<figure class=\"rounded-lg border border-border bg-card p-4 shadow-sm\">")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 32, "<figure class=\"rounded-[12px] border border-border-subtle bg-card p-4 shadow-card\">")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
@@ -354,14 +354,14 @@ func PortfolioPage(portfolio model.PublicPortfolio, cfg SiteConfig) templ.Compon
 							return templ_7745c5c3_Err
 						}
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 36, "<figcaption class=\"text-sm font-medium text-input\">")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 36, "<figcaption class=\"text-sm font-medium text-foreground\">")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 					var templ_7745c5c3_Var20 string
 					templ_7745c5c3_Var20, templ_7745c5c3_Err = templ.JoinStringErrs(art.Title)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/pages.templ`, Line: 85, Col: 70}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/pages.templ`, Line: 85, Col: 75}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var20))
 					if templ_7745c5c3_Err != nil {
@@ -372,14 +372,14 @@ func PortfolioPage(portfolio model.PublicPortfolio, cfg SiteConfig) templ.Compon
 						return templ_7745c5c3_Err
 					}
 					if art.Caption != "" {
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 38, "<p class=\"mt-1 text-sm text-input\">")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 38, "<p class=\"mt-1 text-sm text-foreground\">")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
 						var templ_7745c5c3_Var21 string
 						templ_7745c5c3_Var21, templ_7745c5c3_Err = templ.JoinStringErrs(art.Caption)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/pages.templ`, Line: 87, Col: 57}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/pages.templ`, Line: 87, Col: 62}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var21))
 						if templ_7745c5c3_Err != nil {
@@ -511,7 +511,7 @@ func ResumePage(doc model.ResumeDocument, hasPDF bool, cfg SiteConfig) templ.Com
 				return templ_7745c5c3_Err
 			}
 			if hasPDF {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 51, "<a href=\"/resume.pdf\" target=\"_blank\" rel=\"noreferrer\" data-no-swup class=\"inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-lg transition-colors hover:opacity-90\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 51, "<a href=\"/resume.pdf\" target=\"_blank\" rel=\"noreferrer\" data-no-swup class=\"btn btn-primary\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -524,7 +524,7 @@ func ResumePage(doc model.ResumeDocument, hasPDF bool, cfg SiteConfig) templ.Com
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 53, "<button type=\"button\" onclick=\"window.print()\" class=\"inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-secondary px-4 py-2 text-sm font-semibold text-secondary-foreground shadow-lg transition-colors hover:bg-primary hover:text-primary-foreground\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 53, "<button type=\"button\" onclick=\"window.print()\" class=\"btn\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1178,14 +1178,14 @@ func FAQPage(groups []FaqGroup, cfg SiteConfig) templ.Component {
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 127, "</h5><blockquote class=\"border-l-4 border-primary pl-4 text-lg italic text-input\">")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 127, "</h5><blockquote class=\"border-l-4 border-primary pl-4 text-lg italic text-foreground\">")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
 						var templ_7745c5c3_Var54 string
 						templ_7745c5c3_Var54, templ_7745c5c3_Err = templ.JoinStringErrs(item.Answer)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/pages.templ`, Line: 303, Col: 99}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/pages.templ`, Line: 303, Col: 104}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var54))
 						if templ_7745c5c3_Err != nil {
@@ -1255,7 +1255,7 @@ func ShareTargetPage(cfg SiteConfig) templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 131, "<form data-share-form class=\"mx-auto max-w-xl space-y-4 rounded-xl border border-border bg-card p-6 shadow-xl\"><h1 class=\"fn-heading text-2xl font-bold text-foreground\">Share to Big Boi</h1><div class=\"space-y-2\"><label class=\"block text-xs font-medium text-muted-foreground\">URL</label> <input name=\"url\" placeholder=\"https://...\" class=\"w-full rounded border border-border bg-popover px-3 py-2 text-sm text-popover-foreground\"></div><div class=\"space-y-2\"><label class=\"block text-xs font-medium text-muted-foreground\">Title</label> <input name=\"title\" placeholder=\"Title\" class=\"w-full rounded border border-border bg-popover px-3 py-2 text-sm text-popover-foreground\"></div><div class=\"space-y-2\"><label class=\"block text-xs font-medium text-muted-foreground\">Note / Highlighted Text</label> <textarea name=\"text\" rows=\"4\" class=\"w-full rounded border border-border bg-popover p-3 text-sm text-popover-foreground\"></textarea></div><div class=\"grid grid-cols-1 gap-3 sm:grid-cols-2\"><input name=\"tags\" placeholder=\"Tags (comma-separated)\" class=\"rounded border border-border bg-popover px-3 py-2 text-sm text-popover-foreground\"> <select name=\"visibility\" class=\"rounded border border-border bg-popover px-3 py-2 text-sm text-popover-foreground\"><option value=\"private\">Private (default)</option> <option value=\"public\">Public</option></select></div><div class=\"space-y-1\"><label class=\"block text-xs font-medium text-muted-foreground\">Off-VPN Device Token</label> <input name=\"deviceToken\" type=\"password\" placeholder=\"Bearer device token\" class=\"w-full rounded border border-border bg-popover px-3 py-2 text-sm text-popover-foreground\"></div><p data-share-status class=\"hidden text-xs font-medium text-success\"></p><button type=\"submit\" class=\"w-full cursor-pointer rounded-xl bg-secondary px-4 py-2 text-sm font-semibold text-secondary-foreground shadow-lg hover:opacity-90\">Save Reference</button></form>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 131, "<form data-share-form class=\"mx-auto max-w-xl space-y-4 rounded-[12px] border border-border-subtle bg-card p-6 shadow-card\"><h1 class=\"fn-heading text-2xl font-bold text-foreground\">Share to Big Boi</h1><div class=\"space-y-2\"><label class=\"block text-xs font-medium text-muted-foreground\">URL</label> <input name=\"url\" placeholder=\"https://...\" class=\"w-full rounded border border-border bg-popover px-3 py-2 text-sm text-popover-foreground\"></div><div class=\"space-y-2\"><label class=\"block text-xs font-medium text-muted-foreground\">Title</label> <input name=\"title\" placeholder=\"Title\" class=\"w-full rounded border border-border bg-popover px-3 py-2 text-sm text-popover-foreground\"></div><div class=\"space-y-2\"><label class=\"block text-xs font-medium text-muted-foreground\">Note / Highlighted Text</label> <textarea name=\"text\" rows=\"4\" class=\"w-full rounded border border-border bg-popover p-3 text-sm text-popover-foreground\"></textarea></div><div class=\"grid grid-cols-1 gap-3 sm:grid-cols-2\"><input name=\"tags\" placeholder=\"Tags (comma-separated)\" class=\"rounded border border-border bg-popover px-3 py-2 text-sm text-popover-foreground\"> <select name=\"visibility\" class=\"rounded border border-border bg-popover px-3 py-2 text-sm text-popover-foreground\"><option value=\"private\">Private (default)</option> <option value=\"public\">Public</option></select></div><div class=\"space-y-1\"><label class=\"block text-xs font-medium text-muted-foreground\">Off-VPN Device Token</label> <input name=\"deviceToken\" type=\"password\" placeholder=\"Bearer device token\" class=\"w-full rounded border border-border bg-popover px-3 py-2 text-sm text-popover-foreground\"></div><p data-share-status class=\"hidden text-xs font-medium text-success\"></p><button type=\"submit\" class=\"btn btn-primary w-full\">Save Reference</button></form>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1303,7 +1303,7 @@ func NotFoundPage(cfg SiteConfig) templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 132, "<div class=\"mx-auto max-w-xl py-20 text-center space-y-4\"><h1 class=\"fn-heading text-5xl font-bold text-foreground\">404</h1><p class=\"text-base text-muted-foreground\">This route does not exist on Big Boi.</p><a href=\"/\" class=\"inline-flex items-center gap-1.5 rounded-xl bg-secondary px-4 py-2 text-sm font-semibold text-secondary-foreground shadow-lg hover:bg-primary hover:text-primary-foreground\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 132, "<div class=\"mx-auto max-w-xl py-20 text-center space-y-4\"><h1 class=\"fn-heading text-5xl font-bold text-foreground\">404</h1><p class=\"text-base text-muted-foreground\">This route does not exist on Big Boi.</p><a href=\"/\" class=\"btn btn-primary\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

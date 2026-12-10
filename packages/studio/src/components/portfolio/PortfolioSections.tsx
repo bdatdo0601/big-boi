@@ -2557,11 +2557,11 @@ export function ArtifactsSection(props: SectionEditorProps) {
               type="file"
               accept="image/*"
               onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
-              className="min-w-0 flex-1 text-xs text-input"
+              className="min-w-0 flex-1 text-xs text-foreground"
             />
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className="flex items-center gap-2 text-xs text-input">
+            <label className="flex items-center gap-2 text-xs text-foreground">
               <input
                 type="checkbox"
                 checked={artifactGallery}
@@ -2582,7 +2582,7 @@ export function ArtifactsSection(props: SectionEditorProps) {
             </button>
           </div>
           {uploadStatus.length > 0 && (
-            <p className="break-words rounded border border-border bg-card px-2.5 py-1 text-xs text-input [overflow-wrap:anywhere]">
+            <p className="break-words rounded border border-border bg-card px-2.5 py-1 text-xs text-foreground [overflow-wrap:anywhere]">
               {uploadStatus}
             </p>
           )}
@@ -2616,7 +2616,7 @@ export function ArtifactsSection(props: SectionEditorProps) {
                     />
                   )}
                   <div className="min-w-0 flex-1">
-                    <p className="break-words font-semibold text-input [overflow-wrap:anywhere]">
+                    <p className="break-words font-semibold text-foreground [overflow-wrap:anywhere]">
                       {art.title}
                     </p>
                     <p

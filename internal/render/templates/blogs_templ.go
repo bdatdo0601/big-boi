@@ -512,7 +512,7 @@ func BlogsPage(posts []RenderedPost, cfg SiteConfig) templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 40, "<div class=\"space-y-6\"><header class=\"space-y-2\"><h1 class=\"fn-heading text-3xl font-bold text-foreground sm:text-5xl\">Dat Do Blogs &amp; Thoughts</h1><p class=\"text-base text-muted-foreground sm:text-lg\">Aggregation of my thoughts from various sources</p></header><div data-blogs-stream class=\"overflow-hidden rounded-2xl border border-border/60 bg-card/55 shadow-lg\"><div class=\"border-b border-border/60 bg-popover/60 px-4 py-3 sm:px-5\"><div class=\"flex flex-wrap items-center justify-between gap-3 sm:gap-4\"><div class=\"flex flex-wrap gap-4 sm:gap-6\"><button type=\"button\" data-blog-tab=\"all\" class=\"cursor-pointer border-b-2 border-primary pb-1.5 text-sm font-bold text-primary\">All (")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 40, "<div class=\"space-y-6\"><header class=\"space-y-2\"><h1 class=\"fn-heading text-3xl font-bold text-foreground sm:text-5xl\">Dat Do Blogs &amp; Thoughts</h1><p class=\"text-base text-muted-foreground sm:text-lg\">Aggregation of my thoughts from various sources</p></header><div data-blogs-stream class=\"overflow-hidden rounded-[12px] border border-border-subtle bg-card/75 shadow-card\"><div class=\"border-b border-border/60 bg-popover/60 px-4 py-3 sm:px-5\"><div class=\"flex flex-wrap items-center justify-between gap-3 sm:gap-4\"><div class=\"flex flex-wrap gap-4 sm:gap-6\"><button type=\"button\" data-blog-tab=\"all\" class=\"cursor-pointer border-b-2 border-primary pb-1.5 text-sm font-bold text-primary\">All (")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -559,7 +559,7 @@ func BlogsPage(posts []RenderedPost, cfg SiteConfig) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 44, "</span> <input type=\"search\" data-blogs-search placeholder=\"Search articles & thoughts...\" class=\"w-full rounded-lg border border-border/80 bg-background/80 py-1.5 pl-9 pr-3 text-sm text-input placeholder:text-muted-foreground focus:border-primary focus:outline-none\"></div></div></div><div class=\"p-4 sm:p-5\"><div data-blogs-masonry class=\"grid w-full grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3 sm:gap-6\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 44, "</span> <input type=\"search\" data-blogs-search placeholder=\"Search articles & thoughts...\" class=\"w-full rounded-lg border border-border/80 bg-background/80 py-1.5 pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none\"></div></div></div><div class=\"p-4 sm:p-5\"><div data-blogs-masonry class=\"grid w-full grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3 sm:gap-6\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -805,7 +805,7 @@ func BlogsPage(posts []RenderedPost, cfg SiteConfig) templ.Component {
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 67, "\" class=\"block break-words text-lg font-bold leading-snug text-input transition-colors hover:text-primary sm:text-xl [overflow-wrap:anywhere]\">")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 67, "\" class=\"block break-words text-lg font-bold leading-snug text-foreground transition-colors hover:text-primary sm:text-xl [overflow-wrap:anywhere]\">")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
@@ -823,7 +823,7 @@ func BlogsPage(posts []RenderedPost, cfg SiteConfig) templ.Component {
 						return templ_7745c5c3_Err
 					}
 					if excerpt := cardExcerpt(rp); excerpt != "" {
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 69, "<p class=\"my-1.5 break-words text-sm leading-relaxed text-input/90 [overflow-wrap:anywhere]\">")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 69, "<p class=\"my-1.5 break-words text-sm leading-relaxed text-foreground/90 [overflow-wrap:anywhere]\">")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
@@ -995,14 +995,14 @@ func BlogsPage(posts []RenderedPost, cfg SiteConfig) templ.Component {
 							return templ_7745c5c3_Err
 						}
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 88, "<h4 class=\"break-words text-lg font-bold leading-snug text-input sm:text-xl [overflow-wrap:anywhere]\">")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 88, "<h4 class=\"break-words text-lg font-bold leading-snug text-foreground sm:text-xl [overflow-wrap:anywhere]\">")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 					var templ_7745c5c3_Var54 string
 					templ_7745c5c3_Var54, templ_7745c5c3_Err = templ.JoinStringErrs(rp.Post.Title)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/blogs.templ`, Line: 232, Col: 127}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/blogs.templ`, Line: 232, Col: 132}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var54))
 					if templ_7745c5c3_Err != nil {
@@ -1046,7 +1046,7 @@ func BlogsPage(posts []RenderedPost, cfg SiteConfig) templ.Component {
 					}
 					if excerpt := cardExcerpt(rp); excerpt != "" {
 						if socialPlatform(rp.Post.Source) != "" {
-							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 93, "<p class=\"my-1.5 break-words text-sm leading-relaxed text-input/90 [overflow-wrap:anywhere]\">")
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 93, "<p class=\"my-1.5 break-words text-sm leading-relaxed text-foreground/90 [overflow-wrap:anywhere]\">")
 							if templ_7745c5c3_Err != nil {
 								return templ_7745c5c3_Err
 							}
@@ -1064,7 +1064,7 @@ func BlogsPage(posts []RenderedPost, cfg SiteConfig) templ.Component {
 								return templ_7745c5c3_Err
 							}
 						} else {
-							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 95, "<blockquote class=\"my-2 break-words border-l-4 border-primary pl-3 text-sm italic text-input/90 [overflow-wrap:anywhere]\">")
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 95, "<blockquote class=\"my-2 break-words border-l-4 border-primary pl-3 text-sm italic text-foreground/90 [overflow-wrap:anywhere]\">")
 							if templ_7745c5c3_Err != nil {
 								return templ_7745c5c3_Err
 							}
@@ -1241,14 +1241,14 @@ func BlogsPage(posts []RenderedPost, cfg SiteConfig) templ.Component {
 							return templ_7745c5c3_Err
 						}
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 114, "<h4 class=\"break-words text-lg font-bold leading-snug text-input sm:text-xl [overflow-wrap:anywhere]\">")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 114, "<h4 class=\"break-words text-lg font-bold leading-snug text-foreground sm:text-xl [overflow-wrap:anywhere]\">")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 					var templ_7745c5c3_Var66 string
 					templ_7745c5c3_Var66, templ_7745c5c3_Err = templ.JoinStringErrs(rp.Post.Title)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/blogs.templ`, Line: 272, Col: 127}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/blogs.templ`, Line: 272, Col: 132}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var66))
 					if templ_7745c5c3_Err != nil {
@@ -1291,7 +1291,7 @@ func BlogsPage(posts []RenderedPost, cfg SiteConfig) templ.Component {
 						}
 					}
 					if excerpt := cardExcerpt(rp); excerpt != "" {
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 119, "<blockquote class=\"my-2 break-words border-l-4 border-primary pl-3 text-sm italic text-input/90 [overflow-wrap:anywhere]\">")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 119, "<blockquote class=\"my-2 break-words border-l-4 border-primary pl-3 text-sm italic text-foreground/90 [overflow-wrap:anywhere]\">")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
@@ -1445,7 +1445,7 @@ func BlogPostPage(rp RenderedPost, cfg SiteConfig) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 133, "\" class=\"inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-input transition-colors hover:bg-muted/60 hover:text-primary\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 133, "\" class=\"inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-foreground transition-colors hover:bg-muted/60 hover:text-primary\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1479,7 +1479,7 @@ func BlogPostPage(rp RenderedPost, cfg SiteConfig) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 136, "\" class=\"hidden cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-input transition-colors hover:bg-muted/60 hover:text-primary\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 136, "\" class=\"hidden cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-foreground transition-colors hover:bg-muted/60 hover:text-primary\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1521,7 +1521,7 @@ func BlogPostPage(rp RenderedPost, cfg SiteConfig) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 140, "\" target=\"_blank\" rel=\"noreferrer\" title=\"Share on X\" aria-label=\"Share on X\" class=\"inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/70 hover:text-input\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 140, "\" target=\"_blank\" rel=\"noreferrer\" title=\"Share on X\" aria-label=\"Share on X\" class=\"inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -2076,7 +2076,7 @@ func socialPlatform(source string) string {
 }
 
 func blogCardClass(rp RenderedPost) string {
-	base := "min-w-0 w-full overflow-hidden rounded-xl border border-border/60 bg-popover p-4 text-left shadow-lg transition-transform duration-200 hover:-translate-y-0.5 sm:p-5"
+	base := "min-w-0 w-full overflow-hidden rounded-[12px] border border-border-subtle bg-card p-4 text-left shadow-card transition-transform duration-200 hover:-translate-y-0.5 sm:p-5"
 	switch socialPlatform(rp.Post.Source) {
 	case "bluesky":
 		return base + " social-card-bluesky"
@@ -2090,7 +2090,7 @@ func blogCardClass(rp RenderedPost) string {
 }
 
 func blogDetailHeaderClass(rp RenderedPost) string {
-	base := "space-y-4 rounded-2xl border border-border/70 bg-popover/90 p-5 shadow-lg sm:p-8"
+	base := "space-y-4 rounded-[12px] border border-border-subtle bg-card p-5 shadow-card sm:p-8"
 	switch socialPlatform(rp.Post.Source) {
 	case "bluesky":
 		return base + " social-detail-bluesky"
@@ -2112,7 +2112,7 @@ func sourceBadgeClass(source string) string {
 	case "x":
 		return "social-badge-x"
 	default:
-		return "border-border/70 bg-background/70 text-input"
+		return "border-border/70 bg-background/70 text-foreground"
 	}
 }
 

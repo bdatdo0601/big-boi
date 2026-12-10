@@ -44,7 +44,7 @@ export function FieldShell(props: FieldShellProps) {
   return (
     <div className="min-w-0 space-y-1">
       <div className="flex flex-wrap items-center justify-between gap-1.5">
-        <label className="text-[11px] font-semibold text-input">
+        <label className="text-[11px] font-semibold text-foreground">
           {props.label}
           {props.required === true && <span className="ml-0.5 text-primary">*</span>}
         </label>
@@ -78,7 +78,7 @@ export function VisibilityPill(props: VisibilityPillProps) {
       title={isPublic ? "Public — click to make private" : "Private — click to make public"}
       className={`inline-flex shrink-0 items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-semibold transition-colors ${
         isPublic
-          ? "border-success bg-success/15 text-input hover:bg-success/25"
+          ? "border-success bg-success/15 text-foreground hover:bg-success/25"
           : "border-border bg-background text-muted-foreground hover:border-primary"
       }`}
     >
@@ -125,7 +125,7 @@ export function TagListInput(props: TagListInputProps) {
           {props.tags.map((tag, idx) => (
             <span
               key={`${tag}-${String(idx)}`}
-              className="inline-flex items-center gap-1 rounded border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-input"
+              className="inline-flex items-center gap-1 rounded border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground"
             >
               <span>{tag}</span>
               <button
@@ -248,7 +248,7 @@ export function StringListEditor(props: StringListEditorProps) {
       <button
         type="button"
         onClick={() => props.onChange([...props.items, ""])}
-        className="inline-flex items-center gap-1 rounded border border-dashed border-border bg-popover/60 px-2.5 py-1 text-[11px] font-semibold text-input hover:border-primary hover:text-primary"
+        className="inline-flex items-center gap-1 rounded border border-dashed border-border bg-popover/60 px-2.5 py-1 text-[11px] font-semibold text-foreground hover:border-primary hover:text-primary"
       >
         <Plus className="h-3.5 w-3.5" />
         {props.addLabel}
@@ -360,7 +360,7 @@ export function ArtifactKeyPicker(props: ArtifactKeyPickerProps) {
                       loading="lazy"
                       className="h-14 w-full object-cover"
                     />
-                    <p className="truncate px-1.5 py-1 text-[10px] text-input">{art.title}</p>
+                    <p className="truncate px-1.5 py-1 text-[10px] text-foreground">{art.title}</p>
                   </button>
                 );
               })}
@@ -433,7 +433,7 @@ export function EmbeddedArtifactsEditor(props: EmbeddedArtifactsEditorProps) {
   return (
     <div className="space-y-2 rounded border border-border bg-background/50 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[11px] font-bold text-input">
+        <span className="text-[11px] font-bold text-foreground">
           {props.label ?? "Attached Artifacts"} ({String(props.artifacts.length)})
         </span>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -500,7 +500,9 @@ export function EmbeddedArtifactsEditor(props: EmbeddedArtifactsEditorProps) {
                       </div>
                     )}
                     <div className="p-1.5">
-                      <p className="truncate text-[10px] font-semibold text-input">{art.title}</p>
+                      <p className="truncate text-[10px] font-semibold text-foreground">
+                        {art.title}
+                      </p>
                       <p className="truncate font-mono text-[9px] text-muted-foreground">
                         {attached ? "Attached" : art.visibility}
                       </p>
@@ -670,7 +672,7 @@ export function EvidenceListEditor(props: EvidenceListEditorProps) {
   return (
     <div className="space-y-2.5 rounded border border-dashed border-border bg-background/70 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-input">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-foreground">
           <Lock className="h-3 w-3 text-primary" />
           Private Brag Evidence — never published ({String(props.evidence.length)})
         </span>
@@ -851,7 +853,7 @@ export function EntryCard(props: EntryCardProps) {
               <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
             )}
             <div className="min-w-0 flex-1">
-              <p className="truncate text-xs font-bold text-input">{props.title}</p>
+              <p className="truncate text-xs font-bold text-foreground">{props.title}</p>
               {(props.subtitle !== undefined || props.dateRange !== undefined) && (
                 <p className="truncate text-[11px] text-muted-foreground">
                   {props.subtitle ?? ""}

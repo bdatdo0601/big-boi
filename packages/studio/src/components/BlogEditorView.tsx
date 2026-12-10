@@ -12,6 +12,7 @@ import {
   uploadArtifact,
 } from "../api/client.js";
 import type { Artifact, PostDocument } from "../api/schema.js";
+import { AlertBanner } from "./ui.js";
 
 export interface BlogEditorViewProps {
   readonly posts: readonly PostDocument[];
@@ -23,10 +24,10 @@ export interface BlogEditorViewProps {
 }
 
 const BADGE_CLASSES = {
-  green: "bg-success/20 text-input border-success",
-  amber: "bg-primary/20 text-input border-primary",
-  slate: "bg-popover text-popover-foreground border-border",
-  zinc: "bg-background text-muted-foreground border-border",
+  green: "badge badge-ok",
+  amber: "badge badge-warn",
+  slate: "badge badge-info",
+  zinc: "badge badge-neutral",
 } as const;
 
 export function BlogEditorView(props: BlogEditorViewProps) {
@@ -241,15 +242,15 @@ export function BlogEditorView(props: BlogEditorViewProps) {
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-      <section className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-border bg-card p-3 shadow-md lg:col-span-4">
+      <section className="ui-card min-w-0 space-y-3 overflow-hidden p-3 lg:col-span-4">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-bold text-primary">Posts &amp; Thoughts</h2>
+          <h2 className="text-sm font-bold text-foreground">Posts &amp; Thoughts</h2>
           <div className="flex items-center gap-1.5">
             <button
               type="button"
               disabled={syncingVault}
               onClick={() => void handleSyncVault()}
-              className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-popover px-2 py-1 text-xs font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
+              className="btn btn-sm"
             >
               <RefreshCw className={`h-3 w-3 ${syncingVault ? "animate-spin" : ""}`} />
               Sync Vault
@@ -258,7 +259,7 @@ export function BlogEditorView(props: BlogEditorViewProps) {
               type="button"
               disabled={saving}
               onClick={() => void handleCreateDraft()}
-              className="inline-flex shrink-0 items-center gap-1 rounded bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+              className="btn btn-sm btn-primary"
             >
               <Plus className="h-3.5 w-3.5" />
               New Draft
@@ -296,14 +297,10 @@ export function BlogEditorView(props: BlogEditorViewProps) {
                 }`}
               >
                 <div className="flex min-w-0 items-start justify-between gap-2">
-                  <span className="min-w-0 flex-1 break-words text-sm font-semibold text-input [overflow-wrap:anywhere]">
+                  <span className="min-w-0 flex-1 break-words text-sm font-semibold text-foreground [overflow-wrap:anywhere]">
                     {post.frontmatter.title}
                   </span>
-                  <span
-                    className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-semibold ${BADGE_CLASSES[badge.tone]}`}
-                  >
-                    {badge.label}
-                  </span>
+                  <span className={`shrink-0 ${BADGE_CLASSES[badge.tone]}`}>{badge.label}</span>
                 </div>
                 <div className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground">
                   <span>{post.frontmatter.source}</span>
@@ -316,7 +313,7 @@ export function BlogEditorView(props: BlogEditorViewProps) {
         </div>
       </section>
 
-      <section className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-border bg-card p-4 shadow-md lg:col-span-8">
+      <section className="ui-card min-w-0 space-y-3 overflow-hidden p-4 lg:col-span-8">
         {selectedPost === null ? (
           <p className="text-sm text-muted-foreground">
             Select or create a draft to start editing.
@@ -333,7 +330,7 @@ export function BlogEditorView(props: BlogEditorViewProps) {
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <label className="flex items-center gap-1.5 text-xs text-input">
+                <label className="flex items-center gap-1.5 text-xs text-foreground">
                   <input
                     type="checkbox"
                     checked={giscusEnabled}
@@ -344,16 +341,16 @@ export function BlogEditorView(props: BlogEditorViewProps) {
                 <button
                   type="button"
                   onClick={() => setImagePickerOpen((prev) => !prev)}
-                  className="inline-flex items-center gap-1 rounded border border-border bg-popover px-3 py-1.5 text-xs font-semibold text-popover-foreground hover:border-primary"
+                  className="btn btn-sm"
                 >
-                  <ImagePlus className="h-3.5 w-3.5 text-primary" />
+                  <ImagePlus className="h-3.5 w-3.5 text-accent-text" />
                   Insert Image
                 </button>
                 <button
                   type="button"
                   disabled={saving}
                   onClick={() => void handleSave()}
-                  className="inline-flex items-center gap-1 rounded bg-secondary px-3 py-1.5 text-xs font-semibold text-secondary-foreground hover:opacity-90"
+                  className="btn btn-sm"
                 >
                   <Save className="h-3.5 w-3.5" />
                   Save Draft
@@ -362,7 +359,7 @@ export function BlogEditorView(props: BlogEditorViewProps) {
                   type="button"
                   disabled={saving}
                   onClick={() => void handleSave(!selectedPost.frontmatter.publish)}
-                  className="inline-flex items-center gap-1 rounded bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90"
+                  className="btn btn-sm btn-primary"
                 >
                   <Send className="h-3.5 w-3.5" />
                   {selectedPost.frontmatter.publish ? "Unpublish" : "Mark Publishable"}
@@ -375,7 +372,7 @@ export function BlogEditorView(props: BlogEditorViewProps) {
                       onClick={() => {
                         void handleDelete(selectedPost);
                       }}
-                      className="rounded bg-destructive px-2.5 py-1.5 text-xs font-semibold text-destructive-foreground disabled:opacity-50"
+                      className="btn btn-sm btn-danger"
                     >
                       {deletingId === selectedPost.frontmatter.id
                         ? "Deleting..."
@@ -384,7 +381,7 @@ export function BlogEditorView(props: BlogEditorViewProps) {
                     <button
                       type="button"
                       onClick={() => setConfirmDeleteId(null)}
-                      className="rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground hover:border-primary"
+                      className="btn btn-sm"
                     >
                       Cancel
                     </button>
@@ -395,7 +392,7 @@ export function BlogEditorView(props: BlogEditorViewProps) {
                     aria-label={`Delete ${selectedPost.frontmatter.title}`}
                     disabled={saving || deletingId === selectedPost.frontmatter.id}
                     onClick={() => setConfirmDeleteId(selectedPost.frontmatter.id)}
-                    className="inline-flex items-center gap-1 rounded border border-destructive/60 bg-popover px-2.5 py-1.5 text-xs font-semibold text-destructive hover:border-destructive disabled:opacity-50"
+                    className="btn btn-sm btn-danger"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     Delete
@@ -404,11 +401,7 @@ export function BlogEditorView(props: BlogEditorViewProps) {
               </div>
             </div>
 
-            {postError.length > 0 && (
-              <p className="break-words rounded border border-destructive bg-popover px-3 py-2 text-xs text-destructive [overflow-wrap:anywhere]">
-                {postError}
-              </p>
-            )}
+            {postError.length > 0 && <AlertBanner variant="danger">{postError}</AlertBanner>}
 
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <input
@@ -475,7 +468,9 @@ export function BlogEditorView(props: BlogEditorViewProps) {
                           loading="lazy"
                           className="h-16 w-full object-cover"
                         />
-                        <p className="truncate px-1.5 py-1 text-[10px] text-input">{art.title}</p>
+                        <p className="truncate px-1.5 py-1 text-[10px] text-foreground">
+                          {art.title}
+                        </p>
                       </button>
                     ))}
                   </div>

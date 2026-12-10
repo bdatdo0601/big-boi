@@ -80,7 +80,7 @@ function renderCompactEventCardHtml(evt: PublicEventItem): string {
 
   const titleHtml =
     evt.url !== undefined && evt.url.length > 0
-      ? `<a href="${escapeHtml(evt.url)}" target="_blank" rel="noreferrer" class="inline-flex min-w-0 max-w-full items-center gap-1 font-bold text-input underline decoration-border/70 underline-offset-2 hover:text-primary hover:decoration-primary"><span class="truncate">${escapeHtml(evt.title)}</span>${extIcon}</a>`
+      ? `<a href="${escapeHtml(evt.url)}" target="_blank" rel="noreferrer" class="inline-flex min-w-0 max-w-full items-center gap-1 font-bold text-foreground underline decoration-border/70 underline-offset-2 hover:text-primary hover:decoration-primary"><span class="truncate">${escapeHtml(evt.title)}</span>${extIcon}</a>`
       : `<span class="block truncate font-semibold">${escapeHtml(evt.title)}</span>`;
 
   const label = evt.displayLabel ?? evt.type;
@@ -94,7 +94,7 @@ function renderCompactEventCardHtml(evt: PublicEventItem): string {
 
   const sig = escapeHtml(eventSignature(evt));
 
-  return `<div data-event-id="${escapeHtml(evt.id)}" data-event-type="${escapeHtml(evt.type)}" data-event-sig="${sig}" class="flex min-w-0 items-center gap-2.5 overflow-hidden rounded-lg border border-input/30 bg-muted/90 px-3 py-2 text-left text-input shadow-sm transition-colors hover:border-primary/40"><div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border/70 bg-popover text-primary">${iconSvg}</div><div class="min-w-0 flex-1"><div class="flex min-w-0 flex-wrap items-center gap-1.5 text-sm font-medium"><span class="shrink-0 rounded bg-popover px-1.5 py-0.5 text-[11px] font-bold text-primary">${escapeHtml(source)}</span>${countHtml}${titleHtml}</div><p class="mt-0.5 text-[11px] italic text-muted-foreground"><time datetime="${escapeHtml(evt.timestamp)}">${escapeHtml(formatEventTimestamp(evt.timestamp))}</time> · ${escapeHtml(label)}</p></div></div>`;
+  return `<div data-event-id="${escapeHtml(evt.id)}" data-event-type="${escapeHtml(evt.type)}" data-event-sig="${sig}" class="flex min-w-0 items-center gap-2.5 overflow-hidden rounded-lg border border-border/30 bg-muted/90 px-3 py-2 text-left text-foreground shadow-sm transition-colors hover:border-primary/40"><div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border/70 bg-popover text-primary">${iconSvg}</div><div class="min-w-0 flex-1"><div class="flex min-w-0 flex-wrap items-center gap-1.5 text-sm font-medium"><span class="shrink-0 rounded bg-popover px-1.5 py-0.5 text-[11px] font-bold text-primary">${escapeHtml(source)}</span>${countHtml}${titleHtml}</div><p class="mt-0.5 text-[11px] italic text-muted-foreground"><time datetime="${escapeHtml(evt.timestamp)}">${escapeHtml(formatEventTimestamp(evt.timestamp))}</time> · ${escapeHtml(label)}</p></div></div>`;
 }
 
 function parseHtmlElement(html: string): HTMLElement | null {

@@ -354,7 +354,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-bold text-primary">Bluesky Pull Diagnostics</span>
             {blueskyStatus !== null && (
-              <span className="rounded border border-border bg-popover px-1.5 py-0.5 font-mono text-[10px] text-input">
+              <span className="rounded border border-border bg-popover px-1.5 py-0.5 font-mono text-[10px] text-foreground">
                 {blueskyStatus.handle ? `@${blueskyStatus.handle}` : "No handle configured"}
               </span>
             )}
@@ -415,10 +415,10 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
                 <button
                   type="button"
                   onClick={() => setRightTab("preview")}
-                  className={`rounded px-2 py-1 font-semibold ${
+                  className={`rounded-[6px] px-2 py-1 font-semibold ${
                     rightTab === "preview"
-                      ? "bg-muted text-primary"
-                      : "text-muted-foreground hover:text-primary"
+                      ? "bg-accent-soft text-accent-text"
+                      : "text-muted-foreground hover:text-accent-text"
                   }`}
                 >
                   Public Feed ({String(filteredPublicEvents.length)})
@@ -426,10 +426,10 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
                 <button
                   type="button"
                   onClick={() => setRightTab("all")}
-                  className={`rounded px-2 py-1 font-semibold ${
+                  className={`rounded-[6px] px-2 py-1 font-semibold ${
                     rightTab === "all"
-                      ? "bg-muted text-primary"
-                      : "text-muted-foreground hover:text-primary"
+                      ? "bg-accent-soft text-accent-text"
+                      : "text-muted-foreground hover:text-accent-text"
                   }`}
                 >
                   All Events ({String(filteredAllTimelineItems.length)})
@@ -542,7 +542,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
                           {evt.timestamp.slice(0, 16).replace("T", " ")}
                         </span>
                       </div>
-                      <p className="break-words font-semibold text-input [overflow-wrap:anywhere]">
+                      <p className="break-words font-semibold text-foreground [overflow-wrap:anywhere]">
                         {evt.url !== undefined && evt.url.length > 0 ? (
                           <a
                             href={evt.url}
@@ -582,9 +582,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
                         </button>
                         {curatedEv !== undefined &&
                           (isPromoted ? (
-                            <span className="rounded border border-success bg-popover px-2 py-0.5 text-[10px] font-semibold text-success">
-                              Thought ✓
-                            </span>
+                            <span className="badge badge-ok">Thought ✓</span>
                           ) : (
                             <button
                               type="button"
@@ -666,7 +664,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
                       </span>
                     </div>
 
-                    <p className="break-words font-semibold text-input [overflow-wrap:anywhere]">
+                    <p className="break-words font-semibold text-foreground [overflow-wrap:anywhere]">
                       {item.url !== undefined && item.url.length > 0 ? (
                         <a
                           href={item.url}
@@ -690,12 +688,12 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
 
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                       <span
-                        className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+                        className={`badge ${
                           item.isPublic
-                            ? "border-success text-success"
+                            ? "badge-ok"
                             : item.origin === "fleet"
-                              ? "border-amber-500/50 text-amber-500"
-                              : "border-border text-muted-foreground"
+                              ? "badge-warn"
+                              : "badge-neutral"
                         }`}
                       >
                         {item.isPublic
@@ -728,9 +726,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
                         {storedEv !== undefined && (
                           <>
                             {isPromoted ? (
-                              <span className="rounded border border-success bg-popover px-2 py-0.5 text-[10px] font-semibold text-success">
-                                Thought ✓
-                              </span>
+                              <span className="badge badge-ok">Thought ✓</span>
                             ) : (
                               <button
                                 type="button"
