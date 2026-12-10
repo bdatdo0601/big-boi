@@ -5,6 +5,7 @@ import { resolveViewportWidth, scaledVisualViewportWidth } from "../src/dom.js";
 import { buildAppSyncSubprotocolHeader } from "../src/events.js";
 import {
   computeBubblePosition,
+  fuzzyTextMatches,
   matchesMediaFilter,
   mediaMasonryColsForWidth,
 } from "../src/media.js";
@@ -75,6 +76,27 @@ describe("web-islands utilities", () => {
         query: "",
       }),
     ).toBe(false);
+
+    expect(
+      matchesMediaFilter(
+        {
+          status: "consumed",
+          mediaType: "Anime",
+          genres: ["Sci-Fi"],
+          searchText: "steins;gate anime sci-fi attack on titan",
+        },
+        {
+          status: "all",
+          mediaType: "all",
+          genre: "all",
+          query: "steins gate",
+        },
+      ),
+    ).toBe(true);
+
+    expect(fuzzyTextMatches("freiren", "Frieren Beyond Journey's End")).toBe(true);
+    expect(fuzzyTextMatches("aot", "Attack on Titan")).toBe(true);
+    expect(fuzzyTextMatches("xyz987", "Frieren Beyond Journey's End")).toBe(false);
   });
 
   it("clamps carousel indices and computes responsive masonry columns", () => {

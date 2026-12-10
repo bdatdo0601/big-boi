@@ -1,5 +1,5 @@
-import { Film, RefreshCw, Save, Search, Sparkles } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Film, ImagePlus, RefreshCw, Save, Search, Sparkles } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   artifactFileUrl,
@@ -8,6 +8,8 @@ import {
   updateMediaReview,
 } from "../api/client.js";
 import type { MediaReview, MediaStatus } from "../api/schema.js";
+import { rankMediaReviews } from "../utils/fuzzySearch.js";
+import { PosterPickerModal } from "./PosterPickerModal.js";
 
 export interface MediaViewProps {
   readonly media: readonly MediaReview[];
@@ -31,7 +33,9 @@ const STATUS_BADGE_CLASSES: Record<MediaStatus, string> = {
 
 function resolvePosterSrc(item: MediaReview): string | null {
   if (item.posterAssetKey !== undefined && item.posterAssetKey.startsWith("asset://")) {
-    return artifactFileUrl(item.posterAssetKey.slice("asset://".length));
+    const base = artifactFileUrl(item.posterAssetKey.slice("asset://".length));
+
+    return `${base}?v=${encodeURIComponent(item.updatedAt)}`;
   }
 
   if (item.posterUrl !== undefined && item.posterUrl.length > 0) {
@@ -45,6 +49,7 @@ export function MediaView(props: MediaViewProps) {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [typeFilter, setTypeFilter] = useState<string>("all");
   const [genreFilter, setGenreFilter] = useState<string>("all");
+  const [missingOnly, setMissingOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [selectedId, setSelectedId] = useState<string | null>(props.media[0]?.id ?? null);
 
@@ -52,11 +57,19 @@ export function MediaView(props: MediaViewProps) {
   const [retryingPosters, setRetryingPosters] = useState(false);
   const [saving, setSaving] = useState(false);
   const [refreshingPoster, setRefreshingPoster] = useState(false);
+  const [posterPickerOpen, setPosterPickerOpen] = useState(false);
 
-  const missingPosterCount = useMemo(
-    () => props.media.filter((item) => resolvePosterSrc(item) === null).length,
-    [props.media],
-  );
+  const missingPosterCount = useMemo(() => {
+    let count = 0;
+
+    for (const item of props.media) {
+      if (resolvePosterSrc(item) === null) {
+        count += 1;
+      }
+    }
+
+    return count;
+  }, [props.media]);
 
   const selectedItem = props.media.find((item) => item.id === selectedId) ?? props.media[0] ?? null;
 
@@ -69,8 +82,11 @@ export function MediaView(props: MediaViewProps) {
   const [consumed, setConsumed] = useState<boolean>(selectedItem?.consumed ?? false);
   const [started, setStarted] = useState<boolean>(selectedItem?.started ?? false);
   const [ended, setEnded] = useState<boolean>(selectedItem?.ended ?? false);
-  const [posterUrl, setPosterUrl] = useState<string>(selectedItem?.posterUrl ?? "");
   const [body, setBody] = useState<string>(selectedItem?.body ?? "");
+
+  const syncedRef = useRef<{ id: string; updatedAt: string } | null>(
+    selectedItem !== null ? { id: selectedItem.id, updatedAt: selectedItem.updatedAt } : null,
+  );
 
   function selectItem(item: MediaReview): void {
     setSelectedId(item.id);
@@ -79,9 +95,28 @@ export function MediaView(props: MediaViewProps) {
     setConsumed(item.consumed);
     setStarted(item.started);
     setEnded(item.ended);
-    setPosterUrl(item.posterUrl ?? "");
     setBody(item.body ?? "");
+    syncedRef.current = { id: item.id, updatedAt: item.updatedAt };
   }
+
+  useEffect(() => {
+    if (selectedItem === null) {
+      return;
+    }
+
+    const prev = syncedRef.current;
+
+    if (prev === null || prev.id !== selectedItem.id || prev.updatedAt !== selectedItem.updatedAt) {
+      setSelectedId(selectedItem.id);
+      setRating(selectedItem.rating ?? "");
+      setPriorityText(selectedItem.priority !== undefined ? String(selectedItem.priority) : "");
+      setConsumed(selectedItem.consumed);
+      setStarted(selectedItem.started);
+      setEnded(selectedItem.ended);
+      setBody(selectedItem.body ?? "");
+      syncedRef.current = { id: selectedItem.id, updatedAt: selectedItem.updatedAt };
+    }
+  }, [selectedItem]);
 
   const mediaTypes = useMemo(() => {
     const seen = new Set<string>();
@@ -110,7 +145,6 @@ export function MediaView(props: MediaViewProps) {
   }, [props.media]);
 
   const filteredMedia = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
     const out: MediaReview[] = [];
 
     for (const item of props.media) {
@@ -126,27 +160,15 @@ export function MediaView(props: MediaViewProps) {
         continue;
       }
 
-      if (q.length > 0) {
-        const haystack = [
-          item.title,
-          item.mediaType,
-          item.genres.join(" "),
-          item.tags.join(" "),
-          item.body ?? "",
-        ]
-          .join(" ")
-          .toLowerCase();
-
-        if (!haystack.includes(q)) {
-          continue;
-        }
+      if (missingOnly && resolvePosterSrc(item) !== null) {
+        continue;
       }
 
       out.push(item);
     }
 
-    return out;
-  }, [props.media, statusFilter, typeFilter, genreFilter, searchQuery]);
+    return rankMediaReviews(out, searchQuery);
+  }, [props.media, statusFilter, typeFilter, genreFilter, missingOnly, searchQuery]);
 
   async function handleSyncVault(): Promise<void> {
     setSyncing(true);
@@ -193,7 +215,6 @@ export function MediaView(props: MediaViewProps) {
         started,
         ended,
         priority: Number.isFinite(parsedPriority) ? parsedPriority : undefined,
-        posterUrl: posterUrl.trim().length > 0 ? posterUrl.trim() : undefined,
       });
 
       await props.onRefresh();
@@ -224,6 +245,15 @@ export function MediaView(props: MediaViewProps) {
       setRefreshingPoster(false);
     }
   }
+
+  async function handlePosterApplied(updated: MediaReview): Promise<void> {
+    setPosterPickerOpen(false);
+    await props.onRefresh();
+    selectItem(updated);
+    props.onToast?.(`Updated poster for "${updated.title}".`);
+  }
+
+  const selectedPosterSrc = selectedItem !== null ? resolvePosterSrc(selectedItem) : null;
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
@@ -264,13 +294,17 @@ export function MediaView(props: MediaViewProps) {
         </div>
 
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
-          <div className="relative sm:col-span-5">
+          <div
+            className={`relative ${
+              missingPosterCount > 0 || missingOnly ? "sm:col-span-4" : "sm:col-span-5"
+            }`}
+          >
             <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-muted-foreground" />
             <input
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search title, genre, review..."
+              placeholder="Fuzzy search titles, genres, notes..."
               className="w-full rounded border border-border bg-popover py-1.5 pl-8 pr-2.5 text-xs text-popover-foreground"
             />
           </div>
@@ -311,7 +345,9 @@ export function MediaView(props: MediaViewProps) {
             aria-label="Filter by genre"
             value={genreFilter}
             onChange={(e) => setGenreFilter(e.target.value)}
-            className="rounded border border-border bg-popover px-2 py-1.5 text-xs text-popover-foreground sm:col-span-3"
+            className={`rounded border border-border bg-popover px-2 py-1.5 text-xs text-popover-foreground ${
+              missingPosterCount > 0 || missingOnly ? "sm:col-span-2" : "sm:col-span-3"
+            }`}
           >
             <option value="all">All genres</option>
             {genres.map((g) => (
@@ -320,6 +356,20 @@ export function MediaView(props: MediaViewProps) {
               </option>
             ))}
           </select>
+
+          {(missingPosterCount > 0 || missingOnly) && (
+            <button
+              type="button"
+              onClick={() => setMissingOnly((prev) => !prev)}
+              className={`rounded border px-2 py-1.5 text-xs font-semibold transition sm:col-span-2 ${
+                missingOnly
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "border-border bg-popover text-popover-foreground hover:border-primary"
+              }`}
+            >
+              Missing ({String(missingPosterCount)})
+            </button>
+          )}
         </div>
 
         {filteredMedia.length === 0 ? (
@@ -388,32 +438,68 @@ export function MediaView(props: MediaViewProps) {
       <section className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-border bg-card p-4 shadow-md lg:col-span-4">
         {selectedItem === null ? (
           <p className="text-xs text-muted-foreground">
-            Select a media item to view details, refresh its poster, or write notes.
+            Select a media item to view details, change its poster, or write notes.
           </p>
         ) : (
           <>
-            <div className="flex items-start justify-between gap-2 border-b border-border pb-3">
-              <div className="min-w-0 flex-1">
-                <h3 className="break-words text-sm font-bold text-primary [overflow-wrap:anywhere]">
-                  {selectedItem.title}
-                </h3>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  {selectedItem.mediaType}
-                  {selectedItem.addedDate ? ` · Added ${selectedItem.addedDate}` : ""}
-                  {selectedItem.ended ? " · Ended" : ""}
-                </p>
-              </div>
+            <div className="flex items-start gap-3 border-b border-border pb-3">
               <button
                 type="button"
-                disabled={refreshingPoster}
-                onClick={() => void handleRefreshPoster()}
-                className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-popover px-2.5 py-1 text-xs font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
+                onClick={() => setPosterPickerOpen(true)}
+                title="Change poster"
+                className="group relative aspect-[2/3] w-16 shrink-0 overflow-hidden rounded border border-border bg-muted hover:border-primary"
               >
-                <Sparkles
-                  className={`h-3 w-3 text-primary ${refreshingPoster ? "animate-spin" : ""}`}
-                />
-                {refreshingPoster ? "Fetching..." : "Refresh Poster"}
+                {selectedPosterSrc !== null ? (
+                  <img
+                    src={selectedPosterSrc}
+                    alt={selectedItem.title}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center">
+                    <Film className="h-5 w-5 text-primary/60" />
+                  </div>
+                )}
               </button>
+
+              <div className="min-w-0 flex-1 space-y-2">
+                <div>
+                  <h3 className="break-words text-sm font-bold text-primary [overflow-wrap:anywhere]">
+                    {selectedItem.title}
+                  </h3>
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">
+                    {selectedItem.mediaType}
+                    {selectedItem.addedDate ? ` · Added ${selectedItem.addedDate}` : ""}
+                    {selectedItem.ended ? " · Ended" : ""}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setPosterPickerOpen(true)}
+                    className="inline-flex items-center gap-1 rounded bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground hover:opacity-90"
+                  >
+                    <ImagePlus className="h-3 w-3" />
+                    Change Poster
+                  </button>
+                  <button
+                    type="button"
+                    disabled={refreshingPoster}
+                    onClick={() => void handleRefreshPoster()}
+                    title="Auto-fetch best poster match"
+                    className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-1 text-xs font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
+                  >
+                    <Sparkles
+                      className={`h-3 w-3 text-primary ${refreshingPoster ? "animate-spin" : ""}`}
+                    />
+                    {refreshingPoster ? "Fetching..." : "Auto"}
+                  </button>
+                  <span className="rounded border border-border bg-popover px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                    {selectedItem.posterStatus || "pending"}
+                  </span>
+                </div>
+              </div>
             </div>
 
             {selectedItem.genres.length > 0 && (
@@ -480,18 +566,6 @@ export function MediaView(props: MediaViewProps) {
 
             <label className="block space-y-1">
               <span className="text-[11px] text-muted-foreground">
-                Custom Poster URL (optional)
-              </span>
-              <input
-                value={posterUrl}
-                onChange={(e) => setPosterUrl(e.target.value)}
-                placeholder="https://..."
-                className="w-full rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground"
-              />
-            </label>
-
-            <label className="block space-y-1">
-              <span className="text-[11px] text-muted-foreground">
                 Notes &amp; Review (Markdown)
               </span>
               <textarea
@@ -520,6 +594,15 @@ export function MediaView(props: MediaViewProps) {
           </>
         )}
       </section>
+
+      {posterPickerOpen && selectedItem !== null && (
+        <PosterPickerModal
+          item={selectedItem}
+          currentPosterSrc={selectedPosterSrc}
+          onClose={() => setPosterPickerOpen(false)}
+          onApplied={handlePosterApplied}
+        />
+      )}
     </div>
   );
 }

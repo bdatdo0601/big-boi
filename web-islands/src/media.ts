@@ -79,14 +79,188 @@ export function mediaMasonryColsForWidth(width: number): number {
   return 8;
 }
 
+const FUZZY_DIACRITICS_RE = /[\u0300-\u036f]/g;
+const FUZZY_PUNCTUATION_RE = /[-;:.'/_,"'!?()[\]{}&+~@#%^*=\\|<>]+/g;
+const FUZZY_MULTI_SPACE_RE = /\s+/g;
+
+function normalizeMediaFuzzyText(input: string): string {
+  return input
+    .normalize("NFD")
+    .replace(FUZZY_DIACRITICS_RE, "")
+    .toLowerCase()
+    .replace(FUZZY_PUNCTUATION_RE, " ")
+    .replace(FUZZY_MULTI_SPACE_RE, " ")
+    .trim();
+}
+
+function mediaLevenshteinDistance(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+
+  if (m === 0) {
+    return n;
+  }
+
+  if (n === 0) {
+    return m;
+  }
+
+  let prev: number[] = Array.from({ length: n + 1 }, (_v, idx) => idx);
+  let curr: number[] = Array.from({ length: n + 1 }, () => 0);
+
+  for (let i = 1; i <= m; i += 1) {
+    curr[0] = i;
+    const chA = a.charCodeAt(i - 1);
+
+    for (let j = 1; j <= n; j += 1) {
+      const cost = chA === b.charCodeAt(j - 1) ? 0 : 1;
+      const delCost = (prev[j] ?? 0) + 1;
+      const insCost = (curr[j - 1] ?? 0) + 1;
+      const subCost = (prev[j - 1] ?? 0) + cost;
+      curr[j] = Math.min(delCost, insCost, subCost);
+    }
+
+    const tmp = prev;
+    prev = curr;
+    curr = tmp;
+  }
+
+  return prev[n] ?? 0;
+}
+
+function mediaTokenMatches(qt: string, cTokens: readonly string[]): boolean {
+  for (const ct of cTokens) {
+    if (qt === ct || ct.startsWith(qt) || qt.startsWith(ct) || ct.includes(qt) || qt.includes(ct)) {
+      return true;
+    }
+
+    const minLen = Math.min(qt.length, ct.length);
+    const maxEdits = minLen >= 7 ? 2 : minLen >= 4 ? 1 : 0;
+
+    if (
+      maxEdits > 0 &&
+      Math.abs(qt.length - ct.length) <= maxEdits &&
+      mediaLevenshteinDistance(qt, ct) <= maxEdits
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function mediaSubsequenceMatches(compactQuery: string, normalizedText: string): boolean {
+  if (compactQuery.length < 2 || normalizedText.length === 0) {
+    return false;
+  }
+
+  const words = normalizedText.split(" ");
+  let acronymIdx = 0;
+
+  for (const word of words) {
+    if (word.length > 0 && word[0] === compactQuery[acronymIdx]) {
+      acronymIdx += 1;
+
+      if (acronymIdx === compactQuery.length) {
+        return true;
+      }
+    }
+  }
+
+  if (compactQuery.length < 3) {
+    return false;
+  }
+
+  let qi = 0;
+  let firstIdx = -1;
+  let lastIdx = -1;
+  let strongSteps = 0;
+
+  for (let ci = 0; ci < normalizedText.length && qi < compactQuery.length; ci += 1) {
+    if (normalizedText[ci] !== compactQuery[qi]) {
+      continue;
+    }
+
+    if (firstIdx === -1) {
+      firstIdx = ci;
+    }
+
+    const isBoundary = ci === 0 || normalizedText[ci - 1] === " ";
+    const isContiguous = lastIdx !== -1 && ci === lastIdx + 1;
+
+    if (isBoundary || isContiguous) {
+      strongSteps += 1;
+    }
+
+    lastIdx = ci;
+    qi += 1;
+  }
+
+  if (qi < compactQuery.length || firstIdx === -1 || lastIdx === -1) {
+    return false;
+  }
+
+  const span = lastIdx - firstIdx + 1;
+
+  if (span > Math.max(compactQuery.length * 3, 18)) {
+    return false;
+  }
+
+  return strongSteps / compactQuery.length >= 0.6;
+}
+
+export function fuzzyTextMatches(query: string, text: string): boolean {
+  const nq = normalizeMediaFuzzyText(query);
+
+  if (nq.length === 0) {
+    return true;
+  }
+
+  const nt = normalizeMediaFuzzyText(text);
+
+  if (nt.length === 0) {
+    return false;
+  }
+
+  if (nt.includes(nq)) {
+    return true;
+  }
+
+  const compactQuery = nq.replace(FUZZY_MULTI_SPACE_RE, "");
+  const compactText = nt.replace(FUZZY_MULTI_SPACE_RE, "");
+
+  if (compactQuery.length >= 3 && compactText.includes(compactQuery)) {
+    return true;
+  }
+
+  const qTokens = nq.split(" ");
+  const cTokens = nt.split(" ");
+  let matchedCount = 0;
+
+  for (const qt of qTokens) {
+    if (mediaTokenMatches(qt, cTokens)) {
+      matchedCount += 1;
+    }
+  }
+
+  if (matchedCount === qTokens.length) {
+    return true;
+  }
+
+  if (qTokens.length >= 2 && matchedCount * 4 >= qTokens.length * 3) {
+    return true;
+  }
+
+  return mediaSubsequenceMatches(compactQuery, nt);
+}
+
 export function matchesMediaFilter(card: MediaCardAttrs, criteria: MediaFilterCriteria): boolean {
   const statusMatch = criteria.status === "all" || card.status === criteria.status;
   const typeMatch = criteria.mediaType === "all" || card.mediaType === criteria.mediaType;
   const genreMatch = criteria.genre === "all" || card.genres.includes(criteria.genre);
   const wantTier = criteria.gradeTier ?? "all";
   const tierMatch = wantTier === "all" || (card.gradeTier ?? "") === wantTier;
-  const q = criteria.query.trim().toLowerCase();
-  const queryMatch = q.length === 0 || card.searchText.toLowerCase().includes(q);
+  const queryMatch = fuzzyTextMatches(criteria.query, card.searchText);
 
   return statusMatch && typeMatch && genreMatch && tierMatch && queryMatch;
 }

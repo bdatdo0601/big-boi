@@ -386,3 +386,138 @@ func TestHTTPPosterFetcherGameCoversSteamWikipediaAndRAWG(t *testing.T) {
 		t.Fatalf("expected requests with User-Agent header")
 	}
 }
+
+func TestSearchPostersMultiCatalogDedupFuzzyRankAndErrorTolerance(t *testing.T) {
+	var pngBuf bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 4, 6))
+	img.Set(0, 0, color.RGBA{R: 50, G: 100, B: 200, A: 255})
+	if err := png.Encode(&pngBuf, img); err != nil {
+		t.Fatal(err)
+	}
+	pngBytes := pngBuf.Bytes()
+
+	var srvURL string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/tmdb/search/tv":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"results":[
+				{"name":"Sample Show: Brotherhood","first_air_date":"2009-04-05","poster_path":"/ssb.jpg"},
+				{"name":"Sample Show","first_air_date":"2020-01-01","poster_path":"/ss.jpg"}
+			]}`))
+		case "/tvmaze/search/shows":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[
+				{"show":{"name":"Sample Show (TVMaze)","type":"Scripted","premiered":"2020-01-01","image":{"original":"` + srvURL + `/tmdb-img/ss.jpg","medium":"` + srvURL + `/tmdb-img/ss-med.jpg"}}},
+				{"show":{"name":"Sample Show","type":"Animation","premiered":"2021-06-01","image":{"original":"` + srvURL + `/posters/tvmaze-ss.png","medium":"` + srvURL + `/posters/tvmaze-ss-med.png"}}}
+			]`))
+		case "/anilist":
+			http.Error(w, "anilist unavailable", http.StatusInternalServerError)
+		case "/openlibrary/search.json":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"docs":[{"title":"Sample Book","author_name":["Author One"],"first_publish_year":2018,"cover_i":9911}]}`))
+		case "/steam/api/storesearch/":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"items":[{"type":"app","name":"Sample Game","id":777,"tiny_image":"` + srvURL + `/steam-img/777/tiny.jpg"}]}`))
+		case "/steam-img/777/library_600x900_2x.jpg":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(pngBytes)
+		case "/posters/manual.png":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(pngBytes)
+		case "/posters/not-image.txt":
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = w.Write([]byte("not an image"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	srvURL = srv.URL
+
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	mediaStore := media.NewLocalObjectStore(filepath.Join(t.TempDir(), "media"))
+
+	fetcher := &HTTPPosterFetcher{
+		TMDBAPIKey:              "tmdb-key",
+		TMDBBaseURL:             srv.URL + "/tmdb",
+		TMDBImageBaseURL:        srv.URL + "/tmdb-img",
+		TVMazeBaseURL:           srv.URL + "/tvmaze",
+		JikanBaseURL:            srv.URL + "/jikan",
+		AniListBaseURL:          srv.URL + "/anilist",
+		OpenLibraryBaseURL:      srv.URL + "/openlibrary",
+		OpenLibraryCoverBaseURL: srv.URL + "/ol-covers",
+		ITunesBaseURL:           srv.URL + "/itunes",
+		SteamBaseURL:            srv.URL + "/steam",
+		SteamImageBaseURL:       srv.URL + "/steam-img",
+		WikipediaBaseURL:        srv.URL + "/wikipedia",
+		MediaStore:              mediaStore,
+		Repo:                    repo,
+	}
+
+	// Empty query returns empty slice without error.
+	emptyOpts, err := fetcher.SearchPosters(ctx, "   ", "TV-Series", 10)
+	if err != nil || len(emptyOpts) != 0 {
+		t.Fatalf("expected empty options for blank query, got %+v err=%v", emptyOpts, err)
+	}
+
+	// TV-Series query hits TMDB + TVMaze, tolerates AniList 500, deduplicates /ss.jpg, and ranks exact match first.
+	tvOpts, err := fetcher.SearchPosters(ctx, "Sample Show", "TV-Series", 12)
+	if err != nil {
+		t.Fatalf("SearchPosters TV-Series failed: %v", err)
+	}
+	if len(tvOpts) != 3 {
+		t.Fatalf("expected 3 deduplicated TV options, got %d: %+v", len(tvOpts), tvOpts)
+	}
+	if tvOpts[0].Title != "Sample Show" || tvOpts[0].Source != "TMDB" || tvOpts[0].Year != "2020" {
+		t.Fatalf("expected exact TMDB match first, got %+v", tvOpts[0])
+	}
+
+	// Book search returns OpenLibrary option.
+	bookOpts, err := fetcher.SearchPosters(ctx, "Sample Book", "Book", 5)
+	if err != nil || len(bookOpts) != 1 || bookOpts[0].Source != "OpenLibrary" || bookOpts[0].Subtitle != "Author One" {
+		t.Fatalf("unexpected Book search options: %+v err=%v", bookOpts, err)
+	}
+
+	// Game search returns Steam option.
+	gameOpts, err := fetcher.SearchPosters(ctx, "Sample Game", "Game", 5)
+	if err != nil || len(gameOpts) != 1 || gameOpts[0].Source != "Steam" {
+		t.Fatalf("unexpected Game search options: %+v err=%v", gameOpts, err)
+	}
+
+	// ApplyPosterURL caches remote image as manual artifact with decoded dimensions.
+	applied, err := fetcher.ApplyPosterURL(ctx, "media-show-1", "Sample Show", srv.URL+"/posters/manual.png")
+	if err != nil || applied.PosterStatus != "manual" || applied.PosterAssetKey != "asset://media-poster-show-1" {
+		t.Fatalf("ApplyPosterURL failed: %+v err=%v", applied, err)
+	}
+	art, err := repo.GetArtifactByKey(ctx, applied.PosterAssetKey)
+	if err != nil || art == nil || art.Width != 4 || art.Height != 6 {
+		t.Fatalf("expected decoded dimensions 4x6 on poster artifact, got %+v err=%v", art, err)
+	}
+
+	// ApplyPosterURL rejects bad scheme and non-image content.
+	if _, err := fetcher.ApplyPosterURL(ctx, "media-show-1", "Sample Show", "ftp://example.com/a.png"); err == nil {
+		t.Fatalf("expected error for invalid URL scheme")
+	}
+	if _, err := fetcher.ApplyPosterURL(ctx, "media-show-1", "Sample Show", srv.URL+"/posters/not-image.txt"); err == nil {
+		t.Fatalf("expected error for non-image URL")
+	}
+
+	// StorePosterUpload stores PNG bytes with manual status and rejects invalid bytes.
+	uploaded, err := StorePosterUpload(ctx, repo, mediaStore, "media-show-2", "Sample Show 2", pngBytes, "poster.png")
+	if err != nil || uploaded.PosterStatus != "manual" || uploaded.PosterAssetKey != "asset://media-poster-show-2" {
+		t.Fatalf("StorePosterUpload failed: %+v err=%v", uploaded, err)
+	}
+	if _, err := StorePosterUpload(ctx, repo, mediaStore, "media-show-2", "Sample Show 2", nil, "empty.png"); err == nil {
+		t.Fatalf("expected error for empty upload")
+	}
+	if _, err := StorePosterUpload(ctx, repo, mediaStore, "media-show-2", "Sample Show 2", []byte("<svg></svg>"), "bad.svg"); err == nil {
+		t.Fatalf("expected error for SVG upload")
+	}
+}

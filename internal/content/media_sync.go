@@ -277,7 +277,7 @@ func SyncObsidianMediaFolderWithOptions(
 			item.ID = existing.ID
 			if !manualPosterApplied {
 				titleOrTypeChanged := existing.Title != item.Title || existing.MediaType != item.MediaType
-				if !titleOrTypeChanged {
+				if existing.PosterStatus == "manual" || !titleOrTypeChanged {
 					item.PosterURL = existing.PosterURL
 					item.PosterAssetKey = existing.PosterAssetKey
 					item.PosterStatus = existing.PosterStatus

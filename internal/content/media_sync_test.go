@@ -203,3 +203,60 @@ func TestSyncObsidianMediaFolderRetryNotFound(t *testing.T) {
 		t.Fatalf("expected poster updated to found, got %+v err=%v", items, err)
 	}
 }
+
+func TestSyncObsidianMediaFolderPreservesManualPosterOnTitleOrTypeChange(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	mediaStore := media.NewLocalObjectStore(filepath.Join(t.TempDir(), "media"))
+
+	mediaDir := filepath.Join(t.TempDir(), "Hall of Media")
+	if err := os.MkdirAll(mediaDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	notePath := filepath.Join(mediaDir, "Sample Show.md")
+	if err := os.WriteFile(notePath, []byte("---\ntags:\n  - TV-Series\nConsumed: true\n---\nGreat."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	fetcher := &stubPosterFetcher{}
+	if _, err := SyncObsidianMediaFolder(ctx, mediaDir, repo, mediaStore, fetcher); err != nil {
+		t.Fatal(err)
+	}
+
+	items, err := repo.ListMediaReviews(ctx)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("expected 1 synced media item, got %+v err=%v", items, err)
+	}
+	item := items[0]
+	item.PosterAssetKey = "asset://media-poster-custom"
+	item.PosterURL = "/media/uploads/custom.png"
+	item.PosterStatus = "manual"
+	if _, err := repo.UpsertMediaReview(ctx, item); err != nil {
+		t.Fatal(err)
+	}
+
+	// Change title and mediaType in frontmatter without setting poster: frontmatter.
+	if err := os.WriteFile(notePath, []byte("---\ntitle: Sample Show Renamed\ntags:\n  - Anime\nConsumed: true\n---\nGreat."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := SyncObsidianMediaFolder(ctx, mediaDir, repo, mediaStore, fetcher); err != nil {
+		t.Fatal(err)
+	}
+
+	updated, err := repo.GetMediaReview(ctx, item.ID)
+	if err != nil || updated == nil {
+		t.Fatalf("expected media review after sync, got %+v err=%v", updated, err)
+	}
+	if updated.Title != "Sample Show Renamed" || updated.MediaType != "Anime" {
+		t.Fatalf("expected updated title/mediaType, got %+v", updated)
+	}
+	if updated.PosterStatus != "manual" || updated.PosterAssetKey != "asset://media-poster-custom" || updated.PosterURL != "/media/uploads/custom.png" {
+		t.Fatalf("expected manual poster preserved across title/type change, got %+v", updated)
+	}
+}

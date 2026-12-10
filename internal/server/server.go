@@ -154,6 +154,16 @@ func NewHandler(cfg Config) http.Handler {
 			Repo:       cfg.Repo,
 		}
 	}
+	posterSearcher, ok := posterFetcher.(content.PosterSearcher)
+	if !ok {
+		posterSearcher = &content.HTTPPosterFetcher{
+			TMDBAPIKey: os.Getenv("BIGBOI_TMDB_API_KEY"),
+			RAWGAPIKey: os.Getenv("BIGBOI_RAWG_API_KEY"),
+			HTTPClient: cfg.HTTPClient,
+			MediaStore: mediaStore,
+			Repo:       cfg.Repo,
+		}
+	}
 
 	emitStore := cfg.EventEmitStore
 	if emitStore == nil {
@@ -567,7 +577,10 @@ func NewHandler(cfg Config) http.Handler {
 				if ct != "" {
 					w.Header().Set("Content-Type", ct)
 				}
-				w.Header().Set("Cache-Control", "private, max-age=300")
+				if art.SHA256 != "" {
+					w.Header().Set("ETag", fmt.Sprintf("%q", art.SHA256))
+				}
+				w.Header().Set("Cache-Control", "private, no-cache")
 				_, _ = w.Write(data)
 				return
 			}
@@ -1559,10 +1572,12 @@ func NewHandler(cfg Config) http.Handler {
 		}
 		if patch.PosterURL != nil {
 			trimmedURL := strings.TrimSpace(*patch.PosterURL)
-			existing.PosterURL = trimmedURL
-			if trimmedURL != "" {
-				existing.PosterAssetKey = ""
-				existing.PosterStatus = "manual"
+			if trimmedURL != existing.PosterURL {
+				existing.PosterURL = trimmedURL
+				if trimmedURL != "" {
+					existing.PosterAssetKey = ""
+					existing.PosterStatus = "manual"
+				}
 			}
 		}
 		switch {
@@ -1612,6 +1627,122 @@ func NewHandler(cfg Config) http.Handler {
 		b, _ := json.Marshal(saved)
 		broker.Publish("media.updated", string(b))
 		schedulePublish("media.poster_refreshed")
+		writeJSON(w, http.StatusOK, map[string]any{"media": saved})
+	}))
+
+	mux.HandleFunc("GET /api/media/poster-search", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		q := strings.TrimSpace(r.URL.Query().Get("q"))
+		if q == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "q is required"})
+			return
+		}
+		mediaType := strings.TrimSpace(r.URL.Query().Get("mediaType"))
+		limit := 12
+		if rawLimit := strings.TrimSpace(r.URL.Query().Get("limit")); rawLimit != "" {
+			if parsed, err := strconv.Atoi(rawLimit); err == nil {
+				limit = parsed
+			}
+		}
+		if limit < 1 {
+			limit = 1
+		}
+		if limit > 24 {
+			limit = 24
+		}
+
+		options, err := posterSearcher.SearchPosters(r.Context(), q, mediaType, limit)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		if options == nil {
+			options = []content.PosterOption{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"query":     q,
+			"mediaType": mediaType,
+			"options":   options,
+		})
+	}))
+
+	mux.HandleFunc("POST /api/media/{id}/poster", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		existing, err := cfg.Repo.GetMediaReview(r.Context(), r.PathValue("id"))
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if existing == nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "Media item not found"})
+			return
+		}
+
+		var poster content.PosterResult
+		contentType := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+		if strings.HasPrefix(contentType, "multipart/form-data") {
+			if err := r.ParseMultipartForm(12 << 20); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "expected multipart form"})
+				return
+			}
+			file, hdr, fErr := r.FormFile("file")
+			if fErr != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "file is required"})
+				return
+			}
+			defer func() { _ = file.Close() }()
+
+			const maxUploadBytes = 10 << 20
+			data, rErr := io.ReadAll(io.LimitReader(file, maxUploadBytes+1))
+			if rErr != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": rErr.Error()})
+				return
+			}
+			if len(data) > maxUploadBytes {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "poster image exceeds 10 MB limit"})
+				return
+			}
+			poster, err = content.StorePosterUpload(r.Context(), cfg.Repo, mediaStore, existing.ID, existing.Title, data, hdr.Filename)
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
+		} else {
+			var in struct {
+				ImageURL string `json:"imageUrl"`
+			}
+			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+				return
+			}
+			rawURL := strings.TrimSpace(in.ImageURL)
+			parsedURL, pErr := url.Parse(rawURL)
+			if pErr != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || strings.TrimSpace(parsedURL.Host) == "" {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "valid http or https imageUrl is required"})
+				return
+			}
+			poster, err = posterSearcher.ApplyPosterURL(r.Context(), existing.ID, existing.Title, rawURL)
+			if err != nil {
+				writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+				return
+			}
+		}
+
+		existing.PosterAssetKey = poster.PosterAssetKey
+		existing.PosterURL = poster.PosterURL
+		existing.PosterStatus = "manual"
+		existing.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+		saved, err := cfg.Repo.UpsertMediaReview(r.Context(), *existing)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		b, _ := json.Marshal(saved)
+		broker.Publish("media.updated", string(b))
+		if saved.PosterAssetKey != "" {
+			artID := strings.TrimPrefix(saved.PosterAssetKey, "asset://")
+			artJSON, _ := json.Marshal(map[string]string{"id": artID})
+			broker.Publish("artifact.updated", string(artJSON))
+		}
+		schedulePublish("media.poster_updated")
 		writeJSON(w, http.StatusOK, map[string]any{"media": saved})
 	}))
 

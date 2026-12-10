@@ -9,6 +9,8 @@ import {
   FleetStreamReplaySchema,
   FleetStreamResponseSchema,
   MediaReviewSchema,
+  PosterOptionSchema,
+  PosterSearchResponseSchema,
   PublishStatusSchema,
   ResumeDocumentSchema,
   ResumeRenderMetaSchema,
@@ -263,5 +265,28 @@ describe("Studio client helpers", () => {
 
     expect(rv.visibility).toBe("private");
     expect(rv.document.header.name).toBe("Sample User");
+  });
+
+  it("validates PosterOptionSchema and PosterSearchResponseSchema", () => {
+    const opt = PosterOptionSchema.parse({
+      title: "Andor",
+      subtitle: "Scripted",
+      year: "2022",
+      mediaType: "TV-Series",
+      source: "TMDB",
+      imageUrl: "https://image.tmdb.org/t/p/w500/andor.jpg",
+      thumbUrl: "https://image.tmdb.org/t/p/w342/andor.jpg",
+    });
+
+    expect(opt.source).toBe("TMDB");
+
+    const res = PosterSearchResponseSchema.parse({
+      query: "Andor",
+      mediaType: "TV-Series",
+      options: [opt],
+    });
+
+    expect(res.options).toHaveLength(1);
+    expect(res.options[0]?.title).toBe("Andor");
   });
 });

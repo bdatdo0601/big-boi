@@ -904,6 +904,26 @@ export const MediaReviewSchema = z.object({
 
 export type MediaReview = z.infer<typeof MediaReviewSchema>;
 
+export const PosterOptionSchema = z.object({
+  title: z.string().min(1),
+  subtitle: z.string().optional(),
+  year: z.string().optional(),
+  mediaType: z.string().optional(),
+  source: z.string().min(1),
+  imageUrl: z.string().min(1),
+  thumbUrl: z.string().optional(),
+});
+
+export type PosterOption = z.infer<typeof PosterOptionSchema>;
+
+export const PosterSearchResponseSchema = z.object({
+  query: z.string(),
+  mediaType: z.string(),
+  options: z.array(PosterOptionSchema),
+});
+
+export type PosterSearchResponse = z.infer<typeof PosterSearchResponseSchema>;
+
 export const ObsidianSyncResultSchema = z.object({
   drafts: z.object({
     synced: z.number(),

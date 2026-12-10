@@ -10,6 +10,7 @@ import {
   MediaReviewSchema,
   ObsidianSyncResultSchema,
   PostDocumentSchema,
+  PosterSearchResponseSchema,
   PublicEventSchema,
   PublishStatusSchema,
   CuratedEventSchema,
@@ -41,6 +42,7 @@ import {
   type MediaReview,
   type ObsidianSyncResult,
   type OutboundEventSpec,
+  type PosterSearchResponse,
   type PublishStatus,
   ReferenceSchema,
   ResumeCompilePreviewSchema,
@@ -820,6 +822,46 @@ export async function refreshMediaPoster(id: string): Promise<MediaReview> {
         method: "POST",
       },
     )
+  ).media;
+}
+
+export async function searchMediaPosters(
+  query: string,
+  mediaType?: string,
+  limit?: number,
+): Promise<PosterSearchResponse> {
+  const params = new URLSearchParams({ q: query });
+
+  if (mediaType !== undefined && mediaType.trim().length > 0) {
+    params.set("mediaType", mediaType.trim());
+  }
+
+  if (limit !== undefined) {
+    params.set("limit", String(limit));
+  }
+
+  return fetchJson(`/api/media/poster-search?${params.toString()}`, PosterSearchResponseSchema);
+}
+
+export async function applyMediaPosterUrl(id: string, imageUrl: string): Promise<MediaReview> {
+  return (
+    await fetchJson(`/api/media/${encodeURIComponent(id)}/poster`, MediaReviewSingleSchema, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ imageUrl }),
+    })
+  ).media;
+}
+
+export async function uploadMediaPoster(id: string, file: File): Promise<MediaReview> {
+  const form = new FormData();
+  form.set("file", file);
+
+  return (
+    await fetchJson(`/api/media/${encodeURIComponent(id)}/poster`, MediaReviewSingleSchema, {
+      method: "POST",
+      body: form,
+    })
   ).media;
 }
 

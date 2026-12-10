@@ -21,6 +21,7 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/auth"
 	"github.com/bdatdo0601/big-boi/internal/content"
 	"github.com/bdatdo0601/big-boi/internal/fleetassistant"
+	"github.com/bdatdo0601/big-boi/internal/media"
 	"github.com/bdatdo0601/big-boi/internal/model"
 	"github.com/bdatdo0601/big-boi/internal/publish"
 	"github.com/bdatdo0601/big-boi/internal/resume"
@@ -412,6 +413,155 @@ func TestVaultDraftGraduationSyncDeleteAndMediaEndpoints(t *testing.T) {
 	h.ServeHTTP(recPoster, httptest.NewRequest(http.MethodPost, "/api/media/"+mediaID+"/refresh-poster", nil))
 	if recPoster.Code != http.StatusOK || !strings.Contains(recPoster.Body.String(), `"posterStatus":"found"`) {
 		t.Fatalf("POST /api/media refresh-poster failed: %d %s", recPoster.Code, recPoster.Body.String())
+	}
+
+	// 6. PATCH /api/media/{id} with unchanged posterUrl preserves posterAssetKey.
+	var refreshedOut struct {
+		Media struct {
+			PosterAssetKey string `json:"posterAssetKey"`
+			PosterURL      string `json:"posterUrl"`
+		} `json:"media"`
+	}
+	if err := json.Unmarshal(recPoster.Body.Bytes(), &refreshedOut); err != nil {
+		t.Fatal(err)
+	}
+	patchKeepPayload, _ := json.Marshal(map[string]any{
+		"body":      "Preserved poster asset key",
+		"posterUrl": refreshedOut.Media.PosterURL,
+	})
+	recKeepPoster := httptest.NewRecorder()
+	h.ServeHTTP(recKeepPoster, httptest.NewRequest(http.MethodPatch, "/api/media/"+mediaID, bytes.NewReader(patchKeepPayload)))
+	if recKeepPoster.Code != http.StatusOK || !strings.Contains(recKeepPoster.Body.String(), refreshedOut.Media.PosterAssetKey) {
+		t.Fatalf("expected PATCH /api/media with unchanged posterUrl to keep posterAssetKey, got %d %s", recKeepPoster.Code, recKeepPoster.Body.String())
+	}
+}
+
+func TestMediaPosterSearchApplyUploadAndCacheHeaders(t *testing.T) {
+	var pngBuf bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 3, 5))
+	img.Set(0, 0, color.RGBA{R: 255, G: 80, B: 80, A: 255})
+	if err := png.Encode(&pngBuf, img); err != nil {
+		t.Fatal(err)
+	}
+	pngBytes := pngBuf.Bytes()
+
+	var srvURL string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/tvmaze/search/shows":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[{"show":{"name":"Andor","type":"Scripted","premiered":"2022-09-21","image":{"original":"` + srvURL + `/img/andor.png","medium":"` + srvURL + `/img/andor-med.png"}}}]`))
+		case "/img/andor.png":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(pngBytes)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+	srvURL = upstream.URL
+
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	mediaDir := filepath.Join(t.TempDir(), "media")
+	mediaStore := media.NewLocalObjectStore(mediaDir)
+
+	mr, err := repo.UpsertMediaReview(ctx, model.MediaReview{
+		ID:        "media-andor",
+		Slug:      "andor",
+		Title:     "Andor",
+		MediaType: "TV-Series",
+		Status:    "started",
+		Started:   true,
+		UpdatedAt: "2026-12-10T00:00:00Z",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h := NewHandler(Config{
+		Repo: repo,
+		Auth: auth.Config{
+			SessionSecret: "test-secret",
+			DevBypassAuth: true,
+		},
+		MediaDir:   mediaDir,
+		MediaStore: mediaStore,
+		PosterFetcher: &content.HTTPPosterFetcher{
+			TVMazeBaseURL:  upstream.URL + "/tvmaze",
+			AniListBaseURL: upstream.URL + "/anilist",
+			MediaStore:     mediaStore,
+			Repo:           repo,
+		},
+	})
+
+	// 1. GET /api/media/poster-search validates q and returns options.
+	recBadSearch := httptest.NewRecorder()
+	h.ServeHTTP(recBadSearch, httptest.NewRequest(http.MethodGet, "/api/media/poster-search", nil))
+	if recBadSearch.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when q missing, got %d", recBadSearch.Code)
+	}
+
+	recSearch := httptest.NewRecorder()
+	h.ServeHTTP(recSearch, httptest.NewRequest(http.MethodGet, "/api/media/poster-search?q=Andor&mediaType=TV-Series&limit=6", nil))
+	if recSearch.Code != http.StatusOK || !strings.Contains(recSearch.Body.String(), `"source":"TVMaze"`) {
+		t.Fatalf("GET /api/media/poster-search failed: %d %s", recSearch.Code, recSearch.Body.String())
+	}
+
+	// 2. POST /api/media/{id}/poster with JSON imageUrl caches poster and marks manual.
+	applyReq := httptest.NewRequest(http.MethodPost, "/api/media/"+mr.ID+"/poster", strings.NewReader(`{"imageUrl":"`+upstream.URL+`/img/andor.png"}`))
+	applyReq.Header.Set("Content-Type", "application/json")
+	recApply := httptest.NewRecorder()
+	h.ServeHTTP(recApply, applyReq)
+	if recApply.Code != http.StatusOK || !strings.Contains(recApply.Body.String(), `"posterStatus":"manual"`) {
+		t.Fatalf("POST /api/media/{id}/poster JSON failed: %d %s", recApply.Code, recApply.Body.String())
+	}
+
+	// 3. Invalid imageUrl returns 400.
+	badApplyReq := httptest.NewRequest(http.MethodPost, "/api/media/"+mr.ID+"/poster", strings.NewReader(`{"imageUrl":"ftp://invalid/img.png"}`))
+	badApplyReq.Header.Set("Content-Type", "application/json")
+	recBadApply := httptest.NewRecorder()
+	h.ServeHTTP(recBadApply, badApplyReq)
+	if recBadApply.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid URL scheme, got %d", recBadApply.Code)
+	}
+
+	// 4. POST /api/media/{id}/poster with multipart image upload stores poster and serves with no-cache + ETag.
+	var bodyBuf bytes.Buffer
+	mw := multipart.NewWriter(&bodyBuf)
+	fw, err := mw.CreateFormFile("file", "custom-poster.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write(pngBytes); err != nil {
+		t.Fatal(err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	uploadReq := httptest.NewRequest(http.MethodPost, "/api/media/"+mr.ID+"/poster", &bodyBuf)
+	uploadReq.Header.Set("Content-Type", mw.FormDataContentType())
+	recUpload := httptest.NewRecorder()
+	h.ServeHTTP(recUpload, uploadReq)
+	if recUpload.Code != http.StatusOK || !strings.Contains(recUpload.Body.String(), `"posterStatus":"manual"`) {
+		t.Fatalf("POST /api/media/{id}/poster multipart failed: %d %s", recUpload.Code, recUpload.Body.String())
+	}
+
+	recFile := httptest.NewRecorder()
+	h.ServeHTTP(recFile, httptest.NewRequest(http.MethodGet, "/api/artifacts/media-poster-andor/file", nil))
+	if recFile.Code != http.StatusOK {
+		t.Fatalf("GET poster artifact file failed: %d", recFile.Code)
+	}
+	if cc := recFile.Header().Get("Cache-Control"); cc != "private, no-cache" {
+		t.Fatalf("expected Cache-Control 'private, no-cache', got %q", cc)
+	}
+	if etag := recFile.Header().Get("ETag"); etag == "" {
+		t.Fatalf("expected non-empty ETag on artifact file response")
 	}
 }
 
