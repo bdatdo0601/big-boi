@@ -14,6 +14,7 @@ const (
 	CollectionResumeVariants = "resume_variants"
 	CollectionReferences     = "references"
 	CollectionEvents         = "events"
+	CollectionEventRules     = "event_rules"
 	CollectionArtifacts      = "artifacts"
 )
 

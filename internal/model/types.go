@@ -14,6 +14,8 @@ type Post struct {
 	Tags                  []string `json:"tags,omitempty"`
 	Body                  string   `json:"body"`
 	CoverAssetKey         string   `json:"coverAssetKey,omitempty"`
+	MediaAssetKeys        []string `json:"mediaAssetKeys,omitempty"`
+	EmbedStatus           string   `json:"embedStatus,omitempty"`
 	ExternalURL           string   `json:"externalUrl,omitempty"`
 	PublishedAt           string   `json:"publishedAt,omitempty"`
 	UpdatedAt             string   `json:"updatedAt"`
@@ -417,15 +419,46 @@ type PublicReference struct {
 
 // Event is stored in the "events" collection.
 type Event struct {
-	ID        string   `json:"id"`
-	Kind      string   `json:"kind"`
-	Source    string   `json:"source"`
-	Title     string   `json:"title"`
-	Summary   string   `json:"summary,omitempty"`
-	URL       string   `json:"url,omitempty"`
-	Tags      []string `json:"tags,omitempty"`
-	Public    bool     `json:"public"`
-	Timestamp string   `json:"timestamp"`
+	ID           string   `json:"id"`
+	Kind         string   `json:"kind"`
+	RawType      string   `json:"rawType,omitempty"`
+	Source       string   `json:"source"`
+	Repo         string   `json:"repo,omitempty"`
+	Actor        string   `json:"actor,omitempty"`
+	Subject      string   `json:"subject,omitempty"`
+	Title        string   `json:"title"`
+	Summary      string   `json:"summary,omitempty"`
+	URL          string   `json:"url,omitempty"`
+	Tags         []string `json:"tags,omitempty"`
+	Public       bool     `json:"public"`
+	RuleAction   string   `json:"ruleAction,omitempty"`
+	RuleID       string   `json:"ruleId,omitempty"`
+	FleetEventID int64    `json:"fleetEventId,omitempty"`
+	Timestamp    string   `json:"timestamp"`
+}
+
+// EventRuleAction constants control deterministic event pipeline curation.
+const (
+	EventRuleActionAutoPublic    = "auto_public"
+	EventRuleActionPrivateReview = "private_review"
+	EventRuleActionIgnore        = "ignore"
+)
+
+// EventRule is stored in the "event_rules" collection.
+type EventRule struct {
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Enabled      bool     `json:"enabled"`
+	Priority     int      `json:"priority,omitempty"`
+	TypePattern  string   `json:"typePattern,omitempty"`
+	Source       string   `json:"source,omitempty"`
+	Repo         string   `json:"repo,omitempty"`
+	AllowPrivate bool     `json:"allowPrivate,omitempty"`
+	Action       string   `json:"action"`
+	PublicKind   string   `json:"publicKind,omitempty"`
+	Tags         []string `json:"tags,omitempty"`
+	CreatedAt    string   `json:"createdAt"`
+	UpdatedAt    string   `json:"updatedAt"`
 }
 
 // PublicEvent matches the public /data/events JSON feed shape.

@@ -48,6 +48,8 @@ func main() {
 		err = runBuild(args)
 	case "migrate":
 		err = runMigrate(args)
+	case "import-instagram":
+		err = runImportInstagram(args)
 	case "doctor":
 		err = runDoctor(args)
 	case "help", "-h", "--help":
@@ -186,8 +188,14 @@ func runServe(args []string) error {
 			log.Printf("cloudfront client init warning: %v", cErr)
 		}
 	}
-	if httpDNS, apiKey := os.Getenv("BIGBOI_APPSYNC_HTTP_DNS"), os.Getenv("BIGBOI_APPSYNC_API_KEY"); httpDNS != "" && apiKey != "" {
-		appSyncPub = &publish.HTTPAppSyncPublisher{HTTPDNS: httpDNS, APIKey: apiKey}
+	if !awsDisabled {
+		if httpDNS := os.Getenv("BIGBOI_APPSYNC_HTTP_DNS"); httpDNS != "" && httpDNS != "UNCONFIGURED" {
+			if p, aErr := publish.NewAWSAppSyncPublisher(ctx, httpDNS, awsRegion); aErr == nil {
+				appSyncPub = p
+			} else {
+				log.Printf("appsync client init warning: %v", aErr)
+			}
+		}
 	}
 	if !*local {
 		if fleetURL := os.Getenv("FLEET_API_URL"); fleetURL != "" {
@@ -243,6 +251,8 @@ func runServe(args []string) error {
 		ObsidianPostsDir: postsDir,
 		MediaDir:         mediaDir,
 		FleetUIURL:       envOrDefault("FLEET_UI_URL", "https://fleet.datbdo.com"),
+		BlueskyHandle:    os.Getenv("BIGBOI_BLUESKY_HANDLE"),
+		BlueskyBaseURL:   os.Getenv("BIGBOI_BLUESKY_BASE_URL"),
 		PublishConfig:    pubCfg,
 		FleetEmitter:     fleetEmitter,
 		TypstRunner:      typstRunner,
@@ -436,6 +446,61 @@ func runMigrate(args []string) error {
 	defer func() { _ = closeStore() }()
 
 	summary, err := migrate.MigrateLegacySQLite(ctx, *from, repo)
+	if err != nil {
+		return err
+	}
+	raw, _ := json.MarshalIndent(summary, "", "  ")
+	fmt.Println(string(raw))
+	return nil
+}
+
+func runImportInstagram(args []string) error {
+	fs := flag.NewFlagSet("import-instagram", flag.ContinueOnError)
+	bundleDir := fs.String("bundle", "", "Path to Instagram export bundle directory containing manifest.json")
+	local := fs.Bool("local", false, "Import into local standalone SQLite store instead of Fleet Plugin Store")
+	dataDir := fs.String("data-dir", defaultDataDir(), "Data directory")
+	mediaDir := fs.String("media-dir", "", "Destination media directory (defaults to <data-dir>/media)")
+	postsDir := fs.String("posts-dir", "", "Optional Obsidian posts directory for synced MDX copies")
+	embedStatus := fs.String("embed-status", "deactivated", "Embed status assigned to imported posts")
+	dryRun := fs.Bool("dry-run", false, "Preview counts without writing files or database records")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if strings.TrimSpace(*bundleDir) == "" {
+		return errors.New("--bundle <export-bundle-dir> is required")
+	}
+
+	destMedia := strings.TrimSpace(*mediaDir)
+	if destMedia == "" {
+		destMedia = filepath.Join(*dataDir, "media")
+	}
+	destPosts := strings.TrimSpace(*postsDir)
+	if destPosts == "" {
+		destPosts = strings.TrimSpace(os.Getenv("BIGBOI_OBSIDIAN_POSTS_DIR"))
+	}
+
+	ctx := context.Background()
+	var (
+		repo       *store.Repository
+		closeStore func() error
+	)
+	if !*dryRun {
+		var err error
+		repo, closeStore, err = openStoreAndRepo(ctx, *local, *dataDir)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = closeStore() }()
+	}
+
+	summary, err := migrate.ImportInstagramBundle(ctx, migrate.InstagramImportOptions{
+		Repo:             repo,
+		BundleDir:        *bundleDir,
+		MediaDir:         destMedia,
+		ObsidianPostsDir: destPosts,
+		EmbedStatus:      *embedStatus,
+		DryRun:           *dryRun,
+	})
 	if err != nil {
 		return err
 	}

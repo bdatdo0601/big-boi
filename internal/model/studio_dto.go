@@ -10,9 +10,11 @@ type StudioPostFrontmatter struct {
 	Status        string   `json:"status"`
 	Publish       bool     `json:"publish"`
 	Summary       string   `json:"summary,omitempty"`
-	Tags          []string `json:"tags"`
-	CoverAssetKey string   `json:"coverAssetKey,omitempty"`
-	ExternalURL   string   `json:"externalUrl,omitempty"`
+	Tags           []string `json:"tags"`
+	CoverAssetKey  string   `json:"coverAssetKey,omitempty"`
+	MediaAssetKeys []string `json:"mediaAssetKeys,omitempty"`
+	EmbedStatus    string   `json:"embedStatus,omitempty"`
+	ExternalURL    string   `json:"externalUrl,omitempty"`
 	PublishedAt   string   `json:"publishedAt,omitempty"`
 	UpdatedAt     string   `json:"updatedAt"`
 	GiscusEnabled bool     `json:"giscusEnabled"`
@@ -43,9 +45,11 @@ func (p Post) ToStudioPost() StudioPostDocument {
 			Status:        nonEmptyOr(p.Status, "draft"),
 			Publish:       p.Published,
 			Summary:       p.Summary,
-			Tags:          nonNilStrings(p.Tags),
-			CoverAssetKey: p.CoverAssetKey,
-			ExternalURL:   p.ExternalURL,
+			Tags:           nonNilStrings(p.Tags),
+			CoverAssetKey:  p.CoverAssetKey,
+			MediaAssetKeys: nonNilStrings(p.MediaAssetKeys),
+			EmbedStatus:    p.EmbedStatus,
+			ExternalURL:    p.ExternalURL,
 			PublishedAt:   p.PublishedAt,
 			UpdatedAt:     p.UpdatedAt,
 			GiscusEnabled: p.GiscusEnabled,

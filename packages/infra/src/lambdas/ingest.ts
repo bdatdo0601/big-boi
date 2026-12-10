@@ -5,7 +5,7 @@ import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { PresignRequestSchema, ShareIngestPayloadSchema, type JsonValue } from "./ingest-schema.js";
 import type { LambdaFunctionURLEvent, LambdaFunctionURLResult } from "aws-lambda";
-import { z } from "zod";
+import type { z } from "zod";
 
 const UNCONFIGURED_MARKER = "UNCONFIGURED";
 const PRESIGN_EXPIRY_SECONDS = 300;
@@ -32,7 +32,6 @@ export interface IngestEnv {
   readonly queueUrl: string;
   readonly backupBucket: string;
   readonly deviceTokensParamName: string;
-  readonly webhookSecretParamName: string;
 }
 
 export interface IngestDeps {
@@ -49,11 +48,6 @@ interface CachedParam {
   readonly value: string | undefined;
   readonly expiresAtMs: number;
 }
-
-const WebhookBodySchema = z.object({
-  source: z.string().trim().min(1).optional(),
-  eventType: z.string().trim().min(1).optional(),
-});
 
 function jsonResponse(
   statusCode: number,
@@ -116,17 +110,6 @@ function timingSafeMatchesAnyToken(
   return matched;
 }
 
-function timingSafeHexEqual(aHex: string, bHex: string): boolean {
-  if (aHex.length !== bHex.length) {
-    return false;
-  }
-
-  const aBuf = Buffer.from(aHex, "utf8");
-  const bBuf = Buffer.from(bHex, "utf8");
-
-  return crypto.timingSafeEqual(aBuf, bBuf);
-}
-
 function parseDeviceTokens(rawParam: string | undefined): string[] | null {
   if (rawParam === undefined) {
     return null;
@@ -153,20 +136,6 @@ function parseDeviceTokens(rawParam: string | undefined): string[] | null {
   }
 
   return tokens;
-}
-
-function parseWebhookSecret(rawParam: string | undefined): string | null {
-  if (rawParam === undefined) {
-    return null;
-  }
-
-  const trimmed = rawParam.trim();
-
-  if (trimmed.length === 0 || trimmed === UNCONFIGURED_MARKER) {
-    return null;
-  }
-
-  return trimmed;
 }
 
 function sanitizeFilename(filename: string): string {
@@ -322,51 +291,6 @@ export function createIngestHandler(
       });
     }
 
-    if (method === "POST" && rawPath === "/api/ingest/webhook") {
-      const secret = parseWebhookSecret(await readParamCached(deps.env.webhookSecretParamName));
-
-      if (secret === null) {
-        return jsonResponse(503, { error: "Webhook secret is not configured" });
-      }
-
-      const signatureHeader =
-        getHeader(event.headers, "x-bigboi-signature-256") ??
-        getHeader(event.headers, "x-hub-signature-256");
-
-      if (signatureHeader === undefined || !signatureHeader.startsWith("sha256=")) {
-        return jsonResponse(401, { error: "Missing sha256 webhook signature" });
-      }
-
-      const rawBody = decodeBody(event);
-      const expectedHex = crypto.createHmac("sha256", secret).update(rawBody, "utf8").digest("hex");
-      const providedHex = signatureHeader.slice("sha256=".length).trim().toLowerCase();
-
-      if (!timingSafeHexEqual(providedHex, expectedHex)) {
-        return jsonResponse(401, { error: "Invalid webhook signature" });
-      }
-
-      const parsed = parseJsonBody(rawBody, WebhookBodySchema);
-
-      if (!parsed.ok) {
-        return jsonResponse(400, { error: parsed.message });
-      }
-
-      const messageId = deps.randomId();
-      const githubEvent = getHeader(event.headers, "x-github-event");
-
-      const envelope = JSON.stringify({
-        kind: "webhook",
-        id: messageId,
-        receivedAt: deps.now().toISOString(),
-        githubEvent: githubEvent ?? null,
-        rawBody,
-      });
-
-      await deps.sqs.sendMessage(deps.env.queueUrl, envelope);
-
-      return jsonResponse(202, { accepted: true, id: messageId });
-    }
-
     return jsonResponse(404, { error: "Not found" });
   };
 }
@@ -434,7 +358,6 @@ function createRuntimeHandler(): (
           queueUrl: readRequiredEnv("INGEST_QUEUE_URL"),
           backupBucket: readRequiredEnv("BACKUP_BUCKET_NAME"),
           deviceTokensParamName: readRequiredEnv("DEVICE_TOKENS_PARAM_NAME"),
-          webhookSecretParamName: readRequiredEnv("WEBHOOK_SECRET_PARAM_NAME"),
         },
         now: () => new Date(),
         randomId: () => crypto.randomUUID(),

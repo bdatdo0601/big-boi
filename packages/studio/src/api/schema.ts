@@ -50,6 +50,8 @@ export const PostFrontmatterSchema = z.object({
   summary: z.string().optional(),
   tags: z.array(z.string()).default([]),
   coverAssetKey: z.string().optional(),
+  mediaAssetKeys: z.array(z.string()).default([]),
+  embedStatus: z.string().optional(),
   externalUrl: z.string().optional(),
   publishedAt: z.string().optional(),
   updatedAt: z.string().min(1),
@@ -311,3 +313,52 @@ export const PublicEventSchema = z.object({
 });
 
 export type PublicEvent = z.infer<typeof PublicEventSchema>;
+
+export const EventRuleActionSchema = z.enum(["auto_public", "private_review", "ignore"]);
+
+export type EventRuleAction = z.infer<typeof EventRuleActionSchema>;
+
+export const CuratedEventSchema = z.object({
+  id: z.string().min(1),
+  kind: z.string().min(1),
+  rawType: z.string().optional(),
+  source: z.string().min(1),
+  repo: z.string().optional(),
+  actor: z.string().optional(),
+  subject: z.string().optional(),
+  title: z.string().min(1),
+  summary: z.string().optional(),
+  url: z.string().optional(),
+  tags: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? []),
+  public: z.boolean(),
+  ruleAction: z.string().optional(),
+  ruleId: z.string().optional(),
+  fleetEventId: z.number().optional(),
+  timestamp: z.string().min(1),
+});
+
+export type CuratedEvent = z.infer<typeof CuratedEventSchema>;
+
+export const EventRuleSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  enabled: z.boolean(),
+  priority: z.number().optional(),
+  typePattern: z.string().optional(),
+  source: z.string().optional(),
+  repo: z.string().optional(),
+  allowPrivate: z.boolean().optional(),
+  action: EventRuleActionSchema,
+  publicKind: z.string().optional(),
+  tags: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? []),
+  createdAt: z.string().optional(),
+  updatedAt: z.string().optional(),
+});
+
+export type EventRule = z.infer<typeof EventRuleSchema>;

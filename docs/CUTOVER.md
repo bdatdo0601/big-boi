@@ -8,21 +8,16 @@
 
 Record the CDK outputs (`PublicSiteBucketName`, `DistributionId`, `DistributionDomainName`, `AppSyncEventsHttpDns`, `AppSyncEventsRealtimeDns`, `IngestQueueUrl`, `BackupBucketName`, `LighthousePublisherPolicyArn`).
 
-## 2. Configure Off-VPN Mobile Share & Webhook Secrets in SSM
+## 2. Configure Off-VPN Mobile Share Secret in SSM
 
-Default SSM values are `UNCONFIGURED` (fail-closed). Populate real random secrets before using `/api/ingest/share` or `/api/ingest/webhook`:
+Default SSM values are `UNCONFIGURED` (fail-closed). Populate a real random device token before using `/api/ingest/share`:
 
 ```bash
 DEVICE_TOKEN="$(openssl rand -hex 32)"
-WEBHOOK_SECRET="$(openssl rand -hex 32)"
 
 aws ssm put-parameter --overwrite --type SecureString \
   --name "/big-boi/staging/ingest-device-tokens" \
   --value "${DEVICE_TOKEN}"
-
-aws ssm put-parameter --overwrite --type SecureString \
-  --name "/big-boi/staging/ingest-webhook-secret" \
-  --value "${WEBHOOK_SECRET}"
 ```
 
 (Repeat under `/big-boi/prod/...` before production cutover.)

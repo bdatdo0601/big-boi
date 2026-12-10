@@ -169,6 +169,7 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 	if err != nil {
 		return BuildReport{}, err
 	}
+	artifactURLByKey := buildArtifactURLMap(artifacts)
 
 	var galleryPhotos []model.GalleryPhoto
 	for _, art := range artifacts {
@@ -205,13 +206,15 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 		if pubAt == "" {
 			pubAt = p.UpdatedAt
 		}
+		mediaURLs, thumbURL := resolvePostMedia(p, artifactURLByKey)
 		renderedPosts = append(renderedPosts, templates.RenderedPost{
 			Post:               p,
 			HTML:               htmlStr,
 			WordCount:          WordCount(p.Body),
 			ReadingTimeMinutes: ReadingTimeMinutes(p.Body),
 			FormattedDate:      templates.FormatReadableDate(pubAt),
-			ThumbnailURL:       templates.ExtractThumbnailURL(p.Body),
+			ThumbnailURL:       thumbURL,
+			MediaURLs:          mediaURLs,
 			IGShortcode:        templates.ExtractInstagramShortcode(p.ExternalURL),
 			CanonicalURL:       "https://blogs.datbdo.com/" + p.Slug,
 		})

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/bdatdo0601/big-boi/internal/model"
 )
@@ -417,6 +418,69 @@ func (r *Repository) UpsertEvent(ctx context.Context, evt model.Event) (model.Ev
 		return model.Event{}, err
 	}
 	return decodeRecord[model.Event](rec)
+}
+
+// GetEvent fetches one event record by ID.
+func (r *Repository) GetEvent(ctx context.Context, id string) (*model.Event, error) {
+	rec, err := r.store.Get(ctx, CollectionEvents, id)
+	if errors.Is(err, ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	evt, err := decodeRecord[model.Event](rec)
+	if err != nil {
+		return nil, err
+	}
+	return &evt, nil
+}
+
+// DeleteEvent deletes one event record by ID.
+func (r *Repository) DeleteEvent(ctx context.Context, id string) error {
+	return r.store.Delete(ctx, CollectionEvents, id)
+}
+
+// ListEventRules lists all event curation rules ordered by priority descending.
+func (r *Repository) ListEventRules(ctx context.Context) ([]model.EventRule, error) {
+	recs, err := listAllRecords(ctx, r.store, CollectionEventRules, nil)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]model.EventRule, 0, len(recs))
+	for _, rec := range recs {
+		rule, decErr := decodeRecord[model.EventRule](rec)
+		if decErr != nil {
+			return nil, decErr
+		}
+		out = append(out, rule)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Priority != out[j].Priority {
+			return out[i].Priority > out[j].Priority
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out, nil
+}
+
+// UpsertEventRule saves one event rule record.
+func (r *Repository) UpsertEventRule(ctx context.Context, rule model.EventRule) (model.EventRule, error) {
+	now := time.Now().UTC().Format(time.RFC3339)
+	if strings.TrimSpace(rule.CreatedAt) == "" {
+		rule.CreatedAt = now
+	}
+	rule.UpdatedAt = now
+	rec, err := r.store.Upsert(ctx, CollectionEventRules, rule.ID, rule)
+	if err != nil {
+		return model.EventRule{}, err
+	}
+	return decodeRecord[model.EventRule](rec)
+}
+
+// DeleteEventRule removes an event rule record by ID.
+func (r *Repository) DeleteEventRule(ctx context.Context, id string) error {
+	return r.store.Delete(ctx, CollectionEventRules, id)
 }
 
 // ListArtifacts lists artifacts, optionally filtering by visibility.

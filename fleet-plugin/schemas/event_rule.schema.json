@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://big-boi.local/schemas/event_rule.schema.json",
+  "title": "EventRule",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "name", "enabled", "action", "createdAt", "updatedAt"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "name": { "type": "string", "minLength": 1 },
+    "enabled": { "type": "boolean" },
+    "priority": { "type": "integer" },
+    "typePattern": { "type": "string" },
+    "source": { "type": "string" },
+    "repo": { "type": "string" },
+    "allowPrivate": { "type": "boolean" },
+    "action": {
+      "type": "string",
+      "enum": ["auto_public", "private_review", "ignore"]
+    },
+    "publicKind": { "type": "string" },
+    "tags": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "createdAt": { "type": "string", "minLength": 1 },
+    "updatedAt": { "type": "string", "minLength": 1 }
+  }
+}

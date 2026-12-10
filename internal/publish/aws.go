@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/md5"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/cloudfront"
 	cftypes "github.com/aws/aws-sdk-go-v2/service/cloudfront/types"
@@ -314,17 +316,37 @@ func (c *AWSCloudFrontInvalidator) Invalidate(ctx context.Context, distributionI
 	return err
 }
 
-// HTTPAppSyncPublisher sends live events to AppSync Events HTTP endpoint.
+// HTTPAppSyncPublisher sends live events to AppSync Events HTTP endpoint using IAM SigV4 (or API key fallback).
 type HTTPAppSyncPublisher struct {
-	HTTPDNS    string
-	APIKey     string
-	HTTPClient *http.Client
+	HTTPDNS     string
+	Region      string
+	Credentials aws.CredentialsProvider
+	APIKey      string
+	HTTPClient  *http.Client
+	Now         func() time.Time
+}
+
+// NewAWSAppSyncPublisher initializes an IAM SigV4-authenticated AppSync Events publisher.
+func NewAWSAppSyncPublisher(ctx context.Context, httpDNS, region string) (*HTTPAppSyncPublisher, error) {
+	cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(region))
+	if err != nil {
+		return nil, err
+	}
+	return &HTTPAppSyncPublisher{
+		HTTPDNS:     httpDNS,
+		Region:      cfg.Region,
+		Credentials: cfg.Credentials,
+		HTTPClient:  &http.Client{Timeout: 10 * time.Second},
+	}, nil
 }
 
 // Publish sends one JSON event to an AppSync Events channel.
 func (p *HTTPAppSyncPublisher) Publish(ctx context.Context, channel string, payload any) error {
-	if p.HTTPDNS == "" || p.APIKey == "" {
+	if p.HTTPDNS == "" || p.HTTPDNS == "UNCONFIGURED" {
 		return errors.New("appsync endpoint not configured")
+	}
+	if p.Credentials == nil && p.APIKey == "" {
+		return errors.New("appsync IAM credentials or API key not configured")
 	}
 	base := strings.TrimRight(p.HTTPDNS, "/")
 	if !strings.HasPrefix(base, "http://") && !strings.HasPrefix(base, "https://") {
@@ -340,7 +362,28 @@ func (p *HTTPAppSyncPublisher) Publish(ctx context.Context, channel string, payl
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("x-api-key", p.APIKey)
+	req.Header.Set("Accept", "application/json")
+	if p.Credentials != nil {
+		creds, cErr := p.Credentials.Retrieve(ctx)
+		if cErr != nil {
+			return fmt.Errorf("retrieve AWS credentials for appsync: %w", cErr)
+		}
+		sum := sha256.Sum256(raw)
+		payloadHash := hex.EncodeToString(sum[:])
+		region := p.Region
+		if region == "" {
+			region = "us-east-1"
+		}
+		nowFn := p.Now
+		if nowFn == nil {
+			nowFn = func() time.Time { return time.Now().UTC() }
+		}
+		if sErr := v4.NewSigner().SignHTTP(ctx, creds, req, payloadHash, "appsync", region, nowFn()); sErr != nil {
+			return fmt.Errorf("sign appsync request: %w", sErr)
+		}
+	} else {
+		req.Header.Set("x-api-key", p.APIKey)
+	}
 	client := p.HTTPClient
 	if client == nil {
 		client = &http.Client{Timeout: 10 * time.Second}
@@ -351,7 +394,8 @@ func (p *HTTPAppSyncPublisher) Publish(ctx context.Context, channel string, payl
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("appsync HTTP %d", resp.StatusCode)
+		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("appsync HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(errBody)))
 	}
 	return nil
 }

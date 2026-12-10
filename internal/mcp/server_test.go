@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bdatdo0601/big-boi/internal/model"
 	"github.com/bdatdo0601/big-boi/internal/publish"
 	"github.com/bdatdo0601/big-boi/internal/resume"
 	"github.com/bdatdo0601/big-boi/internal/store"
@@ -62,8 +63,8 @@ func TestMCPToolsAndHITLGuard(t *testing.T) {
 
 	listRes := callMCP(t, h, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
 	tools := listRes["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 12 {
-		t.Fatalf("expected 12 MCP tools, got %d", len(tools))
+	if len(tools) != 17 {
+		t.Fatalf("expected 17 MCP tools, got %d", len(tools))
 	}
 
 	// HITL guard on bigboi_publish_site without confirmPublic=true.
@@ -90,5 +91,48 @@ func TestMCPToolsAndHITLGuard(t *testing.T) {
 	rawPDF, err := os.ReadFile(pdfOut.PDFPath)
 	if err != nil || !bytes.HasPrefix(rawPDF, []byte("%PDF-")) {
 		t.Fatalf("expected valid PDF at %s, err=%v", pdfOut.PDFPath, err)
+	}
+
+	// Event pipeline curation & rules MCP tools.
+	if _, err := repo.UpsertEvent(ctx, model.Event{
+		ID:         "evt-private-1",
+		Kind:       "github.release",
+		Source:     "bdatdo0601/secret-repo",
+		Title:      "Private Release v1",
+		Public:     false,
+		RuleAction: model.EventRuleActionPrivateReview,
+		Timestamp:  "2026-12-10T10:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	evListRes := callMCP(t, h, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"bigboi_list_events","arguments":{"publicOnly":false}}}`)
+	evListTxt := evListRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(evListTxt, "evt-private-1") {
+		t.Fatalf("expected evt-private-1 in list_events, got %s", evListTxt)
+	}
+
+	curateRes := callMCP(t, h, `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"bigboi_curate_event","arguments":{"id":"evt-private-1","action":"promote"}}}`)
+	curateTxt := curateRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(curateTxt, `"public": true`) {
+		t.Fatalf("expected promoted public event, got %s", curateTxt)
+	}
+
+	ruleUpsertRes := callMCP(t, h, `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"bigboi_upsert_event_rule","arguments":{"id":"rule-rss-blog","name":"Publish RSS Blog","source":"rss","typePattern":"rss.*","action":"auto_public"}}}`)
+	ruleUpsertTxt := ruleUpsertRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(ruleUpsertTxt, "rule-rss-blog") {
+		t.Fatalf("unexpected upsert rule output: %s", ruleUpsertTxt)
+	}
+
+	ruleListRes := callMCP(t, h, `{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"bigboi_list_event_rules","arguments":{}}}`)
+	ruleListTxt := ruleListRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(ruleListTxt, "Publish RSS Blog") {
+		t.Fatalf("expected rule in list_event_rules, got %s", ruleListTxt)
+	}
+
+	ruleDelRes := callMCP(t, h, `{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"bigboi_delete_event_rule","arguments":{"id":"rule-rss-blog"}}}`)
+	ruleDelTxt := ruleDelRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(ruleDelTxt, `"deleted": true`) {
+		t.Fatalf("unexpected delete rule output: %s", ruleDelTxt)
 	}
 }

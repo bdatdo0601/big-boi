@@ -50,7 +50,7 @@ templ BlogsPage(posts []RenderedPost, cfg SiteConfig) {
 							data-post-search={ rp.Post.Title + " " + rp.Post.Summary + " " + strings.Join(rp.Post.Tags, " ") + " " + rp.Post.Source }
 							class="min-w-0 overflow-hidden rounded-xl bg-popover p-5 text-left shadow-2xl transition-transform hover:-translate-y-0.5"
 						>
-							if rp.IGShortcode != "" {
+							if rp.IGShortcode != "" && rp.Post.EmbedStatus != "deactivated" {
 								<div class="mb-3 overflow-hidden rounded-lg border border-border bg-white shadow-sm">
 									<iframe
 										src={ "https://www.instagram.com/p/" + rp.IGShortcode + "/embed/captioned/" }
@@ -58,6 +58,25 @@ templ BlogsPage(posts []RenderedPost, cfg SiteConfig) {
 										loading="lazy"
 										class="h-[500px] w-full border-0"
 									></iframe>
+								</div>
+							} else if len(rp.MediaURLs) > 0 || rp.Post.EmbedStatus == "deactivated" {
+								<div class="mb-3 space-y-2 overflow-hidden rounded-lg border border-border bg-white p-3 shadow-sm">
+									for _, mediaURL := range rp.MediaURLs {
+										if isVideoMediaURL(mediaURL) {
+											<video controls preload="metadata" src={ mediaURL } class="max-h-[500px] w-full rounded object-contain"></video>
+										} else {
+											<img src={ mediaURL } alt={ rp.Post.Title } loading="lazy" class="max-h-[500px] w-full rounded object-cover" />
+										}
+									}
+									if rp.Post.Source == "instagram" && rp.Post.EmbedStatus == "deactivated" {
+										<p class="text-xs text-muted-foreground">
+											Archived Instagram snapshot
+											if rp.Post.ExternalURL != "" {
+												<span class="mx-1">&middot;</span>
+												<a href={ templ.SafeURL(rp.Post.ExternalURL) } target="_blank" rel="noopener noreferrer" class="underline hover:text-primary">Original permalink</a>
+											}
+										</p>
+									}
 								</div>
 							}
 							<a href={ templ.SafeURL(cardHref(rp)) } class="block space-y-4">
@@ -126,9 +145,28 @@ templ BlogPostPage(rp RenderedPost, cfg SiteConfig) {
 				</div>
 				<h1 class="mb-4 text-4xl font-bold text-primary sm:text-5xl">{ rp.Post.Title }</h1>
 			</div>
-			if rp.IGShortcode != "" {
+			if rp.IGShortcode != "" && rp.Post.EmbedStatus != "deactivated" {
 				<div class="mx-auto max-w-[540px] overflow-hidden rounded-lg border border-border bg-white shadow-sm">
 					<iframe src={ "https://www.instagram.com/p/" + rp.IGShortcode + "/embed/captioned/" } title={ rp.Post.Title } loading="lazy" class="h-[540px] w-full border-0"></iframe>
+				</div>
+			} else if len(rp.MediaURLs) > 0 || rp.Post.EmbedStatus == "deactivated" {
+				<div class="mx-auto max-w-[540px] space-y-3 overflow-hidden rounded-lg border border-border bg-white p-4 shadow-sm">
+					for _, mediaURL := range rp.MediaURLs {
+						if isVideoMediaURL(mediaURL) {
+							<video controls preload="metadata" src={ mediaURL } class="max-h-[540px] w-full rounded object-contain"></video>
+						} else {
+							<img src={ mediaURL } alt={ rp.Post.Title } loading="lazy" class="max-h-[540px] w-full rounded object-cover" />
+						}
+					}
+					if rp.Post.Source == "instagram" && rp.Post.EmbedStatus == "deactivated" {
+						<p class="text-xs text-muted-foreground">
+							Archived Instagram snapshot
+							if rp.Post.ExternalURL != "" {
+								<span class="mx-1">&middot;</span>
+								<a href={ templ.SafeURL(rp.Post.ExternalURL) } target="_blank" rel="noopener noreferrer" class="underline hover:text-primary">Original permalink</a>
+							}
+						</p>
+					}
 				</div>
 			}
 			<div class="prose-content max-w-none">
