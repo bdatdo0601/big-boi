@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Pencil, Play, Plus, RefreshCw, RotateCcw, Save, Trash2, VolumeX, X } from "lucide-react";
 
 import {
@@ -289,6 +289,9 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
   const [draftMute, setDraftMute] = useState<DraftMute>(INITIAL_DRAFT_MUTE);
   const [ruleExprCheck, setRuleExprCheck] = useState<ExprCheckState>({ status: "idle" });
   const [muteExprCheck, setMuteExprCheck] = useState<ExprCheckState>({ status: "idle" });
+  const onToastRef = useRef(onToast);
+  onToastRef.current = onToast;
+  const hasLoadedConfigRef = useRef(false);
 
   useEffect(() => {
     const trimmed = draftRule.expr.trim();
@@ -367,7 +370,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
     };
   }, [draftMute.expr, draftMute.until]);
 
-  const loadStream = useCallback(async () => {
+  const loadStream = useCallback(async (forceReset = false) => {
     setLoading(true);
 
     try {
@@ -375,18 +378,25 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
       setStreamData(res);
 
       if (res.available && res.config !== undefined) {
-        setDraftConfig(res.config);
-        setDirty(false);
+        const loadedConfig = res.config;
+
+        if (forceReset || !hasLoadedConfigRef.current) {
+          setDraftConfig(loadedConfig);
+          setDirty(false);
+          hasLoadedConfigRef.current = true;
+        }
       }
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "Failed to load Fleet stream settings.");
+      onToastRef.current(
+        err instanceof Error ? err.message : "Failed to load Fleet stream settings.",
+      );
     } finally {
       setLoading(false);
     }
-  }, [onToast]);
+  }, []);
 
   useEffect(() => {
-    void loadStream();
+    void loadStream(false);
   }, [loadStream]);
 
   async function handlePreview(): Promise<void> {
@@ -806,7 +816,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
           </div>
           <button
             type="button"
-            onClick={() => void loadStream()}
+            onClick={() => void loadStream(true)}
             className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-popover px-2.5 py-1 text-xs font-semibold text-popover-foreground hover:border-primary"
           >
             <RefreshCw className="h-3 w-3" />

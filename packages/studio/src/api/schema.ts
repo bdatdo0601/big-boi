@@ -485,7 +485,10 @@ export const FleetStreamConfigSchema = z.object({
     .array(z.string())
     .nullish()
     .transform((val) => val ?? undefined),
-  rules: z.array(FleetStreamRuleSchema).default([]),
+  rules: z
+    .array(FleetStreamRuleSchema)
+    .nullish()
+    .transform((val) => val ?? []),
   mutes: z
     .array(FleetStreamMuteSchema)
     .nullish()
@@ -529,7 +532,10 @@ export type FleetStreamItem = z.infer<typeof FleetStreamItemSchema>;
 export const FleetStreamPreviewSchema = z.object({
   evaluated: z.number(),
   projected: z.number(),
-  items: z.array(FleetStreamItemSchema).default([]),
+  items: z
+    .array(FleetStreamItemSchema)
+    .nullish()
+    .transform((val) => val ?? []),
 });
 
 export type FleetStreamPreview = z.infer<typeof FleetStreamPreviewSchema>;
@@ -539,7 +545,10 @@ export const FleetStreamReplaySchema = z.object({
   projected: z.number(),
   upserted: z.number(),
   deleted: z.number(),
-  items: z.array(FleetStreamItemSchema).default([]),
+  items: z
+    .array(FleetStreamItemSchema)
+    .nullish()
+    .transform((val) => val ?? []),
 });
 
 export type FleetStreamReplay = z.infer<typeof FleetStreamReplaySchema>;
@@ -550,8 +559,14 @@ export const FleetStreamResponseSchema = z.object({
   plugin: z.string().optional(),
   config: FleetStreamConfigSchema.optional(),
   has_override: z.boolean().optional(),
-  observed_categories: z.array(FleetStreamObservedCategorySchema).optional(),
-  items: z.array(FleetStreamItemSchema).optional(),
+  observed_categories: z
+    .array(FleetStreamObservedCategorySchema)
+    .nullish()
+    .transform((val) => val ?? undefined),
+  items: z
+    .array(FleetStreamItemSchema)
+    .nullish()
+    .transform((val) => val ?? undefined),
   replay: FleetStreamReplaySchema.optional(),
 });
 
