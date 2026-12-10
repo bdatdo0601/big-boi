@@ -266,7 +266,7 @@ func DocsIndexPage(docs []model.Doc, graph model.DocGraph, cfg SiteConfig) templ
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 19, "<div class=\"fn-headings space-y-8\"><header class=\"space-y-2\"><h1 class=\"text-4xl font-bold text-primary\">Documentation &amp; Architecture Garden</h1><h4 class=\"text-lg text-success\">Interlinked notes with build-time wikilink graph resolution</h4></header>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 19, "<div class=\"space-y-8\"><header class=\"space-y-2\"><h1 class=\"fn-heading text-4xl font-bold text-foreground\">Documentation &amp; Architecture Garden</h1><p class=\"text-base text-muted-foreground\">Interlinked notes with build-time wikilink graph resolution</p></header>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -371,7 +371,7 @@ func DocDetailPage(rd RenderedDoc, graph model.DocGraph, cfg SiteConfig) templ.C
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 26, "<div class=\"fn-headings space-y-6\"><div class=\"flex items-center justify-between text-sm text-muted-foreground\"><a href=\"/docs\" class=\"inline-flex items-center gap-1.5 font-medium text-primary underline hover:opacity-80\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 26, "<div class=\"space-y-6\"><div class=\"flex items-center justify-between text-sm text-muted-foreground\"><a href=\"/docs\" class=\"inline-flex items-center gap-1.5 font-medium text-primary underline hover:opacity-80\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -392,14 +392,14 @@ func DocDetailPage(rd RenderedDoc, graph model.DocGraph, cfg SiteConfig) templ.C
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 28, "</span></div><article class=\"space-y-4 rounded-lg border border-border bg-card p-6 shadow-xl\"><h1 class=\"text-3xl font-bold text-primary\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 28, "</span></div><article class=\"space-y-4 rounded-lg border border-border bg-card p-6 shadow-xl\"><h1 class=\"fn-heading text-3xl font-bold text-foreground\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var24 string
 			templ_7745c5c3_Var24, templ_7745c5c3_Err = templ.JoinStringErrs(rd.Doc.Title)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/docs.templ`, Line: 86, Col: 62}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/docs.templ`, Line: 86, Col: 76}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var24))
 			if templ_7745c5c3_Err != nil {

@@ -3,8 +3,8 @@
   "short_name": "Big Boi",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#020617",
-  "theme_color": "#10b981",
+  "background_color": "#0E161C",
+  "theme_color": "#0E7C95",
   "share_target": {
     "action": "/share-target",
     "method": "GET",

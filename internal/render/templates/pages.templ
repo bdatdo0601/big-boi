@@ -14,7 +14,7 @@ templ PortfolioPage(portfolio model.PublicPortfolio, cfg SiteConfig) {
 	}, cfg) {
 		<div class="space-y-10">
 			<header class="space-y-2">
-				<h1 class="text-4xl font-bold text-primary">Portfolio &amp; Experience</h1>
+				<h1 class="fn-heading text-4xl font-bold text-foreground">Portfolio &amp; Experience</h1>
 				<p class="text-base text-muted-foreground">Structured work history, projects, skills, and public artifacts.</p>
 			</header>
 			<section class="space-y-4">
@@ -122,7 +122,7 @@ templ ResumePage(doc model.ResumeDocument, hasPDF bool, cfg SiteConfig) {
 		EmbedJSON:   BuildEmbedJSON("resume", "Resume — "+doc.Header.Name, "/resume", "", doc.Header.Label),
 	}, cfg) {
 		<div class="no-print mb-4 flex flex-wrap items-center justify-between gap-3">
-			<h1 class="text-3xl font-bold text-primary">Single-Page US Letter Resume</h1>
+			<h1 class="fn-heading text-3xl font-bold text-foreground">Single-Page US Letter Resume</h1>
 			<div class="flex flex-wrap items-center gap-2">
 				if hasPDF {
 					<a
@@ -292,7 +292,7 @@ templ FAQPage(groups []FaqGroup, cfg SiteConfig) {
 		EmbedJSON:   BuildEmbedJSON("faq", "Frequently Asked Questions", "/faq", "", "FAQ"),
 	}, cfg) {
 		<div class="mx-auto max-w-4xl py-6">
-			<h1 class="mb-14 text-center text-4xl font-bold text-primary sm:text-5xl">Frequently Asked Questions</h1>
+			<h1 class="fn-heading mb-14 text-center text-4xl font-bold text-foreground sm:text-5xl">Frequently Asked Questions</h1>
 			<div class="space-y-14">
 				for _, group := range groups {
 					@ProfileCard(group.Category, "") {
@@ -319,7 +319,7 @@ templ ShareTargetPage(cfg SiteConfig) {
 		EmbedJSON:   BuildEmbedJSON("share_target", "Share to Big Boi", "/share-target", "", "Mobile share ingest"),
 	}, cfg) {
 		<form data-share-form class="mx-auto max-w-xl space-y-4 rounded-xl border border-border bg-card p-6 shadow-xl">
-			<h1 class="text-2xl font-bold text-primary">Share to Big Boi</h1>
+			<h1 class="fn-heading text-2xl font-bold text-foreground">Share to Big Boi</h1>
 			<div class="space-y-2">
 				<label class="block text-xs font-medium text-muted-foreground">URL</label>
 				<input name="url" placeholder="https://..." class="w-full rounded border border-border bg-popover px-3 py-2 text-sm text-popover-foreground"/>
@@ -358,7 +358,7 @@ templ NotFoundPage(cfg SiteConfig) {
 		CurrentPath: "/404",
 	}, cfg) {
 		<div class="mx-auto max-w-xl py-20 text-center space-y-4">
-			<h1 class="text-5xl font-bold text-primary">404</h1>
+			<h1 class="fn-heading text-5xl font-bold text-foreground">404</h1>
 			<p class="text-base text-muted-foreground">This route does not exist on Big Boi.</p>
 			<a href="/" class="inline-flex items-center gap-1.5 rounded-xl bg-secondary px-4 py-2 text-sm font-semibold text-secondary-foreground shadow-lg hover:bg-primary hover:text-primary-foreground">
 				@UIcon("home", "h-4 w-4 shrink-0")

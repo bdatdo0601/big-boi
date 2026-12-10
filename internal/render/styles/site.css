@@ -1,4 +1,4 @@
-@import url("https://fonts.googleapis.com/css2?family=Inconsolata:ital,wght@0,200;0,300;0,400;0,500;0,600;0,700;0,800;0,900;1,400;1,700&family=Kalam:wght@400;700&family=Lato:ital,wght@0,400;0,700;1,400;1,700&family=Poppins:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400..800;1,400..800&family=Kalam:wght@400;700&family=Lato:ital,wght@0,400;0,700;1,400;1,700&family=Poppins:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&display=swap");
 @import "tailwindcss";
 @source "../../**/*.templ";
 @source "../../../web-islands/src/**/*.ts";
@@ -7,88 +7,172 @@
 
 @layer base {
   :root {
-    --background: #c5cdde;
-    --foreground: #395252;
+    /* Snorlax (Light) canonical tokens */
+    --bg: #f5f1ea;
+    --surface: #fffdf9;
+    --surface-alt: #eae3d7;
+    --border: #d3c8b8;
+    --border-strong: #aea08e;
+    --border-subtle: rgba(174, 160, 142, 0.34);
 
-    --muted: #7bc5c5;
-    --muted-foreground: #395252;
+    --text: #172a31;
+    --text-muted: #425a63;
+    --text-soft: #566d75;
 
-    --popover: #eeeeff;
-    --popover-foreground: #395252;
+    --accent: #0e7c95;
+    --accent-hover: #0a6277;
+    --accent-fg: #fffdf9;
+    --accent-text: #0b687e;
+    --accent-soft: rgba(14, 124, 149, 0.12);
 
-    --border: #7394a4;
-    --input: #395252;
+    --ok: #15803d;
+    --ok-fg: #fffdf9;
+    --ok-text: #146331;
+    --ok-bg: rgba(21, 128, 61, 0.13);
 
-    --card: #fafafa;
-    --card-foreground: #395252;
+    --warn: #b45309;
+    --warn-fg: #fffdf9;
+    --warn-text: #8a4b04;
+    --warn-bg: rgba(217, 119, 6, 0.15);
 
-    --primary: #e65239;
-    --primary-foreground: #eeeeff;
+    --danger: #d12c38;
+    --danger-hover: #b1222d;
+    --danger-fg: #fffdf9;
+    --danger-text: #a91d28;
+    --danger-bg: rgba(209, 44, 56, 0.13);
 
-    --secondary: #7b8bac;
-    --secondary-foreground: #eeeeff;
+    --info: #2563eb;
+    --info-fg: #fffdf9;
+    --info-text: #1d4ed8;
+    --info-bg: rgba(37, 99, 235, 0.12);
 
-    --accent: #5ab46a;
-    --accent-foreground: #395252;
+    /* Legacy Tailwind/shadcn mappings */
+    --background: var(--bg);
+    --foreground: var(--text);
 
-    --destructive: #e65239;
-    --destructive-foreground: #eeeeff;
+    --muted: var(--surface-alt);
+    --muted-foreground: var(--text-muted);
 
-    --warning: #e65239;
-    --warning-foreground: #eeeeff;
+    --popover: var(--surface-alt);
+    --popover-foreground: var(--text);
 
-    --success: #5ab46a;
-    --success-foreground: #eeeeff;
+    --input: var(--text);
 
-    --ring: #7394a4;
+    --card: var(--surface);
+    --card-foreground: var(--text);
+
+    --primary: var(--accent);
+    --primary-foreground: var(--accent-fg);
+
+    --secondary: #245766;
+    --secondary-foreground: #fffdf9;
+
+    --accent-foreground: var(--accent-fg);
+
+    --destructive: var(--danger);
+    --destructive-foreground: var(--danger-fg);
+
+    --warning: var(--warn);
+    --warning-foreground: var(--warn-fg);
+
+    --success: var(--ok);
+    --success-foreground: var(--ok-fg);
+
+    --ring: var(--accent);
     --radius: 0.5rem;
   }
 
   .dark {
-    --background: #292029;
-    --foreground: #395a9c;
+    /* Dragapult (Dark) canonical tokens */
+    --bg: #0e161c;
+    --surface: #15212a;
+    --surface-alt: #1e2e3a;
+    --border: #293f4f;
+    --border-strong: #3b586e;
+    --border-subtle: rgba(133, 158, 166, 0.22);
 
-    --muted: #292010;
-    --muted-foreground: #5a83cd;
+    --text: #eef4f5;
+    --text-muted: #b8cbd0;
+    --text-soft: #859ea6;
 
-    --accent: #525252;
-    --accent-foreground: #8b2962;
+    --accent: #2ad1c9;
+    --accent-hover: #1ebab3;
+    --accent-fg: #051f20;
+    --accent-text: #5ce6df;
+    --accent-soft: rgba(42, 209, 201, 0.16);
 
-    --popover: #413941;
-    --popover-foreground: #5a83cd;
+    --ok: #22c55e;
+    --ok-fg: #062412;
+    --ok-text: #5ee890;
+    --ok-bg: rgba(34, 197, 94, 0.16);
 
-    --border: #525252;
-    --input: #fafafa;
+    --warn: #f5b731;
+    --warn-fg: #1f1502;
+    --warn-text: #fcd367;
+    --warn-bg: rgba(245, 183, 49, 0.16);
 
-    --card: #622041;
-    --card-foreground: #bd527b;
+    --danger: #d63344;
+    --danger-hover: #bd2737;
+    --danger-fg: #fffdf9;
+    --danger-text: #ff8590;
+    --danger-bg: rgba(214, 51, 68, 0.18);
 
-    --primary: #bd527b;
-    --primary-foreground: #fafafa;
+    --info: #5c9bff;
+    --info-fg: #08162e;
+    --info-text: #8ab8ff;
+    --info-bg: rgba(92, 155, 255, 0.16);
 
-    --secondary: #18316a;
-    --secondary-foreground: #fafafa;
+    /* Legacy Tailwind/shadcn mappings */
+    --background: var(--bg);
+    --foreground: var(--text);
 
-    --destructive: #e93d3d;
-    --destructive-foreground: #fafafa;
+    --muted: var(--surface-alt);
+    --muted-foreground: var(--text-muted);
 
-    --warning: #f7c94a;
-    --warning-foreground: #fafafa;
+    --popover: var(--surface-alt);
+    --popover-foreground: var(--text);
 
-    --success: #19994f;
-    --success-foreground: #fafafa;
+    --input: var(--text);
 
-    --ring: #525252;
+    --card: var(--surface);
+    --card-foreground: var(--text);
+
+    --primary: var(--accent);
+    --primary-foreground: var(--accent-fg);
+
+    --secondary: #1f3847;
+    --secondary-foreground: #eef4f5;
+
+    --accent-foreground: var(--accent-fg);
+
+    --destructive: var(--danger);
+    --destructive-foreground: var(--danger-fg);
+
+    --warning: var(--warn);
+    --warning-foreground: var(--warn-fg);
+
+    --success: var(--ok);
+    --success-foreground: var(--ok-fg);
+
+    --ring: var(--accent);
     --radius: 0.5rem;
   }
 }
 
 @theme {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-alt: var(--surface-alt);
   --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-border-subtle: var(--border-subtle);
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-text: var(--text);
+  --color-text-muted: var(--text-muted);
+  --color-text-soft: var(--text-soft);
 
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
@@ -98,18 +182,34 @@
 
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
+  --color-danger: var(--danger);
+  --color-danger-bg: var(--danger-bg);
+  --color-danger-text: var(--danger-text);
 
   --color-warning: var(--warning);
   --color-warning-foreground: var(--warning-foreground);
+  --color-warn: var(--warn);
+  --color-warn-bg: var(--warn-bg);
+  --color-warn-text: var(--warn-text);
 
   --color-success: var(--success);
   --color-success-foreground: var(--success-foreground);
+  --color-ok: var(--ok);
+  --color-ok-bg: var(--ok-bg);
+  --color-ok-text: var(--ok-text);
+
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-fg);
+  --color-info-bg: var(--info-bg);
+  --color-info-text: var(--info-text);
 
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
 
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
+  --color-accent-text: var(--accent-text);
+  --color-accent-soft: var(--accent-soft);
 
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
@@ -121,10 +221,10 @@
   --radius-md: calc(var(--radius) - 2px);
   --radius-sm: calc(var(--radius) - 4px);
 
-  --font-mono: "Inconsolata", monospace;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --font-sans:
-    "Inconsolata", "Poppins", ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji",
-    "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+    -apple-system, BlinkMacSystemFont, "Segoe UI", "Poppins", ui-sans-serif, system-ui, sans-serif,
+    "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
 }
 
 @layer base {
@@ -133,9 +233,9 @@
   }
 
   body {
-    font-family: "Inconsolata", monospace;
+    font-family: var(--font-sans);
     background-color: var(--background);
-    color: var(--input);
+    color: var(--foreground);
   }
 }
 
@@ -152,45 +252,35 @@ html.is-animating .transition-fade {
   transform: translateY(4px);
 }
 
-/* Function-style headings */
-.fn-headings h1::before {
-  content: "$~";
-  color: var(--success);
-  margin-right: 0.5rem;
+/* Surgical function-style headings */
+.fn-brand {
+  font-family: var(--font-mono);
+  letter-spacing: -0.02em;
 }
 
-.fn-headings h1::after {
+.fn-brand::after {
   content: "()";
-  color: var(--muted-foreground);
+  color: var(--accent-text);
+  font-weight: 600;
 }
 
-.fn-headings h2::before {
-  content: ">";
-  color: var(--success);
-  margin-right: 0.5rem;
+.fn-heading {
+  font-family: var(--font-mono);
+  letter-spacing: -0.02em;
 }
 
-.fn-headings h2::after {
+.fn-heading::after {
   content: "()";
-  color: var(--muted-foreground);
+  color: var(--text-soft);
+  font-weight: 500;
 }
 
-.fn-headings h3::before,
-.fn-headings h4::before {
-  content: "#";
-  margin-right: 4px;
-  color: var(--primary);
-}
-
-.fn-headings h3::after,
-.fn-headings h4::after {
-  content: "()";
-  margin-left: 2px;
-  color: var(--primary);
+.fn-heading[data-fn-args]::after {
+  content: "(" attr(data-fn-args) ")";
 }
 
 .fn-link {
-  border-bottom: 1px solid var(--primary);
+  border-bottom: 1px solid var(--accent);
   padding-bottom: 1px;
   transition:
     border-color 0.2s linear,
@@ -198,11 +288,11 @@ html.is-animating .transition-fade {
 }
 
 .fn-link:hover {
-  border-bottom-color: var(--input);
+  border-bottom-color: var(--foreground);
 }
 
 .prose-content {
-  color: var(--input);
+  color: var(--foreground);
   font-size: 1rem;
   line-height: 1.8;
 }
@@ -218,39 +308,43 @@ html.is-animating .transition-fade {
 }
 
 .prose-content h1 {
-  color: var(--primary);
+  color: var(--foreground);
   font-size: 2rem;
 }
 
 .prose-content h2 {
-  color: var(--muted-foreground);
+  color: var(--foreground);
   font-size: 1.5rem;
 }
 
 .prose-content h3 {
-  color: var(--muted-foreground);
+  color: var(--foreground);
   font-size: 1.25rem;
 }
 
 .prose-content h4 {
-  color: var(--muted-foreground);
+  color: var(--text-muted);
   font-size: 1.1rem;
 }
 
 .prose-content h5 {
-  color: var(--success);
-  font-size: 1rem;
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-soft);
 }
 
 .prose-content p {
   margin-top: 0.75rem;
   margin-bottom: 0.75rem;
-  color: var(--input);
+  color: var(--foreground);
 }
 
 .prose-content a {
-  color: var(--primary);
-  border-bottom: 1px solid var(--primary);
+  color: var(--accent-text);
+  border-bottom: 1px solid var(--accent);
   padding-bottom: 1px;
   transition:
     border-color 0.2s linear,
@@ -258,7 +352,7 @@ html.is-animating .transition-fade {
 }
 
 .prose-content a:hover {
-  border-bottom-color: var(--input);
+  border-bottom-color: var(--foreground);
 }
 
 .prose-content ul,
@@ -266,7 +360,7 @@ html.is-animating .transition-fade {
   margin-top: 0.75rem;
   margin-bottom: 0.75rem;
   padding-left: 1.5rem;
-  color: var(--input);
+  color: var(--foreground);
 }
 
 .prose-content ul {
@@ -279,28 +373,30 @@ html.is-animating .transition-fade {
 
 .prose-content blockquote {
   margin: 1rem 0 1rem 0.5rem;
-  border-left: 4px solid var(--primary);
+  border-left: 4px solid var(--accent);
   padding-left: 1rem;
   font-style: italic;
-  color: var(--input);
+  color: var(--foreground);
 }
 
 .prose-content pre {
+  font-family: var(--font-mono);
   margin-top: 1rem;
   margin-bottom: 1rem;
   width: 100%;
   overflow-x: auto;
   border-radius: var(--radius);
   border: 1px solid var(--border);
-  background-color: var(--popover);
-  color: var(--input);
+  background-color: var(--surface-alt);
+  color: var(--foreground);
   padding: 0.75rem 1rem;
   font-size: 0.85rem;
 }
 
 .prose-content code {
+  font-family: var(--font-mono);
   border-radius: 0.25rem;
-  background-color: var(--popover);
+  background-color: var(--surface-alt);
   padding: 0.125rem 0.375rem;
   font-size: 0.85em;
   color: inherit;
@@ -541,7 +637,7 @@ html.is-animating .transition-fade {
     0 0,
     0 1px;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
-  border: 2.5px solid var(--accent-foreground);
+  border: 2.5px solid var(--border-strong);
   border-radius: 24px;
   transform-style: preserve-3d;
 }
