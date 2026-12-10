@@ -23,6 +23,9 @@ export interface AssistantPanelProps {
   readonly fleetUrl: string;
   readonly embedContext: StudioEmbedContext;
   readonly embedded?: boolean | undefined;
+  readonly channel?: string | undefined;
+  readonly onChannelChange?: ((channel: string) => void) | undefined;
+  readonly refreshNonce?: number | undefined;
   readonly onClose: () => void;
 }
 
@@ -38,7 +41,17 @@ function buildContextPrefix(ctx: StudioEmbedContext): string {
 
 export function AssistantPanel(props: AssistantPanelProps) {
   const [channels, setChannels] = useState<AssistantChannel[]>([]);
-  const [channel, setChannel] = useState("general");
+  const [localChannel, setLocalChannel] = useState("general");
+  const channel = props.channel ?? localChannel;
+
+  const setChannel = useCallback(
+    (next: string) => {
+      setLocalChannel(next);
+      props.onChannelChange?.(next);
+    },
+    [props.onChannelChange],
+  );
+
   const [messages, setMessages] = useState<AssistantMessage[]>([]);
   const [activeRun, setActiveRun] = useState<AssistantActiveRun | null>(null);
   const [draft, setDraft] = useState("");
@@ -105,7 +118,7 @@ export function AssistantPanel(props: AssistantPanelProps) {
     };
 
     return () => source.close();
-  }, [props.open, channel, loadFeed, loadChannels]);
+  }, [props.open, channel, props.refreshNonce, loadFeed, loadChannels]);
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: "smooth" });

@@ -516,7 +516,7 @@ func ResumePage(doc model.ResumeDocument, hasPDF bool, cfg SiteConfig) templ.Com
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 52, "<button type=\"button\" onclick=\"window.print()\" class=\"cursor-pointer rounded-xl bg-secondary px-4 py-2 text-sm font-semibold text-secondary-foreground shadow-lg transition-colors hover:bg-primary\">Print / Save PDF</button></div></div><div class=\"overflow-x-auto pb-4\"><article class=\"resume-sheet mx-auto flex w-[8.5in] flex-col gap-[1.5mm] bg-white p-[0.32in] text-black shadow-xl\" style=\"font-family: 'Poppins', 'Helvetica Neue', Arial, sans-serif; line-height: 1.25;\"><header class=\"text-center\"><h2 class=\"text-xl font-extrabold tracking-tight text-black\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 52, "<button type=\"button\" onclick=\"window.print()\" class=\"cursor-pointer rounded-xl bg-secondary px-4 py-2 text-sm font-semibold text-secondary-foreground shadow-lg transition-colors hover:bg-primary\">Print / Save PDF</button></div></div><div class=\"overflow-x-auto pb-4\"><article class=\"resume-sheet mx-auto flex w-[8.5in] flex-col gap-[1.5mm] bg-white p-[0.32in] text-black shadow-xl\" style=\"font-family: 'Lato', 'Helvetica Neue', Arial, sans-serif; line-height: 1.25;\"><header class=\"text-center\"><h2 class=\"text-xl font-extrabold tracking-tight text-black\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

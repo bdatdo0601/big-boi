@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"io/fs"
 	"math"
 	"os"
 	"os/exec"
@@ -25,7 +26,7 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/model"
 )
 
-//go:embed templates/resume.typ
+//go:embed templates/resume.typ templates/fonts/*.ttf
 var templateFS embed.FS
 
 func prepareTypstWorkspace() (string, string, error) {
@@ -42,11 +43,33 @@ func prepareTypstWorkspace() (string, string, error) {
 		_ = os.RemoveAll(tmpDir)
 		return "", "", err
 	}
+	fontEntries, err := fs.ReadDir(templateFS, "templates/fonts")
+	if err == nil && len(fontEntries) > 0 {
+		fontsDir := filepath.Join(tmpDir, "fonts")
+		if mkErr := os.MkdirAll(fontsDir, 0o755); mkErr != nil {
+			_ = os.RemoveAll(tmpDir)
+			return "", "", mkErr
+		}
+		for _, entry := range fontEntries {
+			if entry.IsDir() {
+				continue
+			}
+			fontBytes, rErr := templateFS.ReadFile(filepath.ToSlash(filepath.Join("templates/fonts", entry.Name())))
+			if rErr != nil {
+				_ = os.RemoveAll(tmpDir)
+				return "", "", rErr
+			}
+			if wErr := os.WriteFile(filepath.Join(fontsDir, entry.Name()), fontBytes, 0o644); wErr != nil {
+				_ = os.RemoveAll(tmpDir)
+				return "", "", wErr
+			}
+		}
+	}
 	return tmpDir, tmplPath, nil
 }
 
 // TemplateVersion versions the Typst layout for content-addressed caching.
-const TemplateVersion = "v3.typst.1"
+const TemplateVersion = "v3.typst.2"
 
 // DensitySpec controls Typst typography and whitespace parameters for compact US Letter output.
 type DensitySpec struct {
@@ -158,11 +181,22 @@ func resolveTypstDataArg(inputJSONPath, templatePath string) string {
 	return inputJSONPath
 }
 
+func resolveTypstFontArgs(templatePath string) []string {
+	fontsDir := filepath.Join(filepath.Dir(templatePath), "fonts")
+	if info, err := os.Stat(fontsDir); err == nil && info.IsDir() {
+		return []string{"--font-path", fontsDir}
+	}
+	return nil
+}
+
 // Compile executes `typst compile` on templatePath with `--input data=<inputJSONPath>`.
 func (r *CLITypstRunner) Compile(ctx context.Context, inputJSONPath, outputPDFPath, templatePath string) ([]byte, error) {
 	relOrName := resolveTypstDataArg(inputJSONPath, templatePath)
 	bin := ResolveTypstBin(r.Bin)
-	cmd := exec.CommandContext(ctx, bin, "compile", "--input", "data="+relOrName, templatePath, outputPDFPath)
+	args := []string{"compile"}
+	args = append(args, resolveTypstFontArgs(templatePath)...)
+	args = append(args, "--input", "data="+relOrName, templatePath, outputPDFPath)
+	cmd := exec.CommandContext(ctx, bin, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
@@ -176,8 +210,13 @@ func (r *CLITypstRunner) Compile(ctx context.Context, inputJSONPath, outputPDFPa
 func (r *CLITypstRunner) QueryMetrics(ctx context.Context, inputJSONPath, templatePath string) ([]LayoutMarker, error) {
 	relOrName := resolveTypstDataArg(inputJSONPath, templatePath)
 	bin := ResolveTypstBin(r.Bin)
+	fontArgs := resolveTypstFontArgs(templatePath)
 
-	evalCmd := exec.CommandContext(ctx, bin, "eval", "--input", "data="+relOrName, "--in", templatePath, "query(<resume-metric>).map(it => it.value)")
+	evalArgs := make([]string, 0, len(fontArgs)+6)
+	evalArgs = append(evalArgs, "eval")
+	evalArgs = append(evalArgs, fontArgs...)
+	evalArgs = append(evalArgs, "--input", "data="+relOrName, "--in", templatePath, "query(<resume-metric>).map(it => it.value)")
+	evalCmd := exec.CommandContext(ctx, bin, evalArgs...)
 	var evalOut, evalErr bytes.Buffer
 	evalCmd.Stdout = &evalOut
 	evalCmd.Stderr = &evalErr
@@ -192,7 +231,11 @@ func (r *CLITypstRunner) QueryMetrics(ctx context.Context, inputJSONPath, templa
 		evalErr.WriteString(" (" + err.Error() + ")")
 	}
 
-	queryCmd := exec.CommandContext(ctx, bin, "query", "--input", "data="+relOrName, "--field", "value", templatePath, "<resume-metric>")
+	queryArgs := make([]string, 0, len(fontArgs)+7)
+	queryArgs = append(queryArgs, "query")
+	queryArgs = append(queryArgs, fontArgs...)
+	queryArgs = append(queryArgs, "--input", "data="+relOrName, "--field", "value", templatePath, "<resume-metric>")
+	queryCmd := exec.CommandContext(ctx, bin, queryArgs...)
 	var queryOut, queryErr bytes.Buffer
 	queryCmd.Stdout = &queryOut
 	queryCmd.Stderr = &queryErr
@@ -211,7 +254,10 @@ func (r *CLITypstRunner) CompileSVG(ctx context.Context, inputJSONPath, outputDi
 	relOrName := resolveTypstDataArg(inputJSONPath, templatePath)
 	bin := ResolveTypstBin(r.Bin)
 	pattern := filepath.Join(outputDir, "page-{p}.svg")
-	cmd := exec.CommandContext(ctx, bin, "compile", "--format", "svg", "--input", "data="+relOrName, templatePath, pattern)
+	args := []string{"compile", "--format", "svg"}
+	args = append(args, resolveTypstFontArgs(templatePath)...)
+	args = append(args, "--input", "data="+relOrName, templatePath, pattern)
+	cmd := exec.CommandContext(ctx, bin, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
@@ -730,7 +776,7 @@ func RenderDocumentHTML(doc model.ResumeDocument) string {
 <title>%s — US Letter Resume</title>
 <style>
   @page { size: letter portrait; margin: 0.3in; }
-  body { font-family: "Poppins", "Helvetica Neue", Arial, sans-serif; font-size: 9.4pt; line-height: 1.25; color: #000; background: #fff; max-width: 8.5in; margin: 0 auto; padding: 0.3in; }
+  body { font-family: "Lato", "Helvetica Neue", Arial, sans-serif; font-size: 9.4pt; line-height: 1.25; color: #000; background: #fff; max-width: 8.5in; margin: 0 auto; padding: 0.3in; }
   a { color: #000; text-decoration: none; }
   header { text-align: center; margin-bottom: 4px; }
   h1 { margin: 0; font-size: 16.5pt; font-weight: 800; letter-spacing: 0.01em; }

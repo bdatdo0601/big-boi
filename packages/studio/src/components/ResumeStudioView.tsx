@@ -21,7 +21,6 @@ import {
   createResumeVariant,
   deleteResumeVariant,
   fetchResumeSVG,
-  tailorResume,
   updateResumeVariant,
 } from "../api/client.js";
 import {
@@ -67,6 +66,10 @@ export interface ResumeStudioViewProps {
   readonly selectedId: string | null;
   readonly onSelectId: (id: string | null) => void;
   readonly onRefresh: () => Promise<void>;
+  readonly onAskAssistant: (input: {
+    readonly prompt: string;
+    readonly forceNewTopic?: boolean | undefined;
+  }) => Promise<void>;
 }
 
 function emptyDocument(): ResumeDocument {
@@ -159,13 +162,9 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
     props.resumes.find((r) => r.id === props.selectedId) ?? props.resumes[0] ?? null;
 
   const [name, setName] = useState("");
-  const [company, setCompany] = useState("");
-  const [roleTitle, setRoleTitle] = useState("");
-  const [prompt, setPrompt] = useState("");
-  const [jdText, setJdText] = useState("");
+  const [tailorInput, setTailorInput] = useState("");
   const [visibility, setVisibility] = useState<"private" | "public">("private");
   const [isPublicDefault, setIsPublicDefault] = useState(false);
-  const [useAgent, setUseAgent] = useState(true);
   const [doc, setDoc] = useState<ResumeDocument>(emptyDocument);
   const [renderMeta, setRenderMeta] = useState<ResumeRenderMeta | null>(null);
   const [svgPages, setSvgPages] = useState<string[]>([]);
@@ -182,10 +181,6 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
   function loadVariantIntoEditor(rv: ResumeVersion) {
     props.onSelectId(rv.id);
     setName(rv.name || rv.slug);
-    setCompany(rv.targetCompany ?? "");
-    setRoleTitle(rv.roleTitle ?? "");
-    setPrompt(rv.prompt ?? "");
-    setJdText(rv.jdText ?? "");
     setVisibility(rv.visibility);
     setIsPublicDefault(rv.isPublicDefault);
     setDoc(rv.document);
@@ -199,10 +194,6 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
     }
 
     setName(selectedVersion.name || selectedVersion.slug);
-    setCompany(selectedVersion.targetCompany ?? "");
-    setRoleTitle(selectedVersion.roleTitle ?? "");
-    setPrompt(selectedVersion.prompt ?? "");
-    setJdText(selectedVersion.jdText ?? "");
     setVisibility(selectedVersion.visibility);
     setIsPublicDefault(selectedVersion.isPublicDefault);
     setDoc(selectedVersion.document);
@@ -275,7 +266,7 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
     }
   }
 
-  async function handleSaveAndCompile(reTailorWithAgent: boolean) {
+  async function handleSaveAndCompile() {
     if (selectedVersion === null) {
       return;
     }
@@ -287,14 +278,10 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
     try {
       const outcome = await updateResumeVariant(selectedVersion.id, {
         name: name.trim().length > 0 ? name.trim() : selectedVersion.name,
-        targetCompany: company.trim(),
-        roleTitle: roleTitle.trim(),
-        jdText,
-        prompt,
         visibility: isPublicDefault ? "public" : visibility,
         isPublicDefault,
         document: doc,
-        useAgent: reTailorWithAgent,
+        useAgent: false,
       });
 
       await props.onRefresh();
@@ -303,14 +290,7 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
       const svgRes = await fetchResumeSVG(outcome.version.id);
       setSvgPages(svgRes.pages);
       setRenderMeta(svgRes.render);
-
-      if (outcome.agentWarning !== undefined && outcome.agentWarning.length > 0) {
-        setInfoMsg(`Compiled with Layer 1 fallback (agent note: ${outcome.agentWarning}).`);
-      } else if (outcome.usedAgent === true) {
-        setInfoMsg("Fleet Assistant updated and compiled your ResumeDocument.");
-      } else {
-        setInfoMsg("Saved ResumeDocument and compiled PDF.");
-      }
+      setInfoMsg("Saved ResumeDocument and compiled PDF.");
     } catch (error) {
       setErrorMsg(error instanceof Error ? error.message : String(error));
     } finally {
@@ -318,35 +298,85 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
     }
   }
 
-  async function handleTailorNew() {
+  async function handleAskTailor() {
+    const trimmed = tailorInput.trim();
+
+    if (trimmed.length === 0) {
+      setErrorMsg("Enter a job description, target role, or tailoring instructions.");
+
+      return;
+    }
+
     setBusy(true);
     setErrorMsg("");
     setInfoMsg("");
 
     try {
-      const outcome = await tailorResume({
-        name: name.trim().length > 0 ? name.trim() : undefined,
-        jdText,
-        company: company.trim().length > 0 ? company.trim() : undefined,
-        roleTitle: roleTitle.trim().length > 0 ? roleTitle.trim() : undefined,
-        prompt: prompt.trim().length > 0 ? prompt.trim() : undefined,
+      const promptText = [
+        "Tailor a 1-page compact US Letter resume variant using Big Boi MCP tools:",
+        "1. Call `bigboi_get_portfolio` and `bigboi_seed_resume_document` (plus `bigboi_search` if relevant) to inspect my background and private `evidence[]`.",
+        "2. Build a clean, tailored `ResumeDocument` (reorder `sections[]`, select relevant roles/projects, tighten bullets, keep header compact without subtitle/summary unless requested).",
+        '3. Save it as a new resume variant via `bigboi_upsert_resume_variant` (visibility: "private") and compile via `bigboi_compile_resume_pdf`.',
+        "4. If `fitsOnePage` is false, trim using `overflowPt` and `sectionHeights`, update, and recompile until `fitsOnePage: true`.",
+        "",
+        "Target role / instructions:",
+        trimmed,
+      ].join("\n");
+
+      await props.onAskAssistant({ prompt: promptText, forceNewTopic: true });
+      setTailorInput("");
+      setShowTailorPanel(false);
+      setInfoMsg(
+        "Sent to Fleet Assistant (#big-boi-resume). Preview will refresh when compilation finishes.",
+      );
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleAskTighten() {
+    if (selectedVersion === null) {
+      return;
+    }
+
+    setBusy(true);
+    setErrorMsg("");
+    setInfoMsg("");
+
+    try {
+      const outcome = await updateResumeVariant(selectedVersion.id, {
+        name: name.trim().length > 0 ? name.trim() : selectedVersion.name,
         visibility: isPublicDefault ? "public" : visibility,
-        useAgent,
         isPublicDefault,
+        document: doc,
+        useAgent: false,
       });
 
-      await props.onRefresh();
-      loadVariantIntoEditor(outcome.version);
+      const meta = outcome.version.render;
 
-      const svgRes = await fetchResumeSVG(outcome.version.id);
-      setSvgPages(svgRes.pages);
-      setRenderMeta(svgRes.render);
+      const statusSummary =
+        meta !== undefined
+          ? `Current compile telemetry: pageCount=${String(meta.pageCount)}, fitsOnePage=${String(meta.fitsOnePage)}, fillPercent=${String(meta.fillPercent)}%, overflowPt=${String(meta.overflowPt)}, resolvedDensity=${meta.resolvedDensity ?? "auto"}.`
+          : `Current pageCount=${String(outcome.version.pageCount)}.`;
 
-      if (outcome.agentWarning !== undefined && outcome.agentWarning.length > 0) {
-        setInfoMsg(`Created baseline resume (agent unavailable: ${outcome.agentWarning}).`);
-      } else if (outcome.usedAgent === true) {
-        setInfoMsg("Fleet Assistant tailored and compiled a 1-page US Letter resume.");
-      }
+      const extraNote =
+        tailorInput.trim().length > 0 ? `\nAdditional instructions: ${tailorInput.trim()}` : "";
+
+      const promptText = [
+        `Refine and tighten resume variant "${outcome.version.name}" (variantId: ${outcome.version.id}) so it fits cleanly on 1 US Letter page.`,
+        statusSummary,
+        "Inspect the variant via `bigboi_list_resume_variants` (and `bigboi_get_portfolio` for context), tighten verbose bullets or drop low-signal items, save via `bigboi_upsert_resume_variant`, and recompile with `bigboi_compile_resume_pdf` until `fitsOnePage: true`.",
+        extraNote,
+      ]
+        .filter((line) => line.length > 0)
+        .join("\n");
+
+      await props.onAskAssistant({ prompt: promptText, forceNewTopic: true });
+      setInfoMsg(
+        "Sent active variant to Fleet Assistant (#big-boi-resume). Preview will refresh when compiled.",
+      );
     } catch (error) {
       setErrorMsg(error instanceof Error ? error.message : String(error));
     } finally {
@@ -734,52 +764,24 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
           <div className="space-y-2 rounded border border-border bg-background/50 p-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-input">
-                Layer 2: AI Tailoring (New Variant)
+                Tailor with Fleet Assistant (#big-boi-resume)
               </span>
-              <label className="flex items-center gap-1.5 text-xs text-input">
-                <input
-                  type="checkbox"
-                  checked={useAgent}
-                  onChange={(e) => setUseAgent(e.target.checked)}
-                />
-                Use Fleet Assistant
-              </label>
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                value={company}
-                onChange={(e) => setCompany(e.target.value)}
-                placeholder="Target company"
-                className="rounded border border-border bg-popover px-2.5 py-1 text-xs text-popover-foreground"
-              />
-              <input
-                value={roleTitle}
-                onChange={(e) => setRoleTitle(e.target.value)}
-                placeholder="Role title"
-                className="rounded border border-border bg-popover px-2.5 py-1 text-xs text-popover-foreground"
-              />
-            </div>
-            <input
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              placeholder="Tailoring instructions (e.g. put Education first, tighten bullets)"
-              className="w-full rounded border border-border bg-popover px-2.5 py-1 text-xs text-popover-foreground"
-            />
             <textarea
-              value={jdText}
-              onChange={(e) => setJdText(e.target.value)}
-              rows={3}
-              placeholder="Optional Job Description..."
+              value={tailorInput}
+              onChange={(e) => setTailorInput(e.target.value)}
+              rows={4}
+              placeholder="Paste a job description, target role, or tailoring instructions..."
               className="w-full rounded border border-border bg-popover p-2 text-xs text-popover-foreground"
             />
             <button
               type="button"
-              disabled={busy}
-              onClick={() => void handleTailorNew()}
+              disabled={busy || tailorInput.trim().length === 0}
+              onClick={() => void handleAskTailor()}
               className="inline-flex items-center gap-1.5 rounded bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
             >
               <Sparkles className="h-3.5 w-3.5" />
-              {busy ? "Generating..." : "Create Tailored Variant"}
+              {busy ? "Sending..." : "Send to Fleet Assistant"}
             </button>
           </div>
         )}
@@ -1680,7 +1682,7 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => void handleSaveAndCompile(true)}
+                onClick={() => void handleAskTighten()}
                 className="inline-flex items-center gap-1.5 rounded border border-border bg-popover px-3 py-1.5 text-xs font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
               >
                 <Sparkles className="h-3.5 w-3.5" />
@@ -1689,7 +1691,7 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => void handleSaveAndCompile(false)}
+                onClick={() => void handleSaveAndCompile()}
                 className="inline-flex items-center gap-1.5 rounded bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
               >
                 <Save className="h-3.5 w-3.5" />

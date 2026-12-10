@@ -501,6 +501,7 @@ export interface AssistantSendContext {
 export async function sendAssistantMessage(input: {
   readonly channel: string;
   readonly content: string;
+  readonly forceNewTopic?: boolean | undefined;
   readonly clientContext?: AssistantSendContext | undefined;
 }): Promise<{ readonly id: number; readonly topicId: string }> {
   const res = await fetchJson("/api/assistant/messages", AssistantPostAckSchema, {
@@ -509,6 +510,7 @@ export async function sendAssistantMessage(input: {
     body: JSON.stringify({
       channel: input.channel,
       content: input.content,
+      force_new_topic: input.forceNewTopic,
       client_context: input.clientContext,
     }),
   });

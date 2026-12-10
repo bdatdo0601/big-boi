@@ -2292,6 +2292,9 @@ func NewHandler(cfg Config) http.Handler {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "content is required"})
 			return
 		}
+		if ch := strings.TrimSpace(req.Channel); ch != "" && ch != "general" {
+			_ = cfg.FleetAssistant.EnsureChannel(r.Context(), ch, "#"+ch, "Big Boi assistant channel")
+		}
 		res, err := cfg.FleetAssistant.PostMessage(r.Context(), req)
 		if err != nil {
 			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})

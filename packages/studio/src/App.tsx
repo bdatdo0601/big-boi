@@ -25,6 +25,7 @@ import {
   listReferences,
   listResumes,
   publishSiteNow,
+  sendAssistantMessage,
   type AuthMeResponse,
 } from "./api/client.js";
 import {
@@ -99,6 +100,8 @@ export function App() {
   const [selectedPostId, setSelectedPostId] = useState<string | null>(null);
   const [selectedResumeId, setSelectedResumeId] = useState<string | null>(null);
   const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantChannel, setAssistantChannel] = useState("general");
+  const [assistantRefreshNonce, setAssistantRefreshNonce] = useState(0);
   const [sseConnected, setSseConnected] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [publishStatus, setPublishStatus] = useState<PublishStatus | null>(null);
@@ -240,7 +243,21 @@ export function App() {
     source.addEventListener("artifact.updated", () => void refreshAll());
     source.addEventListener("reference.saved", () => void refreshAll());
     source.addEventListener("portfolio.updated", () => void refreshAll());
-    source.addEventListener("resume.generated", () => void refreshAll());
+    source.addEventListener("resume.generated", (event) => {
+      try {
+        const parsed = z
+          .object({ id: z.string().min(1).optional() })
+          .safeParse(JSON.parse(event.data));
+
+        if (parsed.success && parsed.data.id !== undefined) {
+          setSelectedResumeId(parsed.data.id);
+        }
+      } catch (err) {
+        console.debug("Ignored malformed resume.generated SSE payload", err);
+      }
+
+      void refreshAll();
+    });
     source.addEventListener("publish.status", (event) => {
       try {
         const parsed = PublishStatusSchema.safeParse(JSON.parse(event.data));
@@ -418,6 +435,21 @@ export function App() {
     events.length,
     curatedEvents.length,
   ]);
+
+  const handleAskResumeAssistant = useCallback(
+    async (input: { readonly prompt: string; readonly forceNewTopic?: boolean | undefined }) => {
+      await sendAssistantMessage({
+        channel: "big-boi-resume",
+        content: input.prompt,
+        forceNewTopic: input.forceNewTopic,
+        clientContext: embedContext,
+      });
+      setAssistantChannel("big-boi-resume");
+      setAssistantOpen(true);
+      setAssistantRefreshNonce((prev) => prev + 1);
+    },
+    [embedContext],
+  );
 
   async function handlePublish() {
     manualPublishingRef.current = true;
@@ -707,6 +739,7 @@ export function App() {
             selectedId={selectedResumeId}
             onSelectId={setSelectedResumeId}
             onRefresh={refreshAll}
+            onAskAssistant={handleAskResumeAssistant}
           />
         )}
         {activeTab === "references" && (
@@ -729,6 +762,9 @@ export function App() {
         open={assistantOpen}
         fleetUrl={fleetUrl}
         embedContext={embedContext}
+        channel={assistantChannel}
+        onChannelChange={setAssistantChannel}
+        refreshNonce={assistantRefreshNonce}
         onClose={() => setAssistantOpen(false)}
       />
     </div>

@@ -11,13 +11,13 @@
 )
 
 #set text(
-  font: ("Poppins", "Helvetica Neue", "Liberation Sans", "DejaVu Sans", "Arial"),
+  font: ("Lato", "Helvetica Neue", "Arial"),
   size: d.font_size * 1pt,
   fill: black,
 )
 
-#set par(leading: d.leading * 1em, spacing: 0.4em, justify: false)
-#set list(indent: 0pt, body-indent: 4pt, spacing: 0.32em, tight: true)
+#set par(leading: d.leading * 1em, spacing: 0.45em, justify: false)
+#set list(indent: 2pt, body-indent: 5pt, spacing: 0.35em, tight: true)
 #show link: set text(fill: black)
 
 #let icon_svgs = (
@@ -33,7 +33,7 @@
 #let render_contact(kind, label, url) = {
   let icon = if show_icons {
     let svg = icon_svgs.at(kind, default: icon_svgs.link)
-    [#box(baseline: 16%, image(bytes(svg), format: "svg", height: 0.85em))#h(2pt)]
+    [#box(baseline: 18%, image(bytes(svg), format: "svg", height: 0.85em))#h(3pt)]
   } else {
     []
   }
@@ -46,13 +46,17 @@
 }
 
 #let section_heading(title) = {
-  v(d.section_gap * 1pt)
-  align(center)[
-    #text(size: (d.font_size + 0.5) * 1pt, weight: "bold", tracking: 0.03em, upper(title))
-  ]
-  v(-5pt)
-  line(length: 100%, stroke: 1.1pt + black)
-  v(2pt)
+  block(
+    width: 100%,
+    above: (d.section_gap + 4.0) * 1pt,
+    below: 3.5pt,
+    inset: (bottom: 2.5pt),
+    stroke: (bottom: 1pt + black),
+    sticky: true,
+    align(center)[
+      #text(size: (d.font_size + 0.4) * 1pt, weight: "bold", tracking: 0.06em, upper(title))
+    ],
+  )
 }
 
 #let section_has_content(sec) = {
@@ -75,35 +79,39 @@
 }
 
 // Header
-#align(center)[
-  #text(size: (d.font_size + 7.5) * 1pt, weight: "bold", upper(header.at("name", default: "")))
-  #let hdr_label = header.at("label", default: "")
-  #if hdr_label != "" [
-    \ #text(size: d.font_size * 1pt, hdr_label)
-  ]
-  #let contact_items = ()
-  #let email = header.at("email", default: "")
-  #let phone = header.at("phone", default: "")
-  #let location = header.at("location", default: "")
-  #if email != "" {
-    contact_items.push(render_contact("email", email, "mailto:" + email))
-  }
-  #for item in header.at("links", default: ()) {
-    let k = item.at("kind", default: "link")
-    let lbl = item.at("label", default: "")
-    let u = item.at("url", default: "")
-    if lbl != "" and not (k == "email" and lbl == email) and not (k == "phone" and lbl == phone) and not (k == "location" and lbl == location) {
-      contact_items.push(render_contact(k, lbl, u))
+#block(width: 100%, below: 2pt)[
+  #align(center)[
+    #text(size: (d.font_size + 7.5) * 1pt, weight: "bold", tracking: 0.04em, upper(header.at("name", default: "")))
+    #let hdr_label = header.at("label", default: "")
+    #if hdr_label != "" [
+      #v(1.5pt)
+      #text(size: d.font_size * 1pt, hdr_label)
+    ]
+    #let contact_items = ()
+    #let email = header.at("email", default: "")
+    #let phone = header.at("phone", default: "")
+    #let location = header.at("location", default: "")
+    #if email != "" {
+      contact_items.push(render_contact("email", email, "mailto:" + email))
     }
-  }
-  #if phone != "" {
-    contact_items.push(render_contact("phone", phone, ""))
-  }
-  #if location != "" {
-    contact_items.push(render_contact("location", location, ""))
-  }
-  #if contact_items.len() > 0 [
-    \ #text(size: (d.font_size - 0.8) * 1pt)[#contact_items.join([#h(4pt) | #h(4pt)])]
+    #for item in header.at("links", default: ()) {
+      let k = item.at("kind", default: "link")
+      let lbl = item.at("label", default: "")
+      let u = item.at("url", default: "")
+      if lbl != "" and not (k == "email" and lbl == email) and not (k == "phone" and lbl == phone) and not (k == "location" and lbl == location) {
+        contact_items.push(render_contact(k, lbl, u))
+      }
+    }
+    #if phone != "" {
+      contact_items.push(render_contact("phone", phone, ""))
+    }
+    #if location != "" {
+      contact_items.push(render_contact("location", location, ""))
+    }
+    #if contact_items.len() > 0 [
+      #v(2pt)
+      #text(size: (d.font_size - 0.7) * 1pt)[#contact_items.join([#h(5pt) | #h(5pt)])]
+    ]
   ]
 ]
 
@@ -125,16 +133,16 @@
     section_heading(sec_title)
 
     if kind == "text" {
-      text(size: (d.font_size - 0.3) * 1pt, sec.at("body", default: ""))
+      text(size: (d.font_size - 0.2) * 1pt, sec.at("body", default: ""))
     } else if kind == "key_value" {
       let kvs = sec.at("keyValues", default: ())
       grid(
-        columns: (20%, 1fr),
-        column-gutter: 6pt,
-        row-gutter: 1.5pt,
+        columns: (auto, 1fr),
+        column-gutter: 10pt,
+        row-gutter: 2.5pt,
         ..kvs.map(kv => (
-          text(size: (d.font_size - 0.4) * 1pt, weight: "bold")[#kv.at("label", default: ""):],
-          text(size: (d.font_size - 0.4) * 1pt, kv.at("values", default: ()).join(", ")),
+          text(size: (d.font_size - 0.3) * 1pt, weight: "bold")[#kv.at("label", default: ""):],
+          text(size: (d.font_size - 0.3) * 1pt, kv.at("values", default: ()).join(", ")),
         )).flatten()
       )
     } else if kind == "entries" {
@@ -168,15 +176,15 @@
           text(size: (d.font_size - 0.3) * 1pt, style: "italic", date_range),
         )
         if summary != "" {
-          v(0.8pt)
-          text(size: (d.font_size - 0.4) * 1pt, summary)
+          v(1.2pt)
+          text(size: (d.font_size - 0.3) * 1pt, summary)
         }
         if bullets.len() > 0 {
-          v(0.8pt)
-          list(..bullets.map(b => list.item(text(size: (d.font_size - 0.4) * 1pt, b))))
+          v(1.2pt)
+          list(..bullets.map(b => list.item(text(size: (d.font_size - 0.3) * 1pt, b))))
         }
         if idx < entries.len() - 1 {
-          v(d.entry_gap * 1pt)
+          v((d.entry_gap + 0.8) * 1pt)
         }
       }
     } else if kind == "education" {
@@ -205,20 +213,20 @@
           text(size: (d.font_size - 0.3) * 1pt, style: "italic", date_range),
         )
         if minors.len() > 0 or gpa != "" {
-          v(0.8pt)
+          v(1.2pt)
           grid(
             columns: (1fr, auto),
             column-gutter: 8pt,
-            text(size: (d.font_size - 0.4) * 1pt, style: "italic")[#if minors.len() > 0 [Minors: #minors.join(" & ")]],
-            text(size: (d.font_size - 0.4) * 1pt, style: "italic")[#if gpa != "" [GPA: #gpa]],
+            text(size: (d.font_size - 0.3) * 1pt, style: "italic")[#if minors.len() > 0 [Minors: #minors.join(" & ")]],
+            text(size: (d.font_size - 0.3) * 1pt, style: "italic")[#if gpa != "" [GPA: #gpa]],
           )
         }
         if courses.len() > 0 {
-          v(0.8pt)
-          text(size: (d.font_size - 0.5) * 1pt)[*Coursework:* #courses.join(", ")]
+          v(1.2pt)
+          text(size: (d.font_size - 0.4) * 1pt)[*Coursework:* #courses.join(", ")]
         }
         if idx < eds.len() - 1 {
-          v(d.entry_gap * 1pt)
+          v((d.entry_gap + 0.8) * 1pt)
         }
       }
     } else if kind == "compact_list" {
@@ -244,7 +252,7 @@
           right_parts.join([ | ]),
         )
         if idx < items.len() - 1 {
-          v(1pt)
+          v(1.5pt)
         }
       }
     }
