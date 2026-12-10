@@ -220,6 +220,13 @@
   letter-spacing: -0.02em;
 }
 
+.fn-brand::before {
+  content: ">";
+  color: var(--ok-text);
+  margin-right: 0.35ch;
+  font-weight: 700;
+}
+
 .fn-brand::after {
   content: "()";
   color: var(--accent-text);
@@ -229,6 +236,13 @@
 .fn-heading {
   font-family: var(--font-mono);
   letter-spacing: -0.02em;
+}
+
+.fn-heading::before {
+  content: "$";
+  color: var(--ok-text);
+  margin-right: 0.45ch;
+  font-weight: 600;
 }
 
 .fn-heading::after {
