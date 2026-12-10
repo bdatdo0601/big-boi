@@ -43,6 +43,7 @@ type Message struct {
 
 // ActiveRun describes an in-flight Fleet Assistant run.
 type ActiveRun struct {
+	RunID     string `json:"run_id,omitempty"`
 	EventID   int64  `json:"event_id"`
 	ChannelID string `json:"channel_id"`
 	TopicID   string `json:"topic_id,omitempty"`
@@ -264,6 +265,9 @@ func (c *Client) GetMessages(ctx context.Context, channel, topicID string, limit
 	}
 	if out.Messages == nil {
 		out.Messages = []Message{}
+	}
+	if out.ActiveRuns == nil {
+		out.ActiveRuns = []ActiveRun{}
 	}
 	return &out, nil
 }

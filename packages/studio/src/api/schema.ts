@@ -850,7 +850,8 @@ export const AssistantMessageSchema = z.object({
 export type AssistantMessage = z.infer<typeof AssistantMessageSchema>;
 
 export const AssistantActiveRunSchema = z.object({
-  event_id: z.number().int(),
+  run_id: z.string().optional(),
+  event_id: z.number().int().default(0),
   channel_id: z.string().default(""),
   topic_id: z.string().optional(),
   phase: z.string().optional(),
@@ -866,7 +867,10 @@ export const AssistantFeedSchema = z.object({
   topic_id: z.string().optional(),
   messages: z.array(AssistantMessageSchema).default([]),
   active_run: AssistantActiveRunSchema.nullable().optional(),
-  active_runs: z.array(AssistantActiveRunSchema).default([]),
+  active_runs: z
+    .array(AssistantActiveRunSchema)
+    .nullish()
+    .transform((val) => val ?? []),
   queued_count: z.number().int().default(0),
 });
 

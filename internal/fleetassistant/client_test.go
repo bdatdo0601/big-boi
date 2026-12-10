@@ -157,7 +157,10 @@ func TestProxyStreamForwardsSSE(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = w.Write([]byte("event: message_created\ndata: {\"id\":1}\n\n"))
+		_, _ = w.Write([]byte("event: ready\ndata: {\"seq\":1}\n\n"))
+		_, _ = w.Write([]byte("event: run.started\ndata: {\"run_id\":\"r1\",\"channel_id\":\"general\"}\n\n"))
+		_, _ = w.Write([]byte("event: run.ended\ndata: {\"run_id\":\"r1\",\"channel_id\":\"general\",\"data\":{\"status\":\"completed\"}}\n\n"))
+		_, _ = w.Write([]byte("event: message.created\ndata: {\"channel_id\":\"general\",\"data\":{\"id\":1}}\n\n"))
 	}))
 	defer srv.Close()
 
@@ -167,7 +170,15 @@ func TestProxyStreamForwardsSSE(t *testing.T) {
 	if err := client.ProxyStream(context.Background(), rec, req); err != nil {
 		t.Fatalf("ProxyStream failed: %v", err)
 	}
-	if !strings.Contains(rec.Body.String(), "event: message_created") {
-		t.Fatalf("unexpected SSE body: %q", rec.Body.String())
+	body := rec.Body.String()
+	for _, want := range []string{
+		"event: ready",
+		"event: run.started",
+		"event: run.ended",
+		"event: message.created",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("expected SSE body to contain %q, got %q", want, body)
+		}
 	}
 }

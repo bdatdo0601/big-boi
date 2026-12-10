@@ -1,5 +1,6 @@
 import { ExternalLink, MessageSquare, Send, Square, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { z } from "zod";
 
 import {
   cancelAssistantRun,
@@ -8,6 +9,15 @@ import {
   sendAssistantMessage,
 } from "../api/client.js";
 import type { AssistantActiveRun, AssistantChannel, AssistantMessage } from "../api/schema.js";
+import {
+  ASSISTANT_MESSAGE_EVENTS,
+  ASSISTANT_RUN_LIFECYCLE_EVENTS,
+  ASSISTANT_TERMINAL_EVENTS,
+  applyAssistantRunEvent,
+  eventMatchesChannel,
+  formatActiveRunStatus,
+  parseAssistantStreamEvent,
+} from "../lib/assistantStream.js";
 
 export interface StudioEmbedContext {
   readonly plugin: "big-boi";
@@ -60,20 +70,31 @@ export function AssistantPanel(props: AssistantPanelProps) {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const feedRequestSeqRef = useRef(0);
 
   const loadFeed = useCallback(async (targetChannel: string) => {
+    const seq = ++feedRequestSeqRef.current;
     setLoading(true);
 
     try {
       const feed = await getAssistantMessages(targetChannel, 50);
+
+      if (seq !== feedRequestSeqRef.current) {
+        return;
+      }
+
       const sorted = [...feed.messages].sort((a, b) => a.id - b.id);
       setMessages(sorted);
       setActiveRun(feed.active_run ?? feed.active_runs[0] ?? null);
       setErrorMsg("");
     } catch (error) {
-      setErrorMsg(error instanceof Error ? error.message : String(error));
+      if (seq === feedRequestSeqRef.current) {
+        setErrorMsg(error instanceof Error ? error.message : String(error));
+      }
     } finally {
-      setLoading(false);
+      if (seq === feedRequestSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -99,17 +120,91 @@ export function AssistantPanel(props: AssistantPanelProps) {
       return;
     }
 
+    setActiveRun(null);
     void loadFeed(channel);
 
     const source = new EventSource("/api/assistant/stream");
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    let hasSeenReady = false;
 
-    const onRefreshEvent = () => {
-      void loadFeed(channel);
+    const clearPendingRefresh = () => {
+      if (refreshTimer !== null) {
+        clearTimeout(refreshTimer);
+        refreshTimer = null;
+      }
     };
 
-    source.addEventListener("message_created", onRefreshEvent);
-    source.addEventListener("run_started", onRefreshEvent);
-    source.addEventListener("run_finished", onRefreshEvent);
+    const scheduleFeedRefresh = (immediate: boolean) => {
+      if (immediate) {
+        clearPendingRefresh();
+        void loadFeed(channel);
+
+        return;
+      }
+
+      if (refreshTimer !== null) {
+        return;
+      }
+
+      refreshTimer = setTimeout(() => {
+        refreshTimer = null;
+        void loadFeed(channel);
+      }, 150);
+    };
+
+    const readEventPayload = (event: Event) => {
+      if (!(event instanceof MessageEvent)) {
+        return null;
+      }
+
+      const dataStr = z.string().safeParse(event.data);
+
+      if (!dataStr.success) {
+        return null;
+      }
+
+      return parseAssistantStreamEvent(dataStr.data);
+    };
+
+    const handleStreamEvent = (eventType: string, event: Event, refreshFeed: boolean) => {
+      const parsed = readEventPayload(event);
+
+      if (!eventMatchesChannel(parsed, channel)) {
+        return;
+      }
+
+      setActiveRun((prev) => applyAssistantRunEvent(prev, eventType, parsed, channel));
+
+      if (refreshFeed) {
+        scheduleFeedRefresh(ASSISTANT_TERMINAL_EVENTS.has(eventType));
+      }
+    };
+
+    source.addEventListener("ready", () => {
+      if (hasSeenReady) {
+        scheduleFeedRefresh(true);
+        void loadChannels();
+      }
+
+      hasSeenReady = true;
+    });
+
+    for (const eventType of ASSISTANT_RUN_LIFECYCLE_EVENTS) {
+      source.addEventListener(eventType, (event) => {
+        handleStreamEvent(eventType, event, true);
+      });
+    }
+
+    for (const eventType of ASSISTANT_MESSAGE_EVENTS) {
+      source.addEventListener(eventType, (event) => {
+        handleStreamEvent(eventType, event, true);
+      });
+    }
+
+    source.addEventListener("run.delta", (event) => {
+      handleStreamEvent("run.delta", event, false);
+    });
+
     source.addEventListener("channels_updated", () => {
       void loadChannels();
     });
@@ -117,8 +212,25 @@ export function AssistantPanel(props: AssistantPanelProps) {
       // Keep polling/refreshing quietly on transient SSE disconnect; HTTP errors surface in loadFeed.
     };
 
-    return () => source.close();
+    return () => {
+      clearPendingRefresh();
+      source.close();
+    };
   }, [props.open, channel, props.refreshNonce, loadFeed, loadChannels]);
+
+  const hasActiveRun = activeRun !== null;
+
+  useEffect(() => {
+    if (!props.open || !hasActiveRun) {
+      return;
+    }
+
+    const timer = setInterval(() => {
+      void loadFeed(channel);
+    }, 3000);
+
+    return () => clearInterval(timer);
+  }, [props.open, hasActiveRun, channel, loadFeed]);
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -259,13 +371,7 @@ export function AssistantPanel(props: AssistantPanelProps) {
         ))}
         {activeRun !== null && (
           <div className="flex items-center justify-between rounded-lg border border-border bg-popover px-3 py-2 text-xs text-muted-foreground">
-            <span>
-              Running {activeRun.phase ?? "turn"}
-              {activeRun.tool_name !== undefined && activeRun.tool_name.length > 0
-                ? ` (${activeRun.tool_name})`
-                : ""}
-              ...
-            </span>
+            <span>{formatActiveRunStatus(activeRun)}</span>
             <button
               type="button"
               onClick={() => void handleCancel()}
