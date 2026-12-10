@@ -79,6 +79,9 @@ func TestBuildDeactivatedInstagramFallbackRendersLocalAssetsAndSkipsIframe(t *te
 	if strings.Contains(postHTML, "Archived Instagram snapshot") {
 		t.Fatalf("post HTML must not render archived snapshot label")
 	}
+	if strings.Contains(postHTML, "https://www.instagram.com/p/Cabc12345/") {
+		t.Fatalf("deactivated Instagram post detail must hide dead external Instagram link")
+	}
 
 	feedHTMLBytes, err := os.ReadFile(filepath.Join(outDir, "blogs", "index.html"))
 	if err != nil {
@@ -150,6 +153,20 @@ func TestBuildInstagramCarouselRendersHorizontalSwipeWithoutDuplicateThumb(t *te
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := repo.UpsertPost(ctx, model.Post{
+		ID:          "post-regular-article",
+		Slug:        "regular-article",
+		Title:       "Regular Article",
+		Kind:        "article",
+		Source:      "obsidian",
+		Status:      "published",
+		Published:   true,
+		Body:        "Regular Article",
+		PublishedAt: "2026-12-10T11:00:00Z",
+		UpdatedAt:   "2026-12-10T11:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	outDir := filepath.Join(t.TempDir(), "out")
 	if _, err := NewBuilder(repo).Build(ctx, BuildOptions{
@@ -170,7 +187,6 @@ func TestBuildInstagramCarouselRendersHorizontalSwipeWithoutDuplicateThumb(t *te
 			"data-carousel-track",
 			"data-carousel-prev",
 			"data-carousel-next",
-			"1 / 3",
 			`poster="/assets/ig-poster.jpg"`,
 			`src="/assets/ig-slide1.mp4"`,
 			`src="/assets/ig-slide2.jpg"`,
@@ -178,6 +194,14 @@ func TestBuildInstagramCarouselRendersHorizontalSwipeWithoutDuplicateThumb(t *te
 		} {
 			if !strings.Contains(html, want) {
 				t.Fatalf("%s missing %q", rel, want)
+			}
+		}
+		for _, unwanted := range []string{
+			"data-carousel-counter",
+			"1 / 3",
+		} {
+			if strings.Contains(html, unwanted) {
+				t.Fatalf("%s should not contain %q", rel, unwanted)
 			}
 		}
 		if strings.Contains(html, `<img src="/assets/ig-poster.jpg"`) {
@@ -189,7 +213,14 @@ func TestBuildInstagramCarouselRendersHorizontalSwipeWithoutDuplicateThumb(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(feedRaw), "<blockquote") {
+	feedHTML := string(feedRaw)
+	if strings.Contains(feedHTML, "<blockquote") {
 		t.Fatalf("expected no redundant blockquote when body equals title")
+	}
+	if !strings.Contains(feedHTML, `data-blogs-masonry class="grid w-full grid-cols-1`) {
+		t.Fatalf("expected blogs masonry container to render responsive 1-col SSR grid")
+	}
+	if strings.Count(feedHTML, "View Post") != 1 {
+		t.Fatalf("expected View Post only for non-Instagram article (got count=%d)", strings.Count(feedHTML, "View Post"))
 	}
 }

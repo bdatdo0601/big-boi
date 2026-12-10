@@ -141,7 +141,7 @@ func HomePage(
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 10, "\" draggable=\"false\" style=\"touch-action: none;\" class=\"mb-6 h-56 w-56 cursor-grab select-none rounded-full border-8 border-foreground object-cover shadow-2xl active:cursor-grabbing\"><h1 class=\"text-5xl font-bold tracking-tight text-primary\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 10, "\" draggable=\"false\" style=\"touch-action: pan-y;\" class=\"mb-6 h-56 w-56 cursor-grab select-none rounded-full border-8 border-foreground object-cover shadow-2xl active:cursor-grabbing\"><h1 class=\"text-5xl font-bold tracking-tight text-primary\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1304,7 +1304,7 @@ func HomePage(
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 125, "\" style=\"touch-action: none; position: relative; z-index: 1;\" class=\"cursor-grab select-none overflow-hidden rounded-lg border border-border bg-card shadow-lg active:cursor-grabbing\"><img src=\"")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 125, "\" style=\"touch-action: pan-y; position: relative; z-index: 1;\" class=\"cursor-pointer select-none overflow-hidden rounded-lg border border-border bg-card shadow-lg md:cursor-grab md:active:cursor-grabbing\"><img src=\"")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}

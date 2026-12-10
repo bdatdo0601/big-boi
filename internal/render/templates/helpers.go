@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -148,6 +149,195 @@ func MediaStatusLabel(status string) string {
 	default:
 		return "Watchlist"
 	}
+}
+
+// MediaGradeInfo holds normalized visual tier metadata for a media rating.
+type MediaGradeInfo struct {
+	Tier     string
+	Label    string
+	Range    string
+	Score100 int
+	Display  string
+	CSSClass string
+	BarWidth string
+}
+
+// MediaGradeSection groups media items under one visual grade tier.
+type MediaGradeSection struct {
+	Info  MediaGradeInfo
+	Items []RenderedMediaReview
+}
+
+// OrderedMediaGradeTiers returns all visual grade tier descriptors from highest to unrated.
+func OrderedMediaGradeTiers() []MediaGradeInfo {
+	return []MediaGradeInfo{
+		{Tier: "S", Label: "Masterpiece", Range: "90–100", Score100: 95, CSSClass: "media-grade-s"},
+		{Tier: "A", Label: "Great", Range: "80–89", Score100: 85, CSSClass: "media-grade-a"},
+		{Tier: "B", Label: "Good", Range: "70–79", Score100: 75, CSSClass: "media-grade-b"},
+		{Tier: "C", Label: "Decent", Range: "60–69", Score100: 65, CSSClass: "media-grade-c"},
+		{Tier: "D", Label: "Below Average", Range: "Below 60", Score100: 50, CSSClass: "media-grade-d"},
+		{Tier: "unrated", Label: "Unrated", Range: "No Grade Yet", Score100: -1, CSSClass: "media-grade-unrated"},
+	}
+}
+
+func clampScore100(raw float64) int {
+	rounded := int(math.Round(raw))
+	if rounded < 0 {
+		return 0
+	}
+	if rounded > 100 {
+		return 100
+	}
+	return rounded
+}
+
+func gradeTierDescriptor(score100 int) MediaGradeInfo {
+	switch {
+	case score100 >= 90:
+		return MediaGradeInfo{Tier: "S", Label: "Masterpiece", Range: "90–100", CSSClass: "media-grade-s"}
+	case score100 >= 80:
+		return MediaGradeInfo{Tier: "A", Label: "Great", Range: "80–89", CSSClass: "media-grade-a"}
+	case score100 >= 70:
+		return MediaGradeInfo{Tier: "B", Label: "Good", Range: "70–79", CSSClass: "media-grade-b"}
+	case score100 >= 60:
+		return MediaGradeInfo{Tier: "C", Label: "Decent", Range: "60–69", CSSClass: "media-grade-c"}
+	default:
+		return MediaGradeInfo{Tier: "D", Label: "Below Average", Range: "Below 60", CSSClass: "media-grade-d"}
+	}
+}
+
+// ComputeMediaGrade normalizes numeric, fractional, and letter ratings into visual grade metadata.
+func ComputeMediaGrade(rating string, ratingValue *float64) MediaGradeInfo {
+	trimmed := strings.TrimSpace(rating)
+	score100 := -1
+	display := ""
+
+	if slash := strings.IndexByte(trimmed, '/'); slash > 0 {
+		numPart := strings.TrimSpace(trimmed[:slash])
+		denPart := strings.TrimSpace(trimmed[slash+1:])
+		if num, err1 := strconv.ParseFloat(numPart, 64); err1 == nil && !math.IsNaN(num) && !math.IsInf(num, 0) {
+			if den, err2 := strconv.ParseFloat(denPart, 64); err2 == nil && den > 0 && !math.IsNaN(den) && !math.IsInf(den, 0) {
+				score100 = clampScore100((num / den) * 100)
+				display = trimmed
+			}
+		}
+	}
+
+	if score100 < 0 && ratingValue != nil && !math.IsNaN(*ratingValue) && !math.IsInf(*ratingValue, 0) {
+		val := *ratingValue
+		if val <= 10 {
+			score100 = clampScore100(val * 10)
+		} else {
+			score100 = clampScore100(val)
+		}
+		if trimmed != "" {
+			display = trimmed
+		} else {
+			display = fmt.Sprintf("%d", score100)
+		}
+	}
+
+	if score100 < 0 && trimmed != "" {
+		if val, err := strconv.ParseFloat(trimmed, 64); err == nil && !math.IsNaN(val) && !math.IsInf(val, 0) {
+			if val <= 10 {
+				score100 = clampScore100(val * 10)
+			} else {
+				score100 = clampScore100(val)
+			}
+			display = trimmed
+		} else {
+			upper := strings.ToUpper(trimmed)
+			switch upper {
+			case "S+", "S":
+				score100 = 95
+			case "A+", "A", "A-":
+				score100 = 85
+			case "B+", "B", "B-":
+				score100 = 75
+			case "C+", "C", "C-":
+				score100 = 65
+			case "D+", "D", "D-", "F":
+				score100 = 50
+			}
+			if score100 >= 0 {
+				display = upper
+			}
+		}
+	}
+
+	if score100 < 0 {
+		return MediaGradeInfo{
+			Tier:     "unrated",
+			Label:    "Unrated",
+			Range:    "No Grade Yet",
+			Score100: -1,
+			Display:  "",
+			CSSClass: "media-grade-unrated",
+			BarWidth: "0%",
+		}
+	}
+
+	if display == "" {
+		display = fmt.Sprintf("%d", score100)
+	}
+	desc := gradeTierDescriptor(score100)
+	desc.Score100 = score100
+	desc.Display = display
+	desc.BarWidth = fmt.Sprintf("%d%%", score100)
+	return desc
+}
+
+// CountMediaType returns the count of media items matching mediaType.
+func CountMediaType(items []RenderedMediaReview, mediaType string) int {
+	n := 0
+	for _, item := range items {
+		if strings.TrimSpace(item.Review.MediaType) == mediaType {
+			n++
+		}
+	}
+	return n
+}
+
+// CountMediaGradeTier returns the count of media items falling into tier.
+func CountMediaGradeTier(items []RenderedMediaReview, tier string) int {
+	n := 0
+	for _, item := range items {
+		if ComputeMediaGrade(item.Review.Rating, item.Review.RatingValue).Tier == tier {
+			n++
+		}
+	}
+	return n
+}
+
+// GroupMediaByGrade groups media items into ordered non-empty grade tiers sorted by score descending then title.
+func GroupMediaByGrade(items []RenderedMediaReview) []MediaGradeSection {
+	tiers := OrderedMediaGradeTiers()
+	buckets := make(map[string][]RenderedMediaReview, len(tiers))
+	for _, item := range items {
+		grade := ComputeMediaGrade(item.Review.Rating, item.Review.RatingValue)
+		buckets[grade.Tier] = append(buckets[grade.Tier], item)
+	}
+
+	sections := make([]MediaGradeSection, 0, len(tiers))
+	for _, tierInfo := range tiers {
+		bucket := buckets[tierInfo.Tier]
+		if len(bucket) == 0 {
+			continue
+		}
+		sort.SliceStable(bucket, func(i, j int) bool {
+			gi := ComputeMediaGrade(bucket[i].Review.Rating, bucket[i].Review.RatingValue)
+			gj := ComputeMediaGrade(bucket[j].Review.Rating, bucket[j].Review.RatingValue)
+			if gi.Score100 != gj.Score100 {
+				return gi.Score100 > gj.Score100
+			}
+			return strings.ToLower(bucket[i].Review.Title) < strings.ToLower(bucket[j].Review.Title)
+		})
+		sections = append(sections, MediaGradeSection{
+			Info:  tierInfo,
+			Items: bucket,
+		})
+	}
+	return sections
 }
 
 // FaqGroup groups FAQ entries by category.

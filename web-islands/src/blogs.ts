@@ -1,4 +1,4 @@
-import { queryAllHtml, queryHtml } from "./dom.js";
+import { currentViewportWidth, queryAllHtml, queryHtml } from "./dom.js";
 
 export function masonryColsForWidth(width: number): number {
   if (width < 768) {
@@ -42,6 +42,29 @@ function pauseInactiveSlideVideos(slides: HTMLElement[], activeIndex: number): v
   }
 }
 
+function nearestSlideIndex(track: HTMLElement, slides: HTMLElement[]): number {
+  const scrollLeft = track.scrollLeft;
+  let bestIdx = 0;
+  let bestDist = Number.POSITIVE_INFINITY;
+
+  for (const [idx, slide] of slides.entries()) {
+    const dist = Math.abs(slide.offsetLeft - scrollLeft);
+
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestIdx = idx;
+    }
+  }
+
+  if (bestDist === 0 || slides.length > 0) {
+    return bestIdx;
+  }
+
+  const width = track.clientWidth;
+
+  return width > 0 ? Math.round(scrollLeft / width) : 0;
+}
+
 function wireCarousel(carousel: HTMLElement): void {
   if (carousel.dataset["carouselWired"] === "true") {
     return;
@@ -58,11 +81,12 @@ function wireCarousel(carousel: HTMLElement): void {
 
   const prevBtn = carousel.querySelector("[data-carousel-prev]");
   const nextBtn = carousel.querySelector("[data-carousel-next]");
-  const counter = queryHtml("[data-carousel-counter]", carousel);
   const dots = queryAllHtml("[data-carousel-dot]", carousel);
 
   let currentIndex = 0;
   let rafId = 0;
+  let programmaticTarget: number | null = null;
+  let clearTargetTimer = 0;
 
   const updateUI = (rawIndex: number): void => {
     const clamped = clampCarouselIndex(rawIndex, slides.length);
@@ -72,10 +96,6 @@ function wireCarousel(carousel: HTMLElement): void {
     }
 
     currentIndex = clamped;
-
-    if (counter !== null) {
-      counter.textContent = `${String(currentIndex + 1)} / ${String(slides.length)}`;
-    }
 
     if (prevBtn instanceof HTMLButtonElement) {
       prevBtn.disabled = currentIndex === 0;
@@ -96,13 +116,25 @@ function wireCarousel(carousel: HTMLElement): void {
 
   const scrollToSlide = (rawIndex: number): void => {
     const target = clampCarouselIndex(rawIndex, slides.length);
-    const width = track.clientWidth;
+    const targetSlide = slides[target];
 
-    if (width > 0) {
-      track.scrollTo({ left: target * width, behavior: "smooth" });
+    if (targetSlide === undefined) {
+      return;
     }
 
+    programmaticTarget = target;
+
+    if (clearTargetTimer !== 0) {
+      window.clearTimeout(clearTargetTimer);
+    }
+
+    clearTargetTimer = window.setTimeout(() => {
+      clearTargetTimer = 0;
+      programmaticTarget = null;
+    }, 360);
+
     updateUI(target);
+    track.scrollTo({ left: targetSlide.offsetLeft, behavior: "smooth" });
   };
 
   if (prevBtn instanceof HTMLButtonElement) {
@@ -134,20 +166,34 @@ function wireCarousel(carousel: HTMLElement): void {
     });
   }
 
-  track.addEventListener("scroll", () => {
-    if (rafId !== 0) {
-      return;
+  track.addEventListener(
+    "scroll",
+    () => {
+      if (rafId !== 0) {
+        return;
+      }
+
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+
+        if (programmaticTarget !== null) {
+          return;
+        }
+
+        updateUI(nearestSlideIndex(track, slides));
+      });
+    },
+    { passive: true },
+  );
+
+  track.addEventListener("scrollend", () => {
+    if (clearTargetTimer !== 0) {
+      window.clearTimeout(clearTargetTimer);
+      clearTargetTimer = 0;
     }
 
-    rafId = window.requestAnimationFrame(() => {
-      rafId = 0;
-      const width = track.clientWidth;
-
-      if (width > 0) {
-        const nextIdx = Math.round(track.scrollLeft / width);
-        updateUI(nextIdx);
-      }
-    });
+    programmaticTarget = null;
+    updateUI(nearestSlideIndex(track, slides));
   });
 
   track.addEventListener("keydown", (event) => {
@@ -212,8 +258,17 @@ export function initBlogsIsland(): void {
       }
     }
 
-    const colCount = masonryColsForWidth(window.innerWidth);
+    const colCount = masonryColsForWidth(currentViewportWidth());
     lastColCount = colCount;
+
+    if (colCount === 1) {
+      grid.className = "flex w-full flex-col gap-4";
+      grid.replaceChildren(...visible);
+
+      return;
+    }
+
+    grid.className = "flex w-full items-start gap-4 sm:gap-6";
     const cols: HTMLElement[] = [];
 
     for (let i = 0; i < colCount; i += 1) {
@@ -257,11 +312,21 @@ export function initBlogsIsland(): void {
     });
   }
 
-  window.addEventListener("resize", () => {
-    if (masonryColsForWidth(window.innerWidth) !== lastColCount) {
+  const onViewportChange = (): void => {
+    if (!root.isConnected) {
+      window.removeEventListener("resize", onViewportChange);
+      window.removeEventListener("orientationchange", onViewportChange);
+
+      return;
+    }
+
+    if (masonryColsForWidth(currentViewportWidth()) !== lastColCount) {
       applyFilterAndLayout();
     }
-  });
+  };
+
+  window.addEventListener("resize", onViewportChange);
+  window.addEventListener("orientationchange", onViewportChange);
 
   applyFilterAndLayout();
 }

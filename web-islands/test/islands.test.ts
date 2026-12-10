@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import { clampCarouselIndex, masonryColsForWidth } from "../src/blogs.js";
+import { resolveViewportWidth } from "../src/dom.js";
 import { buildAppSyncSubprotocolHeader } from "../src/events.js";
-import { matchesMediaFilter } from "../src/media.js";
+import { matchesMediaFilter, mediaMasonryColsForWidth } from "../src/media.js";
 import { buildReferenceTree } from "../src/references.js";
 
 describe("web-islands utilities", () => {
@@ -81,5 +82,52 @@ describe("web-islands utilities", () => {
     expect(masonryColsForWidth(375)).toBe(1);
     expect(masonryColsForWidth(900)).toBe(2);
     expect(masonryColsForWidth(1280)).toBe(3);
+
+    expect(resolveViewportWidth(1200, 390, 390)).toBe(390);
+    expect(resolveViewportWidth(390, 390, undefined)).toBe(390);
+
+    expect(mediaMasonryColsForWidth(375)).toBe(2);
+    expect(mediaMasonryColsForWidth(700)).toBe(3);
+    expect(mediaMasonryColsForWidth(1000)).toBe(4);
+    expect(mediaMasonryColsForWidth(1280)).toBe(5);
+    expect(mediaMasonryColsForWidth(1600)).toBe(6);
+
+    expect(
+      matchesMediaFilter(
+        {
+          status: "consumed",
+          mediaType: "Movie",
+          genres: ["Sci-Fi"],
+          searchText: "arrival movie sci-fi s masterpiece",
+          gradeTier: "S",
+        },
+        {
+          status: "all",
+          mediaType: "all",
+          genre: "all",
+          gradeTier: "S",
+          query: "",
+        },
+      ),
+    ).toBe(true);
+
+    expect(
+      matchesMediaFilter(
+        {
+          status: "consumed",
+          mediaType: "Movie",
+          genres: ["Sci-Fi"],
+          searchText: "arrival movie sci-fi s masterpiece",
+          gradeTier: "S",
+        },
+        {
+          status: "all",
+          mediaType: "all",
+          genre: "all",
+          gradeTier: "A",
+          query: "",
+        },
+      ),
+    ).toBe(false);
   });
 });

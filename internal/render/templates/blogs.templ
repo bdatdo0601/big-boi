@@ -22,6 +22,8 @@ templ MediaCarousel(rp RenderedPost, variant string) {
 					src={ rp.MediaURLs[0] }
 					alt={ rp.Post.Title }
 					loading="lazy"
+					decoding="async"
+					draggable="false"
 					class={ carouselSingleMediaClass(variant, false) }
 				/>
 			}
@@ -34,10 +36,10 @@ templ MediaCarousel(rp RenderedPost, variant string) {
 					tabindex="0"
 					role="region"
 					aria-label={ rp.Post.Title + " media carousel" }
-					class="ig-carousel-track flex snap-x snap-mandatory overflow-x-auto scroll-smooth"
+					class="ig-carousel-track flex overflow-x-auto"
 				>
 					for idx, mediaURL := range rp.MediaURLs {
-						<div data-carousel-slide class="ig-carousel-slide flex w-full shrink-0 snap-center items-center justify-center bg-black/5 dark:bg-black/30">
+						<div data-carousel-slide class="ig-carousel-slide flex w-full shrink-0 items-center justify-center bg-black/5 dark:bg-black/30">
 							if isVideoMediaURL(mediaURL) {
 								<video
 									controls
@@ -47,36 +49,48 @@ templ MediaCarousel(rp RenderedPost, variant string) {
 									src={ mediaURL }
 									class={ carouselSlideMediaClass(variant, true) }
 								></video>
+							} else if idx == 0 {
+								<img
+									src={ mediaURL }
+									alt={ fmt.Sprintf("%s (%d/%d)", rp.Post.Title, idx+1, len(rp.MediaURLs)) }
+									loading="eager"
+									decoding="async"
+									draggable="false"
+									class={ carouselSlideMediaClass(variant, false) }
+								/>
 							} else {
 								<img
 									src={ mediaURL }
 									alt={ fmt.Sprintf("%s (%d/%d)", rp.Post.Title, idx+1, len(rp.MediaURLs)) }
 									loading="lazy"
+									decoding="async"
+									draggable="false"
 									class={ carouselSlideMediaClass(variant, false) }
 								/>
 							}
 						</div>
 					}
 				</div>
-				<span data-carousel-counter aria-live="polite" class="pointer-events-none absolute top-2.5 right-2.5 rounded-full bg-black/65 px-2.5 py-0.5 text-xs font-semibold text-white backdrop-blur-xs">
-					{ fmt.Sprintf("1 / %d", len(rp.MediaURLs)) }
-				</span>
 				<button
 					type="button"
 					data-carousel-prev
 					disabled
 					aria-label="Previous slide"
-					class="ig-carousel-btn absolute top-1/2 left-2 z-10 flex h-9 w-9 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black/55 text-lg font-bold text-white transition hover:bg-black/80"
+					class="ig-carousel-btn absolute top-1/2 left-2 z-10 flex h-8 w-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white shadow-md backdrop-blur-xs transition-all hover:bg-black/80 active:scale-95"
 				>
-					‹
+					<svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<polyline points="15 18 9 12 15 6"></polyline>
+					</svg>
 				</button>
 				<button
 					type="button"
 					data-carousel-next
 					aria-label="Next slide"
-					class="ig-carousel-btn absolute top-1/2 right-2 z-10 flex h-9 w-9 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black/55 text-lg font-bold text-white transition hover:bg-black/80"
+					class="ig-carousel-btn absolute top-1/2 right-2 z-10 flex h-8 w-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white shadow-md backdrop-blur-xs transition-all hover:bg-black/80 active:scale-95"
 				>
-					›
+					<svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<polyline points="9 18 15 12 9 6"></polyline>
+					</svg>
 				</button>
 			</div>
 			<div data-carousel-dots class="flex flex-wrap items-center justify-center gap-1.5 py-2">
@@ -111,8 +125,8 @@ templ BlogsPage(posts []RenderedPost, cfg SiteConfig) {
 		Wide:        true,
 		EmbedJSON:   BuildEmbedJSON("blogs", "Blogs & Thoughts", "/blogs", "", "Articles and thoughts feed"),
 	}, cfg) {
-		<div class="fn-headings space-y-6">
-			<header class="space-y-3">
+		<div class="space-y-6">
+			<header class="fn-headings space-y-3">
 				<h1 class="text-3xl font-bold text-primary sm:text-5xl">Dat Do Blogs &amp; Thoughts</h1>
 				<h4 class="text-lg text-success sm:text-2xl">Aggregation of my thoughts from various sources</h4>
 			</header>
@@ -140,13 +154,13 @@ templ BlogsPage(posts []RenderedPost, cfg SiteConfig) {
 						</div>
 					</div>
 				</div>
-				<div data-blogs-masonry class="flex w-full items-start gap-4 sm:gap-6">
+				<div data-blogs-masonry class="grid w-full grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3 sm:gap-6">
 					for _, rp := range posts {
 						<article
 							data-blog-card
 							data-post-kind={ rp.Post.Kind }
 							data-post-search={ rp.Post.Title + " " + rp.Post.Summary + " " + strings.Join(rp.Post.Tags, " ") + " " + rp.Post.Source }
-							class="min-w-0 overflow-hidden rounded-xl bg-popover p-4 text-left shadow-2xl transition-transform hover:-translate-y-0.5 sm:p-5"
+							class="min-w-0 w-full overflow-hidden rounded-xl border border-border/60 bg-popover p-4 text-left shadow-lg transition-transform duration-200 hover:-translate-y-0.5 sm:p-5"
 						>
 							if rp.IGShortcode != "" && rp.Post.EmbedStatus != "deactivated" {
 								<div class="mb-3 overflow-hidden rounded-lg border border-border bg-white shadow-sm">
@@ -162,28 +176,58 @@ templ BlogsPage(posts []RenderedPost, cfg SiteConfig) {
 									@MediaCarousel(rp, "card")
 								</div>
 							}
-							<a href={ templ.SafeURL(cardHref(rp)) } class="block space-y-3 sm:space-y-4">
-								<div class="space-y-1.5">
-									<h4 class="break-words text-lg font-bold text-muted-foreground sm:text-xl [overflow-wrap:anywhere]">{ rp.Post.Title }</h4>
-									<time class="block text-sm text-muted-foreground">{ rp.FormattedDate }</time>
-								</div>
-								if rp.ThumbnailURL != "" && len(rp.MediaURLs) == 0 && !(rp.IGShortcode != "" && rp.Post.EmbedStatus != "deactivated") {
-									<img src={ rp.ThumbnailURL } alt={ rp.Post.Title } loading="lazy" class="max-h-60 w-full rounded-lg border border-border object-cover"/>
-								}
-								if excerpt := cardExcerpt(rp); excerpt != "" {
-									<blockquote class="my-2 break-words border-l-4 border-primary pl-3 text-sm italic text-input [overflow-wrap:anywhere]">
-										{ excerpt }
-									</blockquote>
-								}
-								if len(rp.Post.Tags) > 0 {
-									<div class="flex flex-wrap gap-1.5">
-										for _, tag := range rp.Post.Tags {
-											<span class="rounded-full bg-secondary px-2.5 py-0.5 text-xs font-semibold text-secondary-foreground">{ tag }</span>
-										}
+							if isInstagramArchivePost(rp) {
+								<div class="space-y-3">
+									<div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+										<span class="rounded-md border border-border/70 bg-background/70 px-2 py-0.5 font-semibold text-input">{ FormatSourceLabel(rp.Post.Source) }</span>
+										<time class="font-medium">{ rp.FormattedDate }</time>
 									</div>
-								}
-								<h5 class="text-base font-bold text-success">{ cardActionLabel(rp) }</h5>
-							</a>
+									if rp.ThumbnailURL != "" && len(rp.MediaURLs) == 0 {
+										<img src={ rp.ThumbnailURL } alt={ rp.Post.Title } loading="lazy" class="max-h-60 w-full rounded-lg border border-border object-cover"/>
+									}
+									<a href={ templ.SafeURL(cardHref(rp)) } class="block break-words text-lg font-bold leading-snug text-input transition-colors hover:text-primary sm:text-xl [overflow-wrap:anywhere]">
+										{ rp.Post.Title }
+									</a>
+									if excerpt := cardExcerpt(rp); excerpt != "" {
+										<blockquote class="my-2 break-words border-l-4 border-primary pl-3 text-sm italic text-input/90 [overflow-wrap:anywhere]">
+											{ excerpt }
+										</blockquote>
+									}
+									if len(rp.Post.Tags) > 0 {
+										<div class="flex flex-wrap gap-1.5">
+											for _, tag := range rp.Post.Tags {
+												<span class="rounded-full bg-secondary px-2.5 py-0.5 text-xs font-semibold text-secondary-foreground">{ tag }</span>
+											}
+										</div>
+									}
+								</div>
+							} else {
+								<a href={ templ.SafeURL(cardHref(rp)) } class="block space-y-3">
+									<div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+										<span class="rounded-md border border-border/70 bg-background/70 px-2 py-0.5 font-semibold text-input">{ FormatSourceLabel(rp.Post.Source) }</span>
+										<time class="font-medium">{ rp.FormattedDate }</time>
+									</div>
+									<h4 class="break-words text-lg font-bold leading-snug text-input sm:text-xl [overflow-wrap:anywhere]">{ rp.Post.Title }</h4>
+									if rp.ThumbnailURL != "" && len(rp.MediaURLs) == 0 && !(rp.IGShortcode != "" && rp.Post.EmbedStatus != "deactivated") {
+										<img src={ rp.ThumbnailURL } alt={ rp.Post.Title } loading="lazy" class="max-h-60 w-full rounded-lg border border-border object-cover"/>
+									}
+									if excerpt := cardExcerpt(rp); excerpt != "" {
+										<blockquote class="my-2 break-words border-l-4 border-primary pl-3 text-sm italic text-input/90 [overflow-wrap:anywhere]">
+											{ excerpt }
+										</blockquote>
+									}
+									if len(rp.Post.Tags) > 0 {
+										<div class="flex flex-wrap gap-1.5">
+											for _, tag := range rp.Post.Tags {
+												<span class="rounded-full bg-secondary px-2.5 py-0.5 text-xs font-semibold text-secondary-foreground">{ tag }</span>
+											}
+										</div>
+									}
+									if actionLabel := cardActionLabel(rp); actionLabel != "" {
+										<div class="pt-1 text-sm font-bold text-success">{ actionLabel } →</div>
+									}
+								</a>
+							}
 						</article>
 					}
 				</div>
@@ -199,48 +243,57 @@ templ BlogPostPage(rp RenderedPost, cfg SiteConfig) {
 		CurrentPath: "/blogs/" + rp.Post.Slug,
 		EmbedJSON:   BuildEmbedJSON("blog_post", rp.Post.Title, "/blogs/"+rp.Post.Slug, rp.Post.ID, rp.Post.Summary),
 	}, cfg) {
-		<article class="fn-headings mx-auto min-w-0 max-w-[1000px] space-y-5 px-1 sm:px-2">
-			<div class="flex flex-col items-start gap-3">
-				<a href="/blogs" class="inline-flex w-fit items-center gap-2 text-base font-semibold text-muted-foreground hover:text-primary">
-					← Back for more posts
+		<article class="mx-auto min-w-0 max-w-[860px] space-y-6 px-0 sm:px-2">
+			<div class="flex flex-wrap items-center justify-between gap-3">
+				<a href="/blogs" class="inline-flex items-center gap-1.5 rounded-lg border border-border/70 bg-popover px-3 py-1.5 text-sm font-semibold text-muted-foreground shadow-sm transition-colors hover:border-primary hover:text-primary">
+					← Back to Blogs
 				</a>
-				<div class="flex w-full flex-wrap items-center justify-between gap-3">
-					<div class="flex flex-wrap gap-2 py-2">
+				<div class="flex flex-wrap items-center gap-3 rounded-2xl border border-popover-foreground/40 bg-popover px-4 py-1.5 text-xs font-semibold text-popover-foreground shadow-sm">
+					<a href={ templ.SafeURL("https://twitter.com/intent/tweet?url=" + QueryEncode(rp.CanonicalURL) + "&text=" + QueryEncode(rp.Post.Title)) } target="_blank" rel="noreferrer" class="fn-link hover:text-primary">X</a>
+					<a href={ templ.SafeURL("https://www.linkedin.com/sharing/share-offsite/?url=" + QueryEncode(rp.CanonicalURL)) } target="_blank" rel="noreferrer" class="fn-link hover:text-primary">LinkedIn</a>
+					<a href={ templ.SafeURL("https://www.reddit.com/submit?url=" + QueryEncode(rp.CanonicalURL) + "&title=" + QueryEncode(rp.Post.Title)) } target="_blank" rel="noreferrer" class="fn-link hover:text-primary">Reddit</a>
+					<a href={ templ.SafeURL("mailto:?subject=" + QueryEncode(rp.Post.Title) + "&body=" + QueryEncode(rp.CanonicalURL)) } class="fn-link hover:text-primary">Email</a>
+				</div>
+			</div>
+			<header class="space-y-4 rounded-2xl border border-border/70 bg-popover/90 p-5 shadow-lg sm:p-8">
+				<div class="flex flex-wrap items-center gap-2 text-xs font-semibold text-muted-foreground">
+					<span class="rounded-md border border-border/70 bg-background/70 px-2.5 py-0.5 text-input">
+						{ FormatSourceLabel(rp.Post.Source) }
+					</span>
+					if rp.FormattedDate != "" {
+						<span>· { rp.FormattedDate }</span>
+					}
+					if !isInstagramArchivePost(rp) || rp.WordCount > 25 {
+						<span>· { fmt.Sprintf("%d min read · %d words", rp.ReadingTimeMinutes, rp.WordCount) }</span>
+					}
+				</div>
+				<h1 class="break-words text-2xl font-bold leading-tight tracking-tight text-primary sm:text-4xl [overflow-wrap:anywhere]">{ rp.Post.Title }</h1>
+				if len(rp.Post.Tags) > 0 {
+					<div class="flex flex-wrap gap-2">
 						for _, tag := range rp.Post.Tags {
-							<span class="inline-block rounded-md border border-secondary-foreground/40 bg-secondary px-3 py-1 text-xs font-bold text-secondary-foreground shadow-lg sm:px-4 sm:text-sm">
+							<span class="inline-block rounded-full border border-secondary-foreground/30 bg-secondary px-3 py-0.5 text-xs font-bold text-secondary-foreground shadow-sm">
 								{ tag }
 							</span>
 						}
 					</div>
-					<div class="flex flex-wrap items-center gap-3 rounded-2xl border border-popover-foreground/40 bg-popover px-4 py-2 text-xs font-semibold text-popover-foreground">
-						<a href={ templ.SafeURL("https://twitter.com/intent/tweet?url=" + QueryEncode(rp.CanonicalURL) + "&text=" + QueryEncode(rp.Post.Title)) } target="_blank" rel="noreferrer" class="fn-link hover:text-primary">X</a>
-						<a href={ templ.SafeURL("https://www.linkedin.com/sharing/share-offsite/?url=" + QueryEncode(rp.CanonicalURL)) } target="_blank" rel="noreferrer" class="fn-link hover:text-primary">LinkedIn</a>
-						<a href={ templ.SafeURL("https://www.reddit.com/submit?url=" + QueryEncode(rp.CanonicalURL) + "&title=" + QueryEncode(rp.Post.Title)) } target="_blank" rel="noreferrer" class="fn-link hover:text-primary">Reddit</a>
-						<a href={ templ.SafeURL("mailto:?subject=" + QueryEncode(rp.Post.Title) + "&body=" + QueryEncode(rp.CanonicalURL)) } class="fn-link hover:text-primary">Email</a>
+				}
+				if rp.Post.ExternalURL != "" && !isInstagramArchivePost(rp) {
+					<div class="text-sm text-input">
+						Original: <a href={ templ.SafeURL(rp.Post.ExternalURL) } target="_blank" rel="noreferrer" class="fn-link break-all font-semibold text-primary">{ rp.Post.ExternalURL }</a>
 					</div>
-				</div>
-				<div class="w-full space-y-1 text-left text-base text-input">
-					<div>{ fmt.Sprintf("%d min read - %d words", rp.ReadingTimeMinutes, rp.WordCount) }</div>
-					<div>Date published: { rp.FormattedDate }</div>
-					if rp.Post.ExternalURL != "" {
-						<div>
-							Original: <a href={ templ.SafeURL(rp.Post.ExternalURL) } target="_blank" rel="noreferrer" class="fn-link font-semibold text-primary">{ rp.Post.ExternalURL }</a>
-						</div>
-					}
-				</div>
-				<h1 class="mb-4 break-words text-2xl font-bold text-primary sm:text-4xl lg:text-5xl [overflow-wrap:anywhere]">{ rp.Post.Title }</h1>
-			</div>
+				}
+			</header>
 			if rp.IGShortcode != "" && rp.Post.EmbedStatus != "deactivated" {
 				<div class="mx-auto w-full max-w-[540px] overflow-hidden rounded-lg border border-border bg-white shadow-sm">
 					<iframe src={ "https://www.instagram.com/p/" + rp.IGShortcode + "/embed/captioned/" } title={ rp.Post.Title } loading="lazy" class="h-[540px] w-full border-0"></iframe>
 				</div>
 			} else if len(rp.MediaURLs) > 0 {
-				<div class="mx-auto w-full max-w-[680px]">
+				<div class="mx-auto w-full max-w-[720px]">
 					@MediaCarousel(rp, "detail")
 				</div>
 			}
-			if strings.TrimSpace(rp.HTML) != "" {
-				<div class="prose-content max-w-none break-words [overflow-wrap:anywhere]">
+			if strings.TrimSpace(rp.HTML) != "" && !(isInstagramArchivePost(rp) && strings.TrimSpace(rp.Post.Body) == strings.TrimSpace(rp.Post.Title)) {
+				<div class="prose-content max-w-none break-words rounded-2xl border border-border/60 bg-popover/80 p-5 shadow-md sm:p-8 [overflow-wrap:anywhere]">
 					@templ.Raw(rp.HTML)
 				</div>
 			}
@@ -275,14 +328,14 @@ func videoPosterURL(rp RenderedPost, idx int) string {
 func carouselSingleMediaClass(variant string, isVideo bool) string {
 	if variant == "detail" {
 		if isVideo {
-			return "max-h-[65vh] w-full bg-black object-contain sm:max-h-[75vh]"
+			return "max-h-[70vh] w-full bg-black object-contain sm:max-h-[75vh]"
 		}
-		return "max-h-[65vh] w-full object-contain sm:max-h-[75vh]"
+		return "max-h-[70vh] w-full object-contain sm:max-h-[75vh]"
 	}
 	if isVideo {
 		return "max-h-[420px] w-full bg-black object-contain"
 	}
-	return "max-h-[420px] w-full object-cover"
+	return "max-h-[440px] w-full object-cover"
 }
 
 func carouselSlideMediaClass(variant string, isVideo bool) string {
@@ -293,9 +346,13 @@ func carouselSlideMediaClass(variant string, isVideo bool) string {
 		return "h-[360px] max-h-[75vh] w-full object-contain sm:h-[520px]"
 	}
 	if isVideo {
-		return "h-[280px] w-full bg-black object-contain sm:h-[340px]"
+		return "aspect-[4/5] max-h-[420px] w-full bg-black object-contain"
 	}
-	return "h-[280px] w-full object-contain sm:h-[340px]"
+	return "aspect-[4/5] max-h-[420px] w-full object-cover"
+}
+
+func isInstagramArchivePost(rp RenderedPost) bool {
+	return rp.Post.Source == "instagram" && (rp.Post.EmbedStatus == "deactivated" || rp.IGShortcode == "")
 }
 
 func countKind(posts []RenderedPost, kind string) int {
@@ -340,6 +397,9 @@ func truncateRunesSafe(raw string, maxRunes int) string {
 }
 
 func cardActionLabel(rp RenderedPost) string {
+	if isInstagramArchivePost(rp) {
+		return ""
+	}
 	if rp.Post.Source == "notion" && rp.Post.ExternalURL != "" {
 		return "Go to " + FormatSourceLabel(rp.Post.Source)
 	}

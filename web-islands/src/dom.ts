@@ -53,6 +53,31 @@ export function queryHtml(selector: string, root: ParentNode = document): HTMLEl
   return node instanceof HTMLElement ? node : null;
 }
 
+export function resolveViewportWidth(
+  innerWidth: number,
+  clientWidth: number,
+  visualWidth?: number,
+): number {
+  let width = innerWidth > 0 ? innerWidth : clientWidth;
+
+  if (clientWidth > 0 && (width <= 0 || clientWidth < width)) {
+    width = clientWidth;
+  }
+
+  if (visualWidth !== undefined && visualWidth > 0 && (width <= 0 || visualWidth < width)) {
+    width = visualWidth;
+  }
+
+  return width;
+}
+
+export function currentViewportWidth(): number {
+  const vv = window.visualViewport;
+  const visualWidth = vv !== null && vv.scale <= 1.01 ? vv.width : undefined;
+
+  return resolveViewportWidth(window.innerWidth, document.documentElement.clientWidth, visualWidth);
+}
+
 export function escapeHtml(text: string): string {
   return text
     .replaceAll("&", "&amp;")

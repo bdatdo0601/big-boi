@@ -26,7 +26,7 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/store"
 )
 
-const templateEpochVersion = "v2.go.1"
+const templateEpochVersion = "v2.go.2"
 
 // BuildOptions configures one incremental SSG build run.
 type BuildOptions struct {

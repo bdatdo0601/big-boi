@@ -1,4 +1,10 @@
-import { escapeHtml, queryAllHtml, queryHtml, readAnimationEnabled } from "./dom.js";
+import {
+  currentViewportWidth,
+  escapeHtml,
+  queryAllHtml,
+  queryHtml,
+  readAnimationEnabled,
+} from "./dom.js";
 
 function deterministicTilt(index: number): number {
   const seed = ((index * 7 + 3) % 19) - 9;
@@ -55,6 +61,10 @@ function wireDraggableAvatar(avatar: HTMLElement): void {
   let curY = 0;
 
   avatar.addEventListener("pointerdown", (e) => {
+    if (e.pointerType !== "mouse" || e.button !== 0) {
+      return;
+    }
+
     active = true;
     startX = e.clientX;
     startY = e.clientY;
@@ -95,18 +105,25 @@ function wireKeywordCardStack(stack: HTMLElement): void {
   const wrappers = queryAllHtml("[data-card-wrapper]", stack);
   const gone = new Set<number>();
 
+  const applyRestingCard = (idx: number, wrapper: HTMLElement, card: HTMLElement): void => {
+    const tilt = deterministicTilt(idx);
+    const flipped = card.dataset["flipped"] === "true";
+    const rotY = flipped ? 180 : tilt / 10;
+    const rotX = flipped ? 20 : 30;
+    wrapper.style.transform = `translate3d(0px, ${String(idx * -4)}px, 0)`;
+    card.style.transform = `perspective(1500px) rotateX(${String(rotX)}deg) rotateY(${String(rotY)}deg) rotateZ(${String(tilt)}deg) scale(1)`;
+  };
+
   const resetAll = (): void => {
     gone.clear();
 
     for (const [idx, wrapper] of wrappers.entries()) {
       const card = queryHtml("[data-card-face]", wrapper);
-      const tilt = deterministicTilt(idx);
-      wrapper.style.transform = `translate3d(0px, ${String(idx * -4)}px, 0)`;
 
       if (card !== null) {
         card.style.pointerEvents = "auto";
         card.dataset["flipped"] = "false";
-        card.style.transform = `perspective(1500px) rotateX(30deg) rotateY(${String(tilt / 10)}deg) rotateZ(${String(tilt)}deg) scale(1)`;
+        applyRestingCard(idx, wrapper, card);
       }
     }
   };
@@ -121,14 +138,25 @@ function wireKeywordCardStack(stack: HTMLElement): void {
     }
 
     let active = false;
+    let horizontalLocked = false;
+    let cancelled = false;
     let startX = 0;
+    let startY = 0;
     let dx = 0;
+    let dy = 0;
 
     card.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "mouse" && e.button !== 0) {
+        return;
+      }
+
       active = true;
+      horizontalLocked = false;
+      cancelled = false;
       startX = e.clientX;
+      startY = e.clientY;
       dx = 0;
-      card.setPointerCapture(e.pointerId);
+      dy = 0;
     });
 
     card.addEventListener("pointermove", (e) => {
@@ -136,32 +164,66 @@ function wireKeywordCardStack(stack: HTMLElement): void {
         return;
       }
 
-      dx = e.clientX - startX;
+      const rawDx = e.clientX - startX;
+      const rawDy = e.clientY - startY;
+      dx = rawDx;
+      dy = rawDy;
+
+      if (!horizontalLocked) {
+        if (e.pointerType !== "mouse" && Math.abs(rawDy) > 8 && Math.abs(rawDy) > Math.abs(rawDx)) {
+          active = false;
+          cancelled = true;
+          applyRestingCard(idx, wrapper, card);
+
+          return;
+        }
+
+        if (Math.abs(rawDx) > 8 && Math.abs(rawDx) >= Math.abs(rawDy)) {
+          horizontalLocked = true;
+          card.setPointerCapture(e.pointerId);
+        } else {
+          return;
+        }
+      }
+
       const tilt = deterministicTilt(idx) + dx / 30;
       wrapper.style.transform = `translate3d(${String(dx)}px, ${String(idx * -4)}px, 0)`;
       card.style.transform = `perspective(1500px) rotateX(30deg) rotateY(${String(tilt / 10)}deg) rotateZ(${String(tilt)}deg) scale(1.06)`;
     });
 
-    const endDrag = (): void => {
+    card.addEventListener("pointercancel", () => {
+      if (!active) {
+        return;
+      }
+
+      active = false;
+      horizontalLocked = false;
+      cancelled = true;
+      applyRestingCard(idx, wrapper, card);
+    });
+
+    card.addEventListener("pointerup", () => {
       if (!active) {
         return;
       }
 
       active = false;
 
-      if (Math.abs(dx) < 8) {
-        const flipped = card.dataset["flipped"] === "true";
-        card.dataset["flipped"] = flipped ? "false" : "true";
-        const tilt = deterministicTilt(idx);
-        const rotY = flipped ? tilt / 10 : 180;
-        wrapper.style.transform = `translate3d(0px, ${String(idx * -4)}px, 0)`;
-        card.style.transform = `perspective(1500px) rotateX(20deg) rotateY(${String(rotY)}deg) rotateZ(${String(tilt)}deg) scale(1)`;
+      if (!horizontalLocked) {
+        if (!cancelled && Math.abs(dx) < 8 && Math.abs(dy) < 8) {
+          const flipped = card.dataset["flipped"] === "true";
+          card.dataset["flipped"] = flipped ? "false" : "true";
+          applyRestingCard(idx, wrapper, card);
+        } else {
+          applyRestingCard(idx, wrapper, card);
+        }
 
         return;
       }
 
+      horizontalLocked = false;
       const dir = dx < 0 ? -1 : 1;
-      const flyDist = window.innerWidth + 320;
+      const flyDist = currentViewportWidth() + 320;
       gone.add(idx);
       wrapper.style.transform = `translate3d(${String(flyDist * dir)}px, ${String(idx * -4)}px, 0)`;
       card.style.pointerEvents = "none";
@@ -169,10 +231,7 @@ function wireKeywordCardStack(stack: HTMLElement): void {
       if (gone.size >= wrappers.length) {
         window.setTimeout(resetAll, 280);
       }
-    };
-
-    card.addEventListener("pointerup", endDrag);
-    card.addEventListener("pointercancel", endDrag);
+    });
   }
 }
 
@@ -224,7 +283,8 @@ function wirePhotoGallery(root: HTMLElement): void {
   let lastColCount = 0;
 
   const relayoutMasonry = (): void => {
-    const colCount = window.innerWidth < 640 ? 1 : window.innerWidth < 1024 ? 2 : 3;
+    const vw = currentViewportWidth();
+    const colCount = vw < 640 ? 1 : vw < 1024 ? 2 : 3;
 
     if (colCount === lastColCount) {
       return;
@@ -234,6 +294,13 @@ function wirePhotoGallery(root: HTMLElement): void {
     const grid = queryHtml("[data-gallery-columns]", root);
 
     if (grid === null) {
+      return;
+    }
+
+    if (colCount === 1) {
+      grid.className = "flex w-full flex-col gap-5";
+      grid.replaceChildren(...items);
+
       return;
     }
 
@@ -259,9 +326,10 @@ function wirePhotoGallery(root: HTMLElement): void {
 
   relayoutMasonry();
 
-  const onResize = (): void => {
+  const onViewportChange = (): void => {
     if (!root.isConnected) {
-      window.removeEventListener("resize", onResize);
+      window.removeEventListener("resize", onViewportChange);
+      window.removeEventListener("orientationchange", onViewportChange);
 
       return;
     }
@@ -269,36 +337,83 @@ function wirePhotoGallery(root: HTMLElement): void {
     relayoutMasonry();
   };
 
-  window.addEventListener("resize", onResize);
+  window.addEventListener("resize", onViewportChange);
+  window.addEventListener("orientationchange", onViewportChange);
 
   for (const [idx, item] of items.entries()) {
     let active = false;
+    let isMouseDrag = false;
+    let dragging = false;
+    let cancelled = false;
     let startX = 0;
     let startY = 0;
     let dx = 0;
     let dy = 0;
 
     item.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "mouse" && e.button !== 0) {
+        return;
+      }
+
       active = true;
+      isMouseDrag = e.pointerType === "mouse";
+      dragging = false;
+      cancelled = false;
       startX = e.clientX;
       startY = e.clientY;
       dx = 0;
       dy = 0;
-      item.setPointerCapture(e.pointerId);
     });
 
     item.addEventListener("pointermove", (e) => {
-      if (!active || !readAnimationEnabled()) {
+      if (!active) {
         return;
       }
 
-      dx = clampDrag(e.clientX - startX);
-      dy = clampDrag(e.clientY - startY);
+      const rawDx = e.clientX - startX;
+      const rawDy = e.clientY - startY;
+
+      if (!isMouseDrag || !readAnimationEnabled()) {
+        dx = rawDx;
+        dy = rawDy;
+
+        return;
+      }
+
+      if (!dragging) {
+        if (Math.hypot(rawDx, rawDy) <= 6) {
+          dx = rawDx;
+          dy = rawDy;
+
+          return;
+        }
+
+        dragging = true;
+        item.setPointerCapture(e.pointerId);
+      }
+
+      dx = clampDrag(rawDx);
+      dy = clampDrag(rawDy);
       item.style.zIndex = "40";
       item.style.transform = `translate3d(${String(dx)}px, ${String(dy)}px, 0)`;
     });
 
-    const endDrag = (): void => {
+    item.addEventListener("pointercancel", () => {
+      if (!active) {
+        return;
+      }
+
+      active = false;
+      cancelled = true;
+      item.style.zIndex = "1";
+
+      if (dragging) {
+        dragging = false;
+        springReset(item, dx, dy, (x, y) => `translate3d(${String(x)}px, ${String(y)}px, 0)`);
+      }
+    });
+
+    item.addEventListener("pointerup", () => {
       if (!active) {
         return;
       }
@@ -306,17 +421,17 @@ function wirePhotoGallery(root: HTMLElement): void {
       active = false;
       item.style.zIndex = "1";
 
-      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) {
-        openAt(idx);
+      if (dragging) {
+        dragging = false;
+        springReset(item, dx, dy, (x, y) => `translate3d(${String(x)}px, ${String(y)}px, 0)`);
 
         return;
       }
 
-      springReset(item, dx, dy, (x, y) => `translate3d(${String(x)}px, ${String(y)}px, 0)`);
-    };
-
-    item.addEventListener("pointerup", endDrag);
-    item.addEventListener("pointercancel", endDrag);
+      if (!cancelled && Math.abs(dx) < 8 && Math.abs(dy) < 8) {
+        openAt(idx);
+      }
+    });
   }
 
   if (lightbox !== null) {

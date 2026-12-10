@@ -128,6 +128,10 @@
 }
 
 @layer base {
+  html {
+    overflow-x: clip;
+  }
+
   body {
     font-family: "Inconsolata", monospace;
     background-color: var(--background);
@@ -200,7 +204,7 @@ html.is-animating .transition-fade {
 .prose-content {
   color: var(--input);
   font-size: 1rem;
-  line-height: 1.75;
+  line-height: 1.8;
 }
 
 .prose-content h1,
@@ -324,11 +328,56 @@ html.is-animating .transition-fade {
   background-color: #000;
 }
 
+.prose-content hr {
+  margin: 1.75rem 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.prose-content table {
+  margin: 1.25rem 0;
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.prose-content th,
+.prose-content td {
+  border: 1px solid var(--border);
+  padding: 0.5rem 0.75rem;
+  text-align: left;
+}
+
+.prose-content th {
+  background-color: var(--popover);
+  font-weight: 700;
+}
+
+.prose-content-compact p {
+  margin: 0.25rem 0;
+}
+
+.prose-content-compact p:first-child {
+  margin-top: 0;
+}
+
+.prose-content-compact p:last-child {
+  margin-bottom: 0;
+}
+
 .ig-carousel-track {
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+  scroll-behavior: auto;
   scrollbar-width: none;
   -ms-overflow-style: none;
   -webkit-overflow-scrolling: touch;
   touch-action: pan-x pan-y;
+}
+
+.ig-carousel-slide {
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
 }
 
 .ig-carousel-track::-webkit-scrollbar {
@@ -346,13 +395,91 @@ html.is-animating .transition-fade {
   border-radius: 9999px;
   background-color: var(--border);
   transition:
-    transform 0.15s ease,
+    width 0.2s cubic-bezier(0.22, 1, 0.36, 1),
     background-color 0.15s ease;
 }
 
 .ig-carousel-dot[aria-current="true"] {
+  width: 1.25rem;
   background-color: var(--primary);
-  transform: scale(1.25);
+}
+
+.media-grade-s {
+  background-color: #d97706;
+  color: #fffbeb;
+}
+
+.media-grade-s-bar {
+  background-color: #f59e0b;
+}
+
+.media-grade-s-border {
+  border-top-color: #f59e0b;
+}
+
+.media-grade-a {
+  background-color: #059669;
+  color: #ecfdf5;
+}
+
+.media-grade-a-bar {
+  background-color: #10b981;
+}
+
+.media-grade-a-border {
+  border-top-color: #10b981;
+}
+
+.media-grade-b {
+  background-color: #0284c7;
+  color: #f0f9ff;
+}
+
+.media-grade-b-bar {
+  background-color: #38bdf8;
+}
+
+.media-grade-b-border {
+  border-top-color: #38bdf8;
+}
+
+.media-grade-c {
+  background-color: #7c3aed;
+  color: #f5f3ff;
+}
+
+.media-grade-c-bar {
+  background-color: #a855f7;
+}
+
+.media-grade-c-border {
+  border-top-color: #a855f7;
+}
+
+.media-grade-d {
+  background-color: #e11d48;
+  color: #fff1f2;
+}
+
+.media-grade-d-bar {
+  background-color: #f43f5e;
+}
+
+.media-grade-d-border {
+  border-top-color: #f43f5e;
+}
+
+.media-grade-unrated {
+  background-color: var(--secondary);
+  color: var(--secondary-foreground);
+}
+
+.media-grade-unrated-bar {
+  background-color: var(--muted-foreground);
+}
+
+.media-grade-unrated-border {
+  border-top-color: var(--border);
 }
 
 .card-stack-item {
@@ -364,7 +491,7 @@ html.is-animating .transition-fade {
 .card-stack-card {
   height: 144px;
   width: 340px;
-  touch-action: none;
+  touch-action: pan-y;
   background-color: var(--popover);
   background-image:
     linear-gradient(to bottom, var(--popover-foreground) 0.5px, transparent 0.3px),
