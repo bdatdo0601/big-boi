@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -24,7 +25,10 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
-const s3SiteManifestKey = ".bigboi-site-manifest.json"
+const (
+	s3SiteManifestKey = ".bigboi-site-manifest.json"
+	s3SyncConcurrency = 10
+)
 
 // S3API abstracts S3 operations needed for diff sync.
 type S3API interface {
@@ -58,27 +62,44 @@ func (c *AWSS3SyncClient) SyncDirectory(ctx context.Context, localDir, bucketNam
 	root := filepath.Clean(localDir)
 	remoteETags := make(map[string]string)
 
-	var token *string
-	for {
-		out, err := c.Client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
-			Bucket:            aws.String(bucketName),
-			ContinuationToken: token,
-		})
-		if err != nil {
-			return SiteSyncResult{}, err
-		}
-		for _, obj := range out.Contents {
-			if obj.Key != nil && obj.ETag != nil {
-				remoteETags[*obj.Key] = strings.Trim(*obj.ETag, `"`)
+	var (
+		listErr     error
+		prevManaged map[string]bool
+		prepWG      sync.WaitGroup
+	)
+	prepWG.Add(2)
+	go func() {
+		defer prepWG.Done()
+		var token *string
+		for {
+			out, err := c.Client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
+				Bucket:            aws.String(bucketName),
+				ContinuationToken: token,
+			})
+			if err != nil {
+				listErr = err
+				return
 			}
+			for _, obj := range out.Contents {
+				if obj.Key != nil && obj.ETag != nil {
+					remoteETags[*obj.Key] = strings.Trim(*obj.ETag, `"`)
+				}
+			}
+			if out.IsTruncated == nil || !*out.IsTruncated {
+				return
+			}
+			token = out.NextContinuationToken
 		}
-		if out.IsTruncated == nil || !*out.IsTruncated {
-			break
-		}
-		token = out.NextContinuationToken
+	}()
+	go func() {
+		defer prepWG.Done()
+		prevManaged = c.loadPreviousManagedKeys(ctx, bucketName)
+	}()
+	prepWG.Wait()
+	if listErr != nil {
+		return SiteSyncResult{}, listErr
 	}
 
-	prevManaged := c.loadPreviousManagedKeys(ctx, bucketName)
 	localFiles := make(map[string][]byte)
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -116,6 +137,7 @@ func (c *AWSS3SyncClient) SyncDirectory(ctx context.Context, localDir, bucketNam
 	sort.Strings(keys)
 
 	var res SiteSyncResult
+	var toUpload []string
 	for _, key := range keys {
 		body := localFiles[key]
 		sum := md5.Sum(body)
@@ -124,21 +146,10 @@ func (c *AWSS3SyncClient) SyncDirectory(ctx context.Context, localDir, bucketNam
 			res.SkippedFiles++
 			continue
 		}
-		ct := inferContentType(key)
-		cc := inferCacheControl(key)
-		if _, err := c.Client.PutObject(ctx, &s3.PutObjectInput{
-			Bucket:       aws.String(bucketName),
-			Key:          aws.String(key),
-			Body:         bytes.NewReader(body),
-			ContentType:  aws.String(ct),
-			CacheControl: aws.String(cc),
-		}); err != nil {
-			return res, fmt.Errorf("put s3://%s/%s: %w", bucketName, key, err)
-		}
-		res.UploadedFiles++
-		res.ChangedPaths = append(res.ChangedPaths, "/"+strings.TrimSuffix(key, "index.html"))
+		toUpload = append(toUpload, key)
 	}
 
+	var toDelete []string
 	for oldKey := range prevManaged {
 		if _, keep := localFiles[oldKey]; keep || oldKey == s3SiteManifestKey {
 			continue
@@ -147,14 +158,89 @@ func (c *AWSS3SyncClient) SyncDirectory(ctx context.Context, localDir, bucketNam
 		if strings.HasPrefix(oldKey, "images/") {
 			continue
 		}
-		if _, err := c.Client.DeleteObject(ctx, &s3.DeleteObjectInput{
-			Bucket: aws.String(bucketName),
-			Key:    aws.String(oldKey),
-		}); err != nil {
-			return res, fmt.Errorf("delete stale s3://%s/%s: %w", bucketName, oldKey, err)
+		toDelete = append(toDelete, oldKey)
+	}
+	sort.Strings(toDelete)
+
+	type syncTask struct {
+		isDelete bool
+		key      string
+	}
+	totalTasks := len(toUpload) + len(toDelete)
+	if totalTasks > 0 {
+		taskCh := make(chan syncTask, totalTasks)
+		for _, k := range toUpload {
+			taskCh <- syncTask{key: k}
 		}
-		res.DeletedFiles++
-		res.ChangedPaths = append(res.ChangedPaths, "/"+strings.TrimSuffix(oldKey, "index.html"))
+		for _, k := range toDelete {
+			taskCh <- syncTask{isDelete: true, key: k}
+		}
+		close(taskCh)
+
+		workCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+
+		var (
+			mu       sync.Mutex
+			firstErr error
+			wg       sync.WaitGroup
+		)
+		workers := min(s3SyncConcurrency, totalTasks)
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for task := range taskCh {
+					if workCtx.Err() != nil {
+						return
+					}
+					if !task.isDelete {
+						body := localFiles[task.key]
+						if _, putErr := c.Client.PutObject(workCtx, &s3.PutObjectInput{
+							Bucket:       aws.String(bucketName),
+							Key:          aws.String(task.key),
+							Body:         bytes.NewReader(body),
+							ContentType:  aws.String(inferContentType(task.key)),
+							CacheControl: aws.String(inferCacheControl(task.key)),
+						}); putErr != nil {
+							mu.Lock()
+							if firstErr == nil {
+								firstErr = fmt.Errorf("put s3://%s/%s: %w", bucketName, task.key, putErr)
+								cancel()
+							}
+							mu.Unlock()
+							return
+						}
+						mu.Lock()
+						res.UploadedFiles++
+						res.ChangedPaths = append(res.ChangedPaths, "/"+strings.TrimSuffix(task.key, "index.html"))
+						mu.Unlock()
+					} else {
+						if _, delErr := c.Client.DeleteObject(workCtx, &s3.DeleteObjectInput{
+							Bucket: aws.String(bucketName),
+							Key:    aws.String(task.key),
+						}); delErr != nil {
+							mu.Lock()
+							if firstErr == nil {
+								firstErr = fmt.Errorf("delete stale s3://%s/%s: %w", bucketName, task.key, delErr)
+								cancel()
+							}
+							mu.Unlock()
+							return
+						}
+						mu.Lock()
+						res.DeletedFiles++
+						res.ChangedPaths = append(res.ChangedPaths, "/"+strings.TrimSuffix(task.key, "index.html"))
+						mu.Unlock()
+					}
+				}
+			}()
+		}
+		wg.Wait()
+		if firstErr != nil {
+			return res, firstErr
+		}
+		sort.Strings(res.ChangedPaths)
 	}
 
 	if res.UploadedFiles > 0 || res.DeletedFiles > 0 {

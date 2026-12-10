@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bdatdo0601/big-boi/internal/model"
@@ -118,20 +119,14 @@ func PublishSite(ctx context.Context, cfg Config) (Outcome, error) {
 		}
 	}
 
-	invalidated := false
+	var paths []string
 	if cfg.CloudFront != nil && cfg.DistributionID != "" && cfg.DistributionID != "UNCONFIGURED" {
-		paths := syncRes.ChangedPaths
+		paths = syncRes.ChangedPaths
 		if len(paths) == 0 && buildReport.RenderedFiles > 0 {
 			paths = buildReport.ChangedPaths
 		}
 		if len(paths) > 20 {
 			paths = []string{"/*"}
-		}
-		if len(paths) > 0 {
-			if err := cfg.CloudFront.Invalidate(ctx, cfg.DistributionID, paths); err != nil {
-				return Outcome{}, fmt.Errorf("cloudfront invalidate: %w", err)
-			}
-			invalidated = true
 		}
 	}
 
@@ -140,35 +135,62 @@ func PublishSite(ctx context.Context, cfg Config) (Outcome, error) {
 	refs, _ := cfg.Repo.ListReferences(ctx, "public")
 	evts, _ := cfg.Repo.ListEvents(ctx, true)
 
-	if cfg.AppSync != nil && len(evts) > 0 {
-		if pe := model.ToPublicEvent(evts[0]); pe != nil {
-			_ = cfg.AppSync.Publish(ctx, "/public/events", map[string]any{
-				"kind":  "public.event",
-				"event": pe,
-			})
-		}
-	}
-
 	if err := cfg.Repo.MarkPostsPublished(ctx, nowISO); err != nil {
 		return Outcome{}, err
 	}
 
+	var (
+		invalidated bool
+		cfErr       error
+		postWG      sync.WaitGroup
+	)
+	if len(paths) > 0 {
+		postWG.Add(1)
+		go func() {
+			defer postWG.Done()
+			if err := cfg.CloudFront.Invalidate(ctx, cfg.DistributionID, paths); err != nil {
+				cfErr = fmt.Errorf("cloudfront invalidate: %w", err)
+				return
+			}
+			invalidated = true
+		}()
+	}
+	if cfg.AppSync != nil && len(evts) > 0 {
+		if pe := model.ToPublicEvent(evts[0]); pe != nil {
+			postWG.Add(1)
+			go func() {
+				defer postWG.Done()
+				_ = cfg.AppSync.Publish(ctx, "/public/events", map[string]any{
+					"kind":  "public.event",
+					"event": pe,
+				})
+			}()
+		}
+	}
 	if cfg.FleetEmitter != nil {
-		_ = cfg.FleetEmitter.Emit(ctx, FleetEventEnvelope{
-			Type:      "bigboi.public.published",
-			Source:    "plugin:big-boi",
-			Subject:   "public-site",
-			Severity:  "info",
-			Title:     "Published Big Boi public site",
-			DedupeKey: "publish:" + nowISO,
-			Payload: map[string]any{
-				"exportedPosts":      len(posts),
-				"exportedDocs":       len(docs),
-				"exportedReferences": len(refs),
-				"exportedEvents":     len(evts),
-				"uploadedFiles":      syncRes.UploadedFiles,
-			},
-		})
+		postWG.Add(1)
+		go func() {
+			defer postWG.Done()
+			_ = cfg.FleetEmitter.Emit(ctx, FleetEventEnvelope{
+				Type:      "bigboi.public.published",
+				Source:    "plugin:big-boi",
+				Subject:   "public-site",
+				Severity:  "info",
+				Title:     "Published Big Boi public site",
+				DedupeKey: "publish:" + nowISO,
+				Payload: map[string]any{
+					"exportedPosts":      len(posts),
+					"exportedDocs":       len(docs),
+					"exportedReferences": len(refs),
+					"exportedEvents":     len(evts),
+					"uploadedFiles":      syncRes.UploadedFiles,
+				},
+			})
+		}()
+	}
+	postWG.Wait()
+	if cfErr != nil {
+		return Outcome{}, cfErr
 	}
 
 	return Outcome{

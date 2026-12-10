@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,12 +20,15 @@ import (
 )
 
 type fakeS3API struct {
+	mu      sync.Mutex
 	objects map[string][]byte
 	puts    []string
 	deletes []string
 }
 
 func (f *fakeS3API) ListObjectsV2(_ context.Context, _ *s3.ListObjectsV2Input, _ ...func(*s3.Options)) (*s3.ListObjectsV2Output, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	var contents []s3types.Object
 	for k, v := range f.objects {
 		sum := md5.Sum(v)
@@ -39,7 +43,9 @@ func (f *fakeS3API) ListObjectsV2(_ context.Context, _ *s3.ListObjectsV2Input, _
 }
 
 func (f *fakeS3API) GetObject(_ context.Context, params *s3.GetObjectInput, _ ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
+	f.mu.Lock()
 	data, ok := f.objects[*params.Key]
+	f.mu.Unlock()
 	if !ok {
 		return nil, &s3types.NoSuchKey{}
 	}
@@ -48,14 +54,18 @@ func (f *fakeS3API) GetObject(_ context.Context, params *s3.GetObjectInput, _ ..
 
 func (f *fakeS3API) PutObject(_ context.Context, params *s3.PutObjectInput, _ ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
 	b, _ := io.ReadAll(params.Body)
+	f.mu.Lock()
 	f.objects[*params.Key] = b
 	f.puts = append(f.puts, *params.Key)
+	f.mu.Unlock()
 	return &s3.PutObjectOutput{}, nil
 }
 
 func (f *fakeS3API) DeleteObject(_ context.Context, params *s3.DeleteObjectInput, _ ...func(*s3.Options)) (*s3.DeleteObjectOutput, error) {
+	f.mu.Lock()
 	delete(f.objects, *params.Key)
 	f.deletes = append(f.deletes, *params.Key)
+	f.mu.Unlock()
 	return &s3.DeleteObjectOutput{}, nil
 }
 
@@ -136,6 +146,24 @@ func TestPublishSiteEndToEnd(t *testing.T) {
 	}
 	if outcome.UploadedFiles == 0 || !outcome.Invalidated || len(cf.paths) != 1 {
 		t.Fatalf("unexpected publish outcome: %+v cf=%+v", outcome, cf.paths)
+	}
+
+	// Second publish with no content changes (only a later timestamp) should upload 0 files and skip invalidation.
+	outcome2, err := PublishSite(ctx, Config{
+		Repo:           repo,
+		OutDir:         outDir,
+		CacheDir:       cacheDir,
+		SiteBucket:     "test-bucket",
+		DistributionID: "DIST123",
+		S3Sync:         &AWSS3SyncClient{Client: fake},
+		CloudFront:     cf,
+		Now:            time.Date(2026, 12, 9, 12, 5, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("PublishSite #2: %v", err)
+	}
+	if outcome2.UploadedFiles != 0 || outcome2.Invalidated || len(cf.paths) != 1 {
+		t.Fatalf("expected zero-upload no-op on PublishSite #2, got %+v cf=%+v", outcome2, cf.paths)
 	}
 }
 

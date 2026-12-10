@@ -231,12 +231,14 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 			HTML: htmlStr,
 		})
 	}
-	graph := content.BuildDocGraph(docs, nowISO)
+	docsTS := latestDocTimestamp(docs, "2026-01-01T00:00:00Z")
+	graph := content.BuildDocGraph(docs, docsTS)
 
+	eventsTS := latestEventTimestamp(publicEvents, "2026-01-01T00:00:00Z")
 	const eventPageSize = 50
 	firstPageCount := min(len(publicEvents), eventPageSize)
 	firstFeed := model.PublicEventFeed{
-		GeneratedAt: nowISO,
+		GeneratedAt: eventsTS,
 		Events:      publicEvents[:firstPageCount],
 		TotalCount:  len(publicEvents),
 		Page:        0,
@@ -268,18 +270,40 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 		if defaultResumeVariant != nil && defaultResumeVariant.DensityHint != "" {
 			densityHint = defaultResumeVariant.DensityHint
 		}
-		compiled, cErr := resume.PackSinglePageUSLetter(ctx, resumePortfolio, densityHint, opts.TypstRunner)
-		if cErr != nil {
-			if errors.Is(cErr, exec.ErrNotFound) || errors.Is(cErr, os.ErrNotExist) {
-				log.Printf("skipping /resume.pdf generation: %v", cErr)
-			} else {
-				return BuildReport{}, fmt.Errorf("compile default resume pdf: %w", cErr)
+		resumeInputHash := sha256HexBytes([]byte(templateEpochVersion + "|" + densityHint + "|" + mustJSON(resumePortfolio)))
+		resumePDFPath := filepath.Join(outDir, "resume.pdf")
+		fittedCachePath := filepath.Join(cacheDir, "resume-fitted.json")
+		if prevManifest.Version == templateEpochVersion &&
+			prevManifest.Hashes["resume.pdf:input"] == resumeInputHash &&
+			prevManifest.Hashes["resume.pdf"] != "" {
+			if _, statErr := os.Stat(resumePDFPath); statErr == nil {
+				hasResumePDF = true
+				nextManifest.Hashes["resume.pdf"] = prevManifest.Hashes["resume.pdf"]
+				nextManifest.Hashes["resume.pdf:input"] = resumeInputHash
+				if rawFitted, fErr := os.ReadFile(fittedCachePath); fErr == nil {
+					var fitted model.PublicPortfolio
+					if uErr := json.Unmarshal(rawFitted, &fitted); uErr == nil && fitted.Basic.Name != "" {
+						resumePortfolio = fitted
+					}
+				}
 			}
-		} else if len(compiled.PDFBytes) > 0 {
-			hasResumePDF = true
-			resumePortfolio = compiled.FittedResume
-			if err := writeHashedFile(outDir, "resume.pdf", compiled.PDFBytes, prevManifest, &nextManifest); err != nil {
-				return BuildReport{}, err
+		}
+		if !hasResumePDF {
+			compiled, cErr := resume.PackSinglePageUSLetter(ctx, resumePortfolio, densityHint, opts.TypstRunner)
+			if cErr != nil {
+				if errors.Is(cErr, exec.ErrNotFound) || errors.Is(cErr, os.ErrNotExist) {
+					log.Printf("skipping /resume.pdf generation: %v", cErr)
+				} else {
+					return BuildReport{}, fmt.Errorf("compile default resume pdf: %w", cErr)
+				}
+			} else if len(compiled.PDFBytes) > 0 {
+				hasResumePDF = true
+				resumePortfolio = compiled.FittedResume
+				if err := writeHashedFile(outDir, "resume.pdf", compiled.PDFBytes, prevManifest, &nextManifest); err != nil {
+					return BuildReport{}, err
+				}
+				nextManifest.Hashes["resume.pdf:input"] = resumeInputHash
+				_ = os.WriteFile(fittedCachePath, []byte(mustJSON(compiled.FittedResume)), 0o644)
 			}
 		}
 	}
@@ -392,7 +416,8 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 	}
 
 	// RSS XML.
-	rssBytes, err := buildRSSXML(posts, now)
+	postsTime := latestPostTime(posts, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	rssBytes, err := buildRSSXML(posts, postsTime)
 	if err != nil {
 		return report, err
 	}
@@ -418,7 +443,7 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 		end := min(start+eventPageSize, len(publicEvents))
 		hasMore := end < len(publicEvents)
 		pf := model.PublicEventFeed{
-			GeneratedAt: nowISO,
+			GeneratedAt: eventsTS,
 			Events:      publicEvents[start:end],
 			TotalCount:  len(publicEvents),
 			Page:        page,
@@ -467,6 +492,9 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 
 	// Clean up stale files previously built by us that are no longer emitted.
 	for oldRel := range prevManifest.Hashes {
+		if strings.Contains(oldRel, ":") {
+			continue
+		}
 		if _, keep := nextManifest.Hashes[oldRel]; !keep {
 			_ = os.Remove(filepath.Join(outDir, filepath.FromSlash(oldRel)))
 			report.RemovedFiles++
@@ -574,6 +602,66 @@ func saveBuildManifest(path string, m buildManifest) error {
 func sha256HexBytes(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
+}
+
+func latestTimestamp(fallback string, candidates ...string) string {
+	var bestTime time.Time
+	hasBest := false
+	for _, c := range candidates {
+		s := strings.TrimSpace(c)
+		if s == "" {
+			continue
+		}
+		if t, err := time.Parse(time.RFC3339, s); err == nil {
+			if !hasBest || t.After(bestTime) {
+				bestTime = t.UTC()
+				hasBest = true
+			}
+		}
+	}
+	if hasBest {
+		return bestTime.Format(time.RFC3339)
+	}
+	return fallback
+}
+
+func latestDocTimestamp(docs []model.Doc, fallback string) string {
+	vals := make([]string, 0, len(docs))
+	for _, d := range docs {
+		if d.Published {
+			vals = append(vals, d.UpdatedAt)
+		}
+	}
+	return latestTimestamp(fallback, vals...)
+}
+
+func latestEventTimestamp(evts []model.PublicEvent, fallback string) string {
+	vals := make([]string, 0, len(evts))
+	for _, e := range evts {
+		vals = append(vals, e.Timestamp)
+	}
+	return latestTimestamp(fallback, vals...)
+}
+
+func latestPostTime(posts []model.Post, fallback time.Time) time.Time {
+	vals := make([]string, 0, len(posts)*2)
+	for _, p := range posts {
+		if p.PublishedAt != "" {
+			vals = append(vals, p.PublishedAt)
+		}
+		if p.UpdatedAt != "" {
+			vals = append(vals, p.UpdatedAt)
+		}
+	}
+	ts := latestTimestamp("", vals...)
+	if ts == "" {
+		return fallback
+	}
+	parsed, err := time.Parse(time.RFC3339, ts)
+	if err != nil {
+		return fallback
+	}
+	return parsed.UTC()
 }
 
 func mustJSON(v any) string {
