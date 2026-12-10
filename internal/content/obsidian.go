@@ -2,19 +2,20 @@
 package content
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
-
-	"context"
-	"net/http"
 
 	"github.com/bdatdo0601/big-boi/internal/media"
 	"github.com/bdatdo0601/big-boi/internal/model"
@@ -274,37 +275,192 @@ func CollectMarkdownFiles(rootDir string) ([]string, error) {
 	return files, nil
 }
 
-// SyncObsidianPostsFolder reads Obsidian markdown posts and upserts them into repo.
-func SyncObsidianPostsFolder(ctx context.Context, postsDir string, repo *store.Repository) (int, error) {
-	files, err := CollectMarkdownFiles(postsDir)
+// DraftSyncResult summarizes one Obsidian drafts folder sync pass.
+type DraftSyncResult struct {
+	Synced  int `json:"synced"`
+	Deleted int `json:"deleted"`
+	Skipped int `json:"skipped"`
+}
+
+// IsPathWithin reports whether targetPath resides inside rootDir.
+func IsPathWithin(targetPath, rootDir string) bool {
+	if strings.TrimSpace(targetPath) == "" || strings.TrimSpace(rootDir) == "" {
+		return false
+	}
+	absRoot, err := filepath.Abs(rootDir)
 	if err != nil {
-		return 0, err
+		absRoot = filepath.Clean(rootDir)
 	}
-	synced := 0
+	absTarget, err := filepath.Abs(targetPath)
+	if err != nil {
+		absTarget = filepath.Clean(targetPath)
+	}
+	rel, err := filepath.Rel(absRoot, absTarget)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// MoveOrDeleteDraftFile removes a graduated draft file or moves it to archiveDir when configured.
+func MoveOrDeleteDraftFile(filePath, archiveDir string) error {
+	cleanSrc := strings.TrimSpace(filePath)
+	if cleanSrc == "" {
+		return nil
+	}
+	if _, err := os.Stat(cleanSrc); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	cleanArchive := strings.TrimSpace(archiveDir)
+	if cleanArchive == "" {
+		if err := os.Remove(cleanSrc); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	if err := os.MkdirAll(cleanArchive, 0o755); err != nil {
+		return err
+	}
+	base := filepath.Base(cleanSrc)
+	ext := filepath.Ext(base)
+	stem := strings.TrimSuffix(base, ext)
+	dst := filepath.Join(cleanArchive, base)
+	if _, err := os.Stat(dst); err == nil {
+		var suffix [3]byte
+		_, _ = rand.Read(suffix[:])
+		dst = filepath.Join(cleanArchive, fmt.Sprintf("%s-%s-%s%s", stem, time.Now().UTC().Format("20060102T150405"), hex.EncodeToString(suffix[:]), ext))
+	}
+	if err := os.Rename(cleanSrc, dst); err == nil {
+		return nil
+	}
+	raw, err := os.ReadFile(cleanSrc)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(dst, raw, 0o644); err != nil {
+		return err
+	}
+	if err := os.Remove(cleanSrc); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// SyncObsidianDraftsFolder syncs Markdown files in draftsDir as Obsidian drafts and prunes deleted draft records.
+func SyncObsidianDraftsFolder(ctx context.Context, draftsDir string, repo *store.Repository) (DraftSyncResult, error) {
+	var res DraftSyncResult
+	cleanDir := strings.TrimSpace(draftsDir)
+	if cleanDir == "" {
+		return res, nil
+	}
+	info, err := os.Stat(cleanDir)
+	if err != nil || !info.IsDir() {
+		return res, nil
+	}
+	files, err := CollectMarkdownFiles(cleanDir)
+	if err != nil {
+		return res, err
+	}
+
+	existingPosts, err := repo.ListPosts(ctx, false)
+	if err != nil {
+		return res, err
+	}
+	byPath := make(map[string]*model.Post, len(existingPosts))
+	byID := make(map[string]*model.Post, len(existingPosts))
+	for i := range existingPosts {
+		p := &existingPosts[i]
+		byID[p.ID] = p
+		if p.SourceFilePath != "" {
+			byPath[filepath.Clean(p.SourceFilePath)] = p
+		}
+	}
+
+	seenPaths := make(map[string]bool, len(files))
 	for _, path := range files {
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			return synced, err
+		cleanPath := filepath.Clean(path)
+		seenPaths[cleanPath] = true
+
+		raw, rErr := os.ReadFile(cleanPath)
+		if rErr != nil {
+			return res, rErr
 		}
-		post, _, err := ParsePostMarkdown(string(raw), path, "")
-		if err != nil {
-			return synced, err
+		fm, _, fmErr := ParseFrontmatter(string(raw))
+		if fmErr != nil {
+			return res, fmErr
 		}
-		existing, err := repo.GetPost(ctx, post.ID)
-		if err != nil {
-			return synced, err
+		post, _, pErr := ParsePostMarkdown(string(raw), cleanPath, "")
+		if pErr != nil {
+			return res, pErr
 		}
-		if existing != nil && existing.ContentHash != post.ContentHash {
-			post.HasUnpublishedChanges = true
-		} else if existing == nil && post.Published && post.Status == "published" {
-			post.HasUnpublishedChanges = true
+		if stringField(fm, "id", "") == "" {
+			relPath, relErr := filepath.Rel(cleanDir, cleanPath)
+			if relErr != nil {
+				relPath = filepath.Base(cleanPath)
+			}
+			post.ID = "post-obs-" + store.SHA256Hex(filepath.ToSlash(relPath))[:12]
 		}
-		if _, err := repo.UpsertPost(ctx, post); err != nil {
-			return synced, err
+
+		// Vault drafts always sync as drafts owned by Obsidian until graduated in Studio.
+		post.Source = "obsidian"
+		post.Status = "draft"
+		post.Published = false
+		post.PublishedAt = ""
+		post.SourceFilePath = cleanPath
+		post.HasUnpublishedChanges = false
+
+		existing := byPath[cleanPath]
+		if existing == nil {
+			existing = byID[post.ID]
 		}
-		synced++
+		if existing != nil {
+			if existing.Published || existing.Status == "published" {
+				res.Skipped++
+				continue
+			}
+			post.ID = existing.ID
+			if existing.ContentHash == post.ContentHash &&
+				existing.Title == post.Title &&
+				existing.Summary == post.Summary &&
+				existing.Kind == post.Kind &&
+				existing.Slug == post.Slug &&
+				existing.Status == "draft" &&
+				!existing.Published &&
+				filepath.Clean(existing.SourceFilePath) == cleanPath &&
+				slices.Equal(existing.Tags, post.Tags) {
+				res.Skipped++
+				continue
+			}
+		}
+
+		if _, uErr := repo.UpsertPost(ctx, post); uErr != nil {
+			return res, uErr
+		}
+		res.Synced++
 	}
-	return synced, nil
+
+	for _, existing := range existingPosts {
+		if existing.Source != "obsidian" || existing.SourceFilePath == "" || existing.Status != "draft" || existing.Published {
+			continue
+		}
+		if !IsPathWithin(existing.SourceFilePath, cleanDir) {
+			continue
+		}
+		if seenPaths[filepath.Clean(existing.SourceFilePath)] {
+			continue
+		}
+		if dErr := repo.DeletePost(ctx, existing.ID); dErr != nil && !errors.Is(dErr, store.ErrNotFound) {
+			return res, dErr
+		}
+		res.Deleted++
+	}
+	return res, nil
+}
+
+// SyncObsidianPostsFolder delegates to SyncObsidianDraftsFolder for callers expecting a post count.
+func SyncObsidianPostsFolder(ctx context.Context, postsDir string, repo *store.Repository) (int, error) {
+	res, err := SyncObsidianDraftsFolder(ctx, postsDir, repo)
+	return res.Synced, err
 }
 
 // SyncObsidianDocsFolder syncs Obsidian docs and builds wikilink graph targets.

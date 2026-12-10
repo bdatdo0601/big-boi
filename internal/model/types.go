@@ -21,6 +21,7 @@ type Post struct {
 	UpdatedAt             string   `json:"updatedAt"`
 	GiscusEnabled         bool     `json:"giscusEnabled"`
 	SourceFilePath        string   `json:"sourceFilePath,omitempty"`
+	SourceEventID         string   `json:"sourceEventId,omitempty"`
 	ContentHash           string   `json:"contentHash,omitempty"`
 	HasUnpublishedChanges bool     `json:"hasUnpublishedChanges"`
 }
@@ -434,9 +435,10 @@ type Event struct {
 	Tags         []string `json:"tags,omitempty"`
 	Public       bool     `json:"public"`
 	RuleAction   string   `json:"ruleAction,omitempty"`
-	RuleID       string   `json:"ruleId,omitempty"`
-	FleetEventID int64    `json:"fleetEventId,omitempty"`
-	Timestamp    string   `json:"timestamp"`
+	RuleID         string   `json:"ruleId,omitempty"`
+	FleetEventID   int64    `json:"fleetEventId,omitempty"`
+	PromotedPostID string   `json:"promotedPostId,omitempty"`
+	Timestamp      string   `json:"timestamp"`
 }
 
 // EventRuleAction constants control deterministic event pipeline curation.
@@ -464,11 +466,12 @@ type EventRule struct {
 	Repo         string   `json:"repo,omitempty"`
 	TitlePattern string   `json:"titlePattern,omitempty"`
 	AllowPrivate bool     `json:"allowPrivate,omitempty"`
-	Action       string   `json:"action"`
-	PublicKind   string   `json:"publicKind,omitempty"`
-	Tags         []string `json:"tags,omitempty"`
-	CreatedAt    string   `json:"createdAt"`
-	UpdatedAt    string   `json:"updatedAt"`
+	Action           string   `json:"action"`
+	PublicKind       string   `json:"publicKind,omitempty"`
+	PromoteToThought bool     `json:"promoteToThought,omitempty"`
+	Tags             []string `json:"tags,omitempty"`
+	CreatedAt        string   `json:"createdAt"`
+	UpdatedAt        string   `json:"updatedAt"`
 }
 
 // PublicEvent matches the public /data/events JSON feed shape.
@@ -534,4 +537,29 @@ type ChangelogEntry struct {
 type GalleryPhoto struct {
 	Key string `json:"key"`
 	URL string `json:"url"`
+}
+
+// MediaReview is stored in the "media_reviews" collection (Hall of Media).
+type MediaReview struct {
+	ID             string   `json:"id"`
+	Slug           string   `json:"slug"`
+	Title          string   `json:"title"`
+	MediaType      string   `json:"mediaType"`
+	Tags           []string `json:"tags,omitempty"`
+	Genres         []string `json:"genres,omitempty"`
+	Ended          bool     `json:"ended,omitempty"`
+	Rating         string   `json:"rating,omitempty"`
+	RatingValue    *float64 `json:"ratingValue,omitempty"`
+	Priority       *int     `json:"priority,omitempty"`
+	AddedDate      string   `json:"addedDate,omitempty"`
+	Consumed       bool     `json:"consumed"`
+	Started        bool     `json:"started"`
+	Status         string   `json:"status"`
+	Body           string   `json:"body,omitempty"`
+	PosterURL      string   `json:"posterUrl,omitempty"`
+	PosterAssetKey string   `json:"posterAssetKey,omitempty"`
+	PosterStatus   string   `json:"posterStatus,omitempty"`
+	SourceFilePath string   `json:"sourceFilePath,omitempty"`
+	ContentHash    string   `json:"contentHash,omitempty"`
+	UpdatedAt      string   `json:"updatedAt"`
 }

@@ -10,6 +10,7 @@ import {
   Radio,
   RefreshCw,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -17,6 +18,7 @@ import {
 import {
   createEventRule,
   deleteEventRule,
+  promoteEventToThought,
   reapplyEventRules,
   updateEventRule,
   type UpsertEventRulePayload,
@@ -52,6 +54,7 @@ export interface EventCuratorViewProps {
   readonly onPublicEventsChange: (events: PublicEvent[]) => void;
   readonly onRulesChange: (rules: EventRule[]) => void;
   readonly onRefreshEvents: () => Promise<void>;
+  readonly onPostPromoted?: (() => Promise<void>) | undefined;
   readonly onLocalEventMutation: () => void;
   readonly onToast: (message: string) => void;
 }
@@ -62,7 +65,7 @@ interface InlineStateFields {
   readonly publicEvents?: readonly PublicEvent[] | undefined;
 }
 
-type RightPanelTab = "types" | "preview";
+type RightPanelTab = "types" | "events" | "preview";
 
 type TypeFilterMode = "unhandled" | "all";
 
@@ -75,6 +78,7 @@ interface RuleFormState {
   readonly titlePattern: string;
   readonly action: EventRuleAction;
   readonly allowPrivate: boolean;
+  readonly promoteToThought: boolean;
   readonly publicKind: string;
   readonly priority: string;
   readonly tags: string;
@@ -90,6 +94,7 @@ const INITIAL_RULE_FORM: RuleFormState = {
   titlePattern: "",
   action: "auto_public",
   allowPrivate: false,
+  promoteToThought: false,
   publicKind: "",
   priority: "50",
   tags: "",
@@ -119,7 +124,12 @@ function actionLabel(action: EventRuleAction): string {
 }
 
 function formatReapplyMessage(prefix: string, summary: EventRulesReapplySummary): string {
-  return `${prefix} (evaluated ${String(summary.evaluated)}: ${String(summary.promoted)} promoted, ${String(summary.demoted)} demoted, ${String(summary.deleted)} removed).`;
+  const thoughtPart =
+    summary.thoughtsPromoted !== undefined && summary.thoughtsPromoted > 0
+      ? `, ${String(summary.thoughtsPromoted)} thoughts`
+      : "";
+
+  return `${prefix} (evaluated ${String(summary.evaluated)}: ${String(summary.promoted)} promoted, ${String(summary.demoted)} demoted, ${String(summary.deleted)} removed${thoughtPart}).`;
 }
 
 function collectRuleBadges(rule: EventRule): string[] {
@@ -151,6 +161,10 @@ function collectRuleBadges(rule: EventRule): string[] {
     badges.push("allowPrivate");
   }
 
+  if (rule.promoteToThought) {
+    badges.push("→ Thought");
+  }
+
   return badges;
 }
 
@@ -163,6 +177,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
     onPublicEventsChange,
     onRulesChange,
     onRefreshEvents,
+    onPostPromoted,
     onLocalEventMutation,
     onToast,
   } = props;
@@ -254,6 +269,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
       titlePattern: rule.titlePattern ?? "",
       action: rule.action,
       allowPrivate: Boolean(rule.allowPrivate),
+      promoteToThought: Boolean(rule.promoteToThought),
       publicKind: rule.publicKind ?? "",
       priority: String(rule.priority ?? 50),
       tags: rule.tags ? rule.tags.join(", ") : "",
@@ -272,6 +288,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
       titlePattern: preset.titlePattern,
       action: preset.action,
       allowPrivate: false,
+      promoteToThought: Boolean(preset.promoteToThought),
       publicKind: "",
       priority: String(preset.priority),
       tags: "",
@@ -373,6 +390,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
         allowPrivate: ruleForm.allowPrivate,
         action: ruleForm.action,
         publicKind: ruleForm.publicKind.trim() || undefined,
+        promoteToThought: ruleForm.promoteToThought,
         tags: parsedTags.length > 0 ? parsedTags : undefined,
       };
 
@@ -534,6 +552,32 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
       ...prev,
       [eventType]: !prev[eventType],
     }));
+  }
+
+  async function handlePromoteThought(ev: CuratedEvent): Promise<void> {
+    setBusyId(`thought:${ev.id}`);
+    onLocalEventMutation();
+
+    try {
+      const res = await promoteEventToThought(ev.id);
+      const nextEvents: CuratedEvent[] = [];
+
+      for (const item of events) {
+        nextEvents.push(item.id === res.event.id ? res.event : item);
+      }
+
+      onEventsChange(nextEvents);
+
+      if (onPostPromoted !== undefined) {
+        await onPostPromoted();
+      }
+
+      onToast(`Promoted "${res.post.frontmatter.title}" to a published Thought.`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Failed to promote event to thought.");
+    } finally {
+      setBusyId(null);
+    }
   }
 
   return (
@@ -747,6 +791,14 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
               <label className="inline-flex items-center gap-1.5">
                 <input
                   type="checkbox"
+                  checked={ruleForm.promoteToThought}
+                  onChange={(e) => setRuleForm({ ...ruleForm, promoteToThought: e.target.checked })}
+                />
+                Auto-promote to published Thought
+              </label>
+              <label className="inline-flex items-center gap-1.5">
+                <input
+                  type="checkbox"
                   checked={ruleForm.applyOnSave}
                   onChange={(e) => setRuleForm({ ...ruleForm, applyOnSave: e.target.checked })}
                 />
@@ -856,7 +908,11 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
               <Radio className="h-4 w-4 shrink-0 text-primary" />
             )}
             <h2 className="text-sm font-bold text-primary">
-              {rightTab === "types" ? "Observed Event Types" : "Public Stream Preview"}
+              {rightTab === "types"
+                ? "Observed Event Types"
+                : rightTab === "events"
+                  ? "All Stored Events"
+                  : "Public Stream Preview"}
             </h2>
           </div>
 
@@ -871,6 +927,17 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
               }`}
             >
               Types ({String(unhandledTypeGroups.length)})
+            </button>
+            <button
+              type="button"
+              onClick={() => setRightTab("events")}
+              className={`rounded px-2 py-1 font-semibold ${
+                rightTab === "events"
+                  ? "bg-muted text-primary"
+                  : "text-muted-foreground hover:text-primary"
+              }`}
+            >
+              Events ({String(events.length)})
             </button>
             <button
               type="button"
@@ -889,9 +956,11 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
         <p className="text-xs text-muted-foreground">
           {rightTab === "preview"
             ? "Formatted public feed preview exactly as visitors and AppSync subscribers see it."
-            : typeFilter === "unhandled"
-              ? "Observed event types without a matching rule. Auto-Publish or Ignore moves a type into Event Filter Rules."
-              : "All stored event types, including types already covered by an active filter rule."}
+            : rightTab === "events"
+              ? "Promote individual events (such as Bluesky posts) directly to published Thoughts."
+              : typeFilter === "unhandled"
+                ? "Observed event types without a matching rule. Auto-Publish or Ignore moves a type into Event Filter Rules, or expand samples to promote a Thought."
+                : "All stored event types, including types already covered by an active filter rule."}
         </p>
 
         {rightTab === "types" && (
@@ -1046,22 +1115,105 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
                       </button>
 
                       {isExpanded && (
-                        <ul className="mt-1.5 space-y-1 border-t border-border pt-1.5 text-[11px]">
-                          {group.recentEvents.map((ev) => (
-                            <li key={ev.id} className="min-w-0 space-y-0.5">
-                              <p className="break-words font-medium text-input [overflow-wrap:anywhere]">
-                                {ev.title}
-                              </p>
-                              <p className="text-[10px] text-muted-foreground">
-                                {ev.public ? "public" : "private"} &middot; {ev.repo || ev.source}{" "}
-                                &middot; {ev.timestamp.slice(0, 16)}
-                              </p>
-                            </li>
-                          ))}
+                        <ul className="mt-1.5 space-y-1.5 border-t border-border pt-1.5 text-[11px]">
+                          {group.recentEvents.map((ev) => {
+                            const thoughtBusy = busyId === `thought:${ev.id}`;
+
+                            const isPromoted =
+                              ev.promotedPostId !== undefined && ev.promotedPostId.length > 0;
+
+                            return (
+                              <li key={ev.id} className="min-w-0 space-y-1">
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0 flex-1">
+                                    <p className="break-words font-medium text-input [overflow-wrap:anywhere]">
+                                      {ev.title}
+                                    </p>
+                                    <p className="text-[10px] text-muted-foreground">
+                                      {ev.public ? "public" : "private"} &middot;{" "}
+                                      {ev.repo || ev.source} &middot; {ev.timestamp.slice(0, 16)}
+                                    </p>
+                                  </div>
+                                  {isPromoted ? (
+                                    <span className="shrink-0 rounded border border-success bg-popover px-1.5 py-0.5 text-[10px] font-semibold text-success">
+                                      Thought ✓
+                                    </span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={thoughtBusy}
+                                      onClick={() => void handlePromoteThought(ev)}
+                                      className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-popover px-1.5 py-0.5 text-[10px] font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
+                                    >
+                                      <Sparkles className="h-2.5 w-2.5 text-primary" />
+                                      Promote Thought
+                                    </button>
+                                  )}
+                                </div>
+                              </li>
+                            );
+                          })}
                         </ul>
                       )}
                     </div>
                   </div>
+                );
+              })}
+            </div>
+          )
+        ) : rightTab === "events" ? (
+          events.length === 0 ? (
+            <p className="rounded border border-dashed border-border p-4 text-xs text-muted-foreground">
+              No events recorded yet.
+            </p>
+          ) : (
+            <div className="max-h-[42rem] space-y-2 overflow-y-auto overflow-x-hidden pr-0.5">
+              {events.map((ev) => {
+                const thoughtBusy = busyId === `thought:${ev.id}`;
+                const isPromoted = ev.promotedPostId !== undefined && ev.promotedPostId.length > 0;
+
+                return (
+                  <article
+                    key={ev.id}
+                    className="min-w-0 space-y-1.5 overflow-hidden rounded border border-border bg-background/60 p-3 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                      <span className="min-w-0 truncate font-mono text-primary">
+                        {ev.rawType || ev.kind} &middot; {ev.source}
+                      </span>
+                      <span className="shrink-0">
+                        {ev.timestamp.slice(0, 16).replace("T", " ")}
+                      </span>
+                    </div>
+                    <p className="break-words font-semibold text-input [overflow-wrap:anywhere]">
+                      {ev.title}
+                    </p>
+                    {ev.summary !== undefined && ev.summary.length > 0 && (
+                      <p className="break-words text-[11px] text-muted-foreground [overflow-wrap:anywhere]">
+                        {ev.summary}
+                      </p>
+                    )}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <span className="text-[10px] text-muted-foreground">
+                        {ev.public ? "public" : "private"}
+                      </span>
+                      {isPromoted ? (
+                        <span className="rounded border border-success bg-popover px-2 py-0.5 text-[10px] font-semibold text-success">
+                          Promoted to Thought ✓
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={thoughtBusy}
+                          onClick={() => void handlePromoteThought(ev)}
+                          className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-1 text-[11px] font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
+                        >
+                          <Sparkles className="h-3 w-3 text-primary" />
+                          {thoughtBusy ? "Promoting..." : "Promote to Thought"}
+                        </button>
+                      )}
+                    </div>
+                  </article>
                 );
               })}
             </div>

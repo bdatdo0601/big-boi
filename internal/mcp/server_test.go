@@ -63,8 +63,8 @@ func TestMCPToolsAndHITLGuard(t *testing.T) {
 
 	listRes := callMCP(t, h, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
 	tools := listRes["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 17 {
-		t.Fatalf("expected 17 MCP tools, got %d", len(tools))
+	if len(tools) != 18 {
+		t.Fatalf("expected 18 MCP tools, got %d", len(tools))
 	}
 
 	// HITL guard on bigboi_publish_site without confirmPublic=true.
@@ -134,5 +134,11 @@ func TestMCPToolsAndHITLGuard(t *testing.T) {
 	ruleDelTxt := ruleDelRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
 	if !strings.Contains(ruleDelTxt, `"deleted": true`) {
 		t.Fatalf("unexpected delete rule output: %s", ruleDelTxt)
+	}
+
+	mediaListRes := callMCP(t, h, `{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"bigboi_list_media","arguments":{"status":"consumed"}}}`)
+	mediaListTxt := mediaListRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(mediaListTxt, "Andor") {
+		t.Fatalf("expected seeded consumed media in bigboi_list_media, got %s", mediaListTxt)
 	}
 }

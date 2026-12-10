@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { buildAppSyncSubprotocolHeader } from "../src/events.js";
+import { matchesMediaFilter } from "../src/media.js";
 import { buildReferenceTree } from "../src/references.js";
 
 describe("web-islands utilities", () => {
@@ -41,5 +42,32 @@ describe("web-islands utilities", () => {
 
     expect(header.startsWith("header-")).toBe(true);
     expect(header.includes("=")).toBe(false);
+  });
+
+  it("filters Hall of Media cards by status, type, genre, and query", () => {
+    const card = {
+      status: "queued",
+      mediaType: "TV-Series",
+      genres: ["Fantasy", "Drama"],
+      searchText: "frieren tv-series fantasy",
+    };
+
+    expect(
+      matchesMediaFilter(card, {
+        status: "queued",
+        mediaType: "TV-Series",
+        genre: "Fantasy",
+        query: "frie",
+      }),
+    ).toBe(true);
+
+    expect(
+      matchesMediaFilter(card, {
+        status: "consumed",
+        mediaType: "TV-Series",
+        genre: "Fantasy",
+        query: "",
+      }),
+    ).toBe(false);
   });
 });

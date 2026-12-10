@@ -28,6 +28,7 @@
     },
     "ruleId": { "type": "string" },
     "fleetEventId": { "type": "integer" },
+    "promotedPostId": { "type": "string" },
     "timestamp": { "type": "string", "minLength": 1 }
   }
 }

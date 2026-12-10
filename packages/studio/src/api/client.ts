@@ -3,6 +3,8 @@ import { z } from "zod";
 import {
   ArtifactSchema,
   MasterPortfolioSchema,
+  MediaReviewSchema,
+  ObsidianSyncResultSchema,
   PostDocumentSchema,
   PublicEventSchema,
   CuratedEventSchema,
@@ -13,6 +15,8 @@ import {
   type EventRuleAction,
   type EventRuleMatchMode,
   type EventRulesReapplySummary,
+  type MediaReview,
+  type ObsidianSyncResult,
   ReferenceSchema,
   ResumeVersionSchema,
   type Artifact,
@@ -77,6 +81,7 @@ const PublishResultSchema = z.object({
     exportedDocs: z.number(),
     exportedReferences: z.number(),
     exportedEvents: z.number(),
+    exportedMedia: z.number().optional(),
   }),
 });
 
@@ -183,6 +188,20 @@ export async function updatePost(
       body: JSON.stringify(patch),
     })
   ).post;
+}
+
+export async function deletePost(id: string): Promise<void> {
+  await fetchJson(
+    `/api/posts/${encodeURIComponent(id)}`,
+    z.object({ deleted: z.boolean(), id: z.string() }),
+    { method: "DELETE" },
+  );
+}
+
+export async function syncObsidianVault(): Promise<ObsidianSyncResult> {
+  return fetchJson("/api/obsidian/sync", ObsidianSyncResultSchema, {
+    method: "POST",
+  });
 }
 
 export async function getPortfolio(): Promise<MasterPortfolio | null> {
@@ -445,6 +464,7 @@ export interface UpsertEventRulePayload {
   readonly allowPrivate?: boolean | undefined;
   readonly action: EventRuleAction;
   readonly publicKind?: string | undefined;
+  readonly promoteToThought?: boolean | undefined;
   readonly tags?: readonly string[] | undefined;
 }
 
@@ -486,6 +506,64 @@ export async function deleteCuratedEvent(id: string): Promise<void> {
   await fetchJson(`/api/events/${encodeURIComponent(id)}`, DeleteAckSchema, {
     method: "DELETE",
   });
+}
+
+const PromoteThoughtResultSchema = z.object({
+  post: PostDocumentSchema,
+  event: CuratedEventSchema,
+});
+
+export async function promoteEventToThought(
+  id: string,
+): Promise<{ readonly post: PostDocument; readonly event: CuratedEvent }> {
+  return fetchJson(
+    `/api/events/${encodeURIComponent(id)}/promote-thought`,
+    PromoteThoughtResultSchema,
+    {
+      method: "POST",
+    },
+  );
+}
+
+const MediaReviewsResponseSchema = z.object({ media: z.array(MediaReviewSchema) });
+const MediaReviewSingleSchema = z.object({ media: MediaReviewSchema });
+
+export async function listMediaReviews(): Promise<MediaReview[]> {
+  return (await fetchJson("/api/media", MediaReviewsResponseSchema)).media;
+}
+
+export async function updateMediaReview(
+  id: string,
+  patch: {
+    readonly title?: string | undefined;
+    readonly body?: string | undefined;
+    readonly rating?: string | undefined;
+    readonly consumed?: boolean | undefined;
+    readonly started?: boolean | undefined;
+    readonly ended?: boolean | undefined;
+    readonly priority?: number | undefined;
+    readonly posterUrl?: string | undefined;
+  },
+): Promise<MediaReview> {
+  return (
+    await fetchJson(`/api/media/${encodeURIComponent(id)}`, MediaReviewSingleSchema, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(patch),
+    })
+  ).media;
+}
+
+export async function refreshMediaPoster(id: string): Promise<MediaReview> {
+  return (
+    await fetchJson(
+      `/api/media/${encodeURIComponent(id)}/refresh-poster`,
+      MediaReviewSingleSchema,
+      {
+        method: "POST",
+      },
+    )
+  ).media;
 }
 
 export async function listEventRules(): Promise<EventRule[]> {

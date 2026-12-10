@@ -96,6 +96,7 @@ type BundleCounts struct {
 	ExportedDocs       int `json:"exportedDocs"`
 	ExportedReferences int `json:"exportedReferences"`
 	ExportedEvents     int `json:"exportedEvents"`
+	ExportedMedia      int `json:"exportedMedia"`
 }
 
 // PublishSite builds the incremental SSG output, syncs S3 diffs, invalidates CloudFront, and notifies AppSync/Fleet.
@@ -143,6 +144,7 @@ func PublishSite(ctx context.Context, cfg Config) (Outcome, error) {
 	docs, _ := cfg.Repo.ListDocs(ctx)
 	refs, _ := cfg.Repo.ListReferences(ctx, "public")
 	evts, _ := cfg.Repo.ListEvents(ctx, true)
+	mediaItems, _ := cfg.Repo.ListMediaReviews(ctx)
 
 	if err := cfg.Repo.MarkPostsPublished(ctx, nowISO); err != nil {
 		return Outcome{}, err
@@ -192,6 +194,7 @@ func PublishSite(ctx context.Context, cfg Config) (Outcome, error) {
 					"exportedDocs":       len(docs),
 					"exportedReferences": len(refs),
 					"exportedEvents":     len(evts),
+					"exportedMedia":      len(mediaItems),
 					"uploadedFiles":      syncRes.UploadedFiles,
 				},
 			})
@@ -212,6 +215,7 @@ func PublishSite(ctx context.Context, cfg Config) (Outcome, error) {
 			ExportedDocs:       len(docs),
 			ExportedReferences: len(refs),
 			ExportedEvents:     len(evts),
+			ExportedMedia:      len(mediaItems),
 		},
 	}, nil
 }
@@ -307,9 +311,10 @@ func (r RawFleetBusEvent) EffectiveTags() []string {
 
 // EventEvaluation is the outcome of applying curation rules to a Fleet bus event.
 type EventEvaluation struct {
-	Action string       `json:"action"`
-	RuleID string       `json:"ruleId,omitempty"`
-	Event  *model.Event `json:"event,omitempty"`
+	Action           string       `json:"action"`
+	RuleID           string       `json:"ruleId,omitempty"`
+	PromoteToThought bool         `json:"promoteToThought,omitempty"`
+	Event            *model.Event `json:"event,omitempty"`
 }
 
 var allowedPublicRepos = map[string]bool{
@@ -445,14 +450,19 @@ func (c *CompiledRuleSet) Evaluate(raw RawFleetBusEvent) EventEvaluation {
 	if matchedRule != nil && len(matchedRule.Tags) > 0 {
 		tags = mergeUniqueTags(tags, matchedRule.Tags)
 	}
-	var ruleID string
+	var (
+		ruleID           string
+		promoteToThought bool
+	)
 	if matchedRule != nil {
 		ruleID = matchedRule.ID
+		promoteToThought = matchedRule.PromoteToThought
 	}
 
 	return EventEvaluation{
-		Action: action,
-		RuleID: ruleID,
+		Action:           action,
+		RuleID:           ruleID,
+		PromoteToThought: promoteToThought,
 		Event: &model.Event{
 			ID:           evtID,
 			Kind:         kind,
@@ -600,6 +610,7 @@ func (c *CompiledRuleSet) Reevaluate(evt model.Event) EventEvaluation {
 	eval := c.Evaluate(raw)
 	if eval.Event != nil {
 		eval.Event.ID = evt.ID
+		eval.Event.PromotedPostID = evt.PromotedPostID
 	}
 	return eval
 }

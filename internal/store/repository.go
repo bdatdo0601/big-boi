@@ -184,6 +184,11 @@ func (r *Repository) UpsertPost(ctx context.Context, p model.Post) (model.Post, 
 	return decodeRecord[model.Post](rec)
 }
 
+// DeletePost removes a post record by ID.
+func (r *Repository) DeletePost(ctx context.Context, id string) error {
+	return r.store.Delete(ctx, CollectionPosts, id)
+}
+
 // MarkPostsPublished clears hasUnpublishedChanges on published posts.
 func (r *Repository) MarkPostsPublished(ctx context.Context, publishedAt string) error {
 	posts, err := r.ListPosts(ctx, true)
@@ -550,6 +555,94 @@ func (r *Repository) SaveArtifact(ctx context.Context, art model.Artifact) (mode
 // DeleteArtifact removes one artifact record by ID.
 func (r *Repository) DeleteArtifact(ctx context.Context, id string) error {
 	return r.store.Delete(ctx, CollectionArtifacts, id)
+}
+
+// ListMediaReviews lists all media review items sorted by added date desc, priority desc, title asc.
+func (r *Repository) ListMediaReviews(ctx context.Context) ([]model.MediaReview, error) {
+	recs, err := listAllRecords(ctx, r.store, CollectionMediaReviews, nil)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]model.MediaReview, 0, len(recs))
+	for _, rec := range recs {
+		mr, decErr := decodeRecord[model.MediaReview](rec)
+		if decErr != nil {
+			return nil, decErr
+		}
+		out = append(out, mr)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].AddedDate != out[j].AddedDate {
+			return out[i].AddedDate > out[j].AddedDate
+		}
+		pi, pj := 0, 0
+		if out[i].Priority != nil {
+			pi = *out[i].Priority
+		}
+		if out[j].Priority != nil {
+			pj = *out[j].Priority
+		}
+		if pi != pj {
+			return pi > pj
+		}
+		return out[i].Title < out[j].Title
+	})
+	return out, nil
+}
+
+// GetMediaReview fetches one media review by ID or slug.
+func (r *Repository) GetMediaReview(ctx context.Context, idOrSlug string) (*model.MediaReview, error) {
+	rec, err := r.store.Get(ctx, CollectionMediaReviews, idOrSlug)
+	if err == nil {
+		mr, decErr := decodeRecord[model.MediaReview](rec)
+		if decErr != nil {
+			return nil, decErr
+		}
+		return &mr, nil
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+	items, listErr := r.ListMediaReviews(ctx)
+	if listErr != nil {
+		return nil, listErr
+	}
+	for i := range items {
+		if items[i].ID == idOrSlug || items[i].Slug == idOrSlug {
+			return &items[i], nil
+		}
+	}
+	return nil, nil
+}
+
+// UpsertMediaReview validates and saves a media review record.
+func (r *Repository) UpsertMediaReview(ctx context.Context, mr model.MediaReview) (model.MediaReview, error) {
+	if mr.MediaType == "" {
+		mr.MediaType = "Media"
+	}
+	if mr.Status == "" {
+		switch {
+		case mr.Consumed:
+			mr.Status = "consumed"
+		case mr.Started:
+			mr.Status = "started"
+		default:
+			mr.Status = "queued"
+		}
+	}
+	if strings.TrimSpace(mr.UpdatedAt) == "" {
+		mr.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	rec, err := r.store.Upsert(ctx, CollectionMediaReviews, mr.ID, mr)
+	if err != nil {
+		return model.MediaReview{}, err
+	}
+	return decodeRecord[model.MediaReview](rec)
+}
+
+// DeleteMediaReview removes one media review record by ID.
+func (r *Repository) DeleteMediaReview(ctx context.Context, id string) error {
+	return r.store.Delete(ctx, CollectionMediaReviews, id)
 }
 
 // KnowledgeSearch searches across collections using the underlying FTS5 store.

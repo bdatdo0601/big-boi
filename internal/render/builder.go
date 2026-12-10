@@ -257,6 +257,39 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 	docsTS := latestDocTimestamp(docs, "2026-01-01T00:00:00Z")
 	graph := content.BuildDocGraph(docs, docsTS)
 
+	mediaItems, err := b.repo.ListMediaReviews(ctx)
+	if err != nil {
+		return BuildReport{}, err
+	}
+	resolvedAssetMap := mergeAssetURLMaps(artifactURLByKey, publicAssetURLs)
+	renderedMedia := make([]templates.RenderedMediaReview, 0, len(mediaItems))
+	publicMedia := make([]model.MediaReview, 0, len(mediaItems))
+	for _, mr := range mediaItems {
+		posterURL := strings.TrimSpace(mr.PosterURL)
+		if mr.PosterAssetKey != "" {
+			if resolved := resolvedAssetMap[mr.PosterAssetKey]; resolved != "" {
+				posterURL = resolved
+			}
+		}
+		htmlStr := ""
+		if strings.TrimSpace(mr.Body) != "" {
+			renderedBody, rErr := b.md.RenderHTMLWithAssets(mr.Body, docs, publicAssetURLs)
+			if rErr != nil {
+				return BuildReport{}, fmt.Errorf("render media %s: %w", mr.Slug, rErr)
+			}
+			htmlStr = renderedBody
+		}
+		renderedMedia = append(renderedMedia, templates.RenderedMediaReview{
+			Review:    mr,
+			PosterURL: posterURL,
+			HTML:      htmlStr,
+		})
+		pubMR := mr
+		pubMR.PosterURL = posterURL
+		pubMR.SourceFilePath = ""
+		publicMedia = append(publicMedia, pubMR)
+	}
+
 	eventsTS := latestEventTimestamp(publicEvents, "2026-01-01T00:00:00Z")
 	const eventPageSize = 50
 	firstPageCount := min(len(publicEvents), eventPageSize)
@@ -418,6 +451,10 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 		templates.ReferencesPage(publicRefs, opts.Config)); err != nil {
 		return report, err
 	}
+	if err := renderTemplRoute("hall-of-media/index.html", []any{publicMedia, opts.Config},
+		templates.MediaPage(renderedMedia, opts.Config)); err != nil {
+		return report, err
+	}
 	if err := renderTemplRoute("portfolio/index.html", []any{publicPortfolio, opts.Config},
 		templates.PortfolioPage(publicPortfolio, opts.Config)); err != nil {
 		return report, err
@@ -449,7 +486,7 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 	}
 
 	// JSON data endpoints.
-	searchIndex := buildSearchIndex(posts, docs, publicRefs)
+	searchIndex := buildSearchIndex(posts, docs, publicRefs, publicMedia)
 	jsonFiles := map[string]any{
 		"data/portfolio.json":     publicPortfolio,
 		"data/resume.json":        resumePortfolio,
@@ -457,6 +494,7 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 		"data/docs.json":          docs,
 		"data/graph.json":         graph,
 		"data/references.json":    publicRefs,
+		"data/media.json":         publicMedia,
 		"data/gallery.json":       galleryPhotos,
 		"data/changelogs.json":    changelogs,
 		"data/search-index.json":  searchIndex,
@@ -748,8 +786,8 @@ func buildRSSXML(posts []model.Post, now time.Time) ([]byte, error) {
 	return append([]byte(xml.Header), body...), nil
 }
 
-func buildSearchIndex(posts []model.Post, docs []model.Doc, refs []model.PublicReference) []SearchIndexEntry {
-	out := make([]SearchIndexEntry, 0, len(posts)+len(docs)+len(refs))
+func buildSearchIndex(posts []model.Post, docs []model.Doc, refs []model.PublicReference, mediaItems []model.MediaReview) []SearchIndexEntry {
+	out := make([]SearchIndexEntry, 0, len(posts)+len(docs)+len(refs)+len(mediaItems))
 	for _, p := range posts {
 		out = append(out, SearchIndexEntry{
 			Type:    "post",
@@ -780,6 +818,16 @@ func buildSearchIndex(posts []model.Post, docs []model.Doc, refs []model.PublicR
 			URL:     "/reference",
 			Summary: r.Description,
 			Tags:    r.Tags,
+		})
+	}
+	for _, m := range mediaItems {
+		out = append(out, SearchIndexEntry{
+			Type:    "media",
+			ID:      m.ID,
+			Title:   m.Title,
+			URL:     "/hall-of-media",
+			Summary: m.MediaType,
+			Tags:    m.Genres,
 		})
 	}
 	return out

@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -17,8 +18,10 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -83,22 +86,28 @@ func (b *SSEBroker) Publish(eventType, dataJSON string) {
 
 // Config configures the Big Boi HTTP server.
 type Config struct {
-	Repo             *store.Repository
-	Auth             auth.Config
-	TokenVerifier    auth.TokenVerifier
-	ObsidianPostsDir string
-	MediaDir         string
-	MediaStore       media.ObjectStore
-	FleetUIURL       string
-	BlueskyHandle    string
-	BlueskyBaseURL   string
-	PublishConfig    publish.Config
-	FleetEmitter     publish.FleetEventEmitter
-	TypstRunner      resume.TypstRunner
-	HTTPClient       *http.Client
-	SSEBroker        *SSEBroker
-	OnPublish        func(ctx context.Context)
-	StudioFS         fs.FS
+	Repo               *store.Repository
+	Auth               auth.Config
+	TokenVerifier      auth.TokenVerifier
+	ObsidianPostsDir   string
+	ObsidianDraftsDir  string
+	ObsidianArchiveDir string
+	ObsidianMediaDir   string
+	ObsidianDocsDir    string
+	MediaDir           string
+	MediaStore         media.ObjectStore
+	PosterFetcher      content.PosterFetcher
+	SyncMutex          *sync.Mutex
+	FleetUIURL         string
+	BlueskyHandle      string
+	BlueskyBaseURL     string
+	PublishConfig      publish.Config
+	FleetEmitter       publish.FleetEventEmitter
+	TypstRunner        resume.TypstRunner
+	HTTPClient         *http.Client
+	SSEBroker          *SSEBroker
+	OnPublish          func(ctx context.Context)
+	StudioFS           fs.FS
 }
 
 // NewHandler constructs the HTTP mux for Studio, Auth, MCP, and Fleet webhooks.
@@ -123,10 +132,24 @@ func NewHandler(cfg Config) http.Handler {
 	if mediaStore == nil {
 		mediaStore = media.NewLocalObjectStore(cfg.MediaDir)
 	}
+	draftsDir := cmp.Or(strings.TrimSpace(cfg.ObsidianDraftsDir), strings.TrimSpace(cfg.ObsidianPostsDir))
+	syncMu := cfg.SyncMutex
+	if syncMu == nil {
+		syncMu = &sync.Mutex{}
+	}
+	posterFetcher := cfg.PosterFetcher
+	if posterFetcher == nil {
+		posterFetcher = &content.HTTPPosterFetcher{
+			TMDBAPIKey: os.Getenv("BIGBOI_TMDB_API_KEY"),
+			HTTPClient: cfg.HTTPClient,
+			MediaStore: mediaStore,
+			Repo:       cfg.Repo,
+		}
+	}
 
 	mcpHandler := mcp.Handler(mcp.Deps{
 		Repo:             cfg.Repo,
-		ObsidianPostsDir: cfg.ObsidianPostsDir,
+		ObsidianPostsDir: draftsDir,
 		MediaDir:         cfg.MediaDir,
 		MediaStore:       mediaStore,
 		PublishConfig:    cfg.PublishConfig,
@@ -217,6 +240,15 @@ func NewHandler(cfg Config) http.Handler {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
+		promotedPostID := saved.PromotedPostID
+		if eval.PromoteToThought {
+			if promotedPost, updatedEvt, pErr := promoteEventToThought(r.Context(), cfg.Repo, broker, saved); pErr == nil {
+				saved = updatedEvt
+				promotedPostID = promotedPost.ID
+			} else {
+				log.Printf("auto-promote thought for event %s warning: %v", saved.ID, pErr)
+			}
+		}
 		b, _ := json.Marshal(saved)
 		broker.Publish("event.projected", string(b))
 		livePublished := false
@@ -224,12 +256,13 @@ func NewHandler(cfg Config) http.Handler {
 			livePublished = publishLivePublicEvent(r.Context(), cfg.PublishConfig.AppSync, saved)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"projected":     saved.Public,
-			"public":        saved.Public,
-			"action":        eval.Action,
-			"ruleId":        eval.RuleID,
-			"id":            saved.ID,
-			"livePublished": livePublished,
+			"projected":      saved.Public,
+			"public":         saved.Public,
+			"action":         eval.Action,
+			"ruleId":         eval.RuleID,
+			"id":             saved.ID,
+			"promotedPostId": promotedPostID,
+			"livePublished":  livePublished,
 		})
 	})
 
@@ -988,17 +1021,11 @@ func NewHandler(cfg Config) http.Handler {
 			Body:                  in.BodyMDX,
 			UpdatedAt:             nowISO,
 			GiscusEnabled:         giscus,
+			ContentHash:           store.SHA256Hex(strings.TrimSpace(in.Title) + "\n" + in.Summary + "\n" + in.BodyMDX),
 			HasUnpublishedChanges: true,
 		}
 		if in.Publish {
 			post.PublishedAt = nowISO
-		}
-		if cfg.ObsidianPostsDir != "" {
-			fp := filepath.Join(cfg.ObsidianPostsDir, slug+".mdx")
-			post.SourceFilePath = fp
-			if hash, wErr := content.WritePostAtomically(fp, post, nil); wErr == nil {
-				post.ContentHash = hash
-			}
 		}
 		saved, err := cfg.Repo.UpsertPost(r.Context(), post)
 		if err != nil {
@@ -1036,6 +1063,8 @@ func NewHandler(cfg Config) http.Handler {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
 			return
 		}
+		wasPublished := existing.Published
+		linkedFile := strings.TrimSpace(existing.SourceFilePath)
 		nowISO := time.Now().UTC().Format(time.RFC3339)
 		if patch.Title != nil && strings.TrimSpace(*patch.Title) != "" {
 			existing.Title = strings.TrimSpace(*patch.Title)
@@ -1053,6 +1082,8 @@ func NewHandler(cfg Config) http.Handler {
 			existing.Status = *patch.Status
 		} else if existing.Published {
 			existing.Status = "published"
+		} else if patch.Publish != nil && !*patch.Publish {
+			existing.Status = "draft"
 		}
 		if patch.Summary != nil {
 			existing.Summary = *patch.Summary
@@ -1071,25 +1102,224 @@ func NewHandler(cfg Config) http.Handler {
 		}
 		existing.UpdatedAt = nowISO
 		existing.HasUnpublishedChanges = true
-		if cfg.ObsidianPostsDir != "" {
-			fp := existing.SourceFilePath
-			if fp == "" {
-				fp = filepath.Join(cfg.ObsidianPostsDir, existing.Slug+".mdx")
-				existing.SourceFilePath = fp
+		existing.ContentHash = store.SHA256Hex(existing.Title + "\n" + existing.Summary + "\n" + existing.Body)
+
+		graduating := !wasPublished && existing.Published && linkedFile != ""
+		if graduating {
+			existing.SourceFilePath = ""
+		} else if !existing.Published && linkedFile != "" {
+			var extra map[string]any
+			if rawPrev, rErr := os.ReadFile(linkedFile); rErr == nil {
+				if _, parsedExtra, pErr := content.ParsePostMarkdown(string(rawPrev), linkedFile, nowISO); pErr == nil {
+					extra = parsedExtra
+				}
 			}
-			if hash, wErr := content.WritePostAtomically(fp, *existing, nil); wErr == nil {
-				existing.ContentHash = hash
-			}
+			_, _ = content.WritePostAtomically(linkedFile, *existing, extra)
 		}
+
 		saved, err := cfg.Repo.UpsertPost(r.Context(), *existing)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
+		if graduating {
+			if mErr := content.MoveOrDeleteDraftFile(linkedFile, cfg.ObsidianArchiveDir); mErr != nil {
+				log.Printf("graduate obsidian draft %s warning: %v", linkedFile, mErr)
+			}
+		}
 		dto := saved.ToStudioPost()
 		b, _ := json.Marshal(dto)
 		broker.Publish("post.updated", string(b))
 		writeJSON(w, http.StatusOK, map[string]any{"post": dto})
+	}))
+
+	mux.HandleFunc("DELETE /api/posts/{id}", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		existing, err := cfg.Repo.GetPost(r.Context(), id)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if existing == nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "Post not found"})
+			return
+		}
+		if err := cfg.Repo.DeletePost(r.Context(), existing.ID); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if !existing.Published && strings.TrimSpace(existing.SourceFilePath) != "" {
+			if mErr := content.MoveOrDeleteDraftFile(existing.SourceFilePath, ""); mErr != nil {
+				log.Printf("remove deleted obsidian draft %s warning: %v", existing.SourceFilePath, mErr)
+			}
+		}
+		broker.Publish("post.deleted", existing.ID)
+		writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": existing.ID})
+	}))
+
+	mux.HandleFunc("POST /api/obsidian/sync", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		syncMu.Lock()
+		defer syncMu.Unlock()
+
+		draftsRes, err := content.SyncObsidianDraftsFolder(r.Context(), draftsDir, cfg.Repo)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		mediaRes, err := content.SyncObsidianMediaFolder(r.Context(), cfg.ObsidianMediaDir, cfg.Repo, mediaStore, posterFetcher)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		docsCount, _, err := content.SyncObsidianDocsFolder(r.Context(), cfg.ObsidianDocsDir, cfg.Repo, "")
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		attCount, err := content.SyncObsidianAttachments(r.Context(), draftsDir, cfg.ObsidianDocsDir, cfg.Repo, mediaStore)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		out := map[string]any{
+			"drafts":            draftsRes,
+			"media":             mediaRes,
+			"docsSynced":        docsCount,
+			"attachmentsSynced": attCount,
+		}
+		b, _ := json.Marshal(out)
+		broker.Publish("obsidian.synced", string(b))
+		if draftsRes.Synced > 0 || draftsRes.Deleted > 0 {
+			broker.Publish("post.updated", "{}")
+		}
+		if mediaRes.Synced > 0 || mediaRes.Deleted > 0 || mediaRes.PostersLoaded > 0 {
+			broker.Publish("media.updated", "{}")
+		}
+		writeJSON(w, http.StatusOK, out)
+	}))
+
+	mux.HandleFunc("GET /api/media", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		items, err := cfg.Repo.ListMediaReviews(r.Context())
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if items == nil {
+			items = []model.MediaReview{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"media": items})
+	}))
+
+	mux.HandleFunc("PATCH /api/media/{id}", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		existing, err := cfg.Repo.GetMediaReview(r.Context(), r.PathValue("id"))
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if existing == nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "Media item not found"})
+			return
+		}
+		var patch struct {
+			Title     *string  `json:"title"`
+			Body      *string  `json:"body"`
+			Rating    *string  `json:"rating"`
+			Consumed  *bool    `json:"consumed"`
+			Started   *bool    `json:"started"`
+			Ended     *bool    `json:"ended"`
+			Priority  *int     `json:"priority"`
+			PosterURL *string  `json:"posterUrl"`
+			Genres    []string `json:"genres"`
+			Tags      []string `json:"tags"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 2<<20)).Decode(&patch); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+			return
+		}
+		if patch.Title != nil && strings.TrimSpace(*patch.Title) != "" {
+			existing.Title = strings.TrimSpace(*patch.Title)
+		}
+		if patch.Body != nil {
+			existing.Body = *patch.Body
+		}
+		if patch.Rating != nil {
+			rStr, rVal := parseMediaRatingInput(*patch.Rating)
+			existing.Rating = rStr
+			existing.RatingValue = rVal
+		}
+		if patch.Consumed != nil {
+			existing.Consumed = *patch.Consumed
+		}
+		if patch.Started != nil {
+			existing.Started = *patch.Started
+		}
+		if patch.Ended != nil {
+			existing.Ended = *patch.Ended
+		}
+		if patch.Priority != nil {
+			p := *patch.Priority
+			existing.Priority = &p
+		}
+		if patch.Genres != nil {
+			existing.Genres = patch.Genres
+		}
+		if patch.Tags != nil {
+			existing.Tags = patch.Tags
+		}
+		if patch.PosterURL != nil {
+			trimmedURL := strings.TrimSpace(*patch.PosterURL)
+			existing.PosterURL = trimmedURL
+			if trimmedURL != "" {
+				existing.PosterAssetKey = ""
+				existing.PosterStatus = "manual"
+			}
+		}
+		switch {
+		case existing.Consumed:
+			existing.Status = "consumed"
+		case existing.Started:
+			existing.Status = "started"
+		default:
+			existing.Status = "queued"
+		}
+		existing.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+		saved, err := cfg.Repo.UpsertMediaReview(r.Context(), *existing)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		b, _ := json.Marshal(saved)
+		broker.Publish("media.updated", string(b))
+		writeJSON(w, http.StatusOK, map[string]any{"media": saved})
+	}))
+
+	mux.HandleFunc("POST /api/media/{id}/refresh-poster", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		existing, err := cfg.Repo.GetMediaReview(r.Context(), r.PathValue("id"))
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if existing == nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "Media item not found"})
+			return
+		}
+		poster, fErr := posterFetcher.FetchPoster(r.Context(), existing.ID, existing.Title, existing.MediaType)
+		if fErr != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": fErr.Error()})
+			return
+		}
+		existing.PosterAssetKey = poster.PosterAssetKey
+		existing.PosterURL = poster.PosterURL
+		existing.PosterStatus = poster.PosterStatus
+		existing.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+		saved, err := cfg.Repo.UpsertMediaReview(r.Context(), *existing)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		b, _ := json.Marshal(saved)
+		broker.Publish("media.updated", string(b))
+		writeJSON(w, http.StatusOK, map[string]any{"media": saved})
 	}))
 
 	mux.HandleFunc("GET /api/docs", requireAuth(func(w http.ResponseWriter, r *http.Request) {
@@ -1329,6 +1559,27 @@ func NewHandler(cfg Config) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 	}))
 
+	mux.HandleFunc("POST /api/events/{id}/promote-thought", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		existing, err := cfg.Repo.GetEvent(r.Context(), r.PathValue("id"))
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if existing == nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "event not found"})
+			return
+		}
+		post, updatedEvt, err := promoteEventToThought(r.Context(), cfg.Repo, broker, *existing)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"post":  post.ToStudioPost(),
+			"event": updatedEvt,
+		})
+	}))
+
 	mux.HandleFunc("GET /api/event-rules", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		rules, err := cfg.Repo.ListEventRules(r.Context())
 		if err != nil {
@@ -1400,18 +1651,19 @@ func NewHandler(cfg Config) http.Handler {
 			base = model.EventRule{ID: id, Enabled: true}
 		}
 		var patch struct {
-			Name         *string  `json:"name"`
-			Enabled      *bool    `json:"enabled"`
-			MatchMode    *string  `json:"matchMode"`
-			Source       *string  `json:"source"`
-			TypePattern  *string  `json:"typePattern"`
-			Repo         *string  `json:"repo"`
-			TitlePattern *string  `json:"titlePattern"`
-			Action       *string  `json:"action"`
-			AllowPrivate *bool    `json:"allowPrivate"`
-			PublicKind   *string  `json:"publicKind"`
-			Priority     *int     `json:"priority"`
-			Tags         []string `json:"tags"`
+			Name             *string  `json:"name"`
+			Enabled          *bool    `json:"enabled"`
+			MatchMode        *string  `json:"matchMode"`
+			Source           *string  `json:"source"`
+			TypePattern      *string  `json:"typePattern"`
+			Repo             *string  `json:"repo"`
+			TitlePattern     *string  `json:"titlePattern"`
+			Action           *string  `json:"action"`
+			AllowPrivate     *bool    `json:"allowPrivate"`
+			PublicKind       *string  `json:"publicKind"`
+			PromoteToThought *bool    `json:"promoteToThought"`
+			Priority         *int     `json:"priority"`
+			Tags             []string `json:"tags"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&patch); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
@@ -1446,6 +1698,9 @@ func NewHandler(cfg Config) http.Handler {
 		}
 		if patch.PublicKind != nil {
 			base.PublicKind = *patch.PublicKind
+		}
+		if patch.PromoteToThought != nil {
+			base.PromoteToThought = *patch.PromoteToThought
 		}
 		if patch.Priority != nil {
 			base.Priority = *patch.Priority
@@ -1689,14 +1944,15 @@ func nonEmpty(v, fallback string) string {
 }
 
 type reapplySummary struct {
-	Evaluated    int                 `json:"evaluated"`
-	Promoted     int                 `json:"promoted"`
-	Demoted      int                 `json:"demoted"`
-	Deleted      int                 `json:"deleted"`
-	Unchanged    int                 `json:"unchanged"`
-	Events       []model.Event       `json:"events"`
-	Rules        []model.EventRule   `json:"rules"`
-	PublicEvents []model.PublicEvent `json:"publicEvents"`
+	Evaluated        int                 `json:"evaluated"`
+	Promoted         int                 `json:"promoted"`
+	Demoted          int                 `json:"demoted"`
+	Deleted          int                 `json:"deleted"`
+	Unchanged        int                 `json:"unchanged"`
+	ThoughtsPromoted int                 `json:"thoughtsPromoted"`
+	Events           []model.Event       `json:"events"`
+	Rules            []model.EventRule   `json:"rules"`
+	PublicEvents     []model.PublicEvent `json:"publicEvents"`
 }
 
 type eventMutationOp struct {
@@ -1740,6 +1996,11 @@ func reapplyEventRules(ctx context.Context, repo *store.Repository, broker *SSEB
 	}
 	ops := make([]eventMutationOp, 0, len(evts))
 	promotedEvents := make([]model.Event, 0)
+	type thoughtCandidate struct {
+		summaryIdx int
+		evt        model.Event
+	}
+	thoughtCandidates := make([]thoughtCandidate, 0)
 	changed := false
 
 	for _, ev := range evts {
@@ -1757,9 +2018,13 @@ func reapplyEventRules(ctx context.Context, repo *store.Repository, broker *SSEB
 			ev.RuleID == nextEvt.RuleID &&
 			ev.Kind == nextEvt.Kind {
 			summary.Unchanged++
+			idx := len(summary.Events)
 			summary.Events = append(summary.Events, ev)
 			if pe := model.ToPublicEvent(ev); pe != nil {
 				summary.PublicEvents = append(summary.PublicEvents, *pe)
+			}
+			if eval.PromoteToThought && ev.PromotedPostID == "" {
+				thoughtCandidates = append(thoughtCandidates, thoughtCandidate{summaryIdx: idx, evt: ev})
 			}
 			continue
 		}
@@ -1771,15 +2036,26 @@ func reapplyEventRules(ctx context.Context, repo *store.Repository, broker *SSEB
 		}
 		evtCopy := nextEvt
 		ops = append(ops, eventMutationOp{upsert: &evtCopy})
+		idx := len(summary.Events)
 		summary.Events = append(summary.Events, nextEvt)
 		if pe := model.ToPublicEvent(nextEvt); pe != nil {
 			summary.PublicEvents = append(summary.PublicEvents, *pe)
+		}
+		if eval.PromoteToThought && nextEvt.PromotedPostID == "" {
+			thoughtCandidates = append(thoughtCandidates, thoughtCandidate{summaryIdx: idx, evt: nextEvt})
 		}
 		changed = true
 	}
 
 	if err := applyEventMutationOps(ctx, repo, ops); err != nil {
 		return summary, err
+	}
+	for _, cand := range thoughtCandidates {
+		if _, updatedEvt, pErr := promoteEventToThought(ctx, repo, broker, cand.evt); pErr == nil {
+			summary.Events[cand.summaryIdx] = updatedEvt
+			summary.ThoughtsPromoted++
+			changed = true
+		}
 	}
 	if appSync != nil && len(promotedEvents) > 0 {
 		go publishLivePublicEventsAsync(appSync, promotedEvents)
@@ -1788,6 +2064,110 @@ func reapplyEventRules(ctx context.Context, repo *store.Repository, broker *SSEB
 		broker.Publish("event.projected", "{}")
 	}
 	return summary, nil
+}
+
+func promoteEventToThought(ctx context.Context, repo *store.Repository, broker *SSEBroker, evt model.Event) (model.Post, model.Event, error) {
+	nowISO := time.Now().UTC().Format(time.RFC3339)
+	postID := "post-evt-" + store.SHA256Hex(evt.ID)[:12]
+	existingPost, err := repo.GetPost(ctx, postID)
+	if err != nil {
+		return model.Post{}, evt, err
+	}
+
+	slug := content.Slugify(evt.Title) + "-" + store.SHA256Hex(evt.ID)[:6]
+	publishedAt := cmp.Or(strings.TrimSpace(evt.Timestamp), nowISO)
+	if existingPost != nil {
+		if existingPost.Slug != "" {
+			slug = existingPost.Slug
+		}
+		if existingPost.PublishedAt != "" {
+			publishedAt = existingPost.PublishedAt
+		}
+	}
+
+	title := cmp.Or(strings.TrimSpace(evt.Title), "Thought")
+	body := strings.TrimSpace(evt.Summary)
+	if body == "" {
+		body = title
+	}
+	post := model.Post{
+		ID:                    postID,
+		Slug:                  slug,
+		Title:                 title,
+		Kind:                  "thought",
+		Source:                normalizePostSourceForEvent(evt),
+		Status:                "published",
+		Published:             true,
+		Summary:               strings.TrimSpace(evt.Summary),
+		Tags:                  evt.Tags,
+		Body:                  body,
+		ExternalURL:           strings.TrimSpace(evt.URL),
+		PublishedAt:           publishedAt,
+		UpdatedAt:             nowISO,
+		GiscusEnabled:         true,
+		SourceEventID:         evt.ID,
+		ContentHash:           store.SHA256Hex(title + "\n" + strings.TrimSpace(evt.Summary) + "\n" + body),
+		HasUnpublishedChanges: true,
+	}
+	savedPost, err := repo.UpsertPost(ctx, post)
+	if err != nil {
+		return model.Post{}, evt, err
+	}
+
+	updatedEvt := evt
+	if updatedEvt.PromotedPostID != savedPost.ID {
+		updatedEvt.PromotedPostID = savedPost.ID
+		savedEvt, err := repo.UpsertEvent(ctx, updatedEvt)
+		if err != nil {
+			return savedPost, updatedEvt, err
+		}
+		updatedEvt = savedEvt
+	}
+
+	if broker != nil {
+		postJSON, _ := json.Marshal(savedPost.ToStudioPost())
+		broker.Publish("post.updated", string(postJSON))
+		evtJSON, _ := json.Marshal(updatedEvt)
+		broker.Publish("event.projected", string(evtJSON))
+	}
+	return savedPost, updatedEvt, nil
+}
+
+func normalizePostSourceForEvent(evt model.Event) string {
+	ls := strings.ToLower(strings.TrimSpace(evt.Source))
+	lt := strings.ToLower(strings.TrimSpace(evt.RawType))
+	lk := strings.ToLower(strings.TrimSpace(evt.Kind))
+	switch {
+	case strings.Contains(ls, "bluesky") || strings.Contains(ls, "bsky") || strings.Contains(lt, "bluesky") || strings.Contains(lk, "bluesky"):
+		return "bluesky"
+	case evt.Repo != "" || strings.HasPrefix(lt, "github.") || strings.HasPrefix(lk, "github.") || strings.Contains(ls, "github"):
+		return "github"
+	case strings.Contains(ls, "instagram"):
+		return "instagram"
+	case strings.Contains(ls, "linkedin"):
+		return "linkedin"
+	case strings.Contains(ls, "notion"):
+		return "notion"
+	case ls == "x" || ls == "twitter":
+		return "x"
+	default:
+		return "manual"
+	}
+}
+
+func parseMediaRatingInput(raw string) (string, *float64) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	head := trimmed
+	if slash := strings.IndexByte(head, '/'); slash > 0 {
+		head = strings.TrimSpace(head[:slash])
+	}
+	if fv, err := strconv.ParseFloat(head, 64); err == nil {
+		return trimmed, &fv
+	}
+	return trimmed, nil
 }
 
 func applyEventMutationOps(ctx context.Context, repo *store.Repository, ops []eventMutationOp) error {

@@ -398,3 +398,78 @@ func TestBuilderResolvesAssetAndObsidianMarkdownImagesAndSkipsS3AssetCopy(t *tes
 		t.Fatalf("expected S3 /media/... artifact not copied to outDir/assets/, err=%v", err)
 	}
 }
+
+func TestBuilderEmitsHallOfMediaPageAndData(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	if err := store.SeedLocalStoreIfEmpty(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := repo.SaveArtifact(ctx, model.Artifact{
+		ID:         "media-poster-andor",
+		AssetKey:   "asset://media-poster-andor",
+		Kind:       "image",
+		Title:      "Andor Poster",
+		URL:        "/media/uploads/andor-poster.jpg",
+		Visibility: "public",
+		CreatedAt:  "2026-12-10T12:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	prio := 85
+	ratingVal := 9.2
+	if _, err := repo.UpsertMediaReview(ctx, model.MediaReview{
+		ID:             "media-seed-andor",
+		Slug:           "andor",
+		Title:          "Andor",
+		MediaType:      "TV-Series",
+		Genres:         []string{"Sci-Fi", "Thriller"},
+		Ended:          true,
+		Rating:         "9.2/10",
+		RatingValue:    &ratingVal,
+		Priority:       &prio,
+		AddedDate:      "2025-07-15",
+		Consumed:       true,
+		Started:        true,
+		Status:         "consumed",
+		Body:           "Tight **political thriller** pacing.",
+		PosterAssetKey: "asset://media-poster-andor",
+		PosterStatus:   "found",
+		UpdatedAt:      "2026-12-10T12:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	outDir := filepath.Join(t.TempDir(), "site")
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+	if _, err := NewBuilder(repo).Build(ctx, BuildOptions{
+		OutDir:   outDir,
+		CacheDir: cacheDir,
+		Now:      time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+
+	mediaHTML, err := os.ReadFile(filepath.Join(outDir, "hall-of-media/index.html"))
+	if err != nil {
+		t.Fatalf("missing hall-of-media/index.html: %v", err)
+	}
+	htmlStr := string(mediaHTML)
+	if !strings.Contains(htmlStr, "Hall of Media") ||
+		!strings.Contains(htmlStr, "Andor") ||
+		!strings.Contains(htmlStr, "/media/uploads/andor-poster.jpg") ||
+		!strings.Contains(htmlStr, "<strong>political thriller</strong>") {
+		t.Fatalf("unexpected hall-of-media HTML: %s", htmlStr)
+	}
+
+	mediaJSON, err := os.ReadFile(filepath.Join(outDir, "data/media.json"))
+	if err != nil || !strings.Contains(string(mediaJSON), `"posterUrl": "/media/uploads/andor-poster.jpg"`) {
+		t.Fatalf("unexpected data/media.json: err=%v body=%s", err, string(mediaJSON))
+	}
+}

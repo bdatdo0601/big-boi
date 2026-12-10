@@ -301,5 +301,49 @@ func SeedLocalStoreIfEmpty(ctx context.Context, repo *Repository) error {
 		}
 	}
 
+	prio85 := 85
+	prio75 := 75
+	rating9 := 9.2
+	mediaSeeds := []model.MediaReview{
+		{
+			ID:          "media-seed-andor",
+			Slug:        "andor",
+			Title:       "Andor",
+			MediaType:   "TV-Series",
+			Tags:        []string{"TV-Series", "Media"},
+			Genres:      []string{"Sci-Fi", "Thriller"},
+			Ended:       true,
+			Rating:      "9.2/10",
+			RatingValue: &rating9,
+			Priority:    &prio85,
+			AddedDate:   "2025-07-15",
+			Consumed:    true,
+			Started:     true,
+			Status:      "consumed",
+			Body:        "Tight political thriller pacing and lived-in production design.",
+			UpdatedAt:   now,
+		},
+		{
+			ID:        "media-seed-frieren",
+			Slug:      "frieren",
+			Title:     "Frieren: Beyond Journey's End",
+			MediaType: "TV-Series",
+			Tags:      []string{"TV-Series", "Media"},
+			Genres:    []string{"Fantasy"},
+			Ended:     false,
+			Priority:  &prio75,
+			AddedDate: "2025-07-15",
+			Consumed:  false,
+			Started:   false,
+			Status:    "queued",
+			UpdatedAt: now,
+		},
+	}
+	for _, mr := range mediaSeeds {
+		if _, err := repo.UpsertMediaReview(ctx, mr); err != nil {
+			return err
+		}
+	}
+
 	return nil
 }

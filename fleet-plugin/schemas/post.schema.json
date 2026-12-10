@@ -43,6 +43,7 @@
     "updatedAt": { "type": "string", "minLength": 1 },
     "giscusEnabled": { "type": "boolean" },
     "sourceFilePath": { "type": "string" },
+    "sourceEventId": { "type": "string" },
     "contentHash": { "type": "string" },
     "hasUnpublishedChanges": { "type": "boolean" }
   }

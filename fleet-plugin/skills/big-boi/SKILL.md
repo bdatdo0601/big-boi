@@ -10,7 +10,7 @@ Use `mcp__bigboi__bigboi_*` tools when Dat asks to save reading material, search
 ## Safety & Perimeter Rules
 
 1. **Private by default:** Always call `mcp__bigboi__bigboi_save_reference` with `visibility: "private"` unless Dat explicitly asks to make the item public.
-2. **Drafts only for writing:** Always call `mcp__bigboi__bigboi_upsert_post` (`published: false`) when creating blog posts or thoughts from ideas or saved references so Dat can review in Obsidian or Private Studio (`https://bigboi.fleet.datbdo.com`).
+2. **Drafts only for writing:** Always call `mcp__bigboi__bigboi_upsert_post` (`published: false`) when creating blog posts or thoughts from ideas or saved references so Dat can review in Private Studio (`https://bigboi.fleet.datbdo.com`).
 3. **Explicit HITL approval before publishing:** Never call `mcp__bigboi__bigboi_publish_site` with `confirmPublic: true` unless Dat explicitly confirms publishing publicly in the current turn or via `fleet assistant approvals`.
 4. **Never leak private evidence:** Private `evidence[]`, phone numbers, street addresses, and private references belong strictly inside the Private Realm.
 
@@ -24,7 +24,7 @@ Use `mcp__bigboi__bigboi_*` tools when Dat asks to save reading material, search
 - **"Draft a blog post idea around X"**:
   1. Call `mcp__bigboi__bigboi_search({ query: "<topic>" })` to pull related references and Obsidian context.
   2. Call `mcp__bigboi__bigboi_upsert_post({ title, kind: "article", summary, tags, body, published: false })`.
-  3. Share the Obsidian file path and Studio editor link (`https://bigboi.fleet.datbdo.com`).
+  3. Share the Studio editor link (`https://bigboi.fleet.datbdo.com`).
 - **"Tailor a 1-page US Letter resume for this job description / recruiter email"**:
   1. Call `mcp__bigboi__bigboi_get_portfolio()` and `mcp__bigboi__bigboi_search({ query: "<company or role skills>" })`.
   2. Optionally save/update a named variant via `mcp__bigboi__bigboi_upsert_resume_variant`.

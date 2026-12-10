@@ -18,6 +18,7 @@ var APEX_ONLY_PREFIXES = [
   "/resume",
   "/faq",
   "/events",
+  "/hall-of-media",
   "/changelogs",
   "/change-logs",
   "/documentations",

@@ -11,11 +11,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
 
 	"github.com/bdatdo0601/big-boi/internal/auth"
+	"github.com/bdatdo0601/big-boi/internal/content"
 	"github.com/bdatdo0601/big-boi/internal/publish"
 	"github.com/bdatdo0601/big-boi/internal/resume"
 	"github.com/bdatdo0601/big-boi/internal/store"
@@ -206,5 +208,143 @@ func TestServerAuthCRUDTailorAndPingCORS(t *testing.T) {
 	}
 	if _, statErr := os.Stat(patchOut.Artifact.FilePath); !os.IsNotExist(statErr) {
 		t.Fatalf("expected deleted file %s to be removed, err=%v", patchOut.Artifact.FilePath, statErr)
+	}
+}
+
+type mockServerPosterFetcher struct {
+	url string
+}
+
+func (m mockServerPosterFetcher) FetchPoster(_ context.Context, mediaID, _, _ string) (content.PosterResult, error) {
+	return content.PosterResult{
+		PosterAssetKey: "asset://media-poster-" + mediaID,
+		PosterURL:      m.url,
+		PosterStatus:   "found",
+	}, nil
+}
+
+func TestVaultDraftGraduationSyncDeleteAndMediaEndpoints(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+
+	tmpDir := t.TempDir()
+	draftsDir := filepath.Join(tmpDir, "vault-drafts")
+	archiveDir := filepath.Join(tmpDir, "vault-archive")
+	mediaVaultDir := filepath.Join(tmpDir, "vault-media")
+	if err := os.MkdirAll(draftsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(mediaVaultDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	draftPath := filepath.Join(draftsDir, "vault-idea.md")
+	if err := os.WriteFile(draftPath, []byte("---\ntitle: Vault Idea\n---\nDraft body from Obsidian."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mediaNotePath := filepath.Join(mediaVaultDir, "Severance.md")
+	if err := os.WriteFile(mediaNotePath, []byte("---\ntags:\n  - TV-Series\n  - Media\nGenre:\n  - Sci-Fi\nEnded: false\nRatings:\nPriority: 90\nAdded Date: 2025-07-15\nConsumed: false\nStarted: true\n---\nGreat premise."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	h := NewHandler(Config{
+		Repo: repo,
+		Auth: auth.Config{
+			SessionSecret: "test-secret",
+			DevBypassAuth: true,
+		},
+		ObsidianDraftsDir:  draftsDir,
+		ObsidianArchiveDir: archiveDir,
+		ObsidianMediaDir:   mediaVaultDir,
+		MediaDir:           filepath.Join(tmpDir, "media"),
+		PosterFetcher:      mockServerPosterFetcher{url: "/media/severance.jpg"},
+	})
+
+	// 1. POST /api/posts stores Studio post without creating any file in draftsDir.
+	recStudio := httptest.NewRecorder()
+	h.ServeHTTP(recStudio, httptest.NewRequest(http.MethodPost, "/api/posts", strings.NewReader(`{"title":"Studio Native","kind":"article","bodyMdx":"In DB only"}`)))
+	if recStudio.Code != http.StatusCreated {
+		t.Fatalf("POST /api/posts failed: %d %s", recStudio.Code, recStudio.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(draftsDir, "studio-native.mdx")); !os.IsNotExist(err) {
+		t.Fatalf("studio post must not write a file into Obsidian draftsDir")
+	}
+
+	// 2. POST /api/obsidian/sync imports vault draft and Hall of Media note.
+	recSync := httptest.NewRecorder()
+	h.ServeHTTP(recSync, httptest.NewRequest(http.MethodPost, "/api/obsidian/sync", nil))
+	if recSync.Code != http.StatusOK || !strings.Contains(recSync.Body.String(), `"synced":1`) {
+		t.Fatalf("POST /api/obsidian/sync failed: %d %s", recSync.Code, recSync.Body.String())
+	}
+
+	posts, err := repo.ListPosts(ctx, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vaultPostID string
+	for _, p := range posts {
+		if p.Title == "Vault Idea" {
+			vaultPostID = p.ID
+		}
+	}
+	if vaultPostID == "" {
+		t.Fatalf("expected Vault Idea post synced")
+	}
+
+	// 3. Publishing the Obsidian draft graduates it to Big Boi store and moves file to archiveDir.
+	recGrad := httptest.NewRecorder()
+	h.ServeHTTP(recGrad, httptest.NewRequest(http.MethodPatch, "/api/posts/"+vaultPostID, strings.NewReader(`{"publish":true}`)))
+	if recGrad.Code != http.StatusOK {
+		t.Fatalf("PATCH publish graduation failed: %d %s", recGrad.Code, recGrad.Body.String())
+	}
+	if _, err := os.Stat(draftPath); !os.IsNotExist(err) {
+		t.Fatalf("expected draft file moved out of draftsDir, err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(archiveDir, "vault-idea.md")); err != nil {
+		t.Fatalf("expected graduated draft file in archiveDir: %v", err)
+	}
+	gradPost, err := repo.GetPost(ctx, vaultPostID)
+	if err != nil || gradPost == nil || gradPost.SourceFilePath != "" || !gradPost.Published {
+		t.Fatalf("expected graduated post owned by Big Boi without SourceFilePath, got %+v err=%v", gradPost, err)
+	}
+
+	// 4. DELETE /api/posts/{id} removes post cleanly.
+	recDelPost := httptest.NewRecorder()
+	h.ServeHTTP(recDelPost, httptest.NewRequest(http.MethodDelete, "/api/posts/"+vaultPostID, nil))
+	if recDelPost.Code != http.StatusOK {
+		t.Fatalf("DELETE /api/posts failed: %d %s", recDelPost.Code, recDelPost.Body.String())
+	}
+
+	// 5. GET / PATCH / POST refresh-poster for Hall of Media.
+	recMediaList := httptest.NewRecorder()
+	h.ServeHTTP(recMediaList, httptest.NewRequest(http.MethodGet, "/api/media", nil))
+	if recMediaList.Code != http.StatusOK || !strings.Contains(recMediaList.Body.String(), "Severance") {
+		t.Fatalf("GET /api/media failed: %d %s", recMediaList.Code, recMediaList.Body.String())
+	}
+	var mediaListOut struct {
+		Media []struct {
+			ID string `json:"id"`
+		} `json:"media"`
+	}
+	if err := json.Unmarshal(recMediaList.Body.Bytes(), &mediaListOut); err != nil || len(mediaListOut.Media) != 1 {
+		t.Fatalf("decode /api/media: %+v err=%v", mediaListOut, err)
+	}
+	mediaID := mediaListOut.Media[0].ID
+
+	recMediaPatch := httptest.NewRecorder()
+	h.ServeHTTP(recMediaPatch, httptest.NewRequest(http.MethodPatch, "/api/media/"+mediaID, strings.NewReader(`{"consumed":true,"rating":"9.3/10","body":"Updated review"}`)))
+	if recMediaPatch.Code != http.StatusOK || !strings.Contains(recMediaPatch.Body.String(), `"status":"consumed"`) {
+		t.Fatalf("PATCH /api/media failed: %d %s", recMediaPatch.Code, recMediaPatch.Body.String())
+	}
+
+	recPoster := httptest.NewRecorder()
+	h.ServeHTTP(recPoster, httptest.NewRequest(http.MethodPost, "/api/media/"+mediaID+"/refresh-poster", nil))
+	if recPoster.Code != http.StatusOK || !strings.Contains(recPoster.Body.String(), `"posterStatus":"found"`) {
+		t.Fatalf("POST /api/media refresh-poster failed: %d %s", recPoster.Code, recPoster.Body.String())
 	}
 }

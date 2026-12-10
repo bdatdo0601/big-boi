@@ -95,6 +95,11 @@ var defaultLocalCollections = map[string]localCollectionSpec{
 		SearchFields: []string{"title", "caption", "assetKey"},
 		FilterFields: []string{"kind", "visibility", "gallery"},
 	},
+	CollectionMediaReviews: {
+		Schema:       "media_review.schema.json",
+		SearchFields: []string{"title", "mediaType", "genres", "tags", "body"},
+		FilterFields: []string{"status", "mediaType", "consumed", "started"},
+	},
 }
 
 type compiledLocalCollection struct {

@@ -271,4 +271,62 @@ func TestEventPipelineRoutesRulesAppSyncAndBlueskyPull(t *testing.T) {
 		t.Fatalf("expected inline events, rules, and formatted publicEvents in reapply response, got %s", recReapply.Body.String())
 	}
 	appSyncSpy.waitCount(t, 3)
+
+	// 9. Immediate Event -> Thought promotion (both manual endpoint and rule auto-promotion).
+	recPromoteThought := httptest.NewRecorder()
+	h.ServeHTTP(recPromoteThought, httptest.NewRequest(http.MethodPost, "/api/events/evt-pr-1/promote-thought", nil))
+	if recPromoteThought.Code != http.StatusOK || !strings.Contains(recPromoteThought.Body.String(), `"kind":"thought"`) || !strings.Contains(recPromoteThought.Body.String(), `"publish":true`) {
+		t.Fatalf("POST /api/events/evt-pr-1/promote-thought failed: %d %s", recPromoteThought.Code, recPromoteThought.Body.String())
+	}
+
+	// Idempotent repeat does not duplicate posts.
+	recPromoteRepeat := httptest.NewRecorder()
+	h.ServeHTTP(recPromoteRepeat, httptest.NewRequest(http.MethodPost, "/api/events/evt-pr-1/promote-thought", nil))
+	if recPromoteRepeat.Code != http.StatusOK {
+		t.Fatalf("repeat promote-thought failed: %d %s", recPromoteRepeat.Code, recPromoteRepeat.Body.String())
+	}
+
+	// Create a rule with promoteToThought: true for Bluesky events.
+	recThoughtRule := httptest.NewRecorder()
+	h.ServeHTTP(recThoughtRule, httptest.NewRequest(http.MethodPost, "/api/event-rules", strings.NewReader(`{
+		"id":"rule-bsky-thought",
+		"name":"Bluesky to Thought",
+		"enabled":true,
+		"matchMode":"regex",
+		"typePattern":"^bluesky\\.post$",
+		"action":"auto_public",
+		"promoteToThought":true,
+		"priority":95
+	}`)))
+	if recThoughtRule.Code != http.StatusCreated {
+		t.Fatalf("POST bluesky thought rule failed: %d %s", recThoughtRule.Code, recThoughtRule.Body.String())
+	}
+
+	recBskyEv := httptest.NewRecorder()
+	h.ServeHTTP(recBskyEv, httptest.NewRequest(http.MethodPost, "/internal/fleet-events", strings.NewReader(`{
+		"id":205,
+		"type":"bluesky.post",
+		"source":"bluesky",
+		"title":"Thinking out loud on Bluesky",
+		"summary":"Thinking out loud on Bluesky — full thread text",
+		"created_at":"2026-12-10T11:00:00Z",
+		"payload":{"url":"https://bsky.app/profile/datbdo.bsky.social/post/3kthought"}
+	}`)))
+	if recBskyEv.Code != http.StatusOK || !strings.Contains(recBskyEv.Body.String(), `"promotedPostId":"post-evt-`) {
+		t.Fatalf("expected auto-promoted thought post ID from bluesky rule, got %d %s", recBskyEv.Code, recBskyEv.Body.String())
+	}
+
+	posts, err := repo.ListPosts(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundThought := false
+	for _, p := range posts {
+		if p.Kind == "thought" && p.Source == "bluesky" && p.Published && strings.Contains(p.Body, "full thread text") {
+			foundThought = true
+		}
+	}
+	if !foundThought {
+		t.Fatalf("expected auto-promoted published bluesky thought in posts, got %+v", posts)
+	}
 }

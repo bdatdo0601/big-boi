@@ -178,7 +178,7 @@ func toolCatalog() []toolDefinition {
 		},
 		{
 			Name:        "bigboi_upsert_post",
-			Description: "Create or update an Obsidian Markdown post/thought (defaults to published=false draft).",
+			Description: "Create or update a blog post/thought in Studio store (defaults to published=false draft).",
 			InputSchema: objSchema(map[string]any{
 				"id":        map[string]any{"type": "string"},
 				"title":     map[string]any{"type": "string"},
@@ -309,10 +309,11 @@ func toolCatalog() []toolDefinition {
 				"repo":         map[string]any{"type": "string"},
 				"titlePattern": map[string]any{"type": "string"},
 				"action":       map[string]any{"type": "string", "enum": []string{"auto_public", "private_review", "ignore"}},
-				"allowPrivate": map[string]any{"type": "boolean"},
-				"publicKind":   map[string]any{"type": "string"},
-				"priority":     map[string]any{"type": "integer"},
-				"tags":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"allowPrivate":     map[string]any{"type": "boolean"},
+				"publicKind":       map[string]any{"type": "string"},
+				"promoteToThought": map[string]any{"type": "boolean"},
+				"priority":         map[string]any{"type": "integer"},
+				"tags":             map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 			}, "name", "action"),
 		},
 		{
@@ -321,6 +322,14 @@ func toolCatalog() []toolDefinition {
 			InputSchema: objSchema(map[string]any{
 				"id": map[string]any{"type": "string"},
 			}, "id"),
+		},
+		{
+			Name:        "bigboi_list_media",
+			Description: "List Hall of Media reviews and watchlist items, optionally filtered by status or mediaType.",
+			InputSchema: objSchema(map[string]any{
+				"status":    map[string]any{"type": "string", "enum": []string{"queued", "started", "consumed"}},
+				"mediaType": map[string]any{"type": "string"},
+			}),
 		},
 	}
 }
@@ -410,7 +419,7 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 			Slug:                  slug,
 			Title:                 in.Title,
 			Kind:                  kind,
-			Source:                "obsidian",
+			Source:                "studio",
 			Status:                status,
 			Published:             in.Published,
 			Summary:               in.Summary,
@@ -420,13 +429,6 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 			UpdatedAt:             nowISO,
 			GiscusEnabled:         true,
 			HasUnpublishedChanges: true,
-		}
-		if deps.ObsidianPostsDir != "" {
-			filePath := filepath.Join(deps.ObsidianPostsDir, slug+".mdx")
-			post.SourceFilePath = filePath
-			if hash, wErr := content.WritePostAtomically(filePath, post, nil); wErr == nil {
-				post.ContentHash = hash
-			}
 		}
 		saved, err := deps.Repo.UpsertPost(ctx, post)
 		if err != nil {
@@ -825,19 +827,20 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 
 	case "bigboi_upsert_event_rule":
 		var in struct {
-			ID           string   `json:"id"`
-			Name         string   `json:"name"`
-			Enabled      *bool    `json:"enabled"`
-			MatchMode    string   `json:"matchMode"`
-			Source       string   `json:"source"`
-			TypePattern  string   `json:"typePattern"`
-			Repo         string   `json:"repo"`
-			TitlePattern string   `json:"titlePattern"`
-			Action       string   `json:"action"`
-			AllowPrivate bool     `json:"allowPrivate"`
-			PublicKind   string   `json:"publicKind"`
-			Priority     int      `json:"priority"`
-			Tags         []string `json:"tags"`
+			ID               string   `json:"id"`
+			Name             string   `json:"name"`
+			Enabled          *bool    `json:"enabled"`
+			MatchMode        string   `json:"matchMode"`
+			Source           string   `json:"source"`
+			TypePattern      string   `json:"typePattern"`
+			Repo             string   `json:"repo"`
+			TitlePattern     string   `json:"titlePattern"`
+			Action           string   `json:"action"`
+			AllowPrivate     bool     `json:"allowPrivate"`
+			PublicKind       string   `json:"publicKind"`
+			PromoteToThought bool     `json:"promoteToThought"`
+			Priority         int      `json:"priority"`
+			Tags             []string `json:"tags"`
 		}
 		if err := json.Unmarshal(rawArgs, &in); err != nil {
 			return `{"error":"invalid arguments"}`, true
@@ -851,19 +854,20 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 			ruleID = "rule-" + randHex(6)
 		}
 		rule := model.EventRule{
-			ID:           ruleID,
-			Name:         strings.TrimSpace(in.Name),
-			Enabled:      enabled,
-			MatchMode:    strings.ToLower(strings.TrimSpace(in.MatchMode)),
-			Source:       strings.TrimSpace(in.Source),
-			TypePattern:  strings.TrimSpace(in.TypePattern),
-			Repo:         strings.TrimSpace(in.Repo),
-			TitlePattern: strings.TrimSpace(in.TitlePattern),
-			Action:       strings.TrimSpace(in.Action),
-			AllowPrivate: in.AllowPrivate,
-			PublicKind:   strings.TrimSpace(in.PublicKind),
-			Priority:     in.Priority,
-			Tags:         in.Tags,
+			ID:               ruleID,
+			Name:             strings.TrimSpace(in.Name),
+			Enabled:          enabled,
+			MatchMode:        strings.ToLower(strings.TrimSpace(in.MatchMode)),
+			Source:           strings.TrimSpace(in.Source),
+			TypePattern:      strings.TrimSpace(in.TypePattern),
+			Repo:             strings.TrimSpace(in.Repo),
+			TitlePattern:     strings.TrimSpace(in.TitlePattern),
+			Action:           strings.TrimSpace(in.Action),
+			AllowPrivate:     in.AllowPrivate,
+			PublicKind:       strings.TrimSpace(in.PublicKind),
+			PromoteToThought: in.PromoteToThought,
+			Priority:         in.Priority,
+			Tags:             in.Tags,
 		}
 		if err := publish.ValidateEventRule(rule); err != nil {
 			return errJSON(err), true
@@ -886,6 +890,28 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 			return errJSON(err), true
 		}
 		return prettyJSON(map[string]any{"deleted": true, "id": id}), false
+
+	case "bigboi_list_media":
+		var in struct {
+			Status    string `json:"status"`
+			MediaType string `json:"mediaType"`
+		}
+		_ = json.Unmarshal(rawArgs, &in)
+		items, err := deps.Repo.ListMediaReviews(ctx)
+		if err != nil {
+			return errJSON(err), true
+		}
+		filtered := make([]model.MediaReview, 0, len(items))
+		for _, item := range items {
+			if in.Status != "" && !strings.EqualFold(item.Status, strings.TrimSpace(in.Status)) {
+				continue
+			}
+			if in.MediaType != "" && !strings.EqualFold(item.MediaType, strings.TrimSpace(in.MediaType)) {
+				continue
+			}
+			filtered = append(filtered, item)
+		}
+		return prettyJSON(map[string]any{"media": filtered}), false
 
 	default:
 		return fmt.Sprintf(`{"error":"unknown tool: %s"}`, name), true

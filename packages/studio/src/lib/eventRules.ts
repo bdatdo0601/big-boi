@@ -23,6 +23,7 @@ export interface EventRulePreset {
   readonly repo: string;
   readonly titlePattern: string;
   readonly action: EventRuleAction;
+  readonly promoteToThought?: boolean | undefined;
   readonly priority: number;
 }
 
@@ -70,14 +71,15 @@ export const RULE_PRESETS: readonly EventRulePreset[] = [
   },
   {
     id: "preset-bluesky",
-    label: "All Bluesky",
-    name: "Auto-publish Bluesky posts",
+    label: "Bluesky → Thought",
+    name: "Auto-promote Bluesky posts to Thoughts",
     matchMode: "regex",
     typePattern: "^bluesky\\.",
     source: "",
     repo: "",
     titlePattern: "",
     action: "auto_public",
+    promoteToThought: true,
     priority: 55,
   },
   {

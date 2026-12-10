@@ -48,6 +48,7 @@ var PrimaryNav = []NavItem{
 	{Label: "Home", Path: "/"},
 	{Label: "Reference", Path: "/reference"},
 	{Label: "Blogs & Thoughts", Path: "/blogs"},
+	{Label: "Hall of Media", Path: "/hall-of-media"},
 	{Label: "Resume", Path: "/resume"},
 	{Label: "FAQ", Path: "/faq"},
 }
@@ -85,6 +86,68 @@ func isVideoMediaURL(rawURL string) bool {
 type RenderedDoc struct {
 	Doc  model.Doc
 	HTML string
+}
+
+// RenderedMediaReview pairs a MediaReview with its resolved poster URL and rendered Markdown review body.
+type RenderedMediaReview struct {
+	Review    model.MediaReview
+	PosterURL string
+	HTML      string
+}
+
+// CountMediaStatus returns the count of media items matching status.
+func CountMediaStatus(items []RenderedMediaReview, status string) int {
+	n := 0
+	for _, item := range items {
+		if item.Review.Status == status {
+			n++
+		}
+	}
+	return n
+}
+
+// UniqueMediaTypes returns sorted distinct media types across items.
+func UniqueMediaTypes(items []RenderedMediaReview) []string {
+	seen := make(map[string]bool)
+	var out []string
+	for _, item := range items {
+		t := strings.TrimSpace(item.Review.MediaType)
+		if t != "" && !seen[t] {
+			seen[t] = true
+			out = append(out, t)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// UniqueMediaGenres returns sorted distinct genres across items.
+func UniqueMediaGenres(items []RenderedMediaReview) []string {
+	seen := make(map[string]bool)
+	var out []string
+	for _, item := range items {
+		for _, g := range item.Review.Genres {
+			c := strings.TrimSpace(g)
+			if c != "" && !seen[c] {
+				seen[c] = true
+				out = append(out, c)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// MediaStatusLabel returns a human-friendly status badge label.
+func MediaStatusLabel(status string) string {
+	switch status {
+	case "consumed":
+		return "Completed"
+	case "started":
+		return "In Progress"
+	default:
+		return "Watchlist"
+	}
 }
 
 // FaqGroup groups FAQ entries by category.

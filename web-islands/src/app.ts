@@ -4,6 +4,7 @@ import { initBlogsIsland } from "./blogs.js";
 import { initEventsIsland } from "./events.js";
 import { initGraphIsland } from "./graph.js";
 import { initHeader } from "./header.js";
+import { initMediaIsland } from "./media.js";
 import { initMeshBanner, postCurrentEmbedContext } from "./mesh.js";
 import { initReferencesIsland } from "./references.js";
 import { initShareAndComments } from "./share.js";
@@ -13,6 +14,7 @@ function initPageIslands(): void {
   initHeader();
   initHomePhysics();
   initBlogsIsland();
+  initMediaIsland();
   initReferencesIsland();
   initEventsIsland();
   initGraphIsland();

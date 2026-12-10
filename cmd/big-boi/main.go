@@ -141,16 +141,20 @@ func runServe(args []string) error {
 
 	dataDir := *dataDirFlag
 	mediaDir := envOrDefault("BIGBOI_MEDIA_DIR", filepath.Join(dataDir, "media"))
-	postsDir := envOrDefault("BIGBOI_OBSIDIAN_POSTS_DIR", filepath.Join(dataDir, "obsidian", "posts"))
-	docsDir := envOrDefault("BIGBOI_OBSIDIAN_DOCS_DIR", filepath.Join(dataDir, "obsidian", "docs"))
 	outDir := envOrDefault("BIGBOI_PUBLIC_OUT_DIR", filepath.Join(dataDir, "public-dist"))
 	cacheDir := filepath.Join(dataDir, "ssg-cache")
 
-	for _, dir := range []string{dataDir, mediaDir, postsDir, docsDir, outDir, cacheDir} {
+	for _, dir := range []string{dataDir, mediaDir, outDir, cacheDir} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
 	}
+
+	vaultRoot := expandHome(os.Getenv("BIGBOI_OBSIDIAN_VAULT_DIR"))
+	draftsDir := resolveVaultDir(vaultRoot, firstNonEmptyEnv("BIGBOI_OBSIDIAN_DRAFTS_DIR", "BIGBOI_OBSIDIAN_POSTS_DIR"))
+	archiveDir := resolveVaultDir(vaultRoot, os.Getenv("BIGBOI_OBSIDIAN_ARCHIVE_DIR"))
+	mediaVaultDir := resolveVaultDir(vaultRoot, os.Getenv("BIGBOI_OBSIDIAN_MEDIA_DIR"))
+	docsDir := resolveVaultDir(vaultRoot, os.Getenv("BIGBOI_OBSIDIAN_DOCS_DIR"))
 
 	repo, closeStore, err := openStoreAndRepo(ctx, *local, dataDir)
 	if err != nil {
@@ -179,17 +183,15 @@ func runServe(args []string) error {
 		}
 	}
 
-	if _, err := content.SyncObsidianPostsFolder(ctx, postsDir, repo); err != nil {
-		log.Printf("obsidian posts sync warning: %v", err)
+	posterFetcher := &content.HTTPPosterFetcher{
+		TMDBAPIKey: os.Getenv("BIGBOI_TMDB_API_KEY"),
+		MediaStore: mediaStore,
+		Repo:       repo,
 	}
-	if _, _, err := content.SyncObsidianDocsFolder(ctx, docsDir, repo, ""); err != nil {
-		log.Printf("obsidian docs sync warning: %v", err)
-	}
-	if syncedAtt, aErr := content.SyncObsidianAttachments(ctx, postsDir, docsDir, repo, mediaStore); aErr != nil {
-		log.Printf("obsidian attachments sync warning: %v", aErr)
-	} else if syncedAtt > 0 {
-		log.Printf("synced %d obsidian attachments", syncedAtt)
-	}
+	obsidianSyncMu := &sync.Mutex{}
+	sseBroker := server.NewSSEBroker()
+
+	runObsidianSyncPass(ctx, obsidianSyncMu, draftsDir, mediaVaultDir, docsDir, repo, mediaStore, posterFetcher, sseBroker)
 
 	var s3Sync publish.S3SyncClient
 	var cfInv publish.CloudFrontInvalidator
@@ -272,15 +274,21 @@ func runServe(args []string) error {
 			SessionSecret: sessionSecret,
 			DevBypassAuth: devBypass,
 		},
-		ObsidianPostsDir: postsDir,
-		MediaDir:         mediaDir,
-		MediaStore:       mediaStore,
-		FleetUIURL:       envOrDefault("FLEET_UI_URL", "https://fleet.datbdo.com"),
-		BlueskyHandle:    os.Getenv("BIGBOI_BLUESKY_HANDLE"),
-		BlueskyBaseURL:   os.Getenv("BIGBOI_BLUESKY_BASE_URL"),
-		PublishConfig:    pubCfg,
-		FleetEmitter:     fleetEmitter,
-		TypstRunner:      typstRunner,
+		ObsidianDraftsDir:  draftsDir,
+		ObsidianArchiveDir: archiveDir,
+		ObsidianMediaDir:   mediaVaultDir,
+		ObsidianDocsDir:    docsDir,
+		MediaDir:           mediaDir,
+		MediaStore:         mediaStore,
+		PosterFetcher:      posterFetcher,
+		SyncMutex:          obsidianSyncMu,
+		SSEBroker:          sseBroker,
+		FleetUIURL:         envOrDefault("FLEET_UI_URL", "https://fleet.datbdo.com"),
+		BlueskyHandle:      os.Getenv("BIGBOI_BLUESKY_HANDLE"),
+		BlueskyBaseURL:     os.Getenv("BIGBOI_BLUESKY_BASE_URL"),
+		PublishConfig:      pubCfg,
+		FleetEmitter:       fleetEmitter,
+		TypstRunner:        typstRunner,
 	})
 
 	// Optional SQS ingest worker in production mode.
@@ -293,6 +301,23 @@ func runServe(args []string) error {
 
 	var wg sync.WaitGroup
 	errCh := make(chan error, 2)
+
+	if draftsDir != "" || mediaVaultDir != "" || docsDir != "" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ticker := time.NewTicker(30 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					runObsidianSyncPass(ctx, obsidianSyncMu, draftsDir, mediaVaultDir, docsDir, repo, mediaStore, posterFetcher, sseBroker)
+				}
+			}
+		}()
+	}
 
 	studioAddr := *host + ":" + *port
 	studioSrv := &http.Server{
@@ -598,4 +623,71 @@ func firstNonEmptyEnv(keys ...string) string {
 		}
 	}
 	return ""
+}
+
+func expandHome(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if trimmed == "~" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			return home
+		}
+		return trimmed
+	}
+	if strings.HasPrefix(trimmed, "~/") || strings.HasPrefix(trimmed, `~\`) {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			return filepath.Join(home, trimmed[2:])
+		}
+	}
+	return filepath.Clean(trimmed)
+}
+
+func resolveVaultDir(vaultRoot, configured string) string {
+	expanded := expandHome(configured)
+	if expanded == "" {
+		return ""
+	}
+	if filepath.IsAbs(expanded) || vaultRoot == "" {
+		return filepath.Clean(expanded)
+	}
+	return filepath.Join(vaultRoot, expanded)
+}
+
+func runObsidianSyncPass(
+	ctx context.Context,
+	mu *sync.Mutex,
+	draftsDir, mediaVaultDir, docsDir string,
+	repo *store.Repository,
+	mediaStore media.ObjectStore,
+	posterFetcher content.PosterFetcher,
+	broker *server.SSEBroker,
+) {
+	if draftsDir == "" && mediaVaultDir == "" && docsDir == "" {
+		return
+	}
+	mu.Lock()
+	defer mu.Unlock()
+
+	if draftsRes, err := content.SyncObsidianDraftsFolder(ctx, draftsDir, repo); err != nil {
+		log.Printf("obsidian drafts sync warning: %v", err)
+	} else if (draftsRes.Synced > 0 || draftsRes.Deleted > 0) && broker != nil {
+		broker.Publish("post.updated", "{}")
+	}
+
+	if mediaRes, err := content.SyncObsidianMediaFolder(ctx, mediaVaultDir, repo, mediaStore, posterFetcher); err != nil {
+		log.Printf("obsidian media sync warning: %v", err)
+	} else if (mediaRes.Synced > 0 || mediaRes.Deleted > 0 || mediaRes.PostersLoaded > 0) && broker != nil {
+		broker.Publish("media.updated", "{}")
+	}
+
+	if _, _, err := content.SyncObsidianDocsFolder(ctx, docsDir, repo, ""); err != nil {
+		log.Printf("obsidian docs sync warning: %v", err)
+	}
+	if syncedAtt, aErr := content.SyncObsidianAttachments(ctx, draftsDir, docsDir, repo, mediaStore); aErr != nil {
+		log.Printf("obsidian attachments sync warning: %v", aErr)
+	} else if syncedAtt > 0 {
+		log.Printf("synced %d obsidian attachments", syncedAtt)
+	}
 }

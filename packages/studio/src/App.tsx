@@ -3,6 +3,7 @@ import {
   Bookmark,
   Briefcase,
   FileText,
+  Film,
   Images,
   Lock,
   MessageSquare,
@@ -17,6 +18,7 @@ import {
   listArtifacts,
   listCuratedEvents,
   listEventRules,
+  listMediaReviews,
   listPosts,
   listPublicEventsPreview,
   listReferences,
@@ -29,6 +31,7 @@ import type {
   CuratedEvent,
   EventRule,
   MasterPortfolio,
+  MediaReview,
   PostDocument,
   PublicEvent,
   Reference,
@@ -38,11 +41,12 @@ import { AssistantPanel, type StudioEmbedContext } from "./components/AssistantP
 import { BlogEditorView } from "./components/BlogEditorView.js";
 import { EventCuratorView } from "./components/EventCuratorView.js";
 import { GalleryView } from "./components/GalleryView.js";
+import { MediaView } from "./components/MediaView.js";
 import { PortfolioView } from "./components/PortfolioView.js";
 import { ReferencesEventsView } from "./components/ReferencesEventsView.js";
 import { ResumeStudioView } from "./components/ResumeStudioView.js";
 
-type StudioTab = "posts" | "gallery" | "portfolio" | "resumes" | "references" | "events";
+type StudioTab = "posts" | "media" | "gallery" | "portfolio" | "resumes" | "references" | "events";
 
 export function App() {
   const [auth, setAuth] = useState<AuthMeResponse | null>(null);
@@ -64,6 +68,7 @@ export function App() {
   const [events, setEvents] = useState<PublicEvent[]>([]);
   const [curatedEvents, setCuratedEvents] = useState<CuratedEvent[]>([]);
   const [eventRules, setEventRules] = useState<EventRule[]>([]);
+  const [mediaReviews, setMediaReviews] = useState<MediaReview[]>([]);
   const suppressEventsSseUntilRef = useRef<number>(0);
 
   const applyCuratedEventsUpdate = useCallback((nextCurated: CuratedEvent[]) => {
@@ -116,6 +121,7 @@ export function App() {
       nextEvents,
       nextCuratedEvents,
       nextEventRules,
+      nextMedia,
     ] = await Promise.all([
       listPosts(),
       getPortfolio(),
@@ -125,6 +131,7 @@ export function App() {
       listPublicEventsPreview(),
       listCuratedEvents(),
       listEventRules(),
+      listMediaReviews(),
     ]);
 
     setPosts(nextPosts);
@@ -135,6 +142,7 @@ export function App() {
     setEvents(nextEvents);
     setCuratedEvents(nextCuratedEvents);
     setEventRules(nextEventRules);
+    setMediaReviews(nextMedia);
   }, []);
 
   useEffect(() => {
@@ -173,6 +181,9 @@ export function App() {
     const source = new EventSource("/api/sse");
     source.addEventListener("ready", () => setSseConnected(true));
     source.addEventListener("post.updated", () => void refreshAll());
+    source.addEventListener("post.deleted", () => void refreshAll());
+    source.addEventListener("media.updated", () => void refreshAll());
+    source.addEventListener("obsidian.synced", () => void refreshAll());
     source.addEventListener("artifact.updated", () => void refreshAll());
     source.addEventListener("reference.saved", () => void refreshAll());
     source.addEventListener("portfolio.updated", () => void refreshAll());
@@ -242,6 +253,16 @@ export function App() {
       };
     }
 
+    if (activeTab === "media") {
+      return {
+        plugin: "big-boi",
+        view: "studio_media",
+        title: "Hall of Media",
+        url: origin,
+        summary: `${String(mediaReviews.length)} tracked media items`,
+      };
+    }
+
     if (activeTab === "events") {
       return {
         plugin: "big-boi",
@@ -267,6 +288,7 @@ export function App() {
     selectedResumeId,
     portfolio,
     artifacts.length,
+    mediaReviews.length,
     references.length,
     events.length,
     eventRules.length,
@@ -374,6 +396,23 @@ export function App() {
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab("media")}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded px-3 py-1.5 text-xs font-semibold ${
+              activeTab === "media"
+                ? "bg-muted text-primary"
+                : "text-muted-foreground hover:text-primary"
+            }`}
+          >
+            <Film className="h-3.5 w-3.5" />
+            Hall of Media
+            {mediaReviews.length > 0 && (
+              <span className="rounded-full border border-border bg-popover px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                {String(mediaReviews.length)}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab("gallery")}
             className={`inline-flex shrink-0 items-center gap-1.5 rounded px-3 py-1.5 text-xs font-semibold ${
               activeTab === "gallery"
@@ -459,6 +498,14 @@ export function App() {
             selectedId={selectedPostId}
             onSelectId={setSelectedPostId}
             onRefresh={refreshAll}
+            onToast={(message) => setStatusBanner(message)}
+          />
+        )}
+        {activeTab === "media" && (
+          <MediaView
+            media={mediaReviews}
+            onRefresh={refreshAll}
+            onToast={(message) => setStatusBanner(message)}
           />
         )}
         {activeTab === "gallery" && <GalleryView artifacts={artifacts} onRefresh={refreshAll} />}
@@ -485,6 +532,7 @@ export function App() {
             onPublicEventsChange={setEvents}
             onRulesChange={setEventRules}
             onRefreshEvents={refreshEventsOnly}
+            onPostPromoted={refreshAll}
             onLocalEventMutation={markLocalEventMutation}
             onToast={(message) => setStatusBanner(message)}
           />

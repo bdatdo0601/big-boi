@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { artifactFileUrl, deriveImageTitle, resolvePostBadge } from "../src/api/client.js";
-import type { PostDocument } from "../src/api/schema.js";
+import { MediaReviewSchema, type PostDocument } from "../src/api/schema.js";
+import { RULE_PRESETS } from "../src/lib/eventRules.js";
 
 function makePost(overrides: {
   readonly status: "draft" | "published" | "archived";
@@ -57,5 +58,29 @@ describe("Studio client helpers", () => {
     expect(deriveImageTitle("vacation")).toBe("vacation");
     expect(deriveImageTitle(".png")).toBe("Untitled Image");
     expect(artifactFileUrl("art-123/4")).toBe("/api/artifacts/art-123%2F4/file");
+  });
+
+  it("parses Hall of Media reviews and exposes the Bluesky thought preset", () => {
+    const parsed = MediaReviewSchema.parse({
+      id: "media-frieren",
+      slug: "frieren",
+      title: "Frieren",
+      mediaType: "TV-Series",
+      tags: ["TV-Series", "Media"],
+      genres: ["Fantasy"],
+      ended: true,
+      priority: 75,
+      addedDate: "2025-07-15",
+      consumed: false,
+      started: false,
+      status: "queued",
+      updatedAt: "2026-12-10T12:00:00Z",
+    });
+
+    expect(parsed.status).toBe("queued");
+    expect(parsed.priority).toBe(75);
+    const bskyPreset = RULE_PRESETS.find((p) => p.id === "preset-bluesky");
+
+    expect(bskyPreset?.promoteToThought).toBe(true);
   });
 });

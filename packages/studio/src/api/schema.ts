@@ -58,6 +58,7 @@ export const PostFrontmatterSchema = z.object({
   publishedAt: z.string().optional(),
   updatedAt: z.string().min(1),
   giscusEnabled: z.boolean().default(true),
+  sourceEventId: z.string().optional(),
 });
 
 export const PostDocumentSchema = z.object({
@@ -346,6 +347,7 @@ export const CuratedEventSchema = z.object({
   ruleAction: z.string().optional(),
   ruleId: z.string().optional(),
   fleetEventId: z.number().optional(),
+  promotedPostId: z.string().optional(),
   timestamp: z.string().min(1),
 });
 
@@ -364,6 +366,7 @@ export const EventRuleSchema = z.object({
   allowPrivate: z.boolean().optional(),
   action: EventRuleActionSchema,
   publicKind: z.string().optional(),
+  promoteToThought: z.boolean().optional(),
   tags: z
     .array(z.string())
     .nullish()
@@ -380,9 +383,64 @@ export const EventRulesReapplySummarySchema = z.object({
   demoted: z.number(),
   deleted: z.number(),
   unchanged: z.number(),
+  thoughtsPromoted: z.number().optional(),
   events: z.array(CuratedEventSchema).optional(),
   rules: z.array(EventRuleSchema).optional(),
   publicEvents: z.array(PublicEventSchema).optional(),
 });
 
 export type EventRulesReapplySummary = z.infer<typeof EventRulesReapplySummarySchema>;
+
+export const MediaStatusSchema = z.enum(["queued", "started", "consumed"]);
+
+export type MediaStatus = z.infer<typeof MediaStatusSchema>;
+
+export const MediaReviewSchema = z.object({
+  id: z.string().min(1),
+  slug: z.string().min(1),
+  title: z.string().min(1),
+  mediaType: z.string().min(1),
+  tags: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? []),
+  genres: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? []),
+  ended: z.boolean().default(false),
+  rating: z.string().optional(),
+  ratingValue: z.number().optional(),
+  priority: z.number().int().optional(),
+  addedDate: z.string().optional(),
+  consumed: z.boolean().default(false),
+  started: z.boolean().default(false),
+  status: MediaStatusSchema,
+  body: z.string().optional(),
+  posterUrl: z.string().optional(),
+  posterAssetKey: z.string().optional(),
+  posterStatus: z.enum(["", "found", "not_found", "manual"]).optional(),
+  sourceFilePath: z.string().optional(),
+  contentHash: z.string().optional(),
+  updatedAt: z.string().min(1),
+});
+
+export type MediaReview = z.infer<typeof MediaReviewSchema>;
+
+export const ObsidianSyncResultSchema = z.object({
+  drafts: z.object({
+    synced: z.number(),
+    deleted: z.number(),
+    skipped: z.number(),
+  }),
+  media: z.object({
+    synced: z.number(),
+    deleted: z.number(),
+    skipped: z.number(),
+    postersLoaded: z.number(),
+  }),
+  docsSynced: z.number(),
+  attachmentsSynced: z.number(),
+});
+
+export type ObsidianSyncResult = z.infer<typeof ObsidianSyncResultSchema>;

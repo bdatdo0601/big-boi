@@ -18,6 +18,7 @@ type StudioPostFrontmatter struct {
 	PublishedAt   string   `json:"publishedAt,omitempty"`
 	UpdatedAt     string   `json:"updatedAt"`
 	GiscusEnabled bool     `json:"giscusEnabled"`
+	SourceEventID string   `json:"sourceEventId,omitempty"`
 }
 
 // StudioPostDocument mirrors Studio's PostDocument JSON payload.
@@ -53,6 +54,7 @@ func (p Post) ToStudioPost() StudioPostDocument {
 			PublishedAt:   p.PublishedAt,
 			UpdatedAt:     p.UpdatedAt,
 			GiscusEnabled: p.GiscusEnabled,
+			SourceEventID: p.SourceEventID,
 		},
 		BodyMDX:               p.Body,
 		SourceFilePath:        p.SourceFilePath,

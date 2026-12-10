@@ -1,11 +1,13 @@
-import { ImagePlus, Plus, Save, Send, Upload } from "lucide-react";
+import { ImagePlus, Plus, RefreshCw, Save, Send, Trash2, Upload } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 
 import {
   artifactFileUrl,
   createPost,
+  deletePost,
   deriveImageTitle,
   resolvePostBadge,
+  syncObsidianVault,
   updatePost,
   uploadArtifact,
 } from "../api/client.js";
@@ -17,6 +19,7 @@ export interface BlogEditorViewProps {
   readonly selectedId: string | null;
   readonly onSelectId: (id: string | null) => void;
   readonly onRefresh: () => Promise<void>;
+  readonly onToast?: ((message: string) => void) | undefined;
 }
 
 const BADGE_CLASSES = {
@@ -30,6 +33,7 @@ export function BlogEditorView(props: BlogEditorViewProps) {
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const [sourceFilter, setSourceFilter] = useState<string>("all");
   const [saving, setSaving] = useState(false);
+  const [syncingVault, setSyncingVault] = useState(false);
   const [imagePickerOpen, setImagePickerOpen] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [imageError, setImageError] = useState("");
@@ -110,6 +114,51 @@ export function BlogEditorView(props: BlogEditorViewProps) {
     }
   }
 
+  async function handleDelete() {
+    if (selectedPost === null) {
+      return;
+    }
+
+    setSaving(true);
+
+    try {
+      await deletePost(selectedPost.frontmatter.id);
+      props.onSelectId(null);
+      await props.onRefresh();
+      props.onToast?.(`Deleted "${selectedPost.frontmatter.title}".`);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleSyncVault() {
+    setSyncingVault(true);
+
+    try {
+      const res = await syncObsidianVault();
+      await props.onRefresh();
+      props.onToast?.(
+        `Vault synced (${String(res.drafts.synced)} drafts updated, ${String(res.drafts.deleted)} drafts pruned, ${String(res.media.synced)} media items).`,
+      );
+    } finally {
+      setSyncingVault(false);
+    }
+  }
+
+  function storageLabel(post: PostDocument): string {
+    if (
+      post.sourceFilePath !== undefined &&
+      post.sourceFilePath.length > 0 &&
+      !post.frontmatter.publish
+    ) {
+      const baseName = post.sourceFilePath.split(/[/\\]/).pop() ?? post.sourceFilePath;
+
+      return `Obsidian draft: ${baseName} (graduated to Big Boi on publish)`;
+    }
+
+    return "Stored in Big Boi";
+  }
+
   const imageArtifacts = useMemo(() => {
     const out: Artifact[] = [];
 
@@ -168,15 +217,26 @@ export function BlogEditorView(props: BlogEditorViewProps) {
       <section className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-border bg-card p-3 shadow-md lg:col-span-4">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-bold text-primary">Posts &amp; Thoughts</h2>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => void handleCreateDraft()}
-            className="inline-flex shrink-0 items-center gap-1 rounded bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            New Draft
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={syncingVault}
+              onClick={() => void handleSyncVault()}
+              className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-popover px-2 py-1 text-xs font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3 w-3 ${syncingVault ? "animate-spin" : ""}`} />
+              Sync Vault
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void handleCreateDraft()}
+              className="inline-flex shrink-0 items-center gap-1 rounded bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              New Draft
+            </button>
+          </div>
         </div>
 
         <select
@@ -239,10 +299,10 @@ export function BlogEditorView(props: BlogEditorViewProps) {
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
               <div className="min-w-0 flex-1">
                 <p
-                  title={selectedPost.sourceFilePath ?? "Studio only"}
+                  title={selectedPost.sourceFilePath ?? "Stored in Big Boi"}
                   className="truncate text-xs text-muted-foreground"
                 >
-                  Synced file: {selectedPost.sourceFilePath ?? "Studio only"}
+                  {storageLabel(selectedPost)}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -279,6 +339,15 @@ export function BlogEditorView(props: BlogEditorViewProps) {
                 >
                   <Send className="h-3.5 w-3.5" />
                   {selectedPost.frontmatter.publish ? "Unpublish" : "Mark Publishable"}
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void handleDelete()}
+                  className="inline-flex items-center gap-1 rounded border border-destructive/60 bg-popover px-2.5 py-1.5 text-xs font-semibold text-destructive hover:border-destructive disabled:opacity-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete
                 </button>
               </div>
             </div>

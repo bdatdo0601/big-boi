@@ -24,6 +24,7 @@
       "enum": ["auto_public", "private_review", "ignore"]
     },
     "publicKind": { "type": "string" },
+    "promoteToThought": { "type": "boolean" },
     "tags": {
       "type": "array",
       "items": { "type": "string", "minLength": 1 }

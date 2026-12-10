@@ -12,8 +12,6 @@
       "BIGBOI_HOST": "127.0.0.1",
       "BIGBOI_PORT": "7810",
       "BIGBOI_DATA_DIR": "${DATA_DIR}",
-      "BIGBOI_OBSIDIAN_POSTS_DIR": "${DATA_DIR}/obsidian/posts",
-      "BIGBOI_OBSIDIAN_DOCS_DIR": "${DATA_DIR}/obsidian/docs",
       "AWS_REGION": "us-east-1",
       "POCKET_ID_ISSUER": "https://auth.fleet.datbdo.com",
       "POCKET_ID_REDIRECT_URI": "https://bigboi.fleet.datbdo.com/auth/callback",
@@ -61,6 +59,11 @@
         "schema": "schemas/artifact.schema.json",
         "search_fields": ["title", "caption", "assetKey"],
         "filter_fields": ["kind", "visibility", "gallery"]
+      },
+      "media_reviews": {
+        "schema": "schemas/media_review.schema.json",
+        "search_fields": ["title", "mediaType", "genres", "tags", "body"],
+        "filter_fields": ["status", "mediaType", "consumed", "started"]
       }
     }
   },
@@ -176,6 +179,48 @@
         "field": "giscus_category_id",
         "required": false,
         "concealed": false
+      },
+      {
+        "env": "BIGBOI_OBSIDIAN_VAULT_DIR",
+        "field": "obsidian_vault_dir",
+        "required": false,
+        "concealed": false,
+        "description": "Root path of your Obsidian Sync vault on Lighthouse"
+      },
+      {
+        "env": "BIGBOI_OBSIDIAN_DRAFTS_DIR",
+        "field": "obsidian_drafts_dir",
+        "required": false,
+        "concealed": false,
+        "description": "Blog drafts folder inside Obsidian vault (relative to vault root or absolute path)"
+      },
+      {
+        "env": "BIGBOI_OBSIDIAN_ARCHIVE_DIR",
+        "field": "obsidian_archive_dir",
+        "required": false,
+        "concealed": false,
+        "description": "Optional folder to move published draft files into; leave blank to delete draft files on publish"
+      },
+      {
+        "env": "BIGBOI_OBSIDIAN_MEDIA_DIR",
+        "field": "obsidian_media_dir",
+        "required": false,
+        "concealed": false,
+        "description": "Hall of Media folder inside Obsidian vault (relative to vault root or absolute path)"
+      },
+      {
+        "env": "BIGBOI_OBSIDIAN_DOCS_DIR",
+        "field": "obsidian_docs_dir",
+        "required": false,
+        "concealed": false,
+        "description": "Optional Docs folder inside Obsidian vault (relative to vault root or absolute path)"
+      },
+      {
+        "env": "BIGBOI_TMDB_API_KEY",
+        "field": "tmdb_api_key",
+        "required": false,
+        "concealed": true,
+        "description": "Optional TMDB v3 API key or v4 Bearer token for movie/TV poster lookup"
       }
     ]
   },

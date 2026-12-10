@@ -16,6 +16,7 @@ const (
 	CollectionEvents         = "events"
 	CollectionEventRules     = "event_rules"
 	CollectionArtifacts      = "artifacts"
+	CollectionMediaReviews   = "media_reviews"
 )
 
 var (
