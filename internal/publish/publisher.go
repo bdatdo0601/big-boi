@@ -285,7 +285,7 @@ func (r RawFleetBusEvent) EffectiveVisibility() string {
 
 // EffectiveTimestamp resolves timestamp from Timestamp, CreatedAt, or current UTC time.
 func (r RawFleetBusEvent) EffectiveTimestamp() string {
-	return cmp.Or(strings.TrimSpace(r.Timestamp), strings.TrimSpace(r.CreatedAt), time.Now().UTC().Format(time.RFC3339))
+	return cmp.Or(strings.TrimSpace(r.Timestamp), payloadStr(r.Payload, "timestamp"), strings.TrimSpace(r.CreatedAt), time.Now().UTC().Format(time.RFC3339))
 }
 
 // EffectiveTags resolves tags from top-level Tags or payload.tags.

@@ -85,5 +85,8 @@ func TestFormatPublicEventAcrossTypes(t *testing.T) {
 		if pe == nil || pe.EffectiveDisplayLabel() != "Launch" || pe.EffectiveDisplaySource() != "RSS" || pe.Summary != "" {
 			t.Fatalf("unexpected custom event formatting: %+v", pe)
 		}
+		if got := FormatEventSource("pull:bluesky", ""); got != "Bluesky" {
+			t.Fatalf("expected pull:bluesky to format as Bluesky, got %q", got)
+		}
 	})
 }

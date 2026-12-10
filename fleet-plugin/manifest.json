@@ -221,6 +221,13 @@
         "required": false,
         "concealed": true,
         "description": "Optional TMDB v3 API key or v4 Bearer token for movie/TV poster lookup"
+      },
+      {
+        "env": "BIGBOI_BLUESKY_HANDLE",
+        "field": "bluesky_handle",
+        "required": false,
+        "concealed": false,
+        "description": "Optional Bluesky handle override (falls back to Portfolio profile)"
       }
     ]
   },
@@ -248,7 +255,7 @@
       {
         "name": "bluesky",
         "kind": "plugin_pull",
-        "interval_minutes": 15,
+        "interval_minutes": 5,
         "url": "http://127.0.0.1:7810/internal/pull/bluesky",
         "default_channel": "general"
       }

@@ -252,4 +252,14 @@ func TestReevaluatePreservesPublishedGitHubRelease(t *testing.T) {
 	if evalOther.Action != model.EventRuleActionPrivateReview || evalOther.Event == nil {
 		t.Fatalf("expected stored published release for non-allowlisted repo to stay private_review (not ignored), got %+v", evalOther)
 	}
+
+	tsEvt := RawFleetBusEvent{
+		Type:    "bluesky.post",
+		Source:  "bluesky",
+		Title:   "Payload timestamp check",
+		Payload: map[string]any{"timestamp": "2026-12-10T10:00:00Z"},
+	}
+	if got := tsEvt.EffectiveTimestamp(); got != "2026-12-10T10:00:00Z" {
+		t.Fatalf("expected payload.timestamp fallback, got %q", got)
+	}
 }
