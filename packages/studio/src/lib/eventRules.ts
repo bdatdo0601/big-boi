@@ -32,6 +32,8 @@ export interface EventTypeGroup {
   readonly publicCount: number;
   readonly privateCount: number;
   readonly latestTimestamp: string;
+  readonly handled: boolean;
+  readonly unmatchedCount: number;
   readonly matchingRules: readonly EventRule[];
   readonly recentEvents: readonly CuratedEvent[];
 }
@@ -59,7 +61,7 @@ export const RULE_PRESETS: readonly EventRulePreset[] = [
     label: "All Releases",
     name: "Auto-publish releases",
     matchMode: "regex",
-    typePattern: "^github\\.release\\.published$",
+    typePattern: "^github\\.release(\\.published)?$",
     source: "",
     repo: "",
     titlePattern: "",
@@ -106,6 +108,22 @@ export function buildTypeRuleId(eventType: string): string {
   return `rule-type-${slug || "default"}`;
 }
 
+function ruleHasExtraFilters(rule: EventRule): boolean {
+  return (
+    Boolean(rule.source?.trim()) || Boolean(rule.repo?.trim()) || Boolean(rule.titlePattern?.trim())
+  );
+}
+
+function ruleToDraftPatterns(rule: EventRule): RuleDraftPatterns {
+  return {
+    matchMode: rule.matchMode ?? "glob",
+    typePattern: rule.typePattern ?? "",
+    source: rule.source ?? "",
+    repo: rule.repo ?? "",
+    titlePattern: rule.titlePattern ?? "",
+  };
+}
+
 export function findExactTypeRule(
   rules: readonly EventRule[],
   eventType: string,
@@ -115,17 +133,12 @@ export function findExactTypeRule(
   const exactLiteral = eventType.trim().toLowerCase();
 
   for (const rule of rules) {
-    if (rule.id === targetId) {
-      return rule;
+    if (ruleHasExtraFilters(rule)) {
+      continue;
     }
 
-    const hasOtherFilters =
-      Boolean(rule.source?.trim()) ||
-      Boolean(rule.repo?.trim()) ||
-      Boolean(rule.titlePattern?.trim());
-
-    if (hasOtherFilters) {
-      continue;
+    if (rule.id === targetId) {
+      return rule;
     }
 
     const pat = (rule.typePattern ?? "").trim().toLowerCase();
@@ -136,6 +149,42 @@ export function findExactTypeRule(
   }
 
   return null;
+}
+
+export function computeQuickTypeRulePriority(
+  rules: readonly EventRule[],
+  eventType: string,
+  action: EventRuleAction,
+): number {
+  let priority = 80;
+  const existing = findExactTypeRule(rules, eventType);
+
+  for (const rule of rules) {
+    if (!rule.enabled) {
+      continue;
+    }
+
+    if (existing !== null && rule.id === existing.id) {
+      continue;
+    }
+
+    if (ruleHasExtraFilters(rule) || rule.action === action) {
+      continue;
+    }
+
+    const mode: EventRuleMatchMode = rule.matchMode ?? "glob";
+    const typeMatcher = parseFieldMatcher(rule.typePattern ?? "", mode === "regex", false);
+
+    if (typeMatcher.test(eventType)) {
+      const rulePriority = rule.priority ?? 0;
+
+      if (rulePriority >= priority) {
+        priority = rulePriority + 5;
+      }
+    }
+  }
+
+  return priority;
 }
 
 function parseFieldMatcher(
@@ -304,11 +353,41 @@ export function groupEventsByType(
         continue;
       }
 
-      const mode: EventRuleMatchMode = rule.matchMode ?? "glob";
-      const typeMatcher = parseFieldMatcher(rule.typePattern ?? "", mode === "regex", false);
+      if (!ruleHasExtraFilters(rule)) {
+        const mode: EventRuleMatchMode = rule.matchMode ?? "glob";
+        const typeMatcher = parseFieldMatcher(rule.typePattern ?? "", mode === "regex", false);
 
-      if (typeMatcher.test(eventType)) {
-        matchingRules.push(rule);
+        if (typeMatcher.test(eventType)) {
+          matchingRules.push(rule);
+        }
+
+        continue;
+      }
+
+      const draft = ruleToDraftPatterns(rule);
+
+      for (const ev of sortedBucket) {
+        if (matchesRuleDraft(ev, draft)) {
+          matchingRules.push(rule);
+          break;
+        }
+      }
+    }
+
+    let unmatchedCount = 0;
+
+    for (const ev of sortedBucket) {
+      let evMatched = false;
+
+      for (const rule of matchingRules) {
+        if (matchesRuleDraft(ev, ruleToDraftPatterns(rule))) {
+          evMatched = true;
+          break;
+        }
+      }
+
+      if (!evMatched) {
+        unmatchedCount += 1;
       }
     }
 
@@ -318,6 +397,8 @@ export function groupEventsByType(
       publicCount,
       privateCount,
       latestTimestamp: sortedBucket[0]?.timestamp ?? "",
+      handled: matchingRules.length > 0 && unmatchedCount === 0,
+      unmatchedCount,
       matchingRules,
       recentEvents: sortedBucket.slice(0, 5),
     });

@@ -226,3 +226,30 @@ func TestCompileEventRulesBatchParity(t *testing.T) {
 		}
 	}
 }
+
+func TestReevaluatePreservesPublishedGitHubRelease(t *testing.T) {
+	allowlisted := model.Event{
+		ID:          "pub-evt-rel1",
+		Kind:        "github.release.published",
+		RawType:     "github.release",
+		Source:      "github",
+		Repo:        "bdatdo0601/big-boi",
+		RepoPrivate: false,
+		Title:       "v1.2.3",
+		Public:      true,
+		Timestamp:   "2026-12-10T10:00:00Z",
+	}
+	evalAllow := ReevaluateEvent(allowlisted, nil)
+	if evalAllow.Action != model.EventRuleActionAutoPublic || evalAllow.Event == nil || !evalAllow.Event.Public {
+		t.Fatalf("expected stored published release for allowlisted repo to remain auto_public, got %+v", evalAllow)
+	}
+
+	otherRepo := allowlisted
+	otherRepo.ID = "pub-evt-rel2"
+	otherRepo.Repo = "other/repo"
+	otherRepo.Public = false
+	evalOther := ReevaluateEvent(otherRepo, nil)
+	if evalOther.Action != model.EventRuleActionPrivateReview || evalOther.Event == nil {
+		t.Fatalf("expected stored published release for non-allowlisted repo to stay private_review (not ignored), got %+v", evalOther)
+	}
+}
