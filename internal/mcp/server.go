@@ -303,9 +303,11 @@ func toolCatalog() []toolDefinition {
 				"id":           map[string]any{"type": "string"},
 				"name":         map[string]any{"type": "string"},
 				"enabled":      map[string]any{"type": "boolean"},
+				"matchMode":    map[string]any{"type": "string", "enum": []string{"glob", "regex"}},
 				"source":       map[string]any{"type": "string"},
 				"typePattern":  map[string]any{"type": "string"},
 				"repo":         map[string]any{"type": "string"},
+				"titlePattern": map[string]any{"type": "string"},
 				"action":       map[string]any{"type": "string", "enum": []string{"auto_public", "private_review", "ignore"}},
 				"allowPrivate": map[string]any{"type": "boolean"},
 				"publicKind":   map[string]any{"type": "string"},
@@ -826,22 +828,19 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 			ID           string   `json:"id"`
 			Name         string   `json:"name"`
 			Enabled      *bool    `json:"enabled"`
+			MatchMode    string   `json:"matchMode"`
 			Source       string   `json:"source"`
 			TypePattern  string   `json:"typePattern"`
 			Repo         string   `json:"repo"`
+			TitlePattern string   `json:"titlePattern"`
 			Action       string   `json:"action"`
 			AllowPrivate bool     `json:"allowPrivate"`
 			PublicKind   string   `json:"publicKind"`
 			Priority     int      `json:"priority"`
 			Tags         []string `json:"tags"`
 		}
-		if err := json.Unmarshal(rawArgs, &in); err != nil || strings.TrimSpace(in.Name) == "" {
-			return `{"error":"name is required"}`, true
-		}
-		switch in.Action {
-		case model.EventRuleActionAutoPublic, model.EventRuleActionPrivateReview, model.EventRuleActionIgnore:
-		default:
-			return `{"error":"action must be auto_public, private_review, or ignore"}`, true
+		if err := json.Unmarshal(rawArgs, &in); err != nil {
+			return `{"error":"invalid arguments"}`, true
 		}
 		enabled := true
 		if in.Enabled != nil {
@@ -851,19 +850,25 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 		if ruleID == "" {
 			ruleID = "rule-" + randHex(6)
 		}
-		saved, err := deps.Repo.UpsertEventRule(ctx, model.EventRule{
+		rule := model.EventRule{
 			ID:           ruleID,
 			Name:         strings.TrimSpace(in.Name),
 			Enabled:      enabled,
+			MatchMode:    strings.ToLower(strings.TrimSpace(in.MatchMode)),
 			Source:       strings.TrimSpace(in.Source),
 			TypePattern:  strings.TrimSpace(in.TypePattern),
 			Repo:         strings.TrimSpace(in.Repo),
-			Action:       in.Action,
+			TitlePattern: strings.TrimSpace(in.TitlePattern),
+			Action:       strings.TrimSpace(in.Action),
 			AllowPrivate: in.AllowPrivate,
 			PublicKind:   strings.TrimSpace(in.PublicKind),
 			Priority:     in.Priority,
 			Tags:         in.Tags,
-		})
+		}
+		if err := publish.ValidateEventRule(rule); err != nil {
+			return errJSON(err), true
+		}
+		saved, err := deps.Repo.UpsertEventRule(ctx, rule)
 		if err != nil {
 			return errJSON(err), true
 		}

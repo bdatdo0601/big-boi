@@ -10,9 +10,14 @@
     "name": { "type": "string", "minLength": 1 },
     "enabled": { "type": "boolean" },
     "priority": { "type": "integer" },
+    "matchMode": {
+      "type": "string",
+      "enum": ["glob", "regex"]
+    },
     "typePattern": { "type": "string" },
     "source": { "type": "string" },
     "repo": { "type": "string" },
+    "titlePattern": { "type": "string" },
     "allowPrivate": { "type": "boolean" },
     "action": {
       "type": "string",

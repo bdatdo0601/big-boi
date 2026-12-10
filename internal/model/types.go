@@ -425,6 +425,7 @@ type Event struct {
 	RawType      string   `json:"rawType,omitempty"`
 	Source       string   `json:"source"`
 	Repo         string   `json:"repo,omitempty"`
+	RepoPrivate  bool     `json:"repoPrivate,omitempty"`
 	Actor        string   `json:"actor,omitempty"`
 	Subject      string   `json:"subject,omitempty"`
 	Title        string   `json:"title"`
@@ -445,15 +446,23 @@ const (
 	EventRuleActionIgnore        = "ignore"
 )
 
+// EventRuleMatchMode constants control glob vs regex matching in EventRule filters.
+const (
+	EventRuleMatchModeGlob  = "glob"
+	EventRuleMatchModeRegex = "regex"
+)
+
 // EventRule is stored in the "event_rules" collection.
 type EventRule struct {
 	ID           string   `json:"id"`
 	Name         string   `json:"name"`
 	Enabled      bool     `json:"enabled"`
 	Priority     int      `json:"priority,omitempty"`
+	MatchMode    string   `json:"matchMode,omitempty"`
 	TypePattern  string   `json:"typePattern,omitempty"`
 	Source       string   `json:"source,omitempty"`
 	Repo         string   `json:"repo,omitempty"`
+	TitlePattern string   `json:"titlePattern,omitempty"`
 	AllowPrivate bool     `json:"allowPrivate,omitempty"`
 	Action       string   `json:"action"`
 	PublicKind   string   `json:"publicKind,omitempty"`

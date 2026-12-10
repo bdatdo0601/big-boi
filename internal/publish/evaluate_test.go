@@ -81,3 +81,101 @@ func TestEvaluateFleetEventNestedPayloadAndPrivateGuardrail(t *testing.T) {
 		t.Fatalf("expected ignore with nil event, got %+v", ignEval)
 	}
 }
+
+func TestRegexRulesValidationAndReevaluation(t *testing.T) {
+	if err := ValidateEventRule(model.EventRule{
+		Name:        "Bad regex",
+		Action:      model.EventRuleActionAutoPublic,
+		MatchMode:   model.EventRuleMatchModeRegex,
+		TypePattern: "^github\\.([unclosed$",
+	}); err == nil {
+		t.Fatal("expected ValidateEventRule to reject invalid regex")
+	}
+
+	rules := []model.EventRule{
+		{
+			ID:           "r-bots",
+			Name:         "Ignore Bots",
+			Enabled:      true,
+			MatchMode:    model.EventRuleMatchModeRegex,
+			TitlePattern: `dependabot|renovate|\[bot\]`,
+			Action:       model.EventRuleActionIgnore,
+			Priority:     100,
+		},
+		{
+			ID:          "r-merged-prs",
+			Name:        "Auto Publish Merged PRs",
+			Enabled:     true,
+			MatchMode:   model.EventRuleMatchModeRegex,
+			TypePattern: `^github\.(pr\.merged|release\.published)$`,
+			Repo:        `^bdatdo0601/(big-boi|fleet|other-public)$`,
+			Action:      model.EventRuleActionAutoPublic,
+			Priority:    50,
+		},
+		{
+			ID:          "r-slash-regex",
+			Name:        "Slash Regex Demo",
+			Enabled:     true,
+			MatchMode:   model.EventRuleMatchModeGlob,
+			TypePattern: `/^bluesky\.post$/i`,
+			Action:      model.EventRuleActionAutoPublic,
+			Priority:    40,
+		},
+	}
+
+	prEval := EvaluateFleetEvent(RawFleetBusEvent{
+		ID:        501,
+		Type:      "github.pr.merged",
+		Source:    "github",
+		Title:     "feat: regex rules UI",
+		CreatedAt: "2026-12-10T12:00:00Z",
+		Payload: map[string]any{
+			"repo":         "bdatdo0601/other-public",
+			"repo_private": false,
+		},
+	}, rules)
+	if prEval.Action != model.EventRuleActionAutoPublic || prEval.RuleID != "r-merged-prs" || prEval.Event == nil || !prEval.Event.Public {
+		t.Fatalf("expected r-merged-prs auto_public match, got %+v", prEval)
+	}
+
+	botEval := EvaluateFleetEvent(RawFleetBusEvent{
+		ID:     502,
+		Type:   "github.pr.merged",
+		Source: "github",
+		Title:  "chore(deps): bump vite by dependabot[bot]",
+		Payload: map[string]any{
+			"repo":         "bdatdo0601/big-boi",
+			"repo_private": false,
+		},
+	}, rules)
+	if botEval.Action != model.EventRuleActionIgnore || botEval.RuleID != "r-bots" {
+		t.Fatalf("expected bot PR to be ignored first by priority, got %+v", botEval)
+	}
+
+	slashEval := EvaluateFleetEvent(RawFleetBusEvent{
+		ID:     503,
+		Type:   "bluesky.post",
+		Source: "bluesky",
+		Title:  "Hello world",
+	}, rules)
+	if slashEval.Action != model.EventRuleActionAutoPublic || slashEval.RuleID != "r-slash-regex" {
+		t.Fatalf("expected /.../i pattern to work in glob mode, got %+v", slashEval)
+	}
+
+	// ReevaluateEvent preserves RepoPrivate=true guardrail when re-evaluating stored events.
+	storedPriv := model.Event{
+		ID:          "pub-evt-priv",
+		Kind:        "github.pr.merged",
+		RawType:     "github.pr.merged",
+		Source:      "bdatdo0601/big-boi",
+		Repo:        "bdatdo0601/big-boi",
+		RepoPrivate: true,
+		Title:       "Private fix",
+		Public:      false,
+		Timestamp:   "2026-12-10T12:00:00Z",
+	}
+	reEvalPriv := ReevaluateEvent(storedPriv, rules)
+	if reEvalPriv.Action != model.EventRuleActionPrivateReview || reEvalPriv.Event == nil || reEvalPriv.Event.Public {
+		t.Fatalf("expected private repo event to remain private_review on re-evaluation, got %+v", reEvalPriv)
+	}
+}

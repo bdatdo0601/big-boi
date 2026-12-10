@@ -1356,7 +1356,25 @@ func NewHandler(cfg Config) http.Handler {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		writeJSON(w, http.StatusCreated, map[string]any{"rule": saved})
+		resp := map[string]any{"rule": saved}
+		if r.URL.Query().Get("reapply") == "true" {
+			summary, rErr := reapplyEventRules(r.Context(), cfg.Repo, broker, cfg.PublishConfig.AppSync)
+			if rErr != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": rErr.Error()})
+				return
+			}
+			resp["reapply"] = summary
+		}
+		writeJSON(w, http.StatusCreated, resp)
+	}))
+
+	mux.HandleFunc("POST /api/event-rules/reapply", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		summary, err := reapplyEventRules(r.Context(), cfg.Repo, broker, cfg.PublishConfig.AppSync)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, summary)
 	}))
 
 	mux.HandleFunc("PATCH /api/event-rules/{id}", requireAuth(func(w http.ResponseWriter, r *http.Request) {
@@ -1381,9 +1399,11 @@ func NewHandler(cfg Config) http.Handler {
 		var patch struct {
 			Name         *string  `json:"name"`
 			Enabled      *bool    `json:"enabled"`
+			MatchMode    *string  `json:"matchMode"`
 			Source       *string  `json:"source"`
 			TypePattern  *string  `json:"typePattern"`
 			Repo         *string  `json:"repo"`
+			TitlePattern *string  `json:"titlePattern"`
 			Action       *string  `json:"action"`
 			AllowPrivate *bool    `json:"allowPrivate"`
 			PublicKind   *string  `json:"publicKind"`
@@ -1400,6 +1420,9 @@ func NewHandler(cfg Config) http.Handler {
 		if patch.Enabled != nil {
 			base.Enabled = *patch.Enabled
 		}
+		if patch.MatchMode != nil {
+			base.MatchMode = *patch.MatchMode
+		}
 		if patch.Source != nil {
 			base.Source = *patch.Source
 		}
@@ -1408,6 +1431,9 @@ func NewHandler(cfg Config) http.Handler {
 		}
 		if patch.Repo != nil {
 			base.Repo = *patch.Repo
+		}
+		if patch.TitlePattern != nil {
+			base.TitlePattern = *patch.TitlePattern
 		}
 		if patch.Action != nil {
 			base.Action = *patch.Action
@@ -1433,7 +1459,16 @@ func NewHandler(cfg Config) http.Handler {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"rule": saved})
+		resp := map[string]any{"rule": saved}
+		if r.URL.Query().Get("reapply") == "true" {
+			summary, rErr := reapplyEventRules(r.Context(), cfg.Repo, broker, cfg.PublishConfig.AppSync)
+			if rErr != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": rErr.Error()})
+				return
+			}
+			resp["reapply"] = summary
+		}
+		writeJSON(w, http.StatusOK, resp)
 	}))
 
 	mux.HandleFunc("DELETE /api/event-rules/{id}", requireAuth(func(w http.ResponseWriter, r *http.Request) {
@@ -1442,7 +1477,16 @@ func NewHandler(cfg Config) http.Handler {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
+		resp := map[string]any{"deleted": true, "id": id}
+		if r.URL.Query().Get("reapply") == "true" {
+			summary, rErr := reapplyEventRules(r.Context(), cfg.Repo, broker, cfg.PublishConfig.AppSync)
+			if rErr != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": rErr.Error()})
+				return
+			}
+			resp["reapply"] = summary
+		}
+		writeJSON(w, http.StatusOK, resp)
 	}))
 
 	mux.HandleFunc("GET /api/search", requireAuth(func(w http.ResponseWriter, r *http.Request) {
@@ -1635,22 +1679,71 @@ func nonEmpty(v, fallback string) string {
 	return v
 }
 
+type reapplySummary struct {
+	Evaluated int `json:"evaluated"`
+	Promoted  int `json:"promoted"`
+	Demoted   int `json:"demoted"`
+	Deleted   int `json:"deleted"`
+	Unchanged int `json:"unchanged"`
+}
+
+func reapplyEventRules(ctx context.Context, repo *store.Repository, broker *SSEBroker, appSync publish.AppSyncPublisher) (reapplySummary, error) {
+	evts, err := repo.ListEvents(ctx, false)
+	if err != nil {
+		return reapplySummary{}, err
+	}
+	rules, err := repo.ListEventRules(ctx)
+	if err != nil {
+		return reapplySummary{}, err
+	}
+	var summary reapplySummary
+	changed := false
+	for _, ev := range evts {
+		summary.Evaluated++
+		eval := publish.ReevaluateEvent(ev, rules)
+		if eval.Action == model.EventRuleActionIgnore || eval.Event == nil {
+			if err := repo.DeleteEvent(ctx, ev.ID); err != nil {
+				return summary, err
+			}
+			summary.Deleted++
+			changed = true
+			continue
+		}
+		if ev.Public == eval.Event.Public &&
+			ev.RuleAction == eval.Event.RuleAction &&
+			ev.RuleID == eval.Event.RuleID &&
+			ev.Kind == eval.Event.Kind {
+			summary.Unchanged++
+			continue
+		}
+		saved, err := repo.UpsertEvent(ctx, *eval.Event)
+		if err != nil {
+			return summary, err
+		}
+		if !ev.Public && saved.Public {
+			summary.Promoted++
+			publishLivePublicEvent(ctx, appSync, saved)
+		} else if ev.Public && !saved.Public {
+			summary.Demoted++
+		}
+		changed = true
+	}
+	if changed && broker != nil {
+		broker.Publish("event.projected", "{}")
+	}
+	return summary, nil
+}
+
 func validateEventRuleInput(rule *model.EventRule) error {
 	rule.Name = strings.TrimSpace(rule.Name)
+	rule.MatchMode = strings.ToLower(strings.TrimSpace(rule.MatchMode))
 	rule.Source = strings.TrimSpace(rule.Source)
 	rule.TypePattern = strings.TrimSpace(rule.TypePattern)
 	rule.Repo = strings.TrimSpace(rule.Repo)
+	rule.TitlePattern = strings.TrimSpace(rule.TitlePattern)
 	rule.Action = strings.TrimSpace(rule.Action)
 	rule.PublicKind = strings.TrimSpace(rule.PublicKind)
-	if rule.Name == "" {
-		return fmt.Errorf("rule name is required")
-	}
-	switch rule.Action {
-	case model.EventRuleActionAutoPublic, model.EventRuleActionPrivateReview, model.EventRuleActionIgnore:
-		return nil
-	default:
-		return fmt.Errorf("invalid action %q: must be auto_public, private_review, or ignore", rule.Action)
-	}
+	return publish.ValidateEventRule(*rule)
 }
 
 func publishLivePublicEvent(ctx context.Context, publisher publish.AppSyncPublisher, evt model.Event) bool {
