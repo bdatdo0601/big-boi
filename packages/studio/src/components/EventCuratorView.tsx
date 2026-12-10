@@ -211,8 +211,23 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
     void loadBlueskyDiagnostics();
   }, [loadBlueskyDiagnostics]);
   const [expandedTypes, setExpandedTypes] = useState<Record<string, boolean>>({});
-  const [rightTab, setRightTab] = useState<RightPanelTab>("types");
+  const [rightTab, setRightTab] = useState<RightPanelTab>("preview");
   const [typeFilter, setTypeFilter] = useState<TypeFilterMode>("unhandled");
+  const [fleetAvailable, setFleetAvailable] = useState<boolean | null>(null);
+  const [showLegacyFallback, setShowLegacyFallback] = useState(false);
+
+  const curatedById = useMemo(() => {
+    const byId = new Map<string, CuratedEvent>();
+
+    for (const ev of events) {
+      byId.set(ev.id, ev);
+    }
+
+    return byId;
+  }, [events]);
+
+  const effectiveRightTab: RightPanelTab =
+    fleetAvailable !== false && rightTab === "types" ? "preview" : rightTab;
 
   const patternError = useMemo(() => {
     return validateRulePatterns({
@@ -676,6 +691,337 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
     }
   }
 
+  const legacyRulesSection = (
+    <section
+      className={`min-w-0 space-y-3 overflow-hidden rounded-lg border border-border bg-card p-4 shadow-md ${
+        fleetAvailable === false ? "lg:col-span-7" : ""
+      }`}
+    >
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <SlidersHorizontal className="h-4 w-4 shrink-0 text-primary" />
+            <h2 className="text-sm font-bold text-primary">
+              {fleetAvailable === false
+                ? "Event Filter Rules (Local)"
+                : "Legacy Local Filter Rules"}
+            </h2>
+          </div>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            {fleetAvailable === false
+              ? "Route incoming Fleet events locally using regex or glob filters while Fleet stream is offline."
+              : "Legacy local rules (unused for Fleet Stream items unless a rule enables auto-Thought without tags)."}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            disabled={reapplying}
+            onClick={() => void handleReapplyAll()}
+            className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2.5 py-1 text-xs font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
+          >
+            <Play className={`h-3 w-3 ${reapplying ? "animate-pulse" : ""}`} />
+            {reapplying ? "Applying..." : "Re-apply Rules"}
+          </button>
+          <button
+            type="button"
+            disabled={refreshing}
+            onClick={() => void handleRefresh()}
+            className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2.5 py-1 text-xs font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`} />
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-[11px] font-semibold text-muted-foreground">Presets:</span>
+        {RULE_PRESETS.map((preset) => (
+          <button
+            key={preset.id}
+            type="button"
+            onClick={() => loadPreset(preset)}
+            className="rounded border border-border bg-popover px-2 py-0.5 text-[11px] font-medium text-popover-foreground hover:border-primary hover:text-primary"
+          >
+            + {preset.label}
+          </button>
+        ))}
+      </div>
+
+      <form
+        onSubmit={(e) => void handleSaveRule(e)}
+        className="space-y-3 rounded border border-border bg-popover/50 p-3 text-xs"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-semibold text-input">
+            {editingRuleId !== null ? "Edit Filter Rule" : "New Filter Rule"}
+          </span>
+          {editingRuleId !== null && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditingRuleId(null);
+                setRuleForm(INITIAL_RULE_FORM);
+              }}
+              className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-0.5 text-[11px] text-popover-foreground hover:border-primary"
+            >
+              <X className="h-3 w-3" />
+              Cancel Edit
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <input
+            type="text"
+            placeholder="Rule name (e.g. Auto Merged PRs)"
+            value={ruleForm.name}
+            onChange={(e) => setRuleForm({ ...ruleForm, name: e.target.value })}
+            className="min-w-0 rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground"
+          />
+          <div className="grid grid-cols-2 gap-2">
+            <select
+              aria-label="Rule action"
+              value={ruleForm.action}
+              onChange={(e) =>
+                setRuleForm({
+                  ...ruleForm,
+                  action: EventRuleActionSchema.parse(e.target.value),
+                })
+              }
+              className="min-w-0 rounded border border-border bg-popover px-2 py-1.5 text-xs text-popover-foreground"
+            >
+              <option value="auto_public">auto_public</option>
+              <option value="private_review">private_review</option>
+              <option value="ignore">ignore</option>
+            </select>
+            <select
+              aria-label="Match mode"
+              value={ruleForm.matchMode}
+              onChange={(e) =>
+                setRuleForm({
+                  ...ruleForm,
+                  matchMode: EventRuleMatchModeSchema.parse(e.target.value),
+                })
+              }
+              className="min-w-0 rounded border border-border bg-popover px-2 py-1.5 text-xs text-popover-foreground"
+            >
+              <option value="regex">regex</option>
+              <option value="glob">glob (*)</option>
+            </select>
+          </div>
+
+          <input
+            type="text"
+            placeholder={
+              ruleForm.matchMode === "regex"
+                ? "Event type regex (e.g. ^github\\.pr\\.merged$)"
+                : "Event type glob (e.g. github.*)"
+            }
+            value={ruleForm.typePattern}
+            onChange={(e) => setRuleForm({ ...ruleForm, typePattern: e.target.value })}
+            className="min-w-0 rounded border border-border bg-popover px-2.5 py-1.5 font-mono text-xs text-popover-foreground"
+          />
+          <input
+            type="text"
+            placeholder={
+              ruleForm.matchMode === "regex"
+                ? "Repo regex (e.g. ^example-user/(repo-a|repo-b)$)"
+                : "Repo filter (optional, owner/name)"
+            }
+            value={ruleForm.repo}
+            onChange={(e) => setRuleForm({ ...ruleForm, repo: e.target.value })}
+            className="min-w-0 rounded border border-border bg-popover px-2.5 py-1.5 font-mono text-xs text-popover-foreground"
+          />
+
+          <input
+            type="text"
+            placeholder="Source filter (optional, e.g. github|bluesky)"
+            value={ruleForm.source}
+            onChange={(e) => setRuleForm({ ...ruleForm, source: e.target.value })}
+            className="min-w-0 rounded border border-border bg-popover px-2.5 py-1.5 font-mono text-xs text-popover-foreground"
+          />
+          <input
+            type="text"
+            placeholder="Title/summary filter (e.g. dependabot|\\[bot\\])"
+            value={ruleForm.titlePattern}
+            onChange={(e) => setRuleForm({ ...ruleForm, titlePattern: e.target.value })}
+            className="min-w-0 rounded border border-border bg-popover px-2.5 py-1.5 font-mono text-xs text-popover-foreground"
+          />
+
+          <input
+            type="text"
+            placeholder="Public kind override (optional)"
+            value={ruleForm.publicKind}
+            onChange={(e) => setRuleForm({ ...ruleForm, publicKind: e.target.value })}
+            className="min-w-0 rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground"
+          />
+          <div className="grid grid-cols-2 gap-2">
+            <input
+              type="number"
+              placeholder="Priority (50)"
+              value={ruleForm.priority}
+              onChange={(e) => setRuleForm({ ...ruleForm, priority: e.target.value })}
+              className="min-w-0 rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground"
+            />
+            <input
+              type="text"
+              placeholder="Tags (comma-sep)"
+              value={ruleForm.tags}
+              onChange={(e) => setRuleForm({ ...ruleForm, tags: e.target.value })}
+              className="min-w-0 rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground"
+            />
+          </div>
+        </div>
+
+        {patternError !== null && (
+          <p className="break-words rounded border border-destructive bg-card px-2.5 py-1.5 text-[11px] text-destructive [overflow-wrap:anywhere]">
+            {patternError}
+          </p>
+        )}
+
+        {patternError === null && (
+          <div className="rounded border border-border bg-background/60 px-2.5 py-2 text-[11px]">
+            <span className="font-semibold text-input">
+              Preview: matches {String(previewMatches.length)} of {String(events.length)} stored
+              events
+            </span>
+            {previewMatches.length > 0 && (
+              <ul className="mt-1 space-y-0.5 text-muted-foreground">
+                {previewMatches.slice(0, 3).map((ev) => (
+                  <li key={ev.id} className="truncate">
+                    &bull; [{ev.rawType || ev.kind}] {ev.title}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
+            <label className="inline-flex items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={ruleForm.allowPrivate}
+                onChange={(e) => setRuleForm({ ...ruleForm, allowPrivate: e.target.checked })}
+              />
+              Allow private repo
+            </label>
+            <label className="inline-flex items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={ruleForm.promoteToThought}
+                onChange={(e) => setRuleForm({ ...ruleForm, promoteToThought: e.target.checked })}
+              />
+              Auto-promote to published Thought
+            </label>
+            <label className="inline-flex items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={ruleForm.applyOnSave}
+                onChange={(e) => setRuleForm({ ...ruleForm, applyOnSave: e.target.checked })}
+              />
+              Apply to stored events
+            </label>
+          </div>
+
+          <button
+            type="submit"
+            disabled={savingRule || patternError !== null}
+            className="inline-flex items-center gap-1 rounded bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {editingRuleId !== null ? "Save Rule" : "Add Rule"}
+          </button>
+        </div>
+      </form>
+
+      {rules.length === 0 ? (
+        <p className="rounded border border-dashed border-border p-4 text-xs text-muted-foreground">
+          No custom rules yet. Built-in allowlist defaults apply until you add a filter rule.
+        </p>
+      ) : (
+        <div className="space-y-2">
+          {rules.map((rule) => {
+            const badges = collectRuleBadges(rule);
+
+            return (
+              <div
+                key={rule.id}
+                className="min-w-0 space-y-2 overflow-hidden rounded border border-border bg-background/60 p-3 text-xs"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="break-words font-semibold text-input [overflow-wrap:anywhere]">
+                        {rule.name}
+                      </span>
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${actionPillClass(rule.action)}`}
+                      >
+                        {actionLabel(rule.action)}
+                      </span>
+                      <span className="text-[11px] text-muted-foreground">
+                        p{String(rule.priority ?? 0)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={busyId === rule.id}
+                      onClick={() => void handleToggleRuleEnabled(rule)}
+                      className={`rounded border px-2 py-1 text-[11px] font-semibold disabled:opacity-50 ${
+                        rule.enabled
+                          ? "border-success bg-popover text-success"
+                          : "border-border bg-popover text-muted-foreground"
+                      }`}
+                    >
+                      {rule.enabled ? "Enabled" : "Paused"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === rule.id}
+                      onClick={() => startEditRule(rule)}
+                      className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground hover:border-primary disabled:opacity-50"
+                    >
+                      <Pencil className="h-3 w-3" />
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === rule.id}
+                      onClick={() => void handleDeleteRule(rule)}
+                      className="inline-flex items-center gap-1 rounded border border-destructive/60 bg-popover px-2 py-1 text-[11px] text-destructive hover:border-destructive disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      Delete
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {badges.map((badge) => (
+                    <span
+                      key={badge}
+                      className="break-all rounded border border-border bg-popover px-1.5 py-0.5 font-mono text-[11px] text-popover-foreground"
+                    >
+                      {badge}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-4 py-2.5 text-xs shadow-sm">
@@ -717,396 +1063,105 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
         </button>
       </div>
 
-      <FleetStreamPanel onRefreshEvents={onRefreshEvents} onToast={onToast} />
+      {fleetAvailable === false && (
+        <FleetStreamPanel
+          onRefreshEvents={onRefreshEvents}
+          onToast={onToast}
+          onAvailabilityChange={setFleetAvailable}
+        />
+      )}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <section className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-border bg-card p-4 shadow-md lg:col-span-7">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                <SlidersHorizontal className="h-4 w-4 shrink-0 text-primary" />
-                <h2 className="text-sm font-bold text-primary">Event Filter Rules</h2>
-              </div>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                Route incoming Fleet events by type, repo, source, or title using regex or glob
-                filters.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                disabled={reapplying}
-                onClick={() => void handleReapplyAll()}
-                className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2.5 py-1 text-xs font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
-              >
-                <Play className={`h-3 w-3 ${reapplying ? "animate-pulse" : ""}`} />
-                {reapplying ? "Applying..." : "Re-apply Rules"}
-              </button>
-              <button
-                type="button"
-                disabled={refreshing}
-                onClick={() => void handleRefresh()}
-                className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2.5 py-1 text-xs font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
-              >
-                <RefreshCw className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`} />
-                Refresh
-              </button>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-semibold text-muted-foreground">Presets:</span>
-            {RULE_PRESETS.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => loadPreset(preset)}
-                className="rounded border border-border bg-popover px-2 py-0.5 text-[11px] font-medium text-popover-foreground hover:border-primary hover:text-primary"
-              >
-                + {preset.label}
-              </button>
-            ))}
-          </div>
-
-          <form
-            onSubmit={(e) => void handleSaveRule(e)}
-            className="space-y-3 rounded border border-border bg-popover/50 p-3 text-xs"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-semibold text-input">
-                {editingRuleId !== null ? "Edit Filter Rule" : "New Filter Rule"}
-              </span>
-              {editingRuleId !== null && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingRuleId(null);
-                    setRuleForm(INITIAL_RULE_FORM);
-                  }}
-                  className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-0.5 text-[11px] text-popover-foreground hover:border-primary"
-                >
-                  <X className="h-3 w-3" />
-                  Cancel Edit
-                </button>
-              )}
-            </div>
-
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <input
-                type="text"
-                placeholder="Rule name (e.g. Auto Merged PRs)"
-                value={ruleForm.name}
-                onChange={(e) => setRuleForm({ ...ruleForm, name: e.target.value })}
-                className="min-w-0 rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground"
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <select
-                  aria-label="Rule action"
-                  value={ruleForm.action}
-                  onChange={(e) =>
-                    setRuleForm({
-                      ...ruleForm,
-                      action: EventRuleActionSchema.parse(e.target.value),
-                    })
-                  }
-                  className="min-w-0 rounded border border-border bg-popover px-2 py-1.5 text-xs text-popover-foreground"
-                >
-                  <option value="auto_public">auto_public</option>
-                  <option value="private_review">private_review</option>
-                  <option value="ignore">ignore</option>
-                </select>
-                <select
-                  aria-label="Match mode"
-                  value={ruleForm.matchMode}
-                  onChange={(e) =>
-                    setRuleForm({
-                      ...ruleForm,
-                      matchMode: EventRuleMatchModeSchema.parse(e.target.value),
-                    })
-                  }
-                  className="min-w-0 rounded border border-border bg-popover px-2 py-1.5 text-xs text-popover-foreground"
-                >
-                  <option value="regex">regex</option>
-                  <option value="glob">glob (*)</option>
-                </select>
-              </div>
-
-              <input
-                type="text"
-                placeholder={
-                  ruleForm.matchMode === "regex"
-                    ? "Event type regex (e.g. ^github\\.pr\\.merged$)"
-                    : "Event type glob (e.g. github.*)"
-                }
-                value={ruleForm.typePattern}
-                onChange={(e) => setRuleForm({ ...ruleForm, typePattern: e.target.value })}
-                className="min-w-0 rounded border border-border bg-popover px-2.5 py-1.5 font-mono text-xs text-popover-foreground"
-              />
-              <input
-                type="text"
-                placeholder={
-                  ruleForm.matchMode === "regex"
-                    ? "Repo regex (e.g. ^example-user/(repo-a|repo-b)$)"
-                    : "Repo filter (optional, owner/name)"
-                }
-                value={ruleForm.repo}
-                onChange={(e) => setRuleForm({ ...ruleForm, repo: e.target.value })}
-                className="min-w-0 rounded border border-border bg-popover px-2.5 py-1.5 font-mono text-xs text-popover-foreground"
-              />
-
-              <input
-                type="text"
-                placeholder="Source filter (optional, e.g. github|bluesky)"
-                value={ruleForm.source}
-                onChange={(e) => setRuleForm({ ...ruleForm, source: e.target.value })}
-                className="min-w-0 rounded border border-border bg-popover px-2.5 py-1.5 font-mono text-xs text-popover-foreground"
-              />
-              <input
-                type="text"
-                placeholder="Title/summary filter (e.g. dependabot|\\[bot\\])"
-                value={ruleForm.titlePattern}
-                onChange={(e) => setRuleForm({ ...ruleForm, titlePattern: e.target.value })}
-                className="min-w-0 rounded border border-border bg-popover px-2.5 py-1.5 font-mono text-xs text-popover-foreground"
-              />
-
-              <input
-                type="text"
-                placeholder="Public kind override (optional)"
-                value={ruleForm.publicKind}
-                onChange={(e) => setRuleForm({ ...ruleForm, publicKind: e.target.value })}
-                className="min-w-0 rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground"
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="number"
-                  placeholder="Priority (50)"
-                  value={ruleForm.priority}
-                  onChange={(e) => setRuleForm({ ...ruleForm, priority: e.target.value })}
-                  className="min-w-0 rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground"
-                />
-                <input
-                  type="text"
-                  placeholder="Tags (comma-sep)"
-                  value={ruleForm.tags}
-                  onChange={(e) => setRuleForm({ ...ruleForm, tags: e.target.value })}
-                  className="min-w-0 rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground"
-                />
-              </div>
-            </div>
-
-            {patternError !== null && (
-              <p className="break-words rounded border border-destructive bg-card px-2.5 py-1.5 text-[11px] text-destructive [overflow-wrap:anywhere]">
-                {patternError}
-              </p>
-            )}
-
-            {patternError === null && (
-              <div className="rounded border border-border bg-background/60 px-2.5 py-2 text-[11px]">
-                <span className="font-semibold text-input">
-                  Preview: matches {String(previewMatches.length)} of {String(events.length)} stored
-                  events
-                </span>
-                {previewMatches.length > 0 && (
-                  <ul className="mt-1 space-y-0.5 text-muted-foreground">
-                    {previewMatches.slice(0, 3).map((ev) => (
-                      <li key={ev.id} className="truncate">
-                        &bull; [{ev.rawType || ev.kind}] {ev.title}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
-                <label className="inline-flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={ruleForm.allowPrivate}
-                    onChange={(e) => setRuleForm({ ...ruleForm, allowPrivate: e.target.checked })}
-                  />
-                  Allow private repo
-                </label>
-                <label className="inline-flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={ruleForm.promoteToThought}
-                    onChange={(e) =>
-                      setRuleForm({ ...ruleForm, promoteToThought: e.target.checked })
-                    }
-                  />
-                  Auto-promote to published Thought
-                </label>
-                <label className="inline-flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={ruleForm.applyOnSave}
-                    onChange={(e) => setRuleForm({ ...ruleForm, applyOnSave: e.target.checked })}
-                  />
-                  Apply to stored events
-                </label>
-              </div>
-
-              <button
-                type="submit"
-                disabled={savingRule || patternError !== null}
-                className="inline-flex items-center gap-1 rounded bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                {editingRuleId !== null ? "Save Rule" : "Add Rule"}
-              </button>
-            </div>
-          </form>
-
-          {rules.length === 0 ? (
-            <p className="rounded border border-dashed border-border p-4 text-xs text-muted-foreground">
-              No custom rules yet. Built-in allowlist defaults apply until you add a filter rule.
-            </p>
-          ) : (
-            <div className="space-y-2">
-              {rules.map((rule) => {
-                const badges = collectRuleBadges(rule);
-
-                return (
-                  <div
-                    key={rule.id}
-                    className="min-w-0 space-y-2 overflow-hidden rounded border border-border bg-background/60 p-3 text-xs"
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="break-words font-semibold text-input [overflow-wrap:anywhere]">
-                            {rule.name}
-                          </span>
-                          <span
-                            className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${actionPillClass(rule.action)}`}
-                          >
-                            {actionLabel(rule.action)}
-                          </span>
-                          <span className="text-[11px] text-muted-foreground">
-                            p{String(rule.priority ?? 0)}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          disabled={busyId === rule.id}
-                          onClick={() => void handleToggleRuleEnabled(rule)}
-                          className={`rounded border px-2 py-1 text-[11px] font-semibold disabled:opacity-50 ${
-                            rule.enabled
-                              ? "border-success bg-popover text-success"
-                              : "border-border bg-popover text-muted-foreground"
-                          }`}
-                        >
-                          {rule.enabled ? "Enabled" : "Paused"}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyId === rule.id}
-                          onClick={() => startEditRule(rule)}
-                          className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground hover:border-primary disabled:opacity-50"
-                        >
-                          <Pencil className="h-3 w-3" />
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyId === rule.id}
-                          onClick={() => void handleDeleteRule(rule)}
-                          className="inline-flex items-center gap-1 rounded border border-destructive/60 bg-popover px-2 py-1 text-[11px] text-destructive hover:border-destructive disabled:opacity-50"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                          Delete
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap gap-1.5">
-                      {badges.map((badge) => (
-                        <span
-                          key={badge}
-                          className="break-all rounded border border-border bg-popover px-1.5 py-0.5 font-mono text-[11px] text-popover-foreground"
-                        >
-                          {badge}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
+        {fleetAvailable !== false ? (
+          <FleetStreamPanel
+            className="lg:col-span-7"
+            onRefreshEvents={onRefreshEvents}
+            onToast={onToast}
+            onAvailabilityChange={setFleetAvailable}
+          />
+        ) : (
+          legacyRulesSection
+        )}
 
         <section className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-border bg-card p-4 shadow-md lg:col-span-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              {rightTab === "types" ? (
+              {effectiveRightTab === "types" ? (
                 <Filter className="h-4 w-4 shrink-0 text-primary" />
               ) : (
                 <Radio className="h-4 w-4 shrink-0 text-primary" />
               )}
               <h2 className="text-sm font-bold text-primary">
-                {rightTab === "types"
+                {effectiveRightTab === "types"
                   ? "Observed Event Types"
-                  : rightTab === "events"
+                  : effectiveRightTab === "events"
                     ? "All Stored Events"
                     : "Public Stream Preview"}
               </h2>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1 rounded border border-border bg-popover/60 p-0.5 text-[11px]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1 rounded border border-border bg-popover/60 p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setRightTab("preview")}
+                  className={`rounded px-2 py-1 font-semibold ${
+                    effectiveRightTab === "preview"
+                      ? "bg-muted text-primary"
+                      : "text-muted-foreground hover:text-primary"
+                  }`}
+                >
+                  Public ({String(publicEvents.length)})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRightTab("events")}
+                  className={`rounded px-2 py-1 font-semibold ${
+                    effectiveRightTab === "events"
+                      ? "bg-muted text-primary"
+                      : "text-muted-foreground hover:text-primary"
+                  }`}
+                >
+                  Events ({String(events.length)})
+                </button>
+                {fleetAvailable === false && (
+                  <button
+                    type="button"
+                    onClick={() => setRightTab("types")}
+                    className={`rounded px-2 py-1 font-semibold ${
+                      effectiveRightTab === "types"
+                        ? "bg-muted text-primary"
+                        : "text-muted-foreground hover:text-primary"
+                    }`}
+                  >
+                    Types ({String(unhandledTypeGroups.length)})
+                  </button>
+                )}
+              </div>
+
               <button
                 type="button"
-                onClick={() => setRightTab("types")}
-                className={`rounded px-2 py-1 font-semibold ${
-                  rightTab === "types"
-                    ? "bg-muted text-primary"
-                    : "text-muted-foreground hover:text-primary"
-                }`}
+                aria-label="Refresh events"
+                disabled={refreshing}
+                onClick={() => void handleRefresh()}
+                className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-1 text-[11px] font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
               >
-                Types ({String(unhandledTypeGroups.length)})
-              </button>
-              <button
-                type="button"
-                onClick={() => setRightTab("events")}
-                className={`rounded px-2 py-1 font-semibold ${
-                  rightTab === "events"
-                    ? "bg-muted text-primary"
-                    : "text-muted-foreground hover:text-primary"
-                }`}
-              >
-                Events ({String(events.length)})
-              </button>
-              <button
-                type="button"
-                onClick={() => setRightTab("preview")}
-                className={`rounded px-2 py-1 font-semibold ${
-                  rightTab === "preview"
-                    ? "bg-muted text-primary"
-                    : "text-muted-foreground hover:text-primary"
-                }`}
-              >
-                Public ({String(publicEvents.length)})
+                <RefreshCw className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`} />
               </button>
             </div>
           </div>
 
           <p className="text-xs text-muted-foreground">
-            {rightTab === "preview"
-              ? "Formatted public feed preview exactly as visitors and AppSync subscribers see it."
-              : rightTab === "events"
-                ? "Promote individual events (such as Bluesky posts) directly to published Thoughts."
+            {effectiveRightTab === "preview"
+              ? "Live public feed preview as visitors and AppSync subscribers see it. Hide, delete, or promote items to Thoughts."
+              : effectiveRightTab === "events"
+                ? "All stored events ingested into Big Boi. Promote any item directly to a published Thought."
                 : typeFilter === "unhandled"
-                  ? "Observed event types without a matching rule. Auto-Publish or Ignore moves a type into Event Filter Rules, or expand samples to promote a Thought."
-                  : "All stored event types, including types already covered by an active filter rule."}
+                  ? "Observed event types without a matching local rule."
+                  : "All stored event types, including types covered by a local filter rule."}
           </p>
 
-          {rightTab === "types" && (
+          {effectiveRightTab === "types" && (
             <div className="flex flex-wrap items-center gap-1 rounded border border-border bg-popover/50 p-0.5 text-[11px]">
               <button
                 type="button"
@@ -1133,7 +1188,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
             </div>
           )}
 
-          {rightTab === "types" ? (
+          {effectiveRightTab === "types" ? (
             eventTypeGroups.length === 0 ? (
               <p className="rounded border border-dashed border-border p-4 text-xs text-muted-foreground">
                 No events recorded yet. Observed types will appear here when Fleet or Bluesky
@@ -1306,7 +1361,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
                 })}
               </div>
             )
-          ) : rightTab === "events" ? (
+          ) : effectiveRightTab === "events" ? (
             events.length === 0 ? (
               <p className="rounded border border-dashed border-border p-4 text-xs text-muted-foreground">
                 No events recorded yet.
@@ -1375,6 +1430,11 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
               {publicEvents.map((evt) => {
                 const hideBusy = busyId === `hide:${evt.id}`;
                 const delBusy = busyId === `delete-ev:${evt.id}`;
+                const thoughtBusy = busyId === `thought:${evt.id}`;
+                const curatedEv = curatedById.get(evt.id);
+
+                const isPromoted =
+                  curatedEv?.promotedPostId !== undefined && curatedEv.promotedPostId.length > 0;
 
                 return (
                   <article
@@ -1426,9 +1486,25 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
                       </ul>
                     )}
                     <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1">
+                      {curatedEv !== undefined &&
+                        (isPromoted ? (
+                          <span className="rounded border border-success bg-popover px-2 py-0.5 text-[10px] font-semibold text-success">
+                            Thought ✓
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={hideBusy || delBusy || thoughtBusy}
+                            onClick={() => void handlePromoteThought(curatedEv)}
+                            className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-0.5 text-[11px] font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
+                          >
+                            <Sparkles className="h-3 w-3 text-primary" />
+                            {thoughtBusy ? "Promoting..." : "Thought"}
+                          </button>
+                        ))}
                       <button
                         type="button"
-                        disabled={hideBusy || delBusy}
+                        disabled={hideBusy || delBusy || thoughtBusy}
                         onClick={() => void handleHidePublicEvent(evt.id)}
                         className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-0.5 text-[11px] font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
                       >
@@ -1437,7 +1513,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
                       </button>
                       <button
                         type="button"
-                        disabled={hideBusy || delBusy}
+                        disabled={hideBusy || delBusy || thoughtBusy}
                         onClick={() => void handleDeletePublicEvent(evt.id)}
                         className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-0.5 text-[11px] font-semibold text-destructive hover:border-destructive disabled:opacity-50"
                       >
@@ -1452,6 +1528,26 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
           )}
         </section>
       </div>
+
+      {fleetAvailable !== false && (rules.length > 0 || showLegacyFallback) && (
+        <div className="space-y-3">
+          <button
+            type="button"
+            onClick={() => setShowLegacyFallback((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 rounded border border-border bg-card px-3 py-1.5 text-xs font-semibold text-muted-foreground hover:border-primary hover:text-primary"
+          >
+            {showLegacyFallback ? (
+              <ChevronUp className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" />
+            )}
+            <span>
+              Legacy Local Rules ({String(rules.length)}) — unused while Fleet stream is active
+            </span>
+          </button>
+          {showLegacyFallback && legacyRulesSection}
+        </div>
+      )}
     </div>
   );
 }
