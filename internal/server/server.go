@@ -1366,6 +1366,7 @@ func NewHandler(cfg Config) http.Handler {
 			resp["reapply"] = summary
 			resp["events"] = summary.Events
 			resp["rules"] = summary.Rules
+			resp["publicEvents"] = summary.PublicEvents
 		}
 		writeJSON(w, http.StatusCreated, resp)
 	}))
@@ -1471,6 +1472,7 @@ func NewHandler(cfg Config) http.Handler {
 			resp["reapply"] = summary
 			resp["events"] = summary.Events
 			resp["rules"] = summary.Rules
+			resp["publicEvents"] = summary.PublicEvents
 		}
 		writeJSON(w, http.StatusOK, resp)
 	}))
@@ -1491,6 +1493,7 @@ func NewHandler(cfg Config) http.Handler {
 			resp["reapply"] = summary
 			resp["events"] = summary.Events
 			resp["rules"] = summary.Rules
+			resp["publicEvents"] = summary.PublicEvents
 		}
 		writeJSON(w, http.StatusOK, resp)
 	}))
@@ -1686,13 +1689,14 @@ func nonEmpty(v, fallback string) string {
 }
 
 type reapplySummary struct {
-	Evaluated int               `json:"evaluated"`
-	Promoted  int               `json:"promoted"`
-	Demoted   int               `json:"demoted"`
-	Deleted   int               `json:"deleted"`
-	Unchanged int               `json:"unchanged"`
-	Events    []model.Event     `json:"events"`
-	Rules     []model.EventRule `json:"rules"`
+	Evaluated    int                 `json:"evaluated"`
+	Promoted     int                 `json:"promoted"`
+	Demoted      int                 `json:"demoted"`
+	Deleted      int                 `json:"deleted"`
+	Unchanged    int                 `json:"unchanged"`
+	Events       []model.Event       `json:"events"`
+	Rules        []model.EventRule   `json:"rules"`
+	PublicEvents []model.PublicEvent `json:"publicEvents"`
 }
 
 type eventMutationOp struct {
@@ -1730,8 +1734,9 @@ func reapplyEventRules(ctx context.Context, repo *store.Repository, broker *SSEB
 
 	compiled := publish.CompileEventRules(rules)
 	summary := reapplySummary{
-		Events: make([]model.Event, 0, len(evts)),
-		Rules:  rules,
+		Events:       make([]model.Event, 0, len(evts)),
+		Rules:        rules,
+		PublicEvents: make([]model.PublicEvent, 0),
 	}
 	ops := make([]eventMutationOp, 0, len(evts))
 	promotedEvents := make([]model.Event, 0)
@@ -1753,6 +1758,9 @@ func reapplyEventRules(ctx context.Context, repo *store.Repository, broker *SSEB
 			ev.Kind == nextEvt.Kind {
 			summary.Unchanged++
 			summary.Events = append(summary.Events, ev)
+			if pe := model.ToPublicEvent(ev); pe != nil {
+				summary.PublicEvents = append(summary.PublicEvents, *pe)
+			}
 			continue
 		}
 		if !ev.Public && nextEvt.Public {
@@ -1764,6 +1772,9 @@ func reapplyEventRules(ctx context.Context, repo *store.Repository, broker *SSEB
 		evtCopy := nextEvt
 		ops = append(ops, eventMutationOp{upsert: &evtCopy})
 		summary.Events = append(summary.Events, nextEvt)
+		if pe := model.ToPublicEvent(nextEvt); pe != nil {
+			summary.PublicEvents = append(summary.PublicEvents, *pe)
+		}
 		changed = true
 	}
 

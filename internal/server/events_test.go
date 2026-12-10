@@ -264,8 +264,11 @@ func TestEventPipelineRoutesRulesAppSyncAndBlueskyPull(t *testing.T) {
 	if recReapply.Code != http.StatusOK || !strings.Contains(recReapply.Body.String(), `"promoted":1`) {
 		t.Fatalf("expected POST /api/event-rules/reapply to promote PR event, got %d %s", recReapply.Code, recReapply.Body.String())
 	}
-	if !strings.Contains(recReapply.Body.String(), `"events":[`) || !strings.Contains(recReapply.Body.String(), `"rules":[`) {
-		t.Fatalf("expected inline events and rules in reapply response, got %s", recReapply.Body.String())
+	if !strings.Contains(recReapply.Body.String(), `"events":[`) ||
+		!strings.Contains(recReapply.Body.String(), `"rules":[`) ||
+		!strings.Contains(recReapply.Body.String(), `"publicEvents":[`) ||
+		!strings.Contains(recReapply.Body.String(), `"displayLabel":"Shipped"`) {
+		t.Fatalf("expected inline events, rules, and formatted publicEvents in reapply response, got %s", recReapply.Body.String())
 	}
 	appSyncSpy.waitCount(t, 3)
 }

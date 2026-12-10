@@ -2,10 +2,12 @@ import React, { useMemo, useState } from "react";
 import {
   ChevronDown,
   ChevronUp,
+  ExternalLink,
   Filter,
   Pencil,
   Play,
   Plus,
+  Radio,
   RefreshCw,
   SlidersHorizontal,
   Trash2,
@@ -27,6 +29,7 @@ import {
   type EventRuleAction,
   type EventRuleMatchMode,
   type EventRulesReapplySummary,
+  type PublicEvent,
 } from "../api/schema.js";
 import {
   buildTypeRuleId,
@@ -42,8 +45,10 @@ import {
 
 export interface EventCuratorViewProps {
   readonly events: readonly CuratedEvent[];
+  readonly publicEvents: readonly PublicEvent[];
   readonly rules: readonly EventRule[];
   readonly onEventsChange: (events: CuratedEvent[]) => void;
+  readonly onPublicEventsChange: (events: PublicEvent[]) => void;
   readonly onRulesChange: (rules: EventRule[]) => void;
   readonly onRefreshEvents: () => Promise<void>;
   readonly onLocalEventMutation: () => void;
@@ -53,7 +58,10 @@ export interface EventCuratorViewProps {
 interface InlineStateFields {
   readonly events?: readonly CuratedEvent[] | undefined;
   readonly rules?: readonly EventRule[] | undefined;
+  readonly publicEvents?: readonly PublicEvent[] | undefined;
 }
+
+type RightPanelTab = "types" | "preview";
 
 interface RuleFormState {
   readonly name: string;
@@ -146,8 +154,10 @@ function collectRuleBadges(rule: EventRule): string[] {
 export function EventCuratorView(props: EventCuratorViewProps): React.ReactElement {
   const {
     events,
+    publicEvents,
     rules,
     onEventsChange,
+    onPublicEventsChange,
     onRulesChange,
     onRefreshEvents,
     onLocalEventMutation,
@@ -161,6 +171,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
   const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
   const [ruleForm, setRuleForm] = useState<RuleFormState>(INITIAL_RULE_FORM);
   const [expandedTypes, setExpandedTypes] = useState<Record<string, boolean>>({});
+  const [rightTab, setRightTab] = useState<RightPanelTab>("types");
 
   const patternError = useMemo(() => {
     return validateRulePatterns({
@@ -264,6 +275,10 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
     if (res.events !== undefined && res.rules !== undefined) {
       onEventsChange([...res.events]);
       onRulesChange([...res.rules]);
+
+      if (res.publicEvents !== undefined) {
+        onPublicEventsChange([...res.publicEvents]);
+      }
 
       return;
     }
@@ -811,120 +826,192 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
       </section>
 
       <section className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-border bg-card p-4 shadow-md lg:col-span-5">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Filter className="h-4 w-4 shrink-0 text-primary" />
-            <h2 className="text-sm font-bold text-primary">Observed Event Types</h2>
+            {rightTab === "types" ? (
+              <Filter className="h-4 w-4 shrink-0 text-primary" />
+            ) : (
+              <Radio className="h-4 w-4 shrink-0 text-primary" />
+            )}
+            <h2 className="text-sm font-bold text-primary">
+              {rightTab === "types" ? "Observed Event Types" : "Public Stream Preview"}
+            </h2>
           </div>
-          <span className="rounded-full border border-border bg-popover px-2 py-0.5 text-[11px] font-semibold text-popover-foreground">
-            {String(eventTypeGroups.length)} types
-          </span>
+
+          <div className="flex flex-wrap items-center gap-1 rounded border border-border bg-popover/60 p-0.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setRightTab("types")}
+              className={`rounded px-2 py-1 font-semibold ${
+                rightTab === "types"
+                  ? "bg-muted text-primary"
+                  : "text-muted-foreground hover:text-primary"
+              }`}
+            >
+              Types ({String(eventTypeGroups.length)})
+            </button>
+            <button
+              type="button"
+              onClick={() => setRightTab("preview")}
+              className={`rounded px-2 py-1 font-semibold ${
+                rightTab === "preview"
+                  ? "bg-muted text-primary"
+                  : "text-muted-foreground hover:text-primary"
+              }`}
+            >
+              Public ({String(publicEvents.length)})
+            </button>
+          </div>
         </div>
 
         <p className="text-xs text-muted-foreground">
-          Events are grouped by type. Apply a rule per event type instead of curating one item at a
-          time.
+          {rightTab === "types"
+            ? "Apply or ignore rules by event type instead of curating one item at a time."
+            : "Formatted public feed preview exactly as visitors and AppSync subscribers see it."}
         </p>
 
-        {eventTypeGroups.length === 0 ? (
+        {rightTab === "types" ? (
+          eventTypeGroups.length === 0 ? (
+            <p className="rounded border border-dashed border-border p-4 text-xs text-muted-foreground">
+              No events recorded yet. Observed types will appear here when Fleet or Bluesky
+              dispatches events.
+            </p>
+          ) : (
+            <div className="max-h-[42rem] space-y-2 overflow-y-auto overflow-x-hidden pr-0.5">
+              {eventTypeGroups.map((group: EventTypeGroup) => {
+                const isExpanded = Boolean(expandedTypes[group.eventType]);
+                const typeBusy = busyId === `type:${group.eventType}`;
+                const topRule = group.matchingRules[0];
+
+                return (
+                  <div
+                    key={group.eventType}
+                    className="min-w-0 space-y-2 overflow-hidden rounded border border-border bg-background/60 p-3 text-xs"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="break-all font-mono font-semibold text-input">
+                          {group.eventType}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-muted-foreground">
+                          {String(group.publicCount)} public &middot; {String(group.privateCount)}{" "}
+                          private
+                        </p>
+                      </div>
+                      {topRule !== undefined ? (
+                        <span
+                          className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${actionPillClass(topRule.action)}`}
+                        >
+                          {topRule.name}
+                        </span>
+                      ) : (
+                        <span className="shrink-0 rounded-full border border-border bg-popover px-2 py-0.5 text-[10px] text-muted-foreground">
+                          default policy
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={typeBusy}
+                        onClick={() => void handleQuickTypeRule(group.eventType, "auto_public")}
+                        className="rounded border border-success bg-popover px-2 py-1 text-[11px] font-semibold text-success hover:opacity-90 disabled:opacity-50"
+                      >
+                        Auto-Publish Type
+                      </button>
+                      <button
+                        type="button"
+                        disabled={typeBusy}
+                        onClick={() => void handleQuickTypeRule(group.eventType, "ignore")}
+                        className="rounded border border-destructive/60 bg-popover px-2 py-1 text-[11px] font-semibold text-destructive hover:border-destructive disabled:opacity-50"
+                      >
+                        Ignore Type
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => prefillRuleForType(group.eventType)}
+                        className="rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground hover:border-primary"
+                      >
+                        Custom Filter
+                      </button>
+                    </div>
+
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => toggleTypeExpanded(group.eventType)}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted-foreground hover:text-primary"
+                      >
+                        {isExpanded ? (
+                          <ChevronUp className="h-3.5 w-3.5" />
+                        ) : (
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        )}
+                        Recent samples ({String(group.recentEvents.length)})
+                      </button>
+
+                      {isExpanded && (
+                        <ul className="mt-1.5 space-y-1 border-t border-border pt-1.5 text-[11px]">
+                          {group.recentEvents.map((ev) => (
+                            <li key={ev.id} className="min-w-0 space-y-0.5">
+                              <p className="break-words font-medium text-input [overflow-wrap:anywhere]">
+                                {ev.title}
+                              </p>
+                              <p className="text-[10px] text-muted-foreground">
+                                {ev.public ? "public" : "private"} &middot; {ev.repo || ev.source}{" "}
+                                &middot; {ev.timestamp.slice(0, 16)}
+                              </p>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )
+        ) : publicEvents.length === 0 ? (
           <p className="rounded border border-dashed border-border p-4 text-xs text-muted-foreground">
-            No events recorded yet. Observed types will appear here when Fleet or Bluesky dispatches
-            events.
+            No public events projected yet. Auto-publish a type or rule to populate the public
+            stream.
           </p>
         ) : (
           <div className="max-h-[42rem] space-y-2 overflow-y-auto overflow-x-hidden pr-0.5">
-            {eventTypeGroups.map((group: EventTypeGroup) => {
-              const isExpanded = Boolean(expandedTypes[group.eventType]);
-              const typeBusy = busyId === `type:${group.eventType}`;
-              const topRule = group.matchingRules[0];
-
-              return (
-                <div
-                  key={group.eventType}
-                  className="min-w-0 space-y-2 overflow-hidden rounded border border-border bg-background/60 p-3 text-xs"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <p className="break-all font-mono font-semibold text-input">
-                        {group.eventType}
-                      </p>
-                      <p className="mt-0.5 text-[11px] text-muted-foreground">
-                        {String(group.publicCount)} public &middot; {String(group.privateCount)}{" "}
-                        private
-                      </p>
-                    </div>
-                    {topRule !== undefined ? (
-                      <span
-                        className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${actionPillClass(topRule.action)}`}
-                      >
-                        {topRule.name}
-                      </span>
-                    ) : (
-                      <span className="shrink-0 rounded-full border border-border bg-popover px-2 py-0.5 text-[10px] text-muted-foreground">
-                        default policy
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={typeBusy}
-                      onClick={() => void handleQuickTypeRule(group.eventType, "auto_public")}
-                      className="rounded border border-success bg-popover px-2 py-1 text-[11px] font-semibold text-success hover:opacity-90 disabled:opacity-50"
-                    >
-                      Auto-Publish Type
-                    </button>
-                    <button
-                      type="button"
-                      disabled={typeBusy}
-                      onClick={() => void handleQuickTypeRule(group.eventType, "ignore")}
-                      className="rounded border border-destructive/60 bg-popover px-2 py-1 text-[11px] font-semibold text-destructive hover:border-destructive disabled:opacity-50"
-                    >
-                      Ignore Type
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => prefillRuleForType(group.eventType)}
-                      className="rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground hover:border-primary"
-                    >
-                      Custom Filter
-                    </button>
-                  </div>
-
-                  <div>
-                    <button
-                      type="button"
-                      onClick={() => toggleTypeExpanded(group.eventType)}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted-foreground hover:text-primary"
-                    >
-                      {isExpanded ? (
-                        <ChevronUp className="h-3.5 w-3.5" />
-                      ) : (
-                        <ChevronDown className="h-3.5 w-3.5" />
-                      )}
-                      Recent samples ({String(group.recentEvents.length)})
-                    </button>
-
-                    {isExpanded && (
-                      <ul className="mt-1.5 space-y-1 border-t border-border pt-1.5 text-[11px]">
-                        {group.recentEvents.map((ev) => (
-                          <li key={ev.id} className="min-w-0 space-y-0.5">
-                            <p className="break-words font-medium text-input [overflow-wrap:anywhere]">
-                              {ev.title}
-                            </p>
-                            <p className="text-[10px] text-muted-foreground">
-                              {ev.public ? "public" : "private"} &middot; {ev.repo || ev.source}{" "}
-                              &middot; {ev.timestamp.slice(0, 16)}
-                            </p>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
+            {publicEvents.map((evt) => (
+              <article
+                key={evt.id}
+                className="min-w-0 space-y-1 overflow-hidden rounded border border-border bg-background/60 p-3 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                  <span className="min-w-0 truncate font-semibold text-primary">
+                    {evt.displayLabel ?? evt.type} &middot; {evt.displaySource ?? evt.source}
+                  </span>
+                  <span className="shrink-0">{evt.timestamp.slice(0, 16).replace("T", " ")}</span>
                 </div>
-              );
-            })}
+                <p className="break-words font-semibold text-input [overflow-wrap:anywhere]">
+                  {evt.url !== undefined && evt.url.length > 0 ? (
+                    <a
+                      href={evt.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-baseline gap-1 underline hover:text-primary"
+                    >
+                      <span>{evt.title}</span>
+                      <ExternalLink className="inline h-3 w-3 shrink-0" />
+                    </a>
+                  ) : (
+                    evt.title
+                  )}
+                </p>
+                {evt.summary !== undefined && evt.summary.length > 0 && (
+                  <p className="break-words text-[11px] text-muted-foreground [overflow-wrap:anywhere]">
+                    {evt.summary}
+                  </p>
+                )}
+              </article>
+            ))}
           </div>
         )}
       </section>

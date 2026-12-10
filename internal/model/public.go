@@ -186,15 +186,18 @@ func ToPublicEvent(evt Event) *PublicEvent {
 	if !evt.Public {
 		return nil
 	}
+	title, summary, displayLabel, displaySource := FormatPublicEvent(evt)
 	return &PublicEvent{
-		ID:        evt.ID,
-		Type:      evt.Kind,
-		Source:    evt.Source,
-		Title:     evt.Title,
-		Summary:   evt.Summary,
-		URL:       evt.URL,
-		Tags:      nonNilStrings(evt.Tags),
-		Timestamp: evt.Timestamp,
+		ID:            evt.ID,
+		Type:          evt.Kind,
+		DisplayLabel:  displayLabel,
+		Source:        evt.Source,
+		DisplaySource: displaySource,
+		Title:         title,
+		Summary:       summary,
+		URL:           evt.URL,
+		Tags:          nonNilStrings(evt.Tags),
+		Timestamp:     evt.Timestamp,
 	}
 }
 

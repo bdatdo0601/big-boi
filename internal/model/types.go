@@ -473,14 +473,16 @@ type EventRule struct {
 
 // PublicEvent matches the public /data/events JSON feed shape.
 type PublicEvent struct {
-	ID        string   `json:"id"`
-	Type      string   `json:"type"`
-	Source    string   `json:"source"`
-	Title     string   `json:"title"`
-	Summary   string   `json:"summary,omitempty"`
-	URL       string   `json:"url,omitempty"`
-	Tags      []string `json:"tags"`
-	Timestamp string   `json:"timestamp"`
+	ID            string   `json:"id"`
+	Type          string   `json:"type"`
+	DisplayLabel  string   `json:"displayLabel,omitempty"`
+	Source        string   `json:"source"`
+	DisplaySource string   `json:"displaySource,omitempty"`
+	Title         string   `json:"title"`
+	Summary       string   `json:"summary,omitempty"`
+	URL           string   `json:"url,omitempty"`
+	Tags          []string `json:"tags"`
+	Timestamp     string   `json:"timestamp"`
 }
 
 // PublicEventFeed represents a paginated public event feed file.
