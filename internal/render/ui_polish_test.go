@@ -100,6 +100,15 @@ func TestBuildHallOfMediaAndHomeGalleryScrollPolish(t *testing.T) {
 			Status:      "consumed",
 			UpdatedAt:   "2026-12-10T10:00:00Z",
 		},
+		{
+			ID:        "mr-summary",
+			Slug:      "media-summary",
+			Title:     "Media Summary",
+			MediaType: "Media",
+			Status:    "queued",
+			Body:      "Summary for #Media\n```dataviewjs\ndv.pages('\"Hall of Media/items\"');\n```",
+			UpdatedAt: "2026-12-10T10:00:00Z",
+		},
 	} {
 		if _, err := repo.UpsertMediaReview(ctx, mr); err != nil {
 			t.Fatal(err)
@@ -127,10 +136,22 @@ func TestBuildHallOfMediaAndHomeGalleryScrollPolish(t *testing.T) {
 		"media-grade-s",
 		"media-grade-a",
 		"media-grade-s-bar",
+		"2xl:grid-cols-8",
 	} {
 		if !strings.Contains(mediaHTML, want) {
 			t.Fatalf("hall-of-media/index.html missing %q", want)
 		}
+	}
+	if strings.Contains(mediaHTML, "Media Summary") {
+		t.Fatalf("hall-of-media/index.html must exclude Dataview summary notes")
+	}
+
+	mediaJSONBytes, err := os.ReadFile(filepath.Join(outDir, "data", "media.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(mediaJSONBytes), "Media Summary") {
+		t.Fatalf("data/media.json must exclude Dataview summary notes")
 	}
 
 	homeBytes, err := os.ReadFile(filepath.Join(outDir, "index.html"))

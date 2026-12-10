@@ -26,7 +26,7 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/store"
 )
 
-const templateEpochVersion = "v2.go.2"
+const templateEpochVersion = "v2.go.3"
 
 // BuildOptions configures one incremental SSG build run.
 type BuildOptions struct {
@@ -265,6 +265,9 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 	renderedMedia := make([]templates.RenderedMediaReview, 0, len(mediaItems))
 	publicMedia := make([]model.MediaReview, 0, len(mediaItems))
 	for _, mr := range mediaItems {
+		if content.IsMediaDashboardNote(mr) {
+			continue
+		}
 		posterURL := strings.TrimSpace(mr.PosterURL)
 		if mr.PosterAssetKey != "" {
 			if resolved := resolvedAssetMap[mr.PosterAssetKey]; resolved != "" {

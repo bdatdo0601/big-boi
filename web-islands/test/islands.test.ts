@@ -87,10 +87,12 @@ describe("web-islands utilities", () => {
     expect(resolveViewportWidth(390, 390, undefined)).toBe(390);
 
     expect(mediaMasonryColsForWidth(375)).toBe(2);
-    expect(mediaMasonryColsForWidth(700)).toBe(3);
-    expect(mediaMasonryColsForWidth(1000)).toBe(4);
-    expect(mediaMasonryColsForWidth(1280)).toBe(5);
-    expect(mediaMasonryColsForWidth(1600)).toBe(6);
+    expect(mediaMasonryColsForWidth(520)).toBe(3);
+    expect(mediaMasonryColsForWidth(700)).toBe(4);
+    expect(mediaMasonryColsForWidth(1000)).toBe(5);
+    expect(mediaMasonryColsForWidth(1280)).toBe(6);
+    expect(mediaMasonryColsForWidth(1440)).toBe(7);
+    expect(mediaMasonryColsForWidth(1640)).toBe(8);
 
     expect(
       matchesMediaFilter(

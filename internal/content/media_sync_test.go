@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/bdatdo0601/big-boi/internal/media"
+	"github.com/bdatdo0601/big-boi/internal/model"
 	"github.com/bdatdo0601/big-boi/internal/store"
 )
 
@@ -79,17 +80,35 @@ Rewatchable sci-fi classic.
 		t.Fatal(err)
 	}
 
+	summaryNote := "Summary for #Media and #Games\n\n```dataviewjs\ndv.pages('\"Hall of Media/items\"');\n```\n"
+	summaryPath := filepath.Join(mediaVaultDir, "Media Summary.md")
+	if err := os.WriteFile(summaryPath, []byte(summaryNote), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	st, err := store.OpenLocalStore(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = st.Close() }()
 	repo := store.NewRepository(st)
+	if _, err := repo.UpsertMediaReview(ctx, model.MediaReview{
+		ID:             "media-summary-stale",
+		Slug:           "media-summary",
+		Title:          "Media Summary",
+		MediaType:      "Media",
+		Status:         "queued",
+		Body:           summaryNote,
+		SourceFilePath: summaryPath,
+		UpdatedAt:      "2026-12-10T10:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
 	mediaStore := media.NewLocalObjectStore(filepath.Join(tmpDir, "media-store"))
 	fetcher := &stubPosterFetcher{}
 
 	res1, err := SyncObsidianMediaFolder(ctx, mediaVaultDir, repo, mediaStore, fetcher)
-	if err != nil || res1.Synced != 2 || res1.PostersLoaded != 2 {
+	if err != nil || res1.Synced != 2 || res1.PostersLoaded != 2 || res1.Deleted != 1 {
 		t.Fatalf("SyncObsidianMediaFolder #1: %+v err=%v", res1, err)
 	}
 

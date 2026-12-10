@@ -136,6 +136,20 @@ func ParseMediaReviewMarkdown(raw, sourceFilePath, mediaDir, fallbackNowISO stri
 	return mr, posterRef, nil
 }
 
+// IsMediaDashboardNote reports whether a parsed MediaReview looks like an Obsidian Dataview dashboard/summary note rather than a media entry.
+func IsMediaDashboardNote(mr model.MediaReview) bool {
+	lowerBody := strings.ToLower(mr.Body)
+	if !strings.Contains(lowerBody, "```dataview") {
+		return false
+	}
+	return len(mr.Tags) == 0 &&
+		len(mr.Genres) == 0 &&
+		strings.TrimSpace(mr.Rating) == "" &&
+		mr.RatingValue == nil &&
+		mr.Priority == nil &&
+		strings.TrimSpace(mr.AddedDate) == ""
+}
+
 func shouldQueuePosterFetch(mr model.MediaReview, retryNotFound bool) bool {
 	if mr.PosterAssetKey != "" || mr.PosterURL != "" {
 		return false
@@ -210,7 +224,6 @@ func SyncObsidianMediaFolderWithOptions(
 
 	for _, path := range files {
 		cleanPath := filepath.Clean(path)
-		seenPaths[cleanPath] = true
 
 		rawBytes, rErr := os.ReadFile(cleanPath)
 		if rErr != nil {
@@ -220,6 +233,10 @@ func SyncObsidianMediaFolderWithOptions(
 		if pErr != nil {
 			return res, pErr
 		}
+		if IsMediaDashboardNote(item) {
+			continue
+		}
+		seenPaths[cleanPath] = true
 
 		existing := byPath[cleanPath]
 		if existing == nil {

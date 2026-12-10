@@ -52,23 +52,31 @@ const ORDERED_GRADE_TIERS: readonly GradeTierMeta[] = [
 ];
 
 export function mediaMasonryColsForWidth(width: number): number {
-  if (width < 640) {
+  if (width < 480) {
     return 2;
   }
 
-  if (width < 900) {
+  if (width < 640) {
     return 3;
   }
 
-  if (width < 1180) {
+  if (width < 900) {
     return 4;
   }
 
-  if (width < 1440) {
+  if (width < 1180) {
     return 5;
   }
 
-  return 6;
+  if (width < 1400) {
+    return 6;
+  }
+
+  if (width < 1600) {
+    return 7;
+  }
+
+  return 8;
 }
 
 export function matchesMediaFilter(card: MediaCardAttrs, criteria: MediaFilterCriteria): boolean {
@@ -105,13 +113,13 @@ function compareMediaCards(a: HTMLElement, b: HTMLElement): number {
 function buildMasonryGrid(cards: HTMLElement[], colCount: number): HTMLElement {
   const grid = document.createElement("div");
   grid.dataset["mediaMasonry"] = "";
-  grid.className = "flex w-full items-start gap-3 sm:gap-4";
+  grid.className = "flex w-full items-start gap-2.5 sm:gap-3";
 
   const cols: HTMLElement[] = [];
 
   for (let i = 0; i < colCount; i += 1) {
     const col = document.createElement("div");
-    col.className = "flex min-w-0 flex-1 flex-col gap-3 sm:gap-4";
+    col.className = "flex min-w-0 flex-1 flex-col gap-2.5 sm:gap-3";
     cols.push(col);
   }
 

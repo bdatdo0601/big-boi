@@ -139,7 +139,7 @@ templ MediaPage(items []RenderedMediaReview, cfg SiteConfig) {
 									{ fmt.Sprintf("%d", len(sec.Items)) }
 								</span>
 							</div>
-							<div data-media-masonry class="grid w-full grid-cols-2 items-start gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 sm:gap-4">
+							<div data-media-masonry class="grid w-full grid-cols-2 items-start gap-2.5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 2xl:grid-cols-8 sm:gap-3">
 								for _, item := range sec.Items {
 									@mediaReviewCard(item, ComputeMediaGrade(item.Review.Rating, item.Review.RatingValue))
 								}
@@ -197,7 +197,7 @@ templ mediaReviewCard(item RenderedMediaReview, grade MediaGradeInfo) {
 				{ item.Review.MediaType }
 			</span>
 		</div>
-		<div class="space-y-2 p-2.5 sm:p-3">
+		<div class="space-y-2 p-2 sm:p-2.5">
 			<h3 class="break-words text-sm font-bold leading-snug text-input [overflow-wrap:anywhere]">{ item.Review.Title }</h3>
 			if grade.Tier != "unrated" {
 				<div class="space-y-1">
