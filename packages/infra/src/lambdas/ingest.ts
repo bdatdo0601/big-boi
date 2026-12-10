@@ -3,7 +3,7 @@ import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { SendMessageCommand, SQSClient } from "@aws-sdk/client-sqs";
 import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import { PresignRequestSchema, ShareIngestPayloadSchema, type JsonValue } from "@big-boi/schema";
+import { PresignRequestSchema, ShareIngestPayloadSchema, type JsonValue } from "./ingest-schema.js";
 import type { LambdaFunctionURLEvent, LambdaFunctionURLResult } from "aws-lambda";
 import { z } from "zod";
 

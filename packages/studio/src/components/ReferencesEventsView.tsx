@@ -1,8 +1,8 @@
-import type { PublicEvent, Reference } from "@big-boi/schema";
 import { BookmarkPlus, Eye, Radio } from "lucide-react";
 import { useState } from "react";
 
 import { createReference, patchReference } from "../api/client.js";
+import type { PublicEvent, Reference } from "../api/schema.js";
 
 export interface ReferencesEventsViewProps {
   readonly references: readonly Reference[];
@@ -39,9 +39,9 @@ export function ReferencesEventsView(props: ReferencesEventsViewProps) {
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-      <section className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-slate-800 bg-slate-900/50 p-4 lg:col-span-7">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-slate-100">References &amp; Read Later</h2>
+      <section className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-border bg-card p-4 shadow-md lg:col-span-7">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-primary">References &amp; Read Later</h2>
           <select
             value={filterVis}
             onChange={(e) => {
@@ -51,7 +51,7 @@ export function ReferencesEventsView(props: ReferencesEventsViewProps) {
                 setFilterVis(val);
               }
             }}
-            className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-200"
+            className="rounded border border-border bg-popover px-2 py-1 text-xs text-popover-foreground"
           >
             <option value="all">All</option>
             <option value="private">Private only</option>
@@ -59,23 +59,23 @@ export function ReferencesEventsView(props: ReferencesEventsViewProps) {
           </select>
         </div>
 
-        <div className="grid grid-cols-1 gap-2 rounded border border-slate-800 bg-slate-950/60 p-3 sm:grid-cols-12">
+        <div className="grid grid-cols-1 gap-2 rounded border border-border bg-popover/50 p-3 sm:grid-cols-12">
           <input
             value={url}
             onChange={(e) => setUrl(e.target.value)}
             placeholder="https://..."
-            className="rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 sm:col-span-5"
+            className="rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground sm:col-span-5"
           />
           <input
             value={note}
             onChange={(e) => setNote(e.target.value)}
             placeholder="Optional note"
-            className="rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 sm:col-span-4"
+            className="rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground sm:col-span-4"
           />
           <select
             value={visibility}
             onChange={(e) => setVisibility(e.target.value === "public" ? "public" : "private")}
-            className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 sm:col-span-2"
+            className="rounded border border-border bg-popover px-2 py-1 text-xs text-popover-foreground sm:col-span-2"
           >
             <option value="private">Private</option>
             <option value="public">Public</option>
@@ -83,7 +83,7 @@ export function ReferencesEventsView(props: ReferencesEventsViewProps) {
           <button
             type="button"
             onClick={() => void handleSaveReference()}
-            className="inline-flex items-center justify-center rounded bg-emerald-600 px-2 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 sm:col-span-1"
+            className="inline-flex items-center justify-center rounded bg-primary px-2 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 sm:col-span-1"
             aria-label="Save reference"
           >
             <BookmarkPlus className="h-4 w-4" />
@@ -94,10 +94,10 @@ export function ReferencesEventsView(props: ReferencesEventsViewProps) {
           {filteredRefs.map((ref) => (
             <div
               key={ref.id}
-              className="flex min-w-0 items-start justify-between gap-3 overflow-hidden rounded border border-slate-800 bg-slate-950/60 p-3 text-xs"
+              className="flex min-w-0 items-start justify-between gap-3 overflow-hidden rounded border border-border bg-background/60 p-3 text-xs"
             >
               <div className="min-w-0 flex-1 space-y-1">
-                <p className="break-words font-medium text-slate-100 [overflow-wrap:anywhere]">
+                <p className="break-words font-semibold text-input [overflow-wrap:anywhere]">
                   {ref.title}
                 </p>
                 {ref.url !== undefined && (
@@ -106,13 +106,15 @@ export function ReferencesEventsView(props: ReferencesEventsViewProps) {
                     target="_blank"
                     rel="noreferrer"
                     title={ref.url}
-                    className="block max-w-full truncate text-emerald-400 hover:underline"
+                    className="block max-w-full truncate text-primary hover:underline"
                   >
                     {ref.url}
                   </a>
                 )}
                 {ref.note !== undefined && (
-                  <p className="break-words text-slate-400 [overflow-wrap:anywhere]">{ref.note}</p>
+                  <p className="break-words text-muted-foreground [overflow-wrap:anywhere]">
+                    {ref.note}
+                  </p>
                 )}
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
@@ -123,7 +125,7 @@ export function ReferencesEventsView(props: ReferencesEventsViewProps) {
                       visibility: ref.visibility === "public" ? "private" : "public",
                     }).then(props.onRefresh)
                   }
-                  className="inline-flex items-center gap-1 rounded border border-slate-700 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-800"
+                  className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground hover:border-primary"
                 >
                   <Eye className="h-3 w-3" />
                   {ref.visibility}
@@ -135,7 +137,7 @@ export function ReferencesEventsView(props: ReferencesEventsViewProps) {
                       readState: ref.readState === "archived" ? "unread" : "archived",
                     }).then(props.onRefresh)
                   }
-                  className="rounded border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
+                  className="rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground hover:border-primary"
                 >
                   {ref.readState}
                 </button>
@@ -145,12 +147,12 @@ export function ReferencesEventsView(props: ReferencesEventsViewProps) {
         </div>
       </section>
 
-      <section className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-slate-800 bg-slate-900/50 p-4 lg:col-span-5">
+      <section className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-border bg-card p-4 shadow-md lg:col-span-5">
         <div className="flex items-center gap-2">
-          <Radio className="h-4 w-4 text-emerald-400" />
-          <h2 className="text-sm font-semibold text-slate-100">Public Event Allowlist Preview</h2>
+          <Radio className="h-4 w-4 text-primary" />
+          <h2 className="text-sm font-bold text-primary">Public Event Allowlist Preview</h2>
         </div>
-        <p className="text-xs text-slate-400">
+        <p className="text-xs text-muted-foreground">
           Only allowlisted public repos and explicitly public Big Boi events appear here before
           pushing to AppSync Events.
         </p>
@@ -158,13 +160,13 @@ export function ReferencesEventsView(props: ReferencesEventsViewProps) {
           {props.events.map((evt) => (
             <div
               key={evt.id}
-              className="min-w-0 overflow-hidden rounded border border-slate-800 bg-slate-950/60 p-2.5 text-xs"
+              className="min-w-0 overflow-hidden rounded border border-border bg-background/60 p-2.5 text-xs"
             >
-              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+              <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
                 <span className="min-w-0 truncate">{evt.type}</span>
                 <span className="shrink-0">{evt.timestamp.slice(0, 16)}</span>
               </div>
-              <p className="mt-1 break-words font-medium text-slate-100 [overflow-wrap:anywhere]">
+              <p className="mt-1 break-words font-semibold text-input [overflow-wrap:anywhere]">
                 {evt.title}
               </p>
             </div>

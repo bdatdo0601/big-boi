@@ -1,28 +1,34 @@
 ---
 name: big-boi
-description: Interact with Dat's private second brain, portfolio, A4 resume generator, Obsidian blog drafts, and bookmark references via `mcp__bigboi__*` tools on the Fleet Lighthouse.
+description: Interact with Dat's private second brain, portfolio, single-page US Letter Typst resume generator, Obsidian blog drafts, and bookmark references via `mcp__bigboi__*` tools on the Fleet Lighthouse.
 ---
 
 # Big Boi Personal Assistant Skill
 
-Use `mcp__bigboi__*` tools when Dat asks to save reading material, search personal notes/bookmarks, draft a blog post, update portfolio/brag evidence, generate a JD-tailored A4 resume, or publish public site updates.
+Use `mcp__bigboi__bigboi_*` tools when Dat asks to save reading material, search personal notes/bookmarks, draft or proofread a blog post from `EmbedContext`, update portfolio/brag evidence, tailor a 1-page US Letter resume, or publish public site updates.
 
 ## Safety & Perimeter Rules
 
-1. **Private by default:** Always call `mcp__bigboi__reference_save` with `visibility: "private"` unless Dat explicitly asks to make the item public.
-2. **Drafts only for writing:** Always call `mcp__bigboi__post_draft` (`publish: false`) when creating blog posts or thoughts from ideas or saved references so Dat can review in Obsidian or Private Studio (`https://bigboi.fleet.datbdo.com`).
-3. **Explicit HITL approval before publishing:** Never call `mcp__bigboi__publish_site` with `confirmPublic: true` unless Dat explicitly confirms publishing publicly in the current turn or via `fleet assistant approvals`.
+1. **Private by default:** Always call `mcp__bigboi__bigboi_save_reference` with `visibility: "private"` unless Dat explicitly asks to make the item public.
+2. **Drafts only for writing:** Always call `mcp__bigboi__bigboi_upsert_post` (`published: false`) when creating blog posts or thoughts from ideas or saved references so Dat can review in Obsidian or Private Studio (`https://bigboi.fleet.datbdo.com`).
+3. **Explicit HITL approval before publishing:** Never call `mcp__bigboi__bigboi_publish_site` with `confirmPublic: true` unless Dat explicitly confirms publishing publicly in the current turn or via `fleet assistant approvals`.
 4. **Never leak private evidence:** Private `evidence[]`, phone numbers, street addresses, and private references belong strictly inside the Private Realm.
 
 ## Common Workflows
 
+- **Proofreading or editing the active view (`EmbedContext`)**:
+  1. Read `plugin`, `view`, `entity_id`, and `title` from the active `EmbedContext` line.
+  2. Fetch the full item via `mcp__bigboi__bigboi_get_post({ idOrSlug })` or `mcp__bigboi__bigboi_get_portfolio()` and return targeted edits or call `mcp__bigboi__bigboi_upsert_post` with `published: false`.
 - **"Record this so I can read later"**:
-  Call `mcp__bigboi__reference_save({ url, title, note, tags, visibility: "private" })` and reply with the saved title, tags, and Studio link.
+  Call `mcp__bigboi__bigboi_save_reference({ url, title, notes, tags, visibility: "private" })` and reply with the saved title, tags, and Studio link.
 - **"Draft a blog post idea around X"**:
-  1. Call `mcp__bigboi__knowledge_search({ query: "<topic>" })` to pull related references and Obsidian context.
-  2. Call `mcp__bigboi__post_draft({ title, kind: "article", summary, tags, bodyMdx })`.
+  1. Call `mcp__bigboi__bigboi_search({ query: "<topic>" })` to pull related references and Obsidian context.
+  2. Call `mcp__bigboi__bigboi_upsert_post({ title, kind: "article", summary, tags, body, published: false })`.
   3. Share the Obsidian file path and Studio editor link (`https://bigboi.fleet.datbdo.com`).
-- **"Generate a resume for this job description"**:
-  1. Call `mcp__bigboi__portfolio_get()` and `mcp__bigboi__knowledge_search({ query: "<company or role skills>" })`.
-  2. Call `mcp__bigboi__resume_tailor({ jdText, company, roleTitle, prompt, isPublicDefault: false })`.
-  3. Return the generated `slug`, `pageCount` (must be 1 A4 page), and Studio PDF/preview link.
+- **"Tailor a 1-page US Letter resume for this job description / recruiter email"**:
+  1. Call `mcp__bigboi__bigboi_get_portfolio()` and `mcp__bigboi__bigboi_search({ query: "<company or role skills>" })`.
+  2. Optionally save/update a named variant via `mcp__bigboi__bigboi_upsert_resume_variant`.
+  3. Call `mcp__bigboi__bigboi_render_resume_pdf({ company, roleTitle, job_description, prompt, density_hint: "auto" })`.
+  4. Return the generated `slug`, `pageCount` (guaranteed 1 US Letter page), `pdfPath`, and Studio link.
+- **"Publish the site"**:
+  Verify Dat explicitly confirmed in this turn, then call `mcp__bigboi__bigboi_publish_site({ confirmPublic: true })`.

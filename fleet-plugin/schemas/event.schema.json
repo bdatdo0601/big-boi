@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://big-boi.local/schemas/event.schema.json",
+  "title": "Event",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "kind", "source", "title", "public", "timestamp"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "github.pr.merged",
+        "github.release.published",
+        "blog.published",
+        "thought.posted",
+        "doc.updated",
+        "portfolio.updated",
+        "reference.published"
+      ]
+    },
+    "source": { "type": "string", "minLength": 1 },
+    "title": { "type": "string", "minLength": 1 },
+    "summary": { "type": "string" },
+    "url": { "type": "string" },
+    "tags": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "public": { "type": "boolean" },
+    "timestamp": { "type": "string", "minLength": 1 }
+  }
+}

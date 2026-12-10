@@ -6,8 +6,12 @@
     "**/cdk.out/**",
     "**/.astro/**",
     "**/.next/**",
+    "bigger-brain/**",
     "commons/**",
     "dist-release/**",
+    "internal/render/assets/**",
+    "internal/render/static/**",
+    "internal/server/studiodist/**",
     "CHANGELOG.md"
   ]
 }

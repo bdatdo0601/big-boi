@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://big-boi.local/schemas/artifact.schema.json",
+  "title": "Artifact",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "assetKey", "kind", "title", "visibility", "createdAt"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "assetKey": { "type": "string", "minLength": 1 },
+    "kind": { "type": "string", "enum": ["image", "diagram", "video", "pdf", "link"] },
+    "title": { "type": "string", "minLength": 1 },
+    "caption": { "type": "string" },
+    "alt": { "type": "string" },
+    "url": { "type": "string" },
+    "mimeType": { "type": "string" },
+    "filePath": { "type": "string" },
+    "sha256": { "type": "string" },
+    "width": { "type": "integer", "minimum": 1 },
+    "height": { "type": "integer", "minimum": 1 },
+    "visibility": { "type": "string", "enum": ["private", "public"] },
+    "gallery": { "type": "boolean" },
+    "createdAt": { "type": "string", "minLength": 1 }
+  }
+}

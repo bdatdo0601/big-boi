@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://big-boi.local/schemas/doc.schema.json",
+  "title": "Doc",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "slug", "title", "category", "published", "body"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "slug": { "type": "string", "minLength": 1 },
+    "title": { "type": "string", "minLength": 1 },
+    "category": { "type": "string", "minLength": 1 },
+    "tags": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "published": { "type": "boolean" },
+    "body": { "type": "string" },
+    "sourceFilePath": { "type": "string" },
+    "contentHash": { "type": "string" },
+    "updatedAt": { "type": "string", "minLength": 1 },
+    "links": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    }
+  }
+}

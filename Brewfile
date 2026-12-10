@@ -1,0 +1,5 @@
+brew "go"
+brew "typst"
+brew "esbuild"
+brew "golangci-lint"
+brew "pnpm"

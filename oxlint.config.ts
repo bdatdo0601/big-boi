@@ -17,20 +17,23 @@ export default defineConfig({
     "tools/oxlint/anti-slop/**",
     "**/dist/**",
     "dist-release/**",
+    "dist-site/**",
     "**/cdk.out/**",
-    "**/.astro/**",
     "**/.next/**",
+    "big-cdk/**",
+    "bigger-brain/**",
     "commons/**",
-    "**/*.astro",
+    "temp/**",
+    "internal/render/assets/**",
+    "internal/render/static/**",
+    "internal/server/studiodist/**",
     "packages/infra/src/functions/router.js",
-    "packages/web/public/sw.js",
   ],
   jsPlugins: [
     { name: "anti-slop", specifier: "./tools/oxlint/anti-slop/index.ts" },
     { name: "landmines", specifier: "@interfere/landmines" },
   ],
   rules: {
-    // Built-in strict TypeScript / correctness / oxc rules
     "typescript/no-explicit-any": "error",
     "typescript/no-non-null-assertion": "error",
     "typescript/no-unsafe-type-assertion": "error",
@@ -41,7 +44,6 @@ export default defineConfig({
     "eslint/eqeqeq": "error",
     "oxc/no-accumulating-spread": "error",
 
-    // dmmulroy/anti-slop generic rules
     "anti-slop/no-array-filter-map": "error",
     "anti-slop/no-reduce-accumulator-copy": "error",
     "anti-slop/no-chained-type-assertions": "error",
@@ -61,7 +63,6 @@ export default defineConfig({
     "anti-slop/require-readable-spacing": "error",
     "anti-slop/require-safety-comment-for-type-assertion": "error",
 
-    // @interfere/landmines recommended rules
     "landmines/no-clipboard-read-text": "error",
     "landmines/no-cold-import-in-test": "error",
     "landmines/no-cold-start-in-test": "error",

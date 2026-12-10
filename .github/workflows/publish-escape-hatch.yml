@@ -22,6 +22,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
       - uses: pnpm/action-setup@v6
         with:
           version: 12.28.0
@@ -37,22 +41,19 @@ jobs:
           role-to-assume: ${{ secrets.AWS_PUBLISHER_ROLE_ARN }}
           aws-region: us-east-1
 
-      - name: Export public bundle from S3 SQLite backup and build static site
+      - name: Migrate S3 SQLite backup and build static site
         run: |
           pnpm install --frozen-lockfile
-          pnpm --filter @big-boi/schema build
-          pnpm --filter @big-boi/daemon build
+          make generate
           BACKUP_BUCKET="big-private-backup-${{ inputs.stage }}"
           aws s3 cp "s3://${BACKUP_BUCKET}/bootstrap/bigboi.db" /tmp/bigboi.db --region us-east-1
-          node packages/daemon/dist/bin/cli.js export-bundle --db /tmp/bigboi.db --out /tmp/public-bundle
-          BIGBOI_BUNDLE_DIR=/tmp/public-bundle pnpm --filter @big-boi/web build
-          mkdir -p packages/web/dist/data
-          cp -R /tmp/public-bundle/data/. packages/web/dist/data/
+          go run ./cmd/big-boi migrate --from /tmp/bigboi.db --local --data-dir /tmp/bigboi-local
+          go run ./cmd/big-boi build --local --data-dir /tmp/bigboi-local --out /tmp/public-dist
 
       - name: Sync to S3 (preserving legacy media) and invalidate CloudFront
         run: |
           BUCKET="big-public-site-${{ inputs.stage }}"
-          aws s3 sync packages/web/dist "s3://${BUCKET}" --delete --exclude "assets/legacy/*"
+          aws s3 sync /tmp/public-dist "s3://${BUCKET}" --delete --exclude "images/*"
           if [ -n "${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }}" ]; then
             aws cloudfront create-invalidation \
               --distribution-id "${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }}" \

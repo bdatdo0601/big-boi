@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 import {
   ArtifactSchema,
   MasterPortfolioSchema,
@@ -10,9 +12,9 @@ import {
   type PostDocument,
   type PublicEvent,
   type Reference,
+  type ResumeOverrides,
   type ResumeVersion,
-} from "@big-boi/schema";
-import { z } from "zod";
+} from "./schema.js";
 
 const AuthMeSchema = z.object({
   authenticated: z.boolean(),
@@ -127,7 +129,7 @@ export async function createPost(input: {
   readonly kind: "article" | "thought";
   readonly bodyMdx: string;
   readonly tags: readonly string[];
-  readonly summary?: string;
+  readonly summary?: string | undefined;
 }): Promise<PostDocument> {
   return (
     await fetchJson("/api/posts", PostSingleSchema, {
@@ -141,13 +143,13 @@ export async function createPost(input: {
 export async function updatePost(
   id: string,
   patch: {
-    readonly title?: string;
-    readonly summary?: string;
-    readonly tags?: readonly string[];
-    readonly status?: "draft" | "published" | "archived";
-    readonly publish?: boolean;
-    readonly giscusEnabled?: boolean;
-    readonly bodyMdx?: string;
+    readonly title?: string | undefined;
+    readonly summary?: string | undefined;
+    readonly tags?: readonly string[] | undefined;
+    readonly status?: "draft" | "published" | "archived" | undefined;
+    readonly publish?: boolean | undefined;
+    readonly giscusEnabled?: boolean | undefined;
+    readonly bodyMdx?: string | undefined;
   },
 ): Promise<PostDocument> {
   return (
@@ -205,10 +207,12 @@ export async function listResumes(): Promise<ResumeVersion[]> {
 }
 
 export async function tailorResume(input: {
+  readonly name?: string | undefined;
   readonly jdText: string;
   readonly company?: string | undefined;
   readonly roleTitle?: string | undefined;
   readonly prompt?: string | undefined;
+  readonly densityHint?: string | undefined;
   readonly isPublicDefault: boolean;
 }): Promise<ResumeVersion> {
   return (
@@ -216,6 +220,29 @@ export async function tailorResume(input: {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(input),
+    })
+  ).version;
+}
+
+export async function updateResumeVariant(
+  id: string,
+  patch: {
+    readonly name?: string | undefined;
+    readonly targetCompany?: string | undefined;
+    readonly roleTitle?: string | undefined;
+    readonly jdText?: string | undefined;
+    readonly prompt?: string | undefined;
+    readonly isPublicDefault?: boolean | undefined;
+    readonly densityHint?: string | undefined;
+    readonly hiddenIds?: readonly string[] | undefined;
+    readonly overrides?: ResumeOverrides | undefined;
+  },
+): Promise<ResumeVersion> {
+  return (
+    await fetchJson(`/api/resumes/${encodeURIComponent(id)}`, ResumeTailorResultSchema, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(patch),
     })
   ).version;
 }
@@ -243,8 +270,8 @@ export async function createReference(input: {
 export async function patchReference(
   id: string,
   patch: {
-    readonly readState?: "unread" | "reading" | "archived";
-    readonly visibility?: "private" | "public";
+    readonly readState?: "unread" | "reading" | "archived" | undefined;
+    readonly visibility?: "private" | "public" | undefined;
   },
 ): Promise<Reference> {
   return (

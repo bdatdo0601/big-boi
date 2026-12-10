@@ -1,31 +1,29 @@
-import type { PostDocument } from "@big-boi/schema";
 import { Plus, Save, Send } from "lucide-react";
 import { useState } from "react";
 
 import { createPost, resolvePostBadge, updatePost } from "../api/client.js";
+import type { PostDocument } from "../api/schema.js";
 
 export interface BlogEditorViewProps {
   readonly posts: readonly PostDocument[];
+  readonly selectedId: string | null;
+  readonly onSelectId: (id: string | null) => void;
   readonly onRefresh: () => Promise<void>;
 }
 
 const BADGE_CLASSES = {
-  green: "bg-emerald-950 text-emerald-300 border-emerald-700",
-  amber: "bg-amber-950 text-amber-300 border-amber-700",
-  slate: "bg-slate-800 text-slate-300 border-slate-700",
-  zinc: "bg-zinc-900 text-zinc-400 border-zinc-700",
+  green: "bg-success/20 text-input border-success",
+  amber: "bg-primary/20 text-input border-primary",
+  slate: "bg-popover text-popover-foreground border-border",
+  zinc: "bg-background text-muted-foreground border-border",
 } as const;
 
 export function BlogEditorView(props: BlogEditorViewProps) {
-  const [selectedId, setSelectedId] = useState<string | null>(
-    props.posts[0]?.frontmatter.id ?? null,
-  );
-
   const [sourceFilter, setSourceFilter] = useState<string>("all");
   const [saving, setSaving] = useState(false);
 
   const selectedPost =
-    props.posts.find((p) => p.frontmatter.id === selectedId) ?? props.posts[0] ?? null;
+    props.posts.find((p) => p.frontmatter.id === props.selectedId) ?? props.posts[0] ?? null;
 
   const [title, setTitle] = useState(selectedPost?.frontmatter.title ?? "");
   const [summary, setSummary] = useState(selectedPost?.frontmatter.summary ?? "");
@@ -37,7 +35,7 @@ export function BlogEditorView(props: BlogEditorViewProps) {
   );
 
   function selectPost(post: PostDocument) {
-    setSelectedId(post.frontmatter.id);
+    props.onSelectId(post.frontmatter.id);
     setTitle(post.frontmatter.title);
     setSummary(post.frontmatter.summary ?? "");
     setTagsText(post.frontmatter.tags.join(", "));
@@ -71,10 +69,15 @@ export function BlogEditorView(props: BlogEditorViewProps) {
     setSaving(true);
 
     try {
-      const tags = tagsText
-        .split(",")
-        .map((t) => t.trim())
-        .filter((t) => t.length > 0);
+      const tags: string[] = [];
+
+      for (const raw of tagsText.split(",")) {
+        const t = raw.trim();
+
+        if (t.length > 0) {
+          tags.push(t);
+        }
+      }
 
       const nextPublish = publishToggle ?? selectedPost.frontmatter.publish;
 
@@ -102,14 +105,14 @@ export function BlogEditorView(props: BlogEditorViewProps) {
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-      <section className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-slate-800 bg-slate-900/50 p-3 lg:col-span-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-slate-200">Posts &amp; Thoughts</h2>
+      <section className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-border bg-card p-3 shadow-md lg:col-span-4">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-primary">Posts &amp; Thoughts</h2>
           <button
             type="button"
             disabled={saving}
             onClick={() => void handleCreateDraft()}
-            className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+            className="inline-flex shrink-0 items-center gap-1 rounded bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
           >
             <Plus className="h-3.5 w-3.5" />
             New Draft
@@ -119,7 +122,7 @@ export function BlogEditorView(props: BlogEditorViewProps) {
         <select
           value={sourceFilter}
           onChange={(e) => setSourceFilter(e.target.value)}
-          className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200"
+          className="w-full rounded border border-border bg-popover px-2 py-1.5 text-xs text-popover-foreground"
         >
           <option value="all">All sources</option>
           <option value="obsidian">Obsidian</option>
@@ -141,21 +144,21 @@ export function BlogEditorView(props: BlogEditorViewProps) {
                 onClick={() => selectPost(post)}
                 className={`w-full overflow-hidden rounded border p-2.5 text-left transition ${
                   active
-                    ? "border-emerald-500 bg-slate-800/80"
-                    : "border-slate-800 bg-slate-950/60 hover:border-slate-700"
+                    ? "border-primary bg-popover"
+                    : "border-border bg-background/60 hover:border-primary/60"
                 }`}
               >
                 <div className="flex min-w-0 items-start justify-between gap-2">
-                  <span className="min-w-0 flex-1 break-words text-sm font-medium text-slate-100 [overflow-wrap:anywhere]">
+                  <span className="min-w-0 flex-1 break-words text-sm font-semibold text-input [overflow-wrap:anywhere]">
                     {post.frontmatter.title}
                   </span>
                   <span
-                    className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-medium ${BADGE_CLASSES[badge.tone]}`}
+                    className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-semibold ${BADGE_CLASSES[badge.tone]}`}
                   >
                     {badge.label}
                   </span>
                 </div>
-                <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-400">
+                <div className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground">
                   <span>{post.frontmatter.source}</span>
                   <span>·</span>
                   <span>{post.frontmatter.kind}</span>
@@ -166,22 +169,24 @@ export function BlogEditorView(props: BlogEditorViewProps) {
         </div>
       </section>
 
-      <section className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-slate-800 bg-slate-900/50 p-4 lg:col-span-8">
+      <section className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-border bg-card p-4 shadow-md lg:col-span-8">
         {selectedPost === null ? (
-          <p className="text-sm text-slate-400">Select or create a draft to start editing.</p>
+          <p className="text-sm text-muted-foreground">
+            Select or create a draft to start editing.
+          </p>
         ) : (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
               <div className="min-w-0 flex-1">
                 <p
                   title={selectedPost.sourceFilePath ?? "Studio only"}
-                  className="truncate text-xs text-slate-400"
+                  className="truncate text-xs text-muted-foreground"
                 >
                   Synced file: {selectedPost.sourceFilePath ?? "Studio only"}
                 </p>
               </div>
-              <div className="flex items-center gap-2">
-                <label className="flex items-center gap-1.5 text-xs text-slate-300">
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="flex items-center gap-1.5 text-xs text-input">
                   <input
                     type="checkbox"
                     checked={giscusEnabled}
@@ -193,16 +198,16 @@ export function BlogEditorView(props: BlogEditorViewProps) {
                   type="button"
                   disabled={saving}
                   onClick={() => void handleSave()}
-                  className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-700"
+                  className="inline-flex items-center gap-1 rounded bg-secondary px-3 py-1.5 text-xs font-semibold text-secondary-foreground hover:opacity-90"
                 >
                   <Save className="h-3.5 w-3.5" />
-                  Save to Vault
+                  Save Draft
                 </button>
                 <button
                   type="button"
                   disabled={saving}
                   onClick={() => void handleSave(!selectedPost.frontmatter.publish)}
-                  className="inline-flex items-center gap-1 rounded bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500"
+                  className="inline-flex items-center gap-1 rounded bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90"
                 >
                   <Send className="h-3.5 w-3.5" />
                   {selectedPost.frontmatter.publish ? "Unpublish" : "Mark Publishable"}
@@ -215,13 +220,13 @@ export function BlogEditorView(props: BlogEditorViewProps) {
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Post title"
-                className="rounded border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-slate-100"
+                className="rounded border border-border bg-popover px-3 py-1.5 text-sm text-popover-foreground"
               />
               <input
                 value={tagsText}
                 onChange={(e) => setTagsText(e.target.value)}
                 placeholder="Comma-separated tags"
-                className="rounded border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-slate-100"
+                className="rounded border border-border bg-popover px-3 py-1.5 text-sm text-popover-foreground"
               />
             </div>
 
@@ -229,14 +234,14 @@ export function BlogEditorView(props: BlogEditorViewProps) {
               value={summary}
               onChange={(e) => setSummary(e.target.value)}
               placeholder="Short summary for RSS & cards"
-              className="w-full rounded border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-slate-100"
+              className="w-full rounded border border-border bg-popover px-3 py-1.5 text-sm text-popover-foreground"
             />
 
             <textarea
               value={bodyMdx}
               onChange={(e) => setBodyMdx(e.target.value)}
               rows={18}
-              className="w-full rounded border border-slate-700 bg-slate-950 p-3 font-mono text-xs leading-relaxed text-slate-100"
+              className="w-full rounded border border-border bg-popover p-3 font-mono text-xs leading-relaxed text-popover-foreground"
             />
           </>
         )}

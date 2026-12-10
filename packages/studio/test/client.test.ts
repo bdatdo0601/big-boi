@@ -1,7 +1,7 @@
-import type { PostDocument } from "@big-boi/schema";
 import { describe, expect, it } from "vitest";
 
 import { resolvePostBadge } from "../src/api/client.js";
+import type { PostDocument } from "../src/api/schema.js";
 
 function makePost(overrides: {
   readonly status: "draft" | "published" | "archived";

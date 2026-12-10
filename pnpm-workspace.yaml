@@ -1,5 +1,6 @@
 packages:
   - "packages/*"
+  - "web-islands"
 
 allowBuilds:
   esbuild: true

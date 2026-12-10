@@ -1,0 +1,94 @@
+package mcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/bdatdo0601/big-boi/internal/publish"
+	"github.com/bdatdo0601/big-boi/internal/resume"
+	"github.com/bdatdo0601/big-boi/internal/store"
+)
+
+func callMCP(t *testing.T, h http.Handler, body string) map[string]any {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	var out map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode rpc response: %v", err)
+	}
+	return out
+}
+
+func TestMCPToolsAndHITLGuard(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	if err := store.SeedLocalStoreIfEmpty(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+
+	tmpDir := t.TempDir()
+	h := Handler(Deps{
+		Repo:             repo,
+		ObsidianPostsDir: tmpDir + "/posts",
+		MediaDir:         tmpDir + "/media",
+		TypstRunner:      resume.NewCLITypstRunner("typst"),
+		PublishConfig: publish.Config{
+			OutDir:   tmpDir + "/out",
+			CacheDir: tmpDir + "/cache",
+		},
+	})
+
+	initRes := callMCP(t, h, `{"jsonrpc":"2.0","id":1,"method":"initialize"}`)
+	if initRes["result"] == nil {
+		t.Fatalf("expected initialize result, got %+v", initRes)
+	}
+
+	listRes := callMCP(t, h, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	tools := listRes["result"].(map[string]any)["tools"].([]any)
+	if len(tools) != 12 {
+		t.Fatalf("expected 12 MCP tools, got %d", len(tools))
+	}
+
+	// HITL guard on bigboi_publish_site without confirmPublic=true.
+	pubGuard := callMCP(t, h, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"bigboi_publish_site","arguments":{"confirmPublic":false}}}`)
+	txt := pubGuard["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(txt, `"published":false`) {
+		t.Fatalf("expected HITL refusal, got %s", txt)
+	}
+
+	// Render US Letter PDF via MCP.
+	pdfRes := callMCP(t, h, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"bigboi_render_resume_pdf","arguments":{"company":"Anthropic","roleTitle":"Systems Engineer","job_description":"Go SQLite distributed systems"}}}`)
+	pdfTxt := pdfRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	var pdfOut struct {
+		PageCount int    `json:"pageCount"`
+		PDFPath   string `json:"pdfPath"`
+		PaperSize string `json:"paperSize"`
+	}
+	if err := json.Unmarshal([]byte(pdfTxt), &pdfOut); err != nil {
+		t.Fatalf("decode pdf tool output: %v raw=%s", err, pdfTxt)
+	}
+	if pdfOut.PageCount != 1 || pdfOut.PaperSize != "us-letter" {
+		t.Fatalf("unexpected pdf output: %+v", pdfOut)
+	}
+	rawPDF, err := os.ReadFile(pdfOut.PDFPath)
+	if err != nil || !bytes.HasPrefix(rawPDF, []byte("%PDF-")) {
+		t.Fatalf("expected valid PDF at %s, err=%v", pdfOut.PDFPath, err)
+	}
+}

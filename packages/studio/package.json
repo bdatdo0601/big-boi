@@ -10,7 +10,6 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@big-boi/schema": "workspace:*",
     "@tailwindcss/vite": "^4.3.5",
     "lucide-react": "^1.89.0",
     "react": "^19.3.1",

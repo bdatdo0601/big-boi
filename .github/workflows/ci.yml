@@ -11,6 +11,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: typst-community/setup-typst@v3
+        with:
+          typst-version: "0.13.1"
+
       - uses: pnpm/action-setup@v6
         with:
           version: 12.28.0
@@ -23,7 +31,18 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Check formatting, lint, types, tests, and builds
+      - name: Generate assets and templ templates
+        run: make generate
+
+      - name: Run Go tests (-race)
+        run: go test -race ./...
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@v7
+        with:
+          version: latest
+
+      - name: Check TS formatting, lint, types, tests, and builds
         run: |
           pnpm check
           pnpm build
@@ -33,10 +52,11 @@ jobs:
           pnpm --filter @big-boi/infra exec cdk synth --quiet
           pnpm --filter @big-boi/infra exec cdk synth --quiet -c stage=prod -c attachCustomDomains=true
 
-      - name: Package and smoke-test plugin release bundle
+      - name: Package plugin release bundle and smoke-test native doctor
         run: |
           node scripts/package-plugin-release.mjs --version "ci-${GITHUB_SHA::7}"
-          node dist-release/stage/runtime/cli.mjs doctor
+          CGO_ENABLED=0 go build -o /tmp/big-boi-ci ./cmd/big-boi
+          /tmp/big-boi-ci doctor
 
   deploy-infra:
     needs: [verify]
@@ -69,7 +89,6 @@ jobs:
       - name: Install dependencies and build
         run: |
           pnpm install --frozen-lockfile
-          pnpm --filter @big-boi/schema build
           pnpm --filter @big-boi/infra build
 
       - name: Deploy CDK production stack
@@ -91,6 +110,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
       - uses: pnpm/action-setup@v6
         with:
           version: 12.28.0
@@ -103,8 +126,6 @@ jobs:
       - name: Build and package plugin release tarball
         run: |
           pnpm install --frozen-lockfile
-          pnpm --filter @big-boi/schema build
-          pnpm build
           TAG="develop-$(date -u +%Y%m%d%H%M%S)-${GITHUB_SHA::7}"
           echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
           node scripts/package-plugin-release.mjs --version "${TAG}"

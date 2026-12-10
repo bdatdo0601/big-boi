@@ -1,26 +1,61 @@
 {
   "name": "big-boi",
   "version": "2.0.0",
-  "description": "Private second-brain studio, portfolio & A4 resume engine, and public publisher plugin",
+  "description": "Private second-brain studio, US Letter Typst resume engine, and incremental Go public publisher plugin",
   "source": "github:bdatdo0601/big-boi",
   "auto_update": true,
   "service": {
     "upstream": "http://127.0.0.1:7810",
     "health": "/healthz",
-    "command": ["node", "./runtime/daemon.mjs"],
+    "command": ["./runtime/big-boi", "serve"],
     "env": {
       "BIGBOI_HOST": "127.0.0.1",
       "BIGBOI_PORT": "7810",
       "BIGBOI_DATA_DIR": "${DATA_DIR}",
       "BIGBOI_OBSIDIAN_POSTS_DIR": "${DATA_DIR}/obsidian/posts",
       "BIGBOI_OBSIDIAN_DOCS_DIR": "${DATA_DIR}/obsidian/docs",
-      "BIGBOI_STUDIO_DIST_DIR": "${PLUGIN_DIR}/runtime/studio-dist",
-      "BIGBOI_WEB_PACKAGE_DIR": "${PLUGIN_DIR}/runtime/web-workspace/packages/web",
       "AWS_REGION": "us-east-1",
       "POCKET_ID_ISSUER": "https://auth.fleet.datbdo.com",
       "POCKET_ID_REDIRECT_URI": "https://bigboi.fleet.datbdo.com/auth/callback",
       "FLEET_API_URL": "http://127.0.0.1:7443",
       "FLEET_UI_URL": "https://fleet.datbdo.com"
+    }
+  },
+  "storage": {
+    "collections": {
+      "posts": {
+        "schema": "schemas/post.schema.json",
+        "search_fields": ["title", "summary", "body", "tags"],
+        "filter_fields": ["published", "tags", "source"]
+      },
+      "docs": {
+        "schema": "schemas/doc.schema.json",
+        "search_fields": ["title", "body", "tags"],
+        "filter_fields": ["published", "category", "tags"]
+      },
+      "portfolio": {
+        "schema": "schemas/portfolio.schema.json"
+      },
+      "resume_variants": {
+        "schema": "schemas/resume_variant.schema.json",
+        "search_fields": ["name", "targetCompany", "roleTitle", "job_description"],
+        "filter_fields": ["isPublicDefault", "density_hint"]
+      },
+      "references": {
+        "schema": "schemas/reference.schema.json",
+        "search_fields": ["title", "url", "notes", "category", "tags"],
+        "filter_fields": ["category", "tags", "read", "visibility"]
+      },
+      "events": {
+        "schema": "schemas/event.schema.json",
+        "search_fields": ["title", "summary", "source"],
+        "filter_fields": ["public", "kind", "source"]
+      },
+      "artifacts": {
+        "schema": "schemas/artifact.schema.json",
+        "search_fields": ["title", "caption", "assetKey"],
+        "filter_fields": ["kind", "visibility", "gallery"]
+      }
     }
   },
   "secrets": {

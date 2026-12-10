@@ -1,0 +1,378 @@
+package publish
+
+import (
+	"bytes"
+	"context"
+	"crypto/md5"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/cloudfront"
+	cftypes "github.com/aws/aws-sdk-go-v2/service/cloudfront/types"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+)
+
+const s3SiteManifestKey = ".bigboi-site-manifest.json"
+
+// S3API abstracts S3 operations needed for diff sync.
+type S3API interface {
+	ListObjectsV2(ctx context.Context, params *s3.ListObjectsV2Input, optFns ...func(*s3.Options)) (*s3.ListObjectsV2Output, error)
+	GetObject(ctx context.Context, params *s3.GetObjectInput, optFns ...func(*s3.Options)) (*s3.GetObjectOutput, error)
+	PutObject(ctx context.Context, params *s3.PutObjectInput, optFns ...func(*s3.Options)) (*s3.PutObjectOutput, error)
+	DeleteObject(ctx context.Context, params *s3.DeleteObjectInput, optFns ...func(*s3.Options)) (*s3.DeleteObjectOutput, error)
+}
+
+// AWSS3SyncClient diffs local MD5 hashes against remote S3 ETags and uploads only changed keys.
+type AWSS3SyncClient struct {
+	Client S3API
+}
+
+// NewAWSS3SyncClient initializes an S3 diff-sync client for region.
+func NewAWSS3SyncClient(ctx context.Context, region string) (*AWSS3SyncClient, error) {
+	cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(region))
+	if err != nil {
+		return nil, err
+	}
+	return &AWSS3SyncClient{Client: s3.NewFromConfig(cfg)}, nil
+}
+
+type siteKeysManifest struct {
+	Keys []string `json:"keys"`
+}
+
+// SyncDirectory compares local built files against S3 ETags, uploads modified/new files,
+// and deletes stale keys previously managed by Big Boi (preserving unmanaged legacy assets).
+func (c *AWSS3SyncClient) SyncDirectory(ctx context.Context, localDir, bucketName string) (SiteSyncResult, error) {
+	root := filepath.Clean(localDir)
+	remoteETags := make(map[string]string)
+
+	var token *string
+	for {
+		out, err := c.Client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
+			Bucket:            aws.String(bucketName),
+			ContinuationToken: token,
+		})
+		if err != nil {
+			return SiteSyncResult{}, err
+		}
+		for _, obj := range out.Contents {
+			if obj.Key != nil && obj.ETag != nil {
+				remoteETags[*obj.Key] = strings.Trim(*obj.ETag, `"`)
+			}
+		}
+		if out.IsTruncated == nil || !*out.IsTruncated {
+			break
+		}
+		token = out.NextContinuationToken
+	}
+
+	prevManaged := c.loadPreviousManagedKeys(ctx, bucketName)
+	localFiles := make(map[string][]byte)
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			if strings.HasPrefix(d.Name(), ".") && path != root {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel, rErr := filepath.Rel(root, path)
+		if rErr != nil {
+			return rErr
+		}
+		key := filepath.ToSlash(rel)
+		if strings.HasPrefix(key, ".") {
+			return nil
+		}
+		raw, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return readErr
+		}
+		localFiles[key] = raw
+		return nil
+	})
+	if err != nil {
+		return SiteSyncResult{}, err
+	}
+
+	keys := make([]string, 0, len(localFiles))
+	for k := range localFiles {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	var res SiteSyncResult
+	for _, key := range keys {
+		body := localFiles[key]
+		sum := md5.Sum(body)
+		localMD5 := hex.EncodeToString(sum[:])
+		if remoteETags[key] == localMD5 {
+			res.SkippedFiles++
+			continue
+		}
+		ct := inferContentType(key)
+		cc := inferCacheControl(key)
+		if _, err := c.Client.PutObject(ctx, &s3.PutObjectInput{
+			Bucket:       aws.String(bucketName),
+			Key:          aws.String(key),
+			Body:         bytes.NewReader(body),
+			ContentType:  aws.String(ct),
+			CacheControl: aws.String(cc),
+		}); err != nil {
+			return res, fmt.Errorf("put s3://%s/%s: %w", bucketName, key, err)
+		}
+		res.UploadedFiles++
+		res.ChangedPaths = append(res.ChangedPaths, "/"+strings.TrimSuffix(key, "index.html"))
+	}
+
+	for oldKey := range prevManaged {
+		if _, keep := localFiles[oldKey]; keep || oldKey == s3SiteManifestKey {
+			continue
+		}
+		// Never delete unmanaged legacy gallery media under /images/.
+		if strings.HasPrefix(oldKey, "images/") {
+			continue
+		}
+		if _, err := c.Client.DeleteObject(ctx, &s3.DeleteObjectInput{
+			Bucket: aws.String(bucketName),
+			Key:    aws.String(oldKey),
+		}); err != nil {
+			return res, fmt.Errorf("delete stale s3://%s/%s: %w", bucketName, oldKey, err)
+		}
+		res.DeletedFiles++
+		res.ChangedPaths = append(res.ChangedPaths, "/"+strings.TrimSuffix(oldKey, "index.html"))
+	}
+
+	if res.UploadedFiles > 0 || res.DeletedFiles > 0 {
+		manifestBytes, _ := json.Marshal(siteKeysManifest{Keys: keys})
+		_, _ = c.Client.PutObject(ctx, &s3.PutObjectInput{
+			Bucket:       aws.String(bucketName),
+			Key:          aws.String(s3SiteManifestKey),
+			Body:         bytes.NewReader(manifestBytes),
+			ContentType:  aws.String("application/json"),
+			CacheControl: aws.String("no-store"),
+		})
+	}
+
+	return res, nil
+}
+
+func (c *AWSS3SyncClient) loadPreviousManagedKeys(ctx context.Context, bucket string) map[string]bool {
+	out, err := c.Client.GetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(bucket),
+		Key:    aws.String(s3SiteManifestKey),
+	})
+	if err != nil {
+		return map[string]bool{}
+	}
+	defer func() { _ = out.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(out.Body, 4<<20))
+	if err != nil {
+		return map[string]bool{}
+	}
+	var m siteKeysManifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return map[string]bool{}
+	}
+	res := make(map[string]bool, len(m.Keys))
+	for _, k := range m.Keys {
+		res[k] = true
+	}
+	return res
+}
+
+// AWSCloudFrontInvalidator creates CloudFront invalidation batches.
+type AWSCloudFrontInvalidator struct {
+	client *cloudfront.Client
+}
+
+// NewAWSCloudFrontInvalidator creates a CloudFront invalidator for region.
+func NewAWSCloudFrontInvalidator(ctx context.Context, region string) (*AWSCloudFrontInvalidator, error) {
+	cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(region))
+	if err != nil {
+		return nil, err
+	}
+	return &AWSCloudFrontInvalidator{client: cloudfront.NewFromConfig(cfg)}, nil
+}
+
+// Invalidate submits a CloudFront invalidation batch for paths.
+func (c *AWSCloudFrontInvalidator) Invalidate(ctx context.Context, distributionID string, paths []string) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	qty := int32(len(paths))
+	_, err := c.client.CreateInvalidation(ctx, &cloudfront.CreateInvalidationInput{
+		DistributionId: aws.String(distributionID),
+		InvalidationBatch: &cftypes.InvalidationBatch{
+			CallerReference: aws.String(fmt.Sprintf("big-boi-%d", time.Now().UnixNano())),
+			Paths: &cftypes.Paths{
+				Quantity: &qty,
+				Items:    paths,
+			},
+		},
+	})
+	return err
+}
+
+// HTTPAppSyncPublisher sends live events to AppSync Events HTTP endpoint.
+type HTTPAppSyncPublisher struct {
+	HTTPDNS    string
+	APIKey     string
+	HTTPClient *http.Client
+}
+
+// Publish sends one JSON event to an AppSync Events channel.
+func (p *HTTPAppSyncPublisher) Publish(ctx context.Context, channel string, payload any) error {
+	if p.HTTPDNS == "" || p.APIKey == "" {
+		return errors.New("appsync endpoint not configured")
+	}
+	base := strings.TrimRight(p.HTTPDNS, "/")
+	if !strings.HasPrefix(base, "http://") && !strings.HasPrefix(base, "https://") {
+		base = "https://" + base
+	}
+	body := map[string]any{
+		"channel": channel,
+		"events":  []string{marshalCompact(payload)},
+	}
+	raw, _ := json.Marshal(body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/event", bytes.NewReader(raw))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("x-api-key", p.APIKey)
+	client := p.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: 10 * time.Second}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("appsync HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// HTTPFleetEventEmitter posts events to Fleet's /v1/events endpoint.
+type HTTPFleetEventEmitter struct {
+	FleetAPIURL string
+	AdminToken  string
+	TokenFile   string
+	HTTPClient  *http.Client
+}
+
+// NewHTTPFleetEventEmitter creates a Fleet event emitter.
+func NewHTTPFleetEventEmitter(fleetAPIURL, adminToken string) *HTTPFleetEventEmitter {
+	tokenFile := strings.TrimSpace(os.Getenv("FLEET_ADMIN_TOKEN_FILE"))
+	if tokenFile == "" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			tokenFile = filepath.Join(home, ".fleet", "admin.token")
+		}
+	}
+	return &HTTPFleetEventEmitter{
+		FleetAPIURL: strings.TrimRight(strings.TrimSpace(fleetAPIURL), "/"),
+		AdminToken:  strings.TrimSpace(adminToken),
+		TokenFile:   tokenFile,
+		HTTPClient:  &http.Client{Timeout: 10 * time.Second},
+	}
+}
+
+// Emit sends evt to Fleet's /v1/events endpoint.
+func (e *HTTPFleetEventEmitter) Emit(ctx context.Context, evt FleetEventEnvelope) error {
+	if e.FleetAPIURL == "" {
+		return nil
+	}
+	raw, err := json.Marshal(evt)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.FleetAPIURL+"/v1/events", bytes.NewReader(raw))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	tok := e.AdminToken
+	if tok == "" {
+		tok = strings.TrimSpace(os.Getenv("FLEET_ADMIN_TOKEN"))
+	}
+	if tok == "" && e.TokenFile != "" {
+		if b, rErr := os.ReadFile(e.TokenFile); rErr == nil {
+			tok = strings.TrimSpace(string(b))
+		}
+	}
+	if tok != "" {
+		req.Header.Set("X-Fleet-Admin-Token", tok)
+	}
+	client := e.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: 10 * time.Second}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("fleet event emit HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func inferContentType(key string) string {
+	switch strings.ToLower(filepath.Ext(key)) {
+	case ".html":
+		return "text/html; charset=utf-8"
+	case ".css":
+		return "text/css; charset=utf-8"
+	case ".js", ".mjs":
+		return "application/javascript; charset=utf-8"
+	case ".json":
+		return "application/json; charset=utf-8"
+	case ".xml":
+		return "application/xml; charset=utf-8"
+	case ".txt":
+		return "text/plain; charset=utf-8"
+	case ".svg":
+		return "image/svg+xml"
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".webp":
+		return "image/webp"
+	case ".gif":
+		return "image/gif"
+	case ".ico":
+		return "image/x-icon"
+	case ".pdf":
+		return "application/pdf"
+	case ".woff2":
+		return "font/woff2"
+	default:
+		return "application/octet-stream"
+	}
+}
+
+func inferCacheControl(key string) string {
+	if strings.HasPrefix(key, "assets/") || strings.HasPrefix(key, "images/") {
+		return "public, max-age=31536000, immutable"
+	}
+	return "public, max-age=60"
+}

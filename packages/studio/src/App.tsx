@@ -1,11 +1,3 @@
-import type {
-  Artifact,
-  MasterPortfolio,
-  PostDocument,
-  PublicEvent,
-  Reference,
-  ResumeVersion,
-} from "@big-boi/schema";
 import {
   Bookmark,
   Briefcase,
@@ -15,7 +7,7 @@ import {
   Rocket,
   ScrollText,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   getAuthStatus,
@@ -28,7 +20,15 @@ import {
   publishSiteNow,
   type AuthMeResponse,
 } from "./api/client.js";
-import { AssistantPanel } from "./components/AssistantPanel.js";
+import type {
+  Artifact,
+  MasterPortfolio,
+  PostDocument,
+  PublicEvent,
+  Reference,
+  ResumeVersion,
+} from "./api/schema.js";
+import { AssistantPanel, type StudioEmbedContext } from "./components/AssistantPanel.js";
 import { BlogEditorView } from "./components/BlogEditorView.js";
 import { PortfolioView } from "./components/PortfolioView.js";
 import { ReferencesEventsView } from "./components/ReferencesEventsView.js";
@@ -40,6 +40,8 @@ export function App() {
   const [auth, setAuth] = useState<AuthMeResponse | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [activeTab, setActiveTab] = useState<StudioTab>("posts");
+  const [selectedPostId, setSelectedPostId] = useState<string | null>(null);
+  const [selectedResumeId, setSelectedResumeId] = useState<string | null>(null);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [sseConnected, setSseConnected] = useState(false);
   const [publishing, setPublishing] = useState(false);
@@ -100,6 +102,65 @@ export function App() {
     return () => source.close();
   }, [auth, refreshAll]);
 
+  const embedContext = useMemo<StudioEmbedContext>(() => {
+    const origin =
+      typeof window !== "undefined" ? window.location.origin : "https://bigboi.fleet.datbdo.com";
+
+    if (activeTab === "posts") {
+      const post = posts.find((p) => p.frontmatter.id === selectedPostId) ?? posts[0];
+
+      return {
+        plugin: "big-boi",
+        view: "studio_posts",
+        title: post !== undefined ? post.frontmatter.title : "Posts & Thoughts",
+        url: origin,
+        entity_id: post?.frontmatter.id,
+        summary: post?.frontmatter.summary ?? post?.bodyMdx.slice(0, 240),
+      };
+    }
+
+    if (activeTab === "resumes") {
+      const rv = resumes.find((r) => r.id === selectedResumeId) ?? resumes[0];
+
+      return {
+        plugin: "big-boi",
+        view: "studio_resumes",
+        title: rv !== undefined ? rv.name || rv.slug : "US Letter Resume Studio",
+        url: origin,
+        entity_id: rv?.id,
+        summary: rv?.jdText?.slice(0, 240),
+      };
+    }
+
+    if (activeTab === "portfolio") {
+      return {
+        plugin: "big-boi",
+        view: "studio_portfolio",
+        title: portfolio?.basic.name ?? "Master Portfolio",
+        url: origin,
+        entity_id: "master",
+        summary: portfolio?.basic.summary,
+      };
+    }
+
+    return {
+      plugin: "big-boi",
+      view: "studio_references",
+      title: "References & Public Events",
+      url: origin,
+      summary: `${String(references.length)} saved references, ${String(events.length)} public events`,
+    };
+  }, [
+    activeTab,
+    posts,
+    selectedPostId,
+    resumes,
+    selectedResumeId,
+    portfolio,
+    references.length,
+    events.length,
+  ]);
+
   async function handlePublish() {
     setPublishing(true);
     setStatusBanner("");
@@ -120,7 +181,7 @@ export function App() {
 
   if (!authChecked) {
     return (
-      <main className="flex min-h-screen items-center justify-center text-sm text-slate-400">
+      <main className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">
         Checking Pocket ID session...
       </main>
     );
@@ -129,14 +190,14 @@ export function App() {
   if (auth === null) {
     return (
       <main className="flex min-h-screen flex-col items-center justify-center gap-4 p-6">
-        <Lock className="h-8 w-8 text-emerald-400" />
-        <h1 className="text-xl font-semibold">Big Boi Private Studio</h1>
-        <p className="text-sm text-slate-400">
+        <Lock className="h-8 w-8 text-primary" />
+        <h1 className="text-xl font-bold text-primary">Big Boi Private Studio</h1>
+        <p className="text-sm text-muted-foreground">
           Authenticate with your Passkey via Pocket ID on the Fleet mesh.
         </p>
         <a
           href="/auth/login"
-          className="rounded bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500"
+          className="rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90"
         >
           Sign in with Pocket ID
         </a>
@@ -147,36 +208,36 @@ export function App() {
   const fleetUrl = auth.fleetUrl;
 
   return (
-    <div className="min-h-screen overflow-x-hidden bg-slate-950 text-slate-100">
-      <header className="border-b border-slate-800 bg-slate-950/90 px-4 py-3">
+    <div className="min-h-screen overflow-x-hidden bg-background text-input">
+      <header className="border-b border-border bg-muted/95 px-4 py-3 shadow-sm">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <span className="text-base font-bold tracking-tight text-slate-100">
-              Big Boi Studio
-            </span>
+            <span className="text-base font-bold tracking-tight text-primary">Big Boi Studio</span>
             <span
-              className={`rounded-full px-2 py-0.5 text-[11px] ${
-                sseConnected ? "bg-emerald-950 text-emerald-300" : "bg-slate-800 text-slate-400"
+              className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                sseConnected
+                  ? "border-success bg-popover text-input"
+                  : "border-border bg-popover text-muted-foreground"
               }`}
             >
               {sseConnected ? "Live SSE" : "Connecting"}
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => setAssistantOpen((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 rounded border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-popover px-3 py-1.5 text-xs font-semibold text-popover-foreground hover:border-primary"
             >
-              <MessageSquare className="h-3.5 w-3.5 text-emerald-400" />
+              <MessageSquare className="h-3.5 w-3.5 text-primary" />
               Fleet Assistant
             </button>
             <button
               type="button"
               disabled={publishing}
               onClick={() => void handlePublish()}
-              className="inline-flex items-center gap-1.5 rounded bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
             >
               <Rocket className="h-3.5 w-3.5" />
               {publishing ? "Publishing..." : "Publish Public Site"}
@@ -185,15 +246,15 @@ export function App() {
         </div>
       </header>
 
-      <nav className="border-b border-slate-800 bg-slate-900/40 px-4">
+      <nav className="border-b border-border bg-popover/70 px-4">
         <div className="mx-auto flex max-w-7xl gap-2 overflow-x-auto py-2">
           <button
             type="button"
             onClick={() => setActiveTab("posts")}
-            className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-medium ${
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded px-3 py-1.5 text-xs font-semibold ${
               activeTab === "posts"
-                ? "bg-slate-800 text-emerald-300"
-                : "text-slate-400 hover:text-slate-200"
+                ? "bg-muted text-primary"
+                : "text-muted-foreground hover:text-primary"
             }`}
           >
             <FileText className="h-3.5 w-3.5" />
@@ -202,10 +263,10 @@ export function App() {
           <button
             type="button"
             onClick={() => setActiveTab("portfolio")}
-            className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-medium ${
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded px-3 py-1.5 text-xs font-semibold ${
               activeTab === "portfolio"
-                ? "bg-slate-800 text-emerald-300"
-                : "text-slate-400 hover:text-slate-200"
+                ? "bg-muted text-primary"
+                : "text-muted-foreground hover:text-primary"
             }`}
           >
             <Briefcase className="h-3.5 w-3.5" />
@@ -214,22 +275,22 @@ export function App() {
           <button
             type="button"
             onClick={() => setActiveTab("resumes")}
-            className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-medium ${
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded px-3 py-1.5 text-xs font-semibold ${
               activeTab === "resumes"
-                ? "bg-slate-800 text-emerald-300"
-                : "text-slate-400 hover:text-slate-200"
+                ? "bg-muted text-primary"
+                : "text-muted-foreground hover:text-primary"
             }`}
           >
             <ScrollText className="h-3.5 w-3.5" />
-            A4 Resume Studio
+            US Letter Resume Studio
           </button>
           <button
             type="button"
             onClick={() => setActiveTab("references")}
-            className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-medium ${
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded px-3 py-1.5 text-xs font-semibold ${
               activeTab === "references"
-                ? "bg-slate-800 text-emerald-300"
-                : "text-slate-400 hover:text-slate-200"
+                ? "bg-muted text-primary"
+                : "text-muted-foreground hover:text-primary"
             }`}
           >
             <Bookmark className="h-3.5 w-3.5" />
@@ -240,21 +301,35 @@ export function App() {
 
       <main className="mx-auto max-w-7xl space-y-4 p-4">
         {statusBanner.length > 0 && (
-          <div className="break-words rounded border border-emerald-700 bg-emerald-950/60 px-3 py-2 text-xs text-emerald-200 [overflow-wrap:anywhere]">
+          <div className="break-words rounded border border-success bg-card px-3 py-2 text-xs text-input [overflow-wrap:anywhere]">
             {statusBanner}
           </div>
         )}
         {statusError.length > 0 && (
-          <div className="break-words rounded border border-rose-700 bg-rose-950/60 px-3 py-2 text-xs text-rose-200 [overflow-wrap:anywhere]">
+          <div className="break-words rounded border border-destructive bg-card px-3 py-2 text-xs text-destructive [overflow-wrap:anywhere]">
             {statusError}
           </div>
         )}
 
-        {activeTab === "posts" && <BlogEditorView posts={posts} onRefresh={refreshAll} />}
+        {activeTab === "posts" && (
+          <BlogEditorView
+            posts={posts}
+            selectedId={selectedPostId}
+            onSelectId={setSelectedPostId}
+            onRefresh={refreshAll}
+          />
+        )}
         {activeTab === "portfolio" && (
           <PortfolioView portfolio={portfolio} artifacts={artifacts} onRefresh={refreshAll} />
         )}
-        {activeTab === "resumes" && <ResumeStudioView resumes={resumes} onRefresh={refreshAll} />}
+        {activeTab === "resumes" && (
+          <ResumeStudioView
+            resumes={resumes}
+            selectedId={selectedResumeId}
+            onSelectId={setSelectedResumeId}
+            onRefresh={refreshAll}
+          />
+        )}
         {activeTab === "references" && (
           <ReferencesEventsView references={references} events={events} onRefresh={refreshAll} />
         )}
@@ -263,6 +338,7 @@ export function App() {
       <AssistantPanel
         open={assistantOpen}
         fleetUrl={fleetUrl}
+        embedContext={embedContext}
         onClose={() => setAssistantOpen(false)}
       />
     </div>

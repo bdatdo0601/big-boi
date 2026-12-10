@@ -1,23 +1,33 @@
 # Big Boi v2
 
-Personal website, digital garden, portfolio & A4 resume engine, bookmark curator, and Fleet-integrated second brain.
+Personal website, digital garden, portfolio & US Letter resume engine, bookmark curator, and Fleet-integrated second brain.
 
 ## Architecture
 
-- **Private Realm (Fleet Lighthouse plugin):** Self-contained TypeScript daemon + SQLite (FTS5 + `sqlite-vec`) + Litestream backups + Git content mirror (`big-boi-content`), secured by Nebula mesh + Pocket ID (Passkey OIDC), exposing `mcp__bigboi__*` tools and `bigboi.*` events on Fleet's Event Bus.
-- **Public Realm (AWS CDK, zero-DB):** S3 + CloudFront (OAC + subdomain router) + Route 53 + ACM + **AppSync Events** (`/public/events`, `/public/references`) + SQS-backed Ingest Lambda (off-VPN mobile `/share-target` & webhooks) + private Backup S3 bucket.
+- **Private Realm (Fleet Lighthouse plugin):** Single Go binary (`cmd/big-boi`) serving an embedded React Studio SPA (`packages/studio`), Streamable HTTP MCP server (`/mcp`), Obsidian markdown sync, SQS mobile share ingest, and Typst single-page US Letter resume packer. Data is validated by JSON Schema Draft 2020-12 (`fleet-plugin/schemas/*.schema.json`) and persisted in Fleet's Plugin Store (`~/.fleet/plugin-data/big-boi/store.db`).
+- **Public Realm (AWS CDK, zero-DB):** Incremental Go SSG (`templ` + `goldmark` + Chroma + Swup v4 + TypeScript islands) published via S3 diff sync + CloudFront + Route 53 + ACM + **AppSync Events** (`/public/events`, `/public/references`) + SQS-backed Ingest Lambda (off-VPN mobile `/share-target` & webhooks).
 
-See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for the full design and phased roadmap.
+See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for architecture details.
 
-## Workspace Packages
+## Prerequisites
 
-- `packages/schema` (`@big-boi/schema`) — Shared Zod v4 schemas, PII-redacted public projections, and Event contracts.
-- `packages/infra` (`@big-boi/infra`) — AWS CDK stack, CloudFront viewer-request subdomain router, and SQS/S3/SSM Ingest Lambda.
+- Go `>= 1.24` (`go tool templ` is declared in `go.mod`)
+- Typst (`typst >= 0.12`)
+- `esbuild`, `golangci-lint`, `pnpm`, Node `>= 22`
+
+Install Homebrew dependencies on macOS:
+
+```bash
+brew bundle
+pnpm install
+```
 
 ## Commands
 
 ```bash
-pnpm install
-pnpm check       # fmt:check + lint (oxlint + anti-slop + landmines) + typecheck + test
-pnpm build
+make dev         # Run standalone local server (Studio at :7810, public site at :4321, zero Fleet/OIDC required)
+make generate    # Build Studio SPA, esbuild islands, Tailwind site CSS, and templ Go files
+make test        # Run Go (-race) and TypeScript tests
+make check       # Run full verification (Go tests, golangci-lint, pnpm check/build, CDK synth)
+make package     # Build darwin/arm64 release tarball in dist-release/
 ```
