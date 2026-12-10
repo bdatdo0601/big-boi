@@ -2,7 +2,9 @@ package render
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -158,5 +160,41 @@ func TestBuilderEmitsResumePDFWithTypst(t *testing.T) {
 	}
 	if !strings.Contains(string(resumeHTML), `href="/resume.pdf"`) {
 		t.Fatalf("expected resume HTML to link /resume.pdf")
+	}
+}
+
+type missingTypstRunner struct{}
+
+func (missingTypstRunner) Compile(_ context.Context, _, _, _ string) ([]byte, error) {
+	return nil, fmt.Errorf("typst compile: %w", exec.ErrNotFound)
+}
+
+func TestBuilderSkipsResumePDFWhenTypstMissing(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	if err := store.SeedLocalStoreIfEmpty(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+
+	outDir := filepath.Join(t.TempDir(), "site")
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+	builder := NewBuilder(repo)
+
+	if _, err := builder.Build(ctx, BuildOptions{
+		OutDir:      outDir,
+		CacheDir:    cacheDir,
+		TypstRunner: missingTypstRunner{},
+		Now:         time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("expected Build to succeed when typst is missing, got: %v", err)
+	}
+
+	if _, err := os.Stat(filepath.Join(outDir, "resume.pdf")); !os.IsNotExist(err) {
+		t.Fatalf("expected no resume.pdf when typst is missing, err=%v", err)
 	}
 }

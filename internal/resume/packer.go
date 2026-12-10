@@ -60,6 +60,33 @@ func NewCLITypstRunner(typstBin string) *CLITypstRunner {
 	return &CLITypstRunner{Bin: bin}
 }
 
+// ResolveTypstBin locates the typst executable across $PATH and standard install paths.
+func ResolveTypstBin(preferred string) string {
+	trimmed := strings.TrimSpace(preferred)
+	if trimmed != "" && trimmed != "typst" {
+		return trimmed
+	}
+	if p, err := exec.LookPath("typst"); err == nil {
+		return p
+	}
+	candidates := []string{
+		"/opt/homebrew/bin/typst",
+		"/usr/local/bin/typst",
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		candidates = append(candidates,
+			filepath.Join(home, ".cargo", "bin", "typst"),
+			filepath.Join(home, ".local", "bin", "typst"),
+		)
+	}
+	for _, cand := range candidates {
+		if info, err := os.Stat(cand); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+			return cand
+		}
+	}
+	return "typst"
+}
+
 // Compile executes `typst compile` on templatePath with `--input data=<inputJSONPath>`.
 func (r *CLITypstRunner) Compile(ctx context.Context, inputJSONPath, outputPDFPath, templatePath string) ([]byte, error) {
 	// Typst resolves `--input data=...` inside template via json(sys.inputs.at("data")).
@@ -69,7 +96,8 @@ func (r *CLITypstRunner) Compile(ctx context.Context, inputJSONPath, outputPDFPa
 	if filepath.Dir(inputJSONPath) != filepath.Dir(templatePath) {
 		relOrName = inputJSONPath
 	}
-	cmd := exec.CommandContext(ctx, r.Bin, "compile", "--input", "data="+relOrName, templatePath, outputPDFPath)
+	bin := ResolveTypstBin(r.Bin)
+	cmd := exec.CommandContext(ctx, bin, "compile", "--input", "data="+relOrName, templatePath, outputPDFPath)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {

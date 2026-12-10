@@ -7,9 +7,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -267,9 +270,12 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 		}
 		compiled, cErr := resume.PackSinglePageUSLetter(ctx, resumePortfolio, densityHint, opts.TypstRunner)
 		if cErr != nil {
-			return BuildReport{}, fmt.Errorf("compile default resume pdf: %w", cErr)
-		}
-		if len(compiled.PDFBytes) > 0 {
+			if errors.Is(cErr, exec.ErrNotFound) || errors.Is(cErr, os.ErrNotExist) {
+				log.Printf("skipping /resume.pdf generation: %v", cErr)
+			} else {
+				return BuildReport{}, fmt.Errorf("compile default resume pdf: %w", cErr)
+			}
+		} else if len(compiled.PDFBytes) > 0 {
 			hasResumePDF = true
 			resumePortfolio = compiled.FittedResume
 			if err := writeHashedFile(outDir, "resume.pdf", compiled.PDFBytes, prevManifest, &nextManifest); err != nil {

@@ -158,3 +158,17 @@ func TestPackSinglePageUSLetterRealTypstFixtures(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveTypstBin(t *testing.T) {
+	const custom = "/custom/bin/typst"
+	if got := ResolveTypstBin(custom); got != custom {
+		t.Fatalf("ResolveTypstBin(%q) = %q, want %q", custom, got, custom)
+	}
+	resolved := ResolveTypstBin("")
+	if resolved == "" {
+		t.Fatal("expected non-empty resolved typst path")
+	}
+	if _, err := exec.LookPath(resolved); err != nil {
+		t.Fatalf("expected resolved typst %q to be executable: %v", resolved, err)
+	}
+}

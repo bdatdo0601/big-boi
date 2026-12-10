@@ -445,7 +445,7 @@ func runMigrate(args []string) error {
 }
 
 func runDoctor(_ []string) error {
-	typstBin := envOrDefault("TYPST_BIN", "typst")
+	typstBin := resume.ResolveTypstBin(os.Getenv("TYPST_BIN"))
 	typstVer := "missing"
 	if path, err := exec.LookPath(typstBin); err == nil {
 		if out, rErr := exec.Command(path, "--version").CombinedOutput(); rErr == nil {
