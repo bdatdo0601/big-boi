@@ -27,9 +27,10 @@ Use `mcp__bigboi__bigboi_*` tools when Dat asks to save reading material, search
   3. Share the Studio editor link (`https://bigboi.fleet.datbdo.com`).
 - **"Tailor a 1-page US Letter resume for this job description / recruiter email"**:
   1. Call `mcp__bigboi__bigboi_get_portfolio()` and `mcp__bigboi__bigboi_search({ query: "<company or role skills>" })`.
-  2. Optionally save/update a named variant via `mcp__bigboi__bigboi_upsert_resume_variant`.
-  3. Call `mcp__bigboi__bigboi_render_resume_pdf({ company, roleTitle, job_description, prompt, density_hint: "auto" })`.
-  4. Return the generated `slug`, `pageCount` (guaranteed 1 US Letter page), `pdfPath`, and Studio link.
+  2. Review the full portfolio, decide which details to emphasize, remove unnecessary or low-relevance entries via `hidden_ids`, and tighten bullet wording via `overrides` (`workHighlights`, `projectHighlights`, `workOrder`, `projectOrder`, `skillOrder`, `summary`, `label`).
+  3. Save the tailored configuration via `mcp__bigboi__bigboi_upsert_resume_variant` (including concise `tailoringNotes` on what was kept and removed).
+  4. Call `mcp__bigboi__bigboi_render_resume_pdf({ variantId, density_hint: "auto" })` to compile the guaranteed 1-page US Letter PDF (`8.5" × 11"`).
+  5. Return the generated `slug`, `pageCount` (guaranteed 1 US Letter page), `pdfPath`, and Studio link.
 - **"Publish the site"**:
   Verify Dat explicitly confirmed in this turn, then call `mcp__bigboi__bigboi_publish_site({ confirmPublic: true })`.
 - **"Review or curate incoming events / configure event rules"**:

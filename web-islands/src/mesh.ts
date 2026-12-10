@@ -50,8 +50,8 @@ function readPageEmbedContext(): EmbedContextPayload {
           summary: parsed.data.summary,
         };
       }
-    } catch {
-      // Fallback below.
+    } catch (err) {
+      console.debug("Invalid embed context meta JSON", err);
     }
   }
 
@@ -63,12 +63,12 @@ function readPageEmbedContext(): EmbedContextPayload {
   };
 }
 
-function isAllowedFleetOrigin(origin: string, fleetUrl: string): boolean {
+function isAllowedEmbedOrigin(origin: string, studioUrl: string): boolean {
   try {
     const parsed = new URL(origin);
-    const fleetOrigin = new URL(fleetUrl).origin;
+    const studioOrigin = new URL(studioUrl).origin;
 
-    if (origin === fleetOrigin) {
+    if (origin === studioOrigin) {
       return true;
     }
 
@@ -79,7 +79,9 @@ function isAllowedFleetOrigin(origin: string, fleetUrl: string): boolean {
     if (parsed.protocol === "http:") {
       return parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
     }
-  } catch {
+  } catch (err) {
+    console.debug("Invalid origin in embed check", err);
+
     return false;
   }
 
@@ -99,12 +101,13 @@ export function postCurrentEmbedContext(): void {
     return;
   }
 
-  const fleetUrl = drawer.dataset["fleetUrl"] ?? "https://fleet.datbdo.com";
+  const studioUrl = drawer.dataset["studioUrl"] ?? "https://bigboi.fleet.datbdo.com";
   let targetOrigin = "*";
 
   try {
-    targetOrigin = new URL(fleetUrl).origin;
-  } catch {
+    targetOrigin = new URL(studioUrl).origin;
+  } catch (err) {
+    console.debug("Invalid studioUrl", err);
     targetOrigin = "*";
   }
 
@@ -148,6 +151,7 @@ export function initMeshBanner(): void {
       openTab.href = fleetUrl;
     }
 
+    drawer.dataset["studioUrl"] = studioUrl;
     drawer.dataset["fleetUrl"] = fleetUrl;
   };
 
@@ -198,12 +202,12 @@ export function initMeshBanner(): void {
     }
 
     if (target.closest("[data-open-fleet-assistant]") !== null) {
-      const fleetUrl = drawer.dataset["fleetUrl"] ?? defaultFleet;
-      const widgetUrl = `${fleetUrl.replace(/\/+$/, "")}/assistant-widget`;
+      const studioUrl = drawer.dataset["studioUrl"] ?? defaultStudio;
+      const embedUrl = `${studioUrl.replace(/\/+$/, "")}/assistant-embed`;
       const iframe = drawer.querySelector("iframe");
 
-      if (iframe instanceof HTMLIFrameElement && iframe.src !== widgetUrl) {
-        iframe.src = widgetUrl;
+      if (iframe instanceof HTMLIFrameElement && iframe.src !== embedUrl) {
+        iframe.src = embedUrl;
         iframe.addEventListener("load", postCurrentEmbedContext, { once: true });
       }
 
@@ -221,9 +225,9 @@ export function initMeshBanner(): void {
   });
 
   window.addEventListener("message", (event) => {
-    const fleetUrl = drawer.dataset["fleetUrl"] ?? defaultFleet;
+    const studioUrl = drawer.dataset["studioUrl"] ?? defaultStudio;
 
-    if (!isAllowedFleetOrigin(event.origin, fleetUrl)) {
+    if (!isAllowedEmbedOrigin(event.origin, studioUrl)) {
       return;
     }
 

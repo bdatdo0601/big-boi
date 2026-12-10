@@ -2,6 +2,8 @@ import { z } from "zod";
 
 import {
   ArtifactSchema,
+  AssistantChannelSchema,
+  AssistantFeedSchema,
   MasterPortfolioSchema,
   MediaReviewSchema,
   ObsidianSyncResultSchema,
@@ -10,6 +12,8 @@ import {
   CuratedEventSchema,
   EventRuleSchema,
   EventRulesReapplySummarySchema,
+  type AssistantChannel,
+  type AssistantFeed,
   type CuratedEvent,
   type EventRule,
   type EventRuleAction,
@@ -67,7 +71,28 @@ const MediaGCResponseSchema = z.object({ report: MediaGCReportSchema });
 export type MediaGCReport = z.infer<typeof MediaGCReportSchema>;
 
 const ResumesListSchema = z.object({ resumes: z.array(ResumeVersionSchema) });
-const ResumeTailorResultSchema = z.object({ version: ResumeVersionSchema });
+
+const ResumeTailorResultSchema = z.object({
+  version: ResumeVersionSchema,
+  usedAgent: z.boolean().optional(),
+  agentWarning: z.string().optional(),
+});
+
+export type ResumeTailorOutcome = z.infer<typeof ResumeTailorResultSchema>;
+
+const AssistantChannelsListSchema = z.object({
+  channels: z.array(AssistantChannelSchema).default([]),
+});
+
+const AssistantCancelSchema = z.object({ ok: z.boolean() });
+
+const AssistantPostAckSchema = z.object({
+  message: z.object({
+    id: z.number().int(),
+    topic_id: z.string().optional(),
+  }),
+});
+
 const ReferencesListSchema = z.object({ references: z.array(ReferenceSchema) });
 const ReferenceSingleSchema = z.object({ reference: ReferenceSchema });
 const EventsPreviewSchema = z.object({ events: z.array(PublicEventSchema) });
@@ -332,15 +357,16 @@ export async function tailorResume(input: {
   readonly roleTitle?: string | undefined;
   readonly prompt?: string | undefined;
   readonly densityHint?: string | undefined;
+  readonly hiddenIds?: readonly string[] | undefined;
+  readonly overrides?: ResumeOverrides | undefined;
+  readonly useAgent?: boolean | undefined;
   readonly isPublicDefault: boolean;
-}): Promise<ResumeVersion> {
-  return (
-    await fetchJson("/api/resumes/tailor", ResumeTailorResultSchema, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(input),
-    })
-  ).version;
+}): Promise<ResumeTailorOutcome> {
+  return fetchJson("/api/resumes/tailor", ResumeTailorResultSchema, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+  });
 }
 
 export async function updateResumeVariant(
@@ -355,15 +381,68 @@ export async function updateResumeVariant(
     readonly densityHint?: string | undefined;
     readonly hiddenIds?: readonly string[] | undefined;
     readonly overrides?: ResumeOverrides | undefined;
+    readonly useAgent?: boolean | undefined;
   },
-): Promise<ResumeVersion> {
-  return (
-    await fetchJson(`/api/resumes/${encodeURIComponent(id)}`, ResumeTailorResultSchema, {
-      method: "PUT",
+): Promise<ResumeTailorOutcome> {
+  return fetchJson(`/api/resumes/${encodeURIComponent(id)}`, ResumeTailorResultSchema, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function listAssistantChannels(): Promise<AssistantChannel[]> {
+  return (await fetchJson("/api/assistant/channels", AssistantChannelsListSchema)).channels;
+}
+
+export async function getAssistantMessages(channel: string, limit = 50): Promise<AssistantFeed> {
+  const params = new URLSearchParams();
+  params.set("channel", channel);
+  params.set("limit", String(limit));
+
+  return fetchJson(`/api/assistant/messages?${params.toString()}`, AssistantFeedSchema);
+}
+
+export interface AssistantSendContext {
+  readonly plugin: "big-boi";
+  readonly view: string;
+  readonly title: string;
+  readonly url: string;
+  readonly entity_id?: string | undefined;
+  readonly summary?: string | undefined;
+}
+
+export async function sendAssistantMessage(input: {
+  readonly channel: string;
+  readonly content: string;
+  readonly clientContext?: AssistantSendContext | undefined;
+}): Promise<{ readonly id: number; readonly topicId: string }> {
+  const res = await fetchJson("/api/assistant/messages", AssistantPostAckSchema, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      channel: input.channel,
+      content: input.content,
+      client_context: input.clientContext,
+    }),
+  });
+
+  return {
+    id: res.message.id,
+    topicId: res.message.topic_id ?? "",
+  };
+}
+
+export async function cancelAssistantRun(channel: string): Promise<void> {
+  await fetchJson(
+    `/api/assistant/channels/${encodeURIComponent(channel)}/cancel`,
+    AssistantCancelSchema,
+    {
+      method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(patch),
-    })
-  ).version;
+      body: JSON.stringify({ clear_queued: true }),
+    },
+  );
 }
 
 export async function listReferences(): Promise<Reference[]> {

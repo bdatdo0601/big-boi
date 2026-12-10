@@ -256,8 +256,10 @@ export type MasterPortfolio = z.infer<typeof MasterPortfolioSchema>;
 export const ResumeOverridesSchema = z.object({
   label: z.string().optional(),
   summary: z.string().optional(),
+  workOrder: z.array(z.string()).optional(),
   workHighlights: z.record(z.string(), z.array(z.string())).optional(),
   projectOrder: z.array(z.string()).optional(),
+  projectHighlights: z.record(z.string(), z.array(z.string())).optional(),
   skillOrder: z.array(z.string()).optional(),
 });
 
@@ -271,6 +273,7 @@ export const ResumeVersionSchema = z.object({
   roleTitle: z.string().optional(),
   jdText: z.string().optional(),
   prompt: z.string().optional(),
+  tailoringNotes: z.string().optional(),
   isPublicDefault: z.boolean().default(false),
   overrides: ResumeOverridesSchema.optional(),
   hiddenIds: z.array(z.string()).optional(),
@@ -394,6 +397,51 @@ export type EventRulesReapplySummary = z.infer<typeof EventRulesReapplySummarySc
 export const MediaStatusSchema = z.enum(["queued", "started", "consumed"]);
 
 export type MediaStatus = z.infer<typeof MediaStatusSchema>;
+
+export const AssistantChannelSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().default(""),
+  description: z.string().default(""),
+  model: z.string().default(""),
+  attention_count: z.number().optional(),
+});
+
+export type AssistantChannel = z.infer<typeof AssistantChannelSchema>;
+
+export const AssistantMessageSchema = z.object({
+  id: z.number().int(),
+  channel_id: z.string().default(""),
+  topic_id: z.string().optional(),
+  role: z.string().min(1),
+  content: z.string().default(""),
+  model: z.string().optional(),
+  created_at: z.string().optional(),
+});
+
+export type AssistantMessage = z.infer<typeof AssistantMessageSchema>;
+
+export const AssistantActiveRunSchema = z.object({
+  event_id: z.number().int(),
+  channel_id: z.string().default(""),
+  topic_id: z.string().optional(),
+  phase: z.string().optional(),
+  tool_name: z.string().optional(),
+  round: z.number().int().optional(),
+  max_rounds: z.number().int().optional(),
+});
+
+export type AssistantActiveRun = z.infer<typeof AssistantActiveRunSchema>;
+
+export const AssistantFeedSchema = z.object({
+  channel: z.string().default("general"),
+  topic_id: z.string().optional(),
+  messages: z.array(AssistantMessageSchema).default([]),
+  active_run: AssistantActiveRunSchema.nullable().optional(),
+  active_runs: z.array(AssistantActiveRunSchema).default([]),
+  queued_count: z.number().int().default(0),
+});
+
+export type AssistantFeed = z.infer<typeof AssistantFeedSchema>;
 
 export const MediaReviewSchema = z.object({
   id: z.string().min(1),

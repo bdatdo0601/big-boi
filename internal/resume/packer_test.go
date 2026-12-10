@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -134,6 +136,7 @@ func TestPackSinglePageUSLetterRealTypstFixtures(t *testing.T) {
 		{name: "light", work: 1, bullets: 2, projects: 1},
 		{name: "medium", work: 3, bullets: 3, projects: 3},
 		{name: "dense", work: 5, bullets: 5, projects: 5},
+		{name: "extreme", work: 7, bullets: 6, projects: 6},
 	}
 
 	for _, tc := range cases {
@@ -156,6 +159,38 @@ func TestPackSinglePageUSLetterRealTypstFixtures(t *testing.T) {
 				t.Fatalf("%s expected US Letter MediaBox (612 x 792), not found in PDF", tc.name)
 			}
 		})
+	}
+}
+
+func TestCountPDFPagesRealTypst(t *testing.T) {
+	if _, err := exec.LookPath("typst"); err != nil {
+		t.Fatalf("typst CLI must be installed for page count tests: %v", err)
+	}
+	tmpDir := t.TempDir()
+	for _, expected := range []int{1, 2, 3} {
+		var body strings.Builder
+		body.WriteString(`#set page(paper: "us-letter")` + "\n")
+		for p := 1; p <= expected; p++ {
+			if p > 1 {
+				body.WriteString("#pagebreak()\n")
+			}
+			fmt.Fprintf(&body, "Page %d\n", p)
+		}
+		typPath := filepath.Join(tmpDir, fmt.Sprintf("p%d.typ", expected))
+		pdfPath := filepath.Join(tmpDir, fmt.Sprintf("p%d.pdf", expected))
+		if err := os.WriteFile(typPath, []byte(body.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command("typst", "compile", typPath, pdfPath).CombinedOutput(); err != nil {
+			t.Fatalf("typst compile (%d pages): %v (%s)", expected, err, string(out))
+		}
+		raw, err := os.ReadFile(pdfPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := CountPDFPages(raw); got != expected {
+			t.Fatalf("CountPDFPages(%d pages) = %d, want %d", expected, got, expected)
+		}
 	}
 }
 

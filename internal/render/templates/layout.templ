@@ -241,6 +241,7 @@ templ FleetMeshPill(cfg SiteConfig) {
 templ FleetAssistantDrawer(cfg SiteConfig) {
 	<div
 		id="fleet-assistant-drawer"
+		data-studio-url={ meshStudioURL(cfg) }
 		data-fleet-url={ meshFleetURL(cfg) }
 		class="no-print fixed inset-0 z-50 hidden items-center justify-end bg-black/60"
 	>

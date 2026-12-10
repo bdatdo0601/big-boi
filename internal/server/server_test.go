@@ -15,9 +15,11 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/bdatdo0601/big-boi/internal/auth"
 	"github.com/bdatdo0601/big-boi/internal/content"
+	"github.com/bdatdo0601/big-boi/internal/fleetassistant"
 	"github.com/bdatdo0601/big-boi/internal/publish"
 	"github.com/bdatdo0601/big-boi/internal/resume"
 	"github.com/bdatdo0601/big-boi/internal/store"
@@ -346,5 +348,150 @@ func TestVaultDraftGraduationSyncDeleteAndMediaEndpoints(t *testing.T) {
 	h.ServeHTTP(recPoster, httptest.NewRequest(http.MethodPost, "/api/media/"+mediaID+"/refresh-poster", nil))
 	if recPoster.Code != http.StatusOK || !strings.Contains(recPoster.Body.String(), `"posterStatus":"found"`) {
 		t.Fatalf("POST /api/media refresh-poster failed: %d %s", recPoster.Code, recPoster.Body.String())
+	}
+}
+
+type fakeServerResumeAgent struct {
+	calls int
+}
+
+func (f *fakeServerResumeAgent) Tailor(_ context.Context, req resume.AgentTailorRequest) (resume.AgentTailorPlan, error) {
+	f.calls++
+	return resume.AgentTailorPlan{
+		Label:          "Staff Systems Engineer",
+		HiddenIDs:      []string{"proj-bigboi-v2"},
+		WorkHighlights: map[string][]string{"work-example": {"Built durable Go & TypeScript extraction pipelines."}},
+		Notes:          "Emphasized " + req.Company + " distributed systems experience.",
+		TopicID:        "top-srv-1",
+	}, nil
+}
+
+func TestServerResumeAgentAndAssistantProxyRoutes(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	if err := store.SeedLocalStoreIfEmpty(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unconfigured Fleet Assistant returns 503.
+	hNoAssistant := NewHandler(Config{
+		Repo: repo,
+		Auth: auth.Config{SessionSecret: "s", DevBypassAuth: true},
+	})
+	rec503 := httptest.NewRecorder()
+	hNoAssistant.ServeHTTP(rec503, httptest.NewRequest(http.MethodGet, "/api/assistant/channels", nil))
+	if rec503.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 when FleetAssistant is nil, got %d", rec503.Code)
+	}
+
+	// Mock Fleet Assistant upstream.
+	fleetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/assistant/channels":
+			_, _ = w.Write([]byte(`{"channels":[{"id":"general","title":"#general","description":"","model":""}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/assistant/messages":
+			_, _ = w.Write([]byte(`{"channel":"general","topic_id":"","messages":[{"id":1,"channel_id":"general","role":"assistant","content":"Hello from Fleet"}],"queued_count":0}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/assistant/messages":
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte(`{"message":{"id":2,"channel_id":"general","role":"user","content":"hi"},"event":{"id":10}}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/assistant/channels/general/cancel":
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/assistant/stream":
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("event: ready\ndata: {}\n\n"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer fleetSrv.Close()
+
+	faClient := fleetassistant.NewClient(fleetSrv.URL, "admin-tok")
+	faClient.PollInterval = 5 * time.Millisecond
+	agent := &fakeServerResumeAgent{}
+
+	tmpDir := t.TempDir()
+	h := NewHandler(Config{
+		Repo:              repo,
+		Auth:              auth.Config{SessionSecret: "s", DevBypassAuth: true},
+		ObsidianDraftsDir: tmpDir + "/posts",
+		MediaDir:          tmpDir + "/media",
+		TypstRunner:       resume.NewCLITypstRunner("typst"),
+		FleetAssistant:    faClient,
+		ResumeAgent:       agent,
+		StudioFS:          fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<html></html>")}},
+	})
+
+	// POST /api/resumes/tailor invokes agent when prompt/roleTitle supplied without jdText.
+	recTailor := httptest.NewRecorder()
+	h.ServeHTTP(recTailor, httptest.NewRequest(http.MethodPost, "/api/resumes/tailor", strings.NewReader(`{"company":"Anthropic","roleTitle":"Systems","prompt":"Keep it concise"}`)))
+	if recTailor.Code != http.StatusCreated {
+		t.Fatalf("POST /api/resumes/tailor failed: %d %s", recTailor.Code, recTailor.Body.String())
+	}
+	var tailorOut struct {
+		UsedAgent bool `json:"usedAgent"`
+		Version   struct {
+			ID             string `json:"id"`
+			PageCount      int    `json:"pageCount"`
+			TailoringNotes string `json:"tailoringNotes"`
+		} `json:"version"`
+	}
+	if err := json.Unmarshal(recTailor.Body.Bytes(), &tailorOut); err != nil {
+		t.Fatal(err)
+	}
+	if !tailorOut.UsedAgent || agent.calls != 1 || tailorOut.Version.PageCount != 1 {
+		t.Fatalf("expected agent tailoring, got %+v calls=%d", tailorOut, agent.calls)
+	}
+	if !strings.Contains(tailorOut.Version.TailoringNotes, "Anthropic") {
+		t.Fatalf("expected tailoringNotes, got %q", tailorOut.Version.TailoringNotes)
+	}
+
+	// PUT without useAgent does not re-call agent.
+	recPutNoAgent := httptest.NewRecorder()
+	h.ServeHTTP(recPutNoAgent, httptest.NewRequest(http.MethodPut, "/api/resumes/"+tailorOut.Version.ID, strings.NewReader(`{"name":"Manual Edit"}`)))
+	if recPutNoAgent.Code != http.StatusOK || agent.calls != 1 {
+		t.Fatalf("PUT without useAgent unexpected: code=%d calls=%d", recPutNoAgent.Code, agent.calls)
+	}
+
+	// PUT with useAgent=true re-calls agent.
+	recPutAgent := httptest.NewRecorder()
+	h.ServeHTTP(recPutAgent, httptest.NewRequest(http.MethodPut, "/api/resumes/"+tailorOut.Version.ID, strings.NewReader(`{"useAgent":true}`)))
+	if recPutAgent.Code != http.StatusOK || agent.calls != 2 {
+		t.Fatalf("PUT with useAgent unexpected: code=%d calls=%d body=%s", recPutAgent.Code, agent.calls, recPutAgent.Body.String())
+	}
+
+	// Assistant proxy endpoints.
+	recCh := httptest.NewRecorder()
+	h.ServeHTTP(recCh, httptest.NewRequest(http.MethodGet, "/api/assistant/channels", nil))
+	if recCh.Code != http.StatusOK || !strings.Contains(recCh.Body.String(), `"general"`) {
+		t.Fatalf("GET /api/assistant/channels failed: %d %s", recCh.Code, recCh.Body.String())
+	}
+
+	recMsgs := httptest.NewRecorder()
+	h.ServeHTTP(recMsgs, httptest.NewRequest(http.MethodGet, "/api/assistant/messages?channel=general", nil))
+	if recMsgs.Code != http.StatusOK || !strings.Contains(recMsgs.Body.String(), "Hello from Fleet") {
+		t.Fatalf("GET /api/assistant/messages failed: %d %s", recMsgs.Code, recMsgs.Body.String())
+	}
+
+	recPostMsg := httptest.NewRecorder()
+	h.ServeHTTP(recPostMsg, httptest.NewRequest(http.MethodPost, "/api/assistant/messages", strings.NewReader(`{"channel":"general","content":"hi"}`)))
+	if recPostMsg.Code != http.StatusAccepted {
+		t.Fatalf("POST /api/assistant/messages failed: %d %s", recPostMsg.Code, recPostMsg.Body.String())
+	}
+
+	recCancel := httptest.NewRecorder()
+	h.ServeHTTP(recCancel, httptest.NewRequest(http.MethodPost, "/api/assistant/channels/general/cancel", strings.NewReader(`{"clear_queued":true}`)))
+	if recCancel.Code != http.StatusOK {
+		t.Fatalf("POST cancel failed: %d %s", recCancel.Code, recCancel.Body.String())
+	}
+
+	recStream := httptest.NewRecorder()
+	h.ServeHTTP(recStream, httptest.NewRequest(http.MethodGet, "/api/assistant/stream", nil))
+	if recStream.Code != http.StatusOK || !strings.Contains(recStream.Body.String(), "event: ready") {
+		t.Fatalf("GET /api/assistant/stream failed: %d %s", recStream.Code, recStream.Body.String())
 	}
 }

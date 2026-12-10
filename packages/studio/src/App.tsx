@@ -11,6 +11,7 @@ import {
   ScrollText,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { z } from "zod";
 
 import {
   getAuthStatus,
@@ -48,7 +49,40 @@ import { ResumeStudioView } from "./components/ResumeStudioView.js";
 
 type StudioTab = "posts" | "media" | "gallery" | "portfolio" | "resumes" | "references" | "events";
 
+const EmbedContextEventSchema = z.object({
+  type: z.literal("fleet:embed-context"),
+  context: z.object({
+    plugin: z.literal("big-boi").default("big-boi"),
+    view: z.string().default("public-site"),
+    title: z.string().default("datbdo.com"),
+    url: z.string().default("https://datbdo.com"),
+    entity_id: z.string().optional(),
+    summary: z.string().optional(),
+  }),
+});
+
+function isAllowedEmbedParentOrigin(origin: string): boolean {
+  try {
+    const parsed = new URL(origin);
+
+    if (parsed.protocol === "https:") {
+      return parsed.hostname === "datbdo.com" || parsed.hostname.endsWith(".datbdo.com");
+    }
+
+    if (parsed.protocol === "http:") {
+      return parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
+    }
+  } catch (err) {
+    console.debug("Rejected invalid embed origin", err);
+
+    return false;
+  }
+
+  return false;
+}
+
 export function App() {
+  const isAssistantEmbed = window.location.pathname === "/assistant-embed";
   const [auth, setAuth] = useState<AuthMeResponse | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [activeTab, setActiveTab] = useState<StudioTab>("posts");
@@ -59,6 +93,13 @@ export function App() {
   const [publishing, setPublishing] = useState(false);
   const [statusBanner, setStatusBanner] = useState<string>("");
   const [statusError, setStatusError] = useState<string>("");
+
+  const [externalEmbedContext, setExternalEmbedContext] = useState<StudioEmbedContext>({
+    plugin: "big-boi",
+    view: "public-site",
+    title: "datbdo.com",
+    url: "https://datbdo.com",
+  });
 
   const [posts, setPosts] = useState<PostDocument[]>([]);
   const [portfolio, setPortfolio] = useState<MasterPortfolio | null>(null);
@@ -202,9 +243,36 @@ export function App() {
     };
   }, [auth, refreshAll, refreshEventsOnly]);
 
+  useEffect(() => {
+    if (!isAssistantEmbed) {
+      return;
+    }
+
+    const onMessage = (event: MessageEvent): void => {
+      if (!isAllowedEmbedParentOrigin(event.origin)) {
+        return;
+      }
+
+      const parsed = EmbedContextEventSchema.safeParse(event.data);
+
+      if (parsed.success) {
+        setExternalEmbedContext(parsed.data.context);
+      }
+    };
+
+    window.addEventListener("message", onMessage);
+
+    if (window.parent !== window) {
+      window.parent.postMessage({ type: "fleet:embed-ready" }, "*");
+    }
+
+    return () => {
+      window.removeEventListener("message", onMessage);
+    };
+  }, [isAssistantEmbed]);
+
   const embedContext = useMemo<StudioEmbedContext>(() => {
-    const origin =
-      typeof window !== "undefined" ? window.location.origin : "https://bigboi.fleet.datbdo.com";
+    const origin = window.location.origin;
 
     if (activeTab === "posts") {
       const post = posts.find((p) => p.frontmatter.id === selectedPostId) ?? posts[0];
@@ -322,6 +390,36 @@ export function App() {
   }
 
   if (auth === null) {
+    if (isAssistantEmbed) {
+      return (
+        <main className="flex min-h-screen flex-col items-center justify-center gap-3 bg-background p-6 text-center">
+          <Lock className="h-6 w-6 text-primary" />
+          <h1 className="text-base font-bold text-primary">Sign in to use Fleet Assistant</h1>
+          <p className="text-xs text-muted-foreground">
+            Authenticate your Big Boi Studio session on the Fleet mesh, then reopen this drawer.
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <a
+              href="/auth/login"
+              target="_blank"
+              rel="noreferrer"
+              className="rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90"
+            >
+              Sign in with Pocket ID
+            </a>
+            <a
+              href="https://fleet.datbdo.com"
+              target="_blank"
+              rel="noreferrer"
+              className="rounded-lg border border-border bg-popover px-3 py-1.5 text-xs font-semibold text-popover-foreground hover:border-primary"
+            >
+              Open Fleet
+            </a>
+          </div>
+        </main>
+      );
+    }
+
     return (
       <main className="flex min-h-screen flex-col items-center justify-center gap-4 p-6">
         <Lock className="h-8 w-8 text-primary" />
@@ -340,6 +438,18 @@ export function App() {
   }
 
   const fleetUrl = auth.fleetUrl;
+
+  if (isAssistantEmbed) {
+    return (
+      <AssistantPanel
+        open
+        embedded
+        fleetUrl={fleetUrl}
+        embedContext={externalEmbedContext}
+        onClose={() => undefined}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen overflow-x-hidden bg-background text-input">

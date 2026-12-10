@@ -355,11 +355,13 @@ type PublicPortfolio struct {
 
 // ResumeOverrides defines tailored overrides applied on top of MasterPortfolio.
 type ResumeOverrides struct {
-	Label          string              `json:"label,omitempty"`
-	Summary        string              `json:"summary,omitempty"`
-	WorkHighlights map[string][]string `json:"workHighlights,omitempty"`
-	ProjectOrder   []string            `json:"projectOrder,omitempty"`
-	SkillOrder     []string            `json:"skillOrder,omitempty"`
+	Label             string              `json:"label,omitempty"`
+	Summary           string              `json:"summary,omitempty"`
+	WorkOrder         []string            `json:"workOrder,omitempty"`
+	WorkHighlights    map[string][]string `json:"workHighlights,omitempty"`
+	ProjectOrder      []string            `json:"projectOrder,omitempty"`
+	ProjectHighlights map[string][]string `json:"projectHighlights,omitempty"`
+	SkillOrder        []string            `json:"skillOrder,omitempty"`
 }
 
 // ResumeVariant is stored in the "resume_variants" collection.
@@ -371,6 +373,7 @@ type ResumeVariant struct {
 	RoleTitle         string           `json:"roleTitle,omitempty"`
 	JobDescription    string           `json:"job_description,omitempty"`
 	Prompt            string           `json:"prompt,omitempty"`
+	TailoringNotes    string           `json:"tailoringNotes,omitempty"`
 	IsPublicDefault   bool             `json:"isPublicDefault"`
 	Overrides         *ResumeOverrides `json:"overrides,omitempty"`
 	HiddenIDs         []string         `json:"hidden_ids,omitempty"`

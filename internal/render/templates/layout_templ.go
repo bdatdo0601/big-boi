@@ -435,33 +435,46 @@ func FleetAssistantDrawer(cfg SiteConfig) templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 42, "<div id=\"fleet-assistant-drawer\" data-fleet-url=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 42, "<div id=\"fleet-assistant-drawer\" data-studio-url=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var21 string
-		templ_7745c5c3_Var21, templ_7745c5c3_Err = templruntime.NewAttributeExpression(meshFleetURL(cfg)).ResolveURL(ctx)
+		templ_7745c5c3_Var21, templ_7745c5c3_Err = templruntime.NewAttributeExpression(meshStudioURL(cfg)).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/layout.templ`, Line: 244, Col: 36}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/layout.templ`, Line: 244, Col: 38}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var21)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 43, "\" class=\"no-print fixed inset-0 z-50 hidden items-center justify-end bg-black/60\"><div class=\"flex h-full w-full max-w-lg flex-col border-l border-border bg-background shadow-2xl sm:w-[32rem]\"><div class=\"flex items-center justify-between border-b border-border bg-muted px-4 py-3\"><span class=\"text-sm font-semibold text-primary\">Fleet Assistant</span><div class=\"flex items-center gap-2\"><a data-mesh-open-tab href=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 43, "\" data-fleet-url=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var22 string
-		templ_7745c5c3_Var22, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL(meshFleetURL(cfg))).ResolveURL(ctx)
+		templ_7745c5c3_Var22, templ_7745c5c3_Err = templruntime.NewAttributeExpression(meshFleetURL(cfg)).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/layout.templ`, Line: 253, Col: 45}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/layout.templ`, Line: 245, Col: 36}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var22)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 44, "\" target=\"_blank\" rel=\"noreferrer\" class=\"inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-1 text-xs text-popover-foreground hover:border-primary\">Open Tab</a> <button type=\"button\" data-close-fleet-assistant aria-label=\"Close Fleet Assistant\" class=\"cursor-pointer rounded p-1 text-muted-foreground hover:bg-popover\">✕</button></div></div><iframe title=\"Fleet Assistant\" src=\"about:blank\" allow=\"clipboard-read; clipboard-write\" class=\"flex-1 border-0 bg-card\"></iframe></div></div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 44, "\" class=\"no-print fixed inset-0 z-50 hidden items-center justify-end bg-black/60\"><div class=\"flex h-full w-full max-w-lg flex-col border-l border-border bg-background shadow-2xl sm:w-[32rem]\"><div class=\"flex items-center justify-between border-b border-border bg-muted px-4 py-3\"><span class=\"text-sm font-semibold text-primary\">Fleet Assistant</span><div class=\"flex items-center gap-2\"><a data-mesh-open-tab href=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var23 string
+		templ_7745c5c3_Var23, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL(meshFleetURL(cfg))).ResolveURL(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/layout.templ`, Line: 254, Col: 45}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var23)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 45, "\" target=\"_blank\" rel=\"noreferrer\" class=\"inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-1 text-xs text-popover-foreground hover:border-primary\">Open Tab</a> <button type=\"button\" data-close-fleet-assistant aria-label=\"Close Fleet Assistant\" class=\"cursor-pointer rounded p-1 text-muted-foreground hover:bg-popover\">✕</button></div></div><iframe title=\"Fleet Assistant\" src=\"about:blank\" allow=\"clipboard-read; clipboard-write\" class=\"flex-1 border-0 bg-card\"></iframe></div></div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

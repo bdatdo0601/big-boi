@@ -1,4 +1,4 @@
-import { Download, FileCode2, FileText, Save, Sparkles } from "lucide-react";
+import { Download, FileCode2, FileText, RefreshCw, Save, Sparkles } from "lucide-react";
 import { useState } from "react";
 
 import { tailorResume, updateResumeVariant } from "../api/client.js";
@@ -11,6 +11,20 @@ export interface ResumeStudioViewProps {
   readonly onRefresh: () => Promise<void>;
 }
 
+function parseHiddenIdsInput(raw: string): string[] {
+  const hiddenIds: string[] = [];
+
+  for (const part of raw.split(",")) {
+    const trimmed = part.trim();
+
+    if (trimmed.length > 0) {
+      hiddenIds.push(trimmed);
+    }
+  }
+
+  return hiddenIds;
+}
+
 export function ResumeStudioView(props: ResumeStudioViewProps) {
   const [name, setName] = useState("");
   const [company, setCompany] = useState("");
@@ -21,7 +35,10 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
   const [summaryOverride, setSummaryOverride] = useState("");
   const [hiddenIdsText, setHiddenIdsText] = useState("");
   const [isPublicDefault, setIsPublicDefault] = useState(false);
+  const [useAgent, setUseAgent] = useState(true);
   const [generating, setGenerating] = useState(false);
+  const [errorMsg, setErrorMsg] = useState("");
+  const [infoMsg, setInfoMsg] = useState("");
   const [previewMode, setPreviewMode] = useState<"pdf" | "html">("pdf");
 
   const selectedVersion =
@@ -41,49 +58,68 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
   }
 
   async function handleGenerate() {
-    if (jdText.trim().length === 0) {
+    if (
+      jdText.trim().length === 0 &&
+      prompt.trim().length === 0 &&
+      roleTitle.trim().length === 0 &&
+      company.trim().length === 0
+    ) {
+      setErrorMsg("Enter a job description, prompt, company, or role title.");
+
       return;
     }
 
     setGenerating(true);
+    setErrorMsg("");
+    setInfoMsg("");
 
     try {
-      const created = await tailorResume({
+      const hiddenIds = parseHiddenIdsInput(hiddenIdsText);
+
+      const outcome = await tailorResume({
         name: name.trim().length > 0 ? name.trim() : undefined,
         jdText,
         company: company.trim().length > 0 ? company.trim() : undefined,
         roleTitle: roleTitle.trim().length > 0 ? roleTitle.trim() : undefined,
         prompt: prompt.trim().length > 0 ? prompt.trim() : undefined,
         densityHint,
+        hiddenIds: hiddenIds.length > 0 ? hiddenIds : undefined,
+        overrides:
+          summaryOverride.trim().length > 0 ? { summary: summaryOverride.trim() } : undefined,
+        useAgent,
         isPublicDefault,
       });
 
       await props.onRefresh();
-      loadVariantIntoEditor(created);
+      loadVariantIntoEditor(outcome.version);
+
+      if (outcome.agentWarning !== undefined && outcome.agentWarning.length > 0) {
+        setInfoMsg(
+          `Packed 1-page US Letter PDF with deterministic fallback (agent unavailable: ${outcome.agentWarning}).`,
+        );
+      } else if (outcome.usedAgent === true) {
+        setInfoMsg("Fleet Assistant tailored and packed a 1-page US Letter resume.");
+      }
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : String(error));
     } finally {
       setGenerating(false);
     }
   }
 
-  async function handleSaveSelected() {
+  async function handleUpdateSelected(reTailorWithAgent: boolean) {
     if (selectedVersion === null) {
       return;
     }
 
     setGenerating(true);
+    setErrorMsg("");
+    setInfoMsg("");
 
     try {
-      const hiddenIds: string[] = [];
+      const hiddenIds = parseHiddenIdsInput(hiddenIdsText);
 
-      for (const part of hiddenIdsText.split(",")) {
-        const trimmed = part.trim();
-
-        if (trimmed.length > 0) {
-          hiddenIds.push(trimmed);
-        }
-      }
-
-      const updated = await updateResumeVariant(selectedVersion.id, {
+      const outcome = await updateResumeVariant(selectedVersion.id, {
         name: name.trim().length > 0 ? name.trim() : selectedVersion.name,
         targetCompany: company.trim(),
         roleTitle: roleTitle.trim(),
@@ -96,10 +132,21 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
           summaryOverride.trim().length > 0
             ? { ...selectedVersion.overrides, summary: summaryOverride.trim() }
             : selectedVersion.overrides,
+        useAgent: reTailorWithAgent,
       });
 
       await props.onRefresh();
-      loadVariantIntoEditor(updated);
+      loadVariantIntoEditor(outcome.version);
+
+      if (outcome.agentWarning !== undefined && outcome.agentWarning.length > 0) {
+        setInfoMsg(
+          `Re-packed 1-page US Letter PDF with deterministic fallback (agent unavailable: ${outcome.agentWarning}).`,
+        );
+      } else if (outcome.usedAgent === true) {
+        setInfoMsg("Fleet Assistant re-tailored and packed this 1-page US Letter resume.");
+      }
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : String(error));
     } finally {
       setGenerating(false);
     }
@@ -111,6 +158,17 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
         <h2 className="text-sm font-bold text-primary">
           Tailor Single-Page US Letter Resume (8.5&quot; × 11&quot;)
         </h2>
+
+        {errorMsg.length > 0 && (
+          <div className="break-words rounded border border-destructive bg-destructive/10 px-2.5 py-2 text-xs text-destructive [overflow-wrap:anywhere]">
+            {errorMsg}
+          </div>
+        )}
+        {infoMsg.length > 0 && (
+          <div className="break-words rounded border border-border bg-popover px-2.5 py-2 text-xs text-popover-foreground [overflow-wrap:anywhere]">
+            {infoMsg}
+          </div>
+        )}
 
         <input
           value={name}
@@ -175,26 +233,47 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
           className="w-full rounded border border-border bg-popover p-2.5 text-xs text-popover-foreground"
         />
 
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <label className="flex items-center gap-1.5 text-xs text-input">
-            <input
-              type="checkbox"
-              checked={isPublicDefault}
-              onChange={(e) => setIsPublicDefault(e.target.checked)}
-            />
-            Pin as public `/resume` default
-          </label>
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-4">
+            <label className="flex items-center gap-1.5 text-xs text-input">
+              <input
+                type="checkbox"
+                checked={useAgent}
+                onChange={(e) => setUseAgent(e.target.checked)}
+              />
+              Tailor with Fleet Assistant
+            </label>
+            <label className="flex items-center gap-1.5 text-xs text-input">
+              <input
+                type="checkbox"
+                checked={isPublicDefault}
+                onChange={(e) => setIsPublicDefault(e.target.checked)}
+              />
+              Pin as public `/resume` default
+            </label>
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             {selectedVersion !== null && (
-              <button
-                type="button"
-                disabled={generating}
-                onClick={() => void handleSaveSelected()}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded bg-secondary px-3 py-1.5 text-xs font-semibold text-secondary-foreground hover:opacity-90 disabled:opacity-50"
-              >
-                <Save className="h-3.5 w-3.5" />
-                Save &amp; Re-pack
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={generating}
+                  onClick={() => void handleUpdateSelected(false)}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded bg-secondary px-3 py-1.5 text-xs font-semibold text-secondary-foreground hover:opacity-90 disabled:opacity-50"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  Save &amp; Re-pack
+                </button>
+                <button
+                  type="button"
+                  disabled={generating}
+                  onClick={() => void handleUpdateSelected(true)}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded border border-border bg-popover px-3 py-1.5 text-xs font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Re-tailor with Agent
+                </button>
+              </>
             )}
             <button
               type="button"
@@ -203,7 +282,7 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
               className="inline-flex shrink-0 items-center gap-1.5 rounded bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
             >
               <Sparkles className="h-3.5 w-3.5" />
-              {generating ? "Packing..." : "Generate US Letter"}
+              {generating ? "Tailoring & Packing..." : "Generate US Letter"}
             </button>
           </div>
         </div>
@@ -255,8 +334,15 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
                 >
                   {selectedVersion.name || selectedVersion.slug}
                 </h3>
-                <p className="text-xs text-muted-foreground">
-                  US Letter 8.5&quot; × 11&quot; ({String(selectedVersion.pageCount)} page)
+                <p
+                  className={`text-xs ${
+                    selectedVersion.pageCount > 1
+                      ? "font-semibold text-destructive"
+                      : "text-muted-foreground"
+                  }`}
+                >
+                  US Letter 8.5&quot; × 11&quot; ({String(selectedVersion.pageCount)}{" "}
+                  {selectedVersion.pageCount === 1 ? "page" : "pages"})
                 </p>
               </div>
 
@@ -296,6 +382,14 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
                 </a>
               </div>
             </div>
+
+            {selectedVersion.tailoringNotes !== undefined &&
+              selectedVersion.tailoringNotes.length > 0 && (
+                <div className="rounded border border-border bg-popover/80 px-3 py-2 text-xs text-popover-foreground">
+                  <span className="font-semibold text-primary">Agent Notes: </span>
+                  {selectedVersion.tailoringNotes}
+                </div>
+              )}
 
             <iframe
               key={`${selectedVersion.id}-${previewMode}-${selectedVersion.updatedAt}`}

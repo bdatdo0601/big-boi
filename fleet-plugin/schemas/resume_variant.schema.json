@@ -13,6 +13,7 @@
     "roleTitle": { "type": "string" },
     "job_description": { "type": "string" },
     "prompt": { "type": "string" },
+    "tailoringNotes": { "type": "string" },
     "isPublicDefault": { "type": "boolean" },
     "overrides": {
       "type": "object",
@@ -20,6 +21,10 @@
       "properties": {
         "label": { "type": "string" },
         "summary": { "type": "string" },
+        "workOrder": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
         "workHighlights": {
           "type": "object",
           "additionalProperties": {
@@ -30,6 +35,13 @@
         "projectOrder": {
           "type": "array",
           "items": { "type": "string" }
+        },
+        "projectHighlights": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
         },
         "skillOrder": {
           "type": "array",

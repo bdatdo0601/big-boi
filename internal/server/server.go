@@ -28,6 +28,7 @@ import (
 
 	"github.com/bdatdo0601/big-boi/internal/auth"
 	"github.com/bdatdo0601/big-boi/internal/content"
+	"github.com/bdatdo0601/big-boi/internal/fleetassistant"
 	"github.com/bdatdo0601/big-boi/internal/ingest"
 	"github.com/bdatdo0601/big-boi/internal/mcp"
 	"github.com/bdatdo0601/big-boi/internal/media"
@@ -104,6 +105,8 @@ type Config struct {
 	PublishConfig      publish.Config
 	FleetEmitter       publish.FleetEventEmitter
 	TypstRunner        resume.TypstRunner
+	FleetAssistant     *fleetassistant.Client
+	ResumeAgent        resume.TailorAgent
 	HTTPClient         *http.Client
 	SSEBroker          *SSEBroker
 	OnPublish          func(ctx context.Context)
@@ -709,6 +712,7 @@ func NewHandler(cfg Config) http.Handler {
 			DensityHint     string                 `json:"densityHint"`
 			HiddenIDs       []string               `json:"hiddenIds"`
 			Overrides       *model.ResumeOverrides `json:"overrides"`
+			UseAgent        *bool                  `json:"useAgent"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 2<<20)).Decode(&in); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request JSON"})
@@ -718,8 +722,8 @@ func NewHandler(cfg Config) http.Handler {
 		if jd == "" {
 			jd = strings.TrimSpace(in.JobDescription)
 		}
-		if jd == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "jdText is required"})
+		if jd == "" && strings.TrimSpace(in.Prompt) == "" && strings.TrimSpace(in.RoleTitle) == "" && strings.TrimSpace(in.Company) == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Provide a job description, prompt, company, or roleTitle"})
 			return
 		}
 		mp, baseHash, err := cfg.Repo.GetPortfolio(r.Context())
@@ -752,12 +756,22 @@ func NewHandler(cfg Config) http.Handler {
 			CreatedAt:         nowISO,
 			UpdatedAt:         nowISO,
 		}
-		merged := resume.MergeVariant(*mp, variant)
-		compiled, err := resume.PackSinglePageUSLetter(r.Context(), merged, variant.DensityHint, cfg.TypstRunner)
+		useAgent := cfg.ResumeAgent != nil && (in.UseAgent == nil || *in.UseAgent)
+		var agent resume.TailorAgent
+		packCtx := r.Context()
+		if useAgent {
+			agent = cfg.ResumeAgent
+			var cancel context.CancelFunc
+			packCtx, cancel = context.WithTimeout(r.Context(), 120*time.Second)
+			defer cancel()
+		}
+		outcome, err := resume.TailorAndPackSinglePage(packCtx, *mp, variant, agent, cfg.TypstRunner)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
+		variant = outcome.Variant
+		compiled := outcome.Compiled
 		storedPDF, sErr := mediaStore.Put(r.Context(), media.PutInput{
 			Category:    media.CategoryResumes,
 			Visibility:  "private",
@@ -800,7 +814,14 @@ func NewHandler(cfg Config) http.Handler {
 		dto := saved.ToStudioResumeVersion(compiled.FittedResume)
 		b, _ := json.Marshal(dto)
 		broker.Publish("resume.generated", string(b))
-		writeJSON(w, http.StatusCreated, map[string]any{"version": dto})
+		resp := map[string]any{
+			"version":   dto,
+			"usedAgent": outcome.UsedAgent,
+		}
+		if outcome.AgentWarning != "" {
+			resp["agentWarning"] = outcome.AgentWarning
+		}
+		writeJSON(w, http.StatusCreated, resp)
 	}))
 
 	mux.HandleFunc("PUT /api/resumes/{id}", requireAuth(func(w http.ResponseWriter, r *http.Request) {
@@ -823,6 +844,7 @@ func NewHandler(cfg Config) http.Handler {
 			DensityHint     *string                `json:"densityHint"`
 			HiddenIDs       []string               `json:"hiddenIds"`
 			Overrides       *model.ResumeOverrides `json:"overrides"`
+			UseAgent        bool                   `json:"useAgent"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 2<<20)).Decode(&in); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
@@ -858,14 +880,27 @@ func NewHandler(cfg Config) http.Handler {
 		nowISO := time.Now().UTC().Format(time.RFC3339)
 		existing.UpdatedAt = nowISO
 
+		usedAgent := false
+		agentWarning := ""
 		mp, baseHash, _ := cfg.Repo.GetPortfolio(r.Context())
 		if mp != nil {
-			merged := resume.MergeVariant(*mp, *existing)
-			compiled, cErr := resume.PackSinglePageUSLetter(r.Context(), merged, existing.DensityHint, cfg.TypstRunner)
+			var agent resume.TailorAgent
+			packCtx := r.Context()
+			if in.UseAgent && cfg.ResumeAgent != nil {
+				agent = cfg.ResumeAgent
+				var cancel context.CancelFunc
+				packCtx, cancel = context.WithTimeout(r.Context(), 120*time.Second)
+				defer cancel()
+			}
+			outcome, cErr := resume.TailorAndPackSinglePage(packCtx, *mp, *existing, agent, cfg.TypstRunner)
 			if cErr != nil {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": cErr.Error()})
 				return
 			}
+			*existing = outcome.Variant
+			compiled := outcome.Compiled
+			usedAgent = outcome.UsedAgent
+			agentWarning = outcome.AgentWarning
 			storedPDF, sErr := mediaStore.Put(r.Context(), media.PutInput{
 				Category:    media.CategoryResumes,
 				Visibility:  "private",
@@ -911,7 +946,14 @@ func NewHandler(cfg Config) http.Handler {
 		dto := saved.ToStudioResumeVersion(fallback)
 		b, _ := json.Marshal(dto)
 		broker.Publish("resume.generated", string(b))
-		writeJSON(w, http.StatusOK, map[string]any{"version": dto})
+		resp := map[string]any{
+			"version":   dto,
+			"usedAgent": usedAgent,
+		}
+		if agentWarning != "" {
+			resp["agentWarning"] = agentWarning
+		}
+		writeJSON(w, http.StatusOK, resp)
 	}))
 
 	mux.HandleFunc("GET /api/resumes/{id}/html", requireAuth(func(w http.ResponseWriter, r *http.Request) {
@@ -1765,6 +1807,91 @@ func NewHandler(cfg Config) http.Handler {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"hits": hits})
+	}))
+
+	mux.HandleFunc("GET /api/assistant/channels", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if cfg.FleetAssistant == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Fleet Assistant is not configured. Set FLEET_API_URL to connect to Fleet."})
+			return
+		}
+		channels, err := cfg.FleetAssistant.ListChannels(r.Context())
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"channels": channels})
+	}))
+
+	mux.HandleFunc("GET /api/assistant/messages", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if cfg.FleetAssistant == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Fleet Assistant is not configured. Set FLEET_API_URL to connect to Fleet."})
+			return
+		}
+		ch := strings.TrimSpace(r.URL.Query().Get("channel"))
+		topicID := strings.TrimSpace(r.URL.Query().Get("topic_id"))
+		limit := 50
+		if rawLimit := strings.TrimSpace(r.URL.Query().Get("limit")); rawLimit != "" {
+			if parsed, pErr := strconv.Atoi(rawLimit); pErr == nil && parsed > 0 {
+				limit = parsed
+			}
+		}
+		res, err := cfg.FleetAssistant.GetMessages(r.Context(), ch, topicID, limit)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	}))
+
+	mux.HandleFunc("POST /api/assistant/messages", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if cfg.FleetAssistant == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Fleet Assistant is not configured. Set FLEET_API_URL to connect to Fleet."})
+			return
+		}
+		var req fleetassistant.PostMessageRequest
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+			return
+		}
+		if strings.TrimSpace(req.Content) == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "content is required"})
+			return
+		}
+		res, err := cfg.FleetAssistant.PostMessage(r.Context(), req)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusAccepted, res)
+	}))
+
+	mux.HandleFunc("POST /api/assistant/channels/{id}/cancel", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if cfg.FleetAssistant == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Fleet Assistant is not configured. Set FLEET_API_URL to connect to Fleet."})
+			return
+		}
+		var req struct {
+			TopicID     string `json:"topic_id"`
+			ClearQueued bool   `json:"clear_queued"`
+		}
+		if r.Body != nil {
+			_ = json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req)
+		}
+		if err := cfg.FleetAssistant.CancelRun(r.Context(), r.PathValue("id"), req.TopicID, req.ClearQueued); err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	}))
+
+	mux.HandleFunc("GET /api/assistant/stream", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if cfg.FleetAssistant == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Fleet Assistant is not configured. Set FLEET_API_URL to connect to Fleet."})
+			return
+		}
+		if err := cfg.FleetAssistant.ProxyStream(r.Context(), w, r); err != nil && w.Header().Get("Content-Type") == "" {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		}
 	}))
 
 	mux.HandleFunc("POST /api/publish", requireAuth(func(w http.ResponseWriter, r *http.Request) {

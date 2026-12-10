@@ -28,12 +28,15 @@
   #text(size: (d.font_size + 6.0) * 1pt, weight: "bold", data.basic.name) \
   #text(size: (d.font_size + 0.6) * 1pt, fill: rgb("#475569"), data.basic.label) \
   #text(size: (d.font_size - 0.8) * 1pt, fill: rgb("#334155"))[
-    #data.basic.location.city, #data.basic.location.region
-    #h(6pt) | #h(6pt) #data.basic.email
-    #h(6pt) | #h(6pt) #link(data.basic.website)[#data.basic.website]
-    #for profile in data.basic.profiles [
-      #h(6pt) | #h(6pt) #link(profile.url)[#profile.network: #profile.username]
-    ]
+    #let header_parts = ()
+    #let loc = (data.basic.location.city, data.basic.location.region).filter(s => s != "").join(", ")
+    #if loc != "" { header_parts.push([#loc]) }
+    #if data.basic.email != "" { header_parts.push([#data.basic.email]) }
+    #if data.basic.website != "" { header_parts.push([#link(data.basic.website)[#data.basic.website]]) }
+    #for profile in data.basic.profiles {
+      header_parts.push([#link(profile.url)[#profile.network: #profile.username]])
+    }
+    #header_parts.join([#h(6pt) | #h(6pt)])
   ]
 ]
 
@@ -88,7 +91,7 @@
   #for edu in data.education [
     #grid(
       columns: (1fr, auto),
-      [*#edu.studyType in #edu.area* — #edu.institution (GPA: #edu.gpa)],
+      [*#edu.studyType in #edu.area* — #edu.institution#if edu.gpa != "" [ (GPA: #edu.gpa)]],
       text(size: (d.font_size - 0.7) * 1pt, fill: rgb("#475569"))[#edu.startDate -- #edu.endDate],
     )
   ]

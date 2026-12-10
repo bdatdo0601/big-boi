@@ -22,6 +22,7 @@ import (
 
 	"github.com/bdatdo0601/big-boi/internal/auth"
 	"github.com/bdatdo0601/big-boi/internal/content"
+	"github.com/bdatdo0601/big-boi/internal/fleetassistant"
 	"github.com/bdatdo0601/big-boi/internal/ingest"
 	"github.com/bdatdo0601/big-boi/internal/media"
 	"github.com/bdatdo0601/big-boi/internal/migrate"
@@ -264,6 +265,19 @@ func runServe(args []string) error {
 		sessionSecret = hex.EncodeToString(rnd[:])
 	}
 
+	var (
+		assistantClient *fleetassistant.Client
+		resumeAgent     resume.TailorAgent
+	)
+	fleetAPIURL := strings.TrimSpace(os.Getenv("FLEET_API_URL"))
+	if !*local && fleetAPIURL == "" {
+		fleetAPIURL = "http://127.0.0.1:7443"
+	}
+	if fleetAPIURL != "" {
+		assistantClient = fleetassistant.NewClient(fleetAPIURL, "")
+		resumeAgent = resume.NewFleetAssistantTailorAgent(assistantClient, os.Getenv("BIGBOI_RESUME_ASSISTANT_CHANNEL"))
+	}
+
 	devBypass := *local || os.Getenv("BIGBOI_DEV_BYPASS_AUTH") == "true"
 	handler := server.NewHandler(server.Config{
 		Repo: repo,
@@ -290,6 +304,8 @@ func runServe(args []string) error {
 		PublishConfig:      pubCfg,
 		FleetEmitter:       fleetEmitter,
 		TypstRunner:        typstRunner,
+		FleetAssistant:     assistantClient,
+		ResumeAgent:        resumeAgent,
 	})
 
 	// Optional SQS ingest worker in production mode.

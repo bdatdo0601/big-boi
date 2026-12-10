@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/bdatdo0601/big-boi/internal/model"
@@ -113,21 +114,30 @@ func (r *CLITypstRunner) Compile(ctx context.Context, inputJSONPath, outputPDFPa
 }
 
 var (
-	pdfPageLeafRe = regexp.MustCompile(`/Type\s*/Page\b`)
-	pdfPagesRe    = regexp.MustCompile(`/Type\s*/Pages\b`)
-	nonWordRe     = regexp.MustCompile(`[^a-z0-9+#.-]+`)
+	pdfPageLeafRe   = regexp.MustCompile(`/Type\s*/Page\b`)
+	pdfPagesCountRe = regexp.MustCompile(`/Type\s*/Pages\b[^>]{0,256}?/Count\s+(\d+)`)
+	nonWordRe       = regexp.MustCompile(`[^a-z0-9+#.-]+`)
 )
 
-// CountPDFPages counts PDF /Type /Page leaf objects (excluding /Type /Pages).
+// CountPDFPages counts PDF /Type /Page leaf objects, falling back to /Type /Pages /Count.
 func CountPDFPages(pdfBytes []byte) int {
 	raw := string(pdfBytes)
-	total := len(pdfPageLeafRe.FindAllStringIndex(raw, -1))
-	parents := len(pdfPagesRe.FindAllStringIndex(raw, -1))
-	leaves := total - parents
-	if leaves < 1 {
-		return 1
+	if leaves := len(pdfPageLeafRe.FindAllStringIndex(raw, -1)); leaves > 0 {
+		return leaves
 	}
-	return leaves
+	maxCount := 0
+	for _, match := range pdfPagesCountRe.FindAllStringSubmatch(raw, -1) {
+		if len(match) < 2 {
+			continue
+		}
+		if n, err := strconv.Atoi(match[1]); err == nil && n > maxCount {
+			maxCount = n
+		}
+	}
+	if maxCount > 0 {
+		return maxCount
+	}
+	return 1
 }
 
 // densityLadder runs from comfortable (10.2pt) down to dense (8.8pt).
@@ -183,13 +193,20 @@ func MergeVariant(master model.MasterPortfolio, variant model.ResumeVariant) mod
 		}
 		workOut = append(workOut, w)
 	}
+	if variant.Overrides != nil && len(variant.Overrides.WorkOrder) > 0 {
+		workOut = orderByIDs(workOut, variant.Overrides.WorkOrder, func(w model.PublicWorkEntry) string { return w.ID })
+	}
 	pub.Work = workOut
 
 	projOut := make([]model.PublicProjectEntry, 0, len(pub.Projects))
 	for _, p := range pub.Projects {
-		if !hidden[p.ID] {
-			projOut = append(projOut, p)
+		if hidden[p.ID] {
+			continue
 		}
+		if variant.Overrides != nil && len(variant.Overrides.ProjectHighlights[p.ID]) > 0 {
+			p.Highlights = append([]string(nil), variant.Overrides.ProjectHighlights[p.ID]...)
+		}
+		projOut = append(projOut, p)
 	}
 	if variant.Overrides != nil && len(variant.Overrides.ProjectOrder) > 0 {
 		projOut = orderByIDs(projOut, variant.Overrides.ProjectOrder, func(p model.PublicProjectEntry) string { return p.ID })
@@ -243,60 +260,65 @@ func MergeVariant(master model.MasterPortfolio, variant model.ResumeVariant) mod
 	return pub
 }
 
-// PackSinglePageUSLetter compiles resume to a single US Letter PDF via iterative density search and trimming.
-func PackSinglePageUSLetter(
+func compileResumeAttempt(
 	ctx context.Context,
+	tmpDir, tmplPath string,
+	r model.PublicPortfolio,
+	d DensitySpec,
+	runner TypstRunner,
+) ([]byte, int, error) {
+	var rnd [4]byte
+	_, _ = rand.Read(rnd[:])
+	nonce := hex.EncodeToString(rnd[:])
+	jsonPath := filepath.Join(tmpDir, "resume-"+nonce+".json")
+	pdfPath := filepath.Join(tmpDir, "resume-"+nonce+".pdf")
+	payload := struct {
+		Resume  model.PublicPortfolio `json:"resume"`
+		Density DensitySpec           `json:"density"`
+	}{Resume: r, Density: d}
+	raw, mErr := json.Marshal(payload)
+	if mErr != nil {
+		return nil, 0, mErr
+	}
+	if wErr := os.WriteFile(jsonPath, raw, 0o644); wErr != nil {
+		return nil, 0, wErr
+	}
+	pdfBytes, cErr := runner.Compile(ctx, jsonPath, pdfPath, tmplPath)
+	if cErr != nil {
+		return nil, 0, cErr
+	}
+	return pdfBytes, CountPDFPages(pdfBytes), nil
+}
+
+func prepareTypstWorkspace() (string, string, error) {
+	tmplBytes, err := templateFS.ReadFile("templates/resume.typ")
+	if err != nil {
+		return "", "", fmt.Errorf("read embedded resume.typ: %w", err)
+	}
+	tmpDir, err := os.MkdirTemp("", "bigboi-typst-*")
+	if err != nil {
+		return "", "", err
+	}
+	tmplPath := filepath.Join(tmpDir, "resume.typ")
+	if err := os.WriteFile(tmplPath, tmplBytes, 0o644); err != nil {
+		_ = os.RemoveAll(tmpDir)
+		return "", "", err
+	}
+	return tmpDir, tmplPath, nil
+}
+
+func tryDensityLadderInDir(
+	ctx context.Context,
+	tmpDir, tmplPath string,
 	resume model.PublicPortfolio,
 	densityHint string,
 	runner TypstRunner,
 ) (CompiledResult, error) {
-	if runner == nil {
-		runner = NewCLITypstRunner("")
-	}
-	tmplBytes, err := templateFS.ReadFile("templates/resume.typ")
-	if err != nil {
-		return CompiledResult{}, fmt.Errorf("read embedded resume.typ: %w", err)
-	}
-	tmpDir, err := os.MkdirTemp("", "bigboi-typst-*")
-	if err != nil {
-		return CompiledResult{}, err
-	}
-	defer func() { _ = os.RemoveAll(tmpDir) }()
-
-	tmplPath := filepath.Join(tmpDir, "resume.typ")
-	if err := os.WriteFile(tmplPath, tmplBytes, 0o644); err != nil {
-		return CompiledResult{}, err
-	}
-
-	compileOne := func(r model.PublicPortfolio, d DensitySpec) ([]byte, int, error) {
-		var rnd [4]byte
-		_, _ = rand.Read(rnd[:])
-		nonce := hex.EncodeToString(rnd[:])
-		jsonPath := filepath.Join(tmpDir, "resume-"+nonce+".json")
-		pdfPath := filepath.Join(tmpDir, "resume-"+nonce+".pdf")
-		payload := struct {
-			Resume  model.PublicPortfolio `json:"resume"`
-			Density DensitySpec           `json:"density"`
-		}{Resume: r, Density: d}
-		raw, mErr := json.Marshal(payload)
-		if mErr != nil {
-			return nil, 0, mErr
-		}
-		if wErr := os.WriteFile(jsonPath, raw, 0o644); wErr != nil {
-			return nil, 0, wErr
-		}
-		pdfBytes, cErr := runner.Compile(ctx, jsonPath, pdfPath, tmplPath)
-		if cErr != nil {
-			return nil, 0, cErr
-		}
-		return pdfBytes, CountPDFPages(pdfBytes), nil
-	}
-
 	startIdx := startIndexForHint(densityHint)
 	ladder := densityLadder[startIdx:]
 
 	// Step 1: Try the most comfortable density in range.
-	pdf0, pages0, err := compileOne(resume, ladder[0])
+	pdf0, pages0, err := compileResumeAttempt(ctx, tmpDir, tmplPath, resume, ladder[0], runner)
 	if err != nil {
 		return CompiledResult{}, err
 	}
@@ -309,11 +331,17 @@ func PackSinglePageUSLetter(
 		lo, hi := 1, len(ladder)-1
 		bestIdx := -1
 		var bestPDF []byte
+		var tightestPDF []byte
+		tightestPages := pages0
 		for lo <= hi {
 			mid := (lo + hi) / 2
-			pdf, pages, cErr := compileOne(resume, ladder[mid])
+			pdf, pages, cErr := compileResumeAttempt(ctx, tmpDir, tmplPath, resume, ladder[mid], runner)
 			if cErr != nil {
 				return CompiledResult{}, cErr
+			}
+			if mid == len(ladder)-1 {
+				tightestPDF = pdf
+				tightestPages = pages
 			}
 			if pages <= 1 {
 				bestIdx = mid
@@ -326,20 +354,69 @@ func PackSinglePageUSLetter(
 		if bestIdx >= 0 {
 			return CompiledResult{PDFBytes: bestPDF, PageCount: 1, FittedResume: resume, Density: ladder[bestIdx]}, nil
 		}
+		if tightestPDF != nil {
+			return CompiledResult{PDFBytes: tightestPDF, PageCount: tightestPages, FittedResume: resume, Density: ladder[len(ladder)-1]}, nil
+		}
 	}
 
-	// Step 3: At tightest density, progressively trim lowest-priority bullets/projects until 1 page.
-	tightest := ladder[len(ladder)-1]
+	return CompiledResult{PDFBytes: pdf0, PageCount: pages0, FittedResume: resume, Density: ladder[0]}, nil
+}
+
+// TryDensityLadder compiles resume across the Typst density ladder without content truncation.
+func TryDensityLadder(
+	ctx context.Context,
+	resume model.PublicPortfolio,
+	densityHint string,
+	runner TypstRunner,
+) (CompiledResult, error) {
+	if runner == nil {
+		runner = NewCLITypstRunner("")
+	}
+	tmpDir, tmplPath, err := prepareTypstWorkspace()
+	if err != nil {
+		return CompiledResult{}, err
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+
+	return tryDensityLadderInDir(ctx, tmpDir, tmplPath, resume, densityHint, runner)
+}
+
+// PackSinglePageUSLetter compiles resume to a single US Letter PDF via iterative density search and trimming.
+func PackSinglePageUSLetter(
+	ctx context.Context,
+	resume model.PublicPortfolio,
+	densityHint string,
+	runner TypstRunner,
+) (CompiledResult, error) {
+	if runner == nil {
+		runner = NewCLITypstRunner("")
+	}
+	tmpDir, tmplPath, err := prepareTypstWorkspace()
+	if err != nil {
+		return CompiledResult{}, err
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+
+	ladderRes, err := tryDensityLadderInDir(ctx, tmpDir, tmplPath, resume, densityHint, runner)
+	if err != nil {
+		return CompiledResult{}, err
+	}
+	if ladderRes.PageCount <= 1 {
+		return ladderRes, nil
+	}
+
+	// Step 3: At tightest density, progressively trim lowest-priority bullets/entries until 1 page.
+	tightest := ladderRes.Density
 	current := clonePublicPortfolio(resume)
-	var lastPDF []byte
-	lastPages := pages0
-	for range 24 {
+	lastPDF := ladderRes.PDFBytes
+	lastPages := ladderRes.PageCount
+	for range 64 {
 		next, changed := trimResumeOneStep(current)
 		if !changed {
 			break
 		}
 		current = next
-		pdf, pages, cErr := compileOne(current, tightest)
+		pdf, pages, cErr := compileResumeAttempt(ctx, tmpDir, tmplPath, current, tightest, runner)
 		if cErr != nil {
 			return CompiledResult{}, cErr
 		}
@@ -350,51 +427,108 @@ func PackSinglePageUSLetter(
 		}
 	}
 
-	if lastPDF == nil {
-		lastPDF = pdf0
-	}
 	return CompiledResult{PDFBytes: lastPDF, PageCount: lastPages, FittedResume: current, Density: tightest}, nil
 }
 
 func trimResumeOneStep(r model.PublicPortfolio) (model.PublicPortfolio, bool) {
-	maxIdx := -1
-	maxLen := 1
-	for i, w := range r.Work {
-		if len(w.Highlights) > maxLen {
-			maxLen = len(w.Highlights)
-			maxIdx = i
-		}
+	if trimLongestHighlight(&r.Work, 2) {
+		return r, true
 	}
-	if maxIdx >= 0 {
-		workCopy := append([]model.PublicWorkEntry(nil), r.Work...)
-		h := workCopy[maxIdx].Highlights
-		workCopy[maxIdx].Highlights = append([]string(nil), h[:len(h)-1]...)
-		r.Work = workCopy
+	if trimLongestProjectHighlight(&r.Projects, 0) {
+		return r, true
+	}
+	if len(r.Awards) > 0 {
+		r.Awards = copyNonNilSlice(r.Awards[:len(r.Awards)-1])
+		return r, true
+	}
+	if len(r.Custom.Affiliations) > 0 {
+		r.Custom.Affiliations = copyNonNilSlice(r.Custom.Affiliations[:len(r.Custom.Affiliations)-1])
 		return r, true
 	}
 	if len(r.Projects) > 1 {
-		r.Projects = append([]model.PublicProjectEntry(nil), r.Projects[:len(r.Projects)-1]...)
+		r.Projects = copyNonNilSlice(r.Projects[:len(r.Projects)-1])
 		return r, true
 	}
 	if len(r.Basic.Summary) > 0 {
 		r.Basic.Summary = ""
 		return r, true
 	}
+	if trimLongestHighlight(&r.Work, 1) {
+		return r, true
+	}
+	if len(r.Projects) > 0 {
+		r.Projects = copyNonNilSlice(r.Projects[:len(r.Projects)-1])
+		return r, true
+	}
 	if len(r.Work) > 1 {
-		r.Work = append([]model.PublicWorkEntry(nil), r.Work[:len(r.Work)-1]...)
+		r.Work = copyNonNilSlice(r.Work[:len(r.Work)-1])
+		return r, true
+	}
+	if len(r.Skills) > 1 {
+		r.Skills = copyNonNilSlice(r.Skills[:len(r.Skills)-1])
 		return r, true
 	}
 	return r, false
 }
 
+func copyNonNilSlice[T any](in []T) []T {
+	out := make([]T, len(in))
+	copy(out, in)
+	return out
+}
+
+func trimLongestHighlight(work *[]model.PublicWorkEntry, minKeep int) bool {
+	maxIdx := -1
+	maxLen := minKeep
+	for i, w := range *work {
+		if len(w.Highlights) > maxLen {
+			maxLen = len(w.Highlights)
+			maxIdx = i
+		}
+	}
+	if maxIdx < 0 {
+		return false
+	}
+	workCopy := copyNonNilSlice(*work)
+	h := workCopy[maxIdx].Highlights
+	workCopy[maxIdx].Highlights = copyNonNilSlice(h[:len(h)-1])
+	*work = workCopy
+	return true
+}
+
+func trimLongestProjectHighlight(projects *[]model.PublicProjectEntry, minKeep int) bool {
+	maxIdx := -1
+	maxLen := minKeep
+	for i, p := range *projects {
+		if len(p.Highlights) > maxLen {
+			maxLen = len(p.Highlights)
+			maxIdx = i
+		}
+	}
+	if maxIdx < 0 {
+		return false
+	}
+	projCopy := copyNonNilSlice(*projects)
+	h := projCopy[maxIdx].Highlights
+	projCopy[maxIdx].Highlights = copyNonNilSlice(h[:len(h)-1])
+	*projects = projCopy
+	return true
+}
+
 func clonePublicPortfolio(in model.PublicPortfolio) model.PublicPortfolio {
 	out := in
-	out.Work = append([]model.PublicWorkEntry(nil), in.Work...)
+	out.Work = copyNonNilSlice(in.Work)
 	for i := range out.Work {
-		out.Work[i].Highlights = append([]string(nil), in.Work[i].Highlights...)
+		out.Work[i].Highlights = copyNonNilSlice(in.Work[i].Highlights)
 	}
-	out.Projects = append([]model.PublicProjectEntry(nil), in.Projects...)
-	out.Skills = append([]model.SkillGroup(nil), in.Skills...)
+	out.Projects = copyNonNilSlice(in.Projects)
+	for i := range out.Projects {
+		out.Projects[i].Highlights = copyNonNilSlice(in.Projects[i].Highlights)
+	}
+	out.Skills = copyNonNilSlice(in.Skills)
+	out.Awards = copyNonNilSlice(in.Awards)
+	out.Education = copyNonNilSlice(in.Education)
+	out.Custom.Affiliations = copyNonNilSlice(in.Custom.Affiliations)
 	return out
 }
 

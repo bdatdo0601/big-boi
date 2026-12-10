@@ -110,6 +110,7 @@ type StudioResumeVersion struct {
 	RoleTitle         string           `json:"roleTitle,omitempty"`
 	JDText            string           `json:"jdText,omitempty"`
 	Prompt            string           `json:"prompt,omitempty"`
+	TailoringNotes    string           `json:"tailoringNotes,omitempty"`
 	IsPublicDefault   bool             `json:"isPublicDefault"`
 	Overrides         *ResumeOverrides `json:"overrides,omitempty"`
 	HiddenIDs         []string         `json:"hiddenIds,omitempty"`
@@ -141,6 +142,7 @@ func (rv ResumeVariant) ToStudioResumeVersion(fallback PublicPortfolio) StudioRe
 		RoleTitle:         rv.RoleTitle,
 		JDText:            rv.JobDescription,
 		Prompt:            rv.Prompt,
+		TailoringNotes:    rv.TailoringNotes,
 		IsPublicDefault:   rv.IsPublicDefault,
 		Overrides:         rv.Overrides,
 		HiddenIDs:         rv.HiddenIDs,
