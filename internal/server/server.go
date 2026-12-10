@@ -13,6 +13,7 @@ import (
 	_ "image/png"
 	"io"
 	"io/fs"
+	"log"
 	"mime"
 	"net/http"
 	"net/url"
@@ -89,6 +90,8 @@ type Config struct {
 	MediaDir         string
 	MediaStore       media.ObjectStore
 	FleetUIURL       string
+	BlueskyHandle    string
+	BlueskyBaseURL   string
 	PublishConfig    publish.Config
 	FleetEmitter     publish.FleetEventEmitter
 	TypstRunner      resume.TypstRunner
@@ -195,18 +198,85 @@ func NewHandler(cfg Config) http.Handler {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
 			return
 		}
-		if pe := publish.ProjectFleetEvent(raw); pe != nil {
-			if _, err := cfg.Repo.UpsertEvent(r.Context(), *pe); err != nil {
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-				return
-			}
-			b, _ := json.Marshal(model.ToPublicEvent(*pe))
-			broker.Publish("event.projected", string(b))
-			writeJSON(w, http.StatusOK, map[string]any{"projected": true, "id": pe.ID})
+		rules, err := cfg.Repo.ListEventRules(r.Context())
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"projected": false})
+		eval := publish.EvaluateFleetEvent(raw, rules)
+		if eval.Event == nil || eval.Action == model.EventRuleActionIgnore {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"projected": false,
+				"action":    eval.Action,
+				"ruleId":    eval.RuleID,
+			})
+			return
+		}
+		saved, err := cfg.Repo.UpsertEvent(r.Context(), *eval.Event)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		b, _ := json.Marshal(saved)
+		broker.Publish("event.projected", string(b))
+		livePublished := false
+		if saved.Public {
+			livePublished = publishLivePublicEvent(r.Context(), cfg.PublishConfig.AppSync, saved)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"projected":     saved.Public,
+			"public":        saved.Public,
+			"action":        eval.Action,
+			"ruleId":        eval.RuleID,
+			"id":            saved.ID,
+			"livePublished": livePublished,
+		})
 	})
+
+	handlePullBluesky := func(w http.ResponseWriter, r *http.Request) {
+		pullReq := ingest.BlueskyPullRequest{
+			Cursor: r.URL.Query().Get("cursor"),
+			Handle: r.URL.Query().Get("handle"),
+		}
+		if r.Method == http.MethodPost && r.Body != nil {
+			var bodyReq ingest.BlueskyPullRequest
+			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&bodyReq); err != nil && err != io.EOF {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+				return
+			}
+			if bodyReq.Cursor != "" {
+				pullReq.Cursor = bodyReq.Cursor
+			}
+			if bodyReq.Handle != "" {
+				pullReq.Handle = bodyReq.Handle
+			}
+			if bodyReq.Limit > 0 {
+				pullReq.Limit = bodyReq.Limit
+			}
+		}
+		handle := strings.TrimSpace(pullReq.Handle)
+		if handle == "" {
+			handle = strings.TrimSpace(cfg.BlueskyHandle)
+		}
+		if handle == "" {
+			if portfolio, _, err := cfg.Repo.GetPortfolio(r.Context()); err == nil && portfolio != nil {
+				handle = ingest.ExtractBlueskyHandle(portfolio.Basic.Profiles)
+			}
+		}
+		pullReq.Handle = handle
+		res, err := ingest.PullBlueskyFeed(r.Context(), ingest.BlueskyPullConfig{
+			BaseURL:    cfg.BlueskyBaseURL,
+			Handle:     handle,
+			HTTPClient: cfg.HTTPClient,
+		}, pullReq)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	}
+	mux.HandleFunc("GET /internal/pull/bluesky", handlePullBluesky)
+	mux.HandleFunc("POST /internal/pull/bluesky", handlePullBluesky)
 
 	requireAuth := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -1165,6 +1235,216 @@ func NewHandler(cfg Config) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"events": out})
 	}))
 
+	mux.HandleFunc("GET /api/events", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		evts, err := cfg.Repo.ListEvents(r.Context(), false)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		publicFilter := strings.TrimSpace(r.URL.Query().Get("public"))
+		filtered := make([]model.Event, 0, len(evts))
+		for _, e := range evts {
+			switch publicFilter {
+			case "true":
+				if !e.Public {
+					continue
+				}
+			case "false":
+				if e.Public {
+					continue
+				}
+			}
+			filtered = append(filtered, e)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"events": filtered})
+	}))
+
+	mux.HandleFunc("PATCH /api/events/{id}", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		existing, err := cfg.Repo.GetEvent(r.Context(), id)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if existing == nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "event not found"})
+			return
+		}
+		var patch struct {
+			Public     *bool    `json:"public"`
+			Title      *string  `json:"title"`
+			Summary    *string  `json:"summary"`
+			Kind       *string  `json:"kind"`
+			Tags       []string `json:"tags"`
+			RuleAction *string  `json:"ruleAction"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&patch); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+			return
+		}
+		if patch.Public != nil {
+			existing.Public = *patch.Public
+			if *patch.Public && patch.RuleAction == nil {
+				existing.RuleAction = model.EventRuleActionAutoPublic
+			} else if !*patch.Public && patch.RuleAction == nil {
+				existing.RuleAction = model.EventRuleActionPrivateReview
+			}
+		}
+		if patch.Title != nil {
+			existing.Title = strings.TrimSpace(*patch.Title)
+		}
+		if patch.Summary != nil {
+			existing.Summary = strings.TrimSpace(*patch.Summary)
+		}
+		if patch.Kind != nil {
+			existing.Kind = strings.TrimSpace(*patch.Kind)
+		}
+		if patch.Tags != nil {
+			existing.Tags = patch.Tags
+		}
+		if patch.RuleAction != nil {
+			existing.RuleAction = strings.TrimSpace(*patch.RuleAction)
+		}
+		saved, err := cfg.Repo.UpsertEvent(r.Context(), *existing)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		b, _ := json.Marshal(saved)
+		broker.Publish("event.projected", string(b))
+		livePublished := false
+		if saved.Public {
+			livePublished = publishLivePublicEvent(r.Context(), cfg.PublishConfig.AppSync, saved)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"event": saved, "livePublished": livePublished})
+	}))
+
+	mux.HandleFunc("DELETE /api/events/{id}", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if err := cfg.Repo.DeleteEvent(r.Context(), id); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		broker.Publish("event.deleted", id)
+		writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
+	}))
+
+	mux.HandleFunc("GET /api/event-rules", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		rules, err := cfg.Repo.ListEventRules(r.Context())
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"rules": rules})
+	}))
+
+	mux.HandleFunc("POST /api/event-rules", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		var rule model.EventRule
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&rule); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+			return
+		}
+		if err := validateEventRuleInput(&rule); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if rule.ID == "" {
+			rule.ID = "rule-" + randHex(6)
+		}
+		saved, err := cfg.Repo.UpsertEventRule(r.Context(), rule)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"rule": saved})
+	}))
+
+	mux.HandleFunc("PATCH /api/event-rules/{id}", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		rules, err := cfg.Repo.ListEventRules(r.Context())
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		var base model.EventRule
+		found := false
+		for _, existing := range rules {
+			if existing.ID == id {
+				base = existing
+				found = true
+				break
+			}
+		}
+		if !found {
+			base = model.EventRule{ID: id, Enabled: true}
+		}
+		var patch struct {
+			Name         *string  `json:"name"`
+			Enabled      *bool    `json:"enabled"`
+			Source       *string  `json:"source"`
+			TypePattern  *string  `json:"typePattern"`
+			Repo         *string  `json:"repo"`
+			Action       *string  `json:"action"`
+			AllowPrivate *bool    `json:"allowPrivate"`
+			PublicKind   *string  `json:"publicKind"`
+			Priority     *int     `json:"priority"`
+			Tags         []string `json:"tags"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&patch); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+			return
+		}
+		if patch.Name != nil {
+			base.Name = *patch.Name
+		}
+		if patch.Enabled != nil {
+			base.Enabled = *patch.Enabled
+		}
+		if patch.Source != nil {
+			base.Source = *patch.Source
+		}
+		if patch.TypePattern != nil {
+			base.TypePattern = *patch.TypePattern
+		}
+		if patch.Repo != nil {
+			base.Repo = *patch.Repo
+		}
+		if patch.Action != nil {
+			base.Action = *patch.Action
+		}
+		if patch.AllowPrivate != nil {
+			base.AllowPrivate = *patch.AllowPrivate
+		}
+		if patch.PublicKind != nil {
+			base.PublicKind = *patch.PublicKind
+		}
+		if patch.Priority != nil {
+			base.Priority = *patch.Priority
+		}
+		if patch.Tags != nil {
+			base.Tags = patch.Tags
+		}
+		if err := validateEventRuleInput(&base); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		saved, err := cfg.Repo.UpsertEventRule(r.Context(), base)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"rule": saved})
+	}))
+
+	mux.HandleFunc("DELETE /api/event-rules/{id}", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if err := cfg.Repo.DeleteEventRule(r.Context(), id); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
+	}))
+
 	mux.HandleFunc("GET /api/search", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		q := strings.TrimSpace(r.URL.Query().Get("q"))
 		if q == "" {
@@ -1353,6 +1633,44 @@ func nonEmpty(v, fallback string) string {
 		return fallback
 	}
 	return v
+}
+
+func validateEventRuleInput(rule *model.EventRule) error {
+	rule.Name = strings.TrimSpace(rule.Name)
+	rule.Source = strings.TrimSpace(rule.Source)
+	rule.TypePattern = strings.TrimSpace(rule.TypePattern)
+	rule.Repo = strings.TrimSpace(rule.Repo)
+	rule.Action = strings.TrimSpace(rule.Action)
+	rule.PublicKind = strings.TrimSpace(rule.PublicKind)
+	if rule.Name == "" {
+		return fmt.Errorf("rule name is required")
+	}
+	switch rule.Action {
+	case model.EventRuleActionAutoPublic, model.EventRuleActionPrivateReview, model.EventRuleActionIgnore:
+		return nil
+	default:
+		return fmt.Errorf("invalid action %q: must be auto_public, private_review, or ignore", rule.Action)
+	}
+}
+
+func publishLivePublicEvent(ctx context.Context, publisher publish.AppSyncPublisher, evt model.Event) bool {
+	if publisher == nil || !evt.Public {
+		return false
+	}
+	pe := model.ToPublicEvent(evt)
+	if pe == nil {
+		return false
+	}
+	pubCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := publisher.Publish(pubCtx, "/public/events", map[string]any{
+		"kind":  "public.event",
+		"event": *pe,
+	}); err != nil {
+		log.Printf("appsync publish warning for event %s: %v", evt.ID, err)
+		return false
+	}
+	return true
 }
 
 func deriveTitleFromFilename(filename string) string {

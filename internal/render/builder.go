@@ -171,6 +171,7 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 	if err != nil {
 		return BuildReport{}, err
 	}
+	artifactURLByKey := buildArtifactURLMap(artifacts)
 
 	galleryPhotos := make([]model.GalleryPhoto, 0)
 	publicAssetURLs := make(map[string]string, len(artifacts)*4)
@@ -225,18 +226,7 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 		if pubAt == "" {
 			pubAt = p.UpdatedAt
 		}
-		thumbURL := ""
-		if p.CoverAssetKey != "" {
-			thumbURL = publicAssetURLs[p.CoverAssetKey]
-		}
-		if thumbURL == "" {
-			thumbURL = templates.ExtractThumbnailURL(p.Body)
-			if strings.HasPrefix(thumbURL, "asset://") {
-				if resolved := publicAssetURLs[thumbURL]; resolved != "" {
-					thumbURL = resolved
-				}
-			}
-		}
+		mediaURLs, thumbURL := resolvePostMedia(p, mergeAssetURLMaps(artifactURLByKey, publicAssetURLs))
 		renderedPosts = append(renderedPosts, templates.RenderedPost{
 			Post:               p,
 			HTML:               htmlStr,
@@ -244,6 +234,7 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 			ReadingTimeMinutes: ReadingTimeMinutes(p.Body),
 			FormattedDate:      templates.FormatReadableDate(pubAt),
 			ThumbnailURL:       thumbURL,
+			MediaURLs:          mediaURLs,
 			IGShortcode:        templates.ExtractInstagramShortcode(p.ExternalURL),
 			CanonicalURL:       "https://blogs.datbdo.com/" + p.Slug,
 		})

@@ -116,6 +116,8 @@ func ParsePostMarkdown(raw, sourceFilePath, fallbackNowISO string) (model.Post, 
 		Tags:           stringSliceField(fm, "tags"),
 		Body:           body,
 		CoverAssetKey:  stringField(fm, "coverAssetKey", ""),
+		MediaAssetKeys: stringSliceField(fm, "mediaAssetKeys"),
+		EmbedStatus:    stringField(fm, "embedStatus", ""),
 		ExternalURL:    stringField(fm, "externalUrl", ""),
 		PublishedAt:    publishedAt,
 		UpdatedAt:      updatedAt,
@@ -127,8 +129,8 @@ func ParsePostMarkdown(raw, sourceFilePath, fallbackNowISO string) (model.Post, 
 	known := map[string]bool{
 		"id": true, "title": true, "slug": true, "kind": true, "source": true,
 		"status": true, "publish": true, "published": true, "summary": true,
-		"tags": true, "coverAssetKey": true, "externalUrl": true,
-		"publishedAt": true, "updatedAt": true, "giscusEnabled": true,
+		"tags": true, "coverAssetKey": true, "mediaAssetKeys": true, "embedStatus": true,
+		"externalUrl": true, "publishedAt": true, "updatedAt": true, "giscusEnabled": true,
 	}
 	extra := make(map[string]any)
 	for k, v := range fm {
@@ -164,6 +166,12 @@ func SerializePostMarkdown(post model.Post, extra map[string]any) (string, error
 	}
 	if post.CoverAssetKey != "" {
 		fm["coverAssetKey"] = post.CoverAssetKey
+	}
+	if len(post.MediaAssetKeys) > 0 {
+		fm["mediaAssetKeys"] = post.MediaAssetKeys
+	}
+	if post.EmbedStatus != "" {
+		fm["embedStatus"] = post.EmbedStatus
 	}
 	if post.ExternalURL != "" {
 		fm["externalUrl"] = post.ExternalURL

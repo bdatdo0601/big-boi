@@ -1,4 +1,5 @@
 import {
+  Activity,
   Bookmark,
   Briefcase,
   FileText,
@@ -14,6 +15,8 @@ import {
   getAuthStatus,
   getPortfolio,
   listArtifacts,
+  listCuratedEvents,
+  listEventRules,
   listPosts,
   listPublicEventsPreview,
   listReferences,
@@ -23,6 +26,8 @@ import {
 } from "./api/client.js";
 import type {
   Artifact,
+  CuratedEvent,
+  EventRule,
   MasterPortfolio,
   PostDocument,
   PublicEvent,
@@ -31,12 +36,13 @@ import type {
 } from "./api/schema.js";
 import { AssistantPanel, type StudioEmbedContext } from "./components/AssistantPanel.js";
 import { BlogEditorView } from "./components/BlogEditorView.js";
+import { EventCuratorView } from "./components/EventCuratorView.js";
 import { GalleryView } from "./components/GalleryView.js";
 import { PortfolioView } from "./components/PortfolioView.js";
 import { ReferencesEventsView } from "./components/ReferencesEventsView.js";
 import { ResumeStudioView } from "./components/ResumeStudioView.js";
 
-type StudioTab = "posts" | "gallery" | "portfolio" | "resumes" | "references";
+type StudioTab = "posts" | "gallery" | "portfolio" | "resumes" | "references" | "events";
 
 export function App() {
   const [auth, setAuth] = useState<AuthMeResponse | null>(null);
@@ -56,17 +62,29 @@ export function App() {
   const [resumes, setResumes] = useState<ResumeVersion[]>([]);
   const [references, setReferences] = useState<Reference[]>([]);
   const [events, setEvents] = useState<PublicEvent[]>([]);
+  const [curatedEvents, setCuratedEvents] = useState<CuratedEvent[]>([]);
+  const [eventRules, setEventRules] = useState<EventRule[]>([]);
 
   const refreshAll = useCallback(async () => {
-    const [nextPosts, nextPortfolio, nextArtifacts, nextResumes, nextRefs, nextEvents] =
-      await Promise.all([
-        listPosts(),
-        getPortfolio(),
-        listArtifacts(),
-        listResumes(),
-        listReferences(),
-        listPublicEventsPreview(),
-      ]);
+    const [
+      nextPosts,
+      nextPortfolio,
+      nextArtifacts,
+      nextResumes,
+      nextRefs,
+      nextEvents,
+      nextCuratedEvents,
+      nextEventRules,
+    ] = await Promise.all([
+      listPosts(),
+      getPortfolio(),
+      listArtifacts(),
+      listResumes(),
+      listReferences(),
+      listPublicEventsPreview(),
+      listCuratedEvents(),
+      listEventRules(),
+    ]);
 
     setPosts(nextPosts);
     setPortfolio(nextPortfolio);
@@ -74,6 +92,8 @@ export function App() {
     setResumes(nextResumes);
     setReferences(nextRefs);
     setEvents(nextEvents);
+    setCuratedEvents(nextCuratedEvents);
+    setEventRules(nextEventRules);
   }, []);
 
   useEffect(() => {
@@ -100,6 +120,8 @@ export function App() {
     source.addEventListener("portfolio.updated", () => void refreshAll());
     source.addEventListener("resume.generated", () => void refreshAll());
     source.addEventListener("site.published", () => void refreshAll());
+    source.addEventListener("event.projected", () => void refreshAll());
+    source.addEventListener("event.deleted", () => void refreshAll());
     source.onerror = () => setSseConnected(false);
 
     return () => source.close();
@@ -322,6 +344,23 @@ export function App() {
             <Bookmark className="h-3.5 w-3.5" />
             References &amp; Events
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("events")}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded px-3 py-1.5 text-xs font-semibold ${
+              activeTab === "events"
+                ? "bg-muted text-primary"
+                : "text-muted-foreground hover:text-primary"
+            }`}
+          >
+            <Activity className="h-3.5 w-3.5" />
+            Event Curator
+            {curatedEvents.filter((ev) => !ev.public).length > 0 && (
+              <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                {String(curatedEvents.filter((ev) => !ev.public).length)}
+              </span>
+            )}
+          </button>
         </div>
       </nav>
 
@@ -360,6 +399,16 @@ export function App() {
         )}
         {activeTab === "references" && (
           <ReferencesEventsView references={references} events={events} onRefresh={refreshAll} />
+        )}
+        {activeTab === "events" && (
+          <EventCuratorView
+            events={curatedEvents}
+            rules={eventRules}
+            onEventsChange={setCuratedEvents}
+            onRulesChange={setEventRules}
+            onRefreshAll={refreshAll}
+            onToast={(message) => setStatusBanner(message)}
+          />
         )}
       </main>
 

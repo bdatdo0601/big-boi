@@ -167,7 +167,6 @@ BIGBOI_APPSYNC_REALTIME_DNS=5ub3o45ndbdcjfrxgb2qn3iqme.appsync-realtime-api.us-e
 BIGBOI_SESSION_SECRET=op://${OP_VAULT}/${OP_ITEM}/session_secret
 BIGBOI_APPSYNC_API_KEY=op-optional://${OP_VAULT}/${OP_ITEM}/appsync_api_key
 BIGBOI_INGEST_DEVICE_TOKENS=op-optional://${OP_VAULT}/${OP_ITEM}/ingest_device_tokens
-BIGBOI_INGEST_WEBHOOK_SECRET=op-optional://${OP_VAULT}/${OP_ITEM}/ingest_webhook_secret
 AWS_ACCESS_KEY_ID=op-optional://${OP_VAULT}/${OP_ITEM}/aws_access_key_id
 AWS_SECRET_ACCESS_KEY=op-optional://${OP_VAULT}/${OP_ITEM}/aws_secret_access_key
 POCKET_ID_CLIENT_SECRET=op-optional://${OP_VAULT}/${OP_ITEM}/pocket_id_client_secret

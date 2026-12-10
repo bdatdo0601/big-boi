@@ -32,3 +32,7 @@ Use `mcp__bigboi__bigboi_*` tools when Dat asks to save reading material, search
   4. Return the generated `slug`, `pageCount` (guaranteed 1 US Letter page), `pdfPath`, and Studio link.
 - **"Publish the site"**:
   Verify Dat explicitly confirmed in this turn, then call `mcp__bigboi__bigboi_publish_site({ confirmPublic: true })`.
+- **"Review or curate incoming events / configure event rules"**:
+  1. Call `mcp__bigboi__bigboi_list_events({ publicOnly: false })` to inspect events waiting in `private_review` vs already public events.
+  2. Call `mcp__bigboi__bigboi_curate_event({ id, action })` with `"promote"` (publishes live via AppSync), `"demote"`, or `"delete"`. Never promote events from private repositories without explicit confirmation.
+  3. Inspect or manage deterministic rules (`auto_public`, `private_review`, `ignore`) using `mcp__bigboi__bigboi_list_event_rules`, `mcp__bigboi__bigboi_upsert_event_rule`, and `mcp__bigboi__bigboi_delete_event_rule`.

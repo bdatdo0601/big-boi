@@ -1,4 +1,3 @@
-import * as crypto from "node:crypto";
 import type { LambdaFunctionURLEvent, LambdaFunctionURLResult } from "aws-lambda";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -64,7 +63,6 @@ function createTestHarness(initialParams: ReadonlyArray<readonly [string, string
       queueUrl: "https://sqs.us-east-1.amazonaws.com/142037127835/big-ingest-queue-staging",
       backupBucket: "big-private-backup-staging",
       deviceTokensParamName: "/big-boi/staging/ingest-device-tokens",
-      webhookSecretParamName: "/big-boi/staging/ingest-webhook-secret",
     },
     now: () => new Date("2026-12-09T12:00:00Z"),
     randomId: () => {
@@ -135,10 +133,7 @@ describe("ingest lambda handler", () => {
   });
 
   it("fails closed with 503 when SSM parameters are UNCONFIGURED", async () => {
-    const harness = createTestHarness([
-      ["/big-boi/staging/ingest-device-tokens", "UNCONFIGURED"],
-      ["/big-boi/staging/ingest-webhook-secret", "UNCONFIGURED"],
-    ]);
+    const harness = createTestHarness([["/big-boi/staging/ingest-device-tokens", "UNCONFIGURED"]]);
 
     const shareResp = parseJsonResponseBody(
       await harness.handler(
@@ -151,18 +146,7 @@ describe("ingest lambda handler", () => {
       ),
     );
 
-    const webhookResp = parseJsonResponseBody(
-      await harness.handler(
-        makeEvent({
-          method: "POST",
-          rawPath: "/api/ingest/webhook",
-          body: JSON.stringify({ source: "github" }),
-        }),
-      ),
-    );
-
     expect(shareResp.statusCode).toBe(503);
-    expect(webhookResp.statusCode).toBe(503);
     expect(harness.messages).toHaveLength(0);
   });
 
@@ -253,39 +237,20 @@ describe("ingest lambda handler", () => {
     expect(harness.presigns[0]?.key).toBe("ingest-tmp/id-1-my_photo_.png");
   });
 
-  it("verifies HMAC-SHA256 signature on webhooks before enqueueing", async () => {
-    const secret = "webhook-hmac-secret";
-    const harness = createTestHarness([["/big-boi/staging/ingest-webhook-secret", secret]]);
-    const body = JSON.stringify({ source: "github", eventType: "release" });
-    const validSig = `sha256=${crypto.createHmac("sha256", secret).update(body, "utf8").digest("hex")}`;
+  it("returns 404 for removed /api/ingest/webhook route", async () => {
+    const harness = createTestHarness([]);
 
-    const badSigResp = parseJsonResponseBody(
+    const resp = parseJsonResponseBody(
       await harness.handler(
         makeEvent({
           method: "POST",
           rawPath: "/api/ingest/webhook",
-          headers: { "x-hub-signature-256": "sha256=deadbeef" },
-          body,
+          body: JSON.stringify({ source: "github" }),
         }),
       ),
     );
 
-    const goodSigResp = parseJsonResponseBody(
-      await harness.handler(
-        makeEvent({
-          method: "POST",
-          rawPath: "/api/ingest/webhook",
-          headers: {
-            "x-hub-signature-256": validSig,
-            "x-github-event": "release",
-          },
-          body,
-        }),
-      ),
-    );
-
-    expect(badSigResp.statusCode).toBe(401);
-    expect(goodSigResp.statusCode).toBe(202);
-    expect(harness.messages).toHaveLength(1);
+    expect(resp.statusCode).toBe(404);
+    expect(harness.messages).toHaveLength(0);
   });
 });

@@ -68,8 +68,17 @@ type RenderedPost struct {
 	ReadingTimeMinutes int
 	FormattedDate      string
 	ThumbnailURL       string
+	MediaURLs          []string
 	IGShortcode        string
 	CanonicalURL       string
+}
+
+func isVideoMediaURL(rawURL string) bool {
+	lower := strings.ToLower(strings.TrimSpace(rawURL))
+	if idx := strings.IndexByte(lower, '?'); idx >= 0 {
+		lower = lower[:idx]
+	}
+	return strings.HasSuffix(lower, ".mp4") || strings.HasSuffix(lower, ".webm") || strings.HasSuffix(lower, ".mov")
 }
 
 // RenderedDoc pairs a doc with its pre-rendered HTML.

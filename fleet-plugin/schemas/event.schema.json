@@ -3,23 +3,16 @@
   "$id": "https://big-boi.local/schemas/event.schema.json",
   "title": "Event",
   "type": "object",
-  "additionalProperties": false,
+  "additionalProperties": true,
   "required": ["id", "kind", "source", "title", "public", "timestamp"],
   "properties": {
     "id": { "type": "string", "minLength": 1 },
-    "kind": {
-      "type": "string",
-      "enum": [
-        "github.pr.merged",
-        "github.release.published",
-        "blog.published",
-        "thought.posted",
-        "doc.updated",
-        "portfolio.updated",
-        "reference.published"
-      ]
-    },
+    "kind": { "type": "string", "minLength": 1 },
+    "rawType": { "type": "string" },
     "source": { "type": "string", "minLength": 1 },
+    "repo": { "type": "string" },
+    "actor": { "type": "string" },
+    "subject": { "type": "string" },
     "title": { "type": "string", "minLength": 1 },
     "summary": { "type": "string" },
     "url": { "type": "string" },
@@ -28,6 +21,12 @@
       "items": { "type": "string", "minLength": 1 }
     },
     "public": { "type": "boolean" },
+    "ruleAction": {
+      "type": "string",
+      "enum": ["auto_public", "private_review", "ignore", "manual_public", "dismissed"]
+    },
+    "ruleId": { "type": "string" },
+    "fleetEventId": { "type": "integer" },
     "timestamp": { "type": "string", "minLength": 1 }
   }
 }

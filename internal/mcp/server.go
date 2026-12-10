@@ -271,6 +271,55 @@ func toolCatalog() []toolDefinition {
 				"confirmPublic": map[string]any{"type": "boolean"},
 			}, "confirmPublic"),
 		},
+		{
+			Name:        "bigboi_list_events",
+			Description: "List Big Boi projected events (both public events and items awaiting private review).",
+			InputSchema: objSchema(map[string]any{
+				"publicOnly": map[string]any{"type": "boolean"},
+			}),
+		},
+		{
+			Name:        "bigboi_curate_event",
+			Description: "Promote a private-review event to public (publishes live via AppSync), demote it, edit its fields, or dismiss/delete it.",
+			InputSchema: objSchema(map[string]any{
+				"id":      map[string]any{"type": "string"},
+				"action":  map[string]any{"type": "string", "enum": []string{"promote", "demote", "delete", "update"}},
+				"public":  map[string]any{"type": "boolean"},
+				"title":   map[string]any{"type": "string"},
+				"summary": map[string]any{"type": "string"},
+				"kind":    map[string]any{"type": "string"},
+				"tags":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			}, "id"),
+		},
+		{
+			Name:        "bigboi_list_event_rules",
+			Description: "List Fleet -> Big Boi event projection curation rules.",
+			InputSchema: objSchema(map[string]any{}),
+		},
+		{
+			Name:        "bigboi_upsert_event_rule",
+			Description: "Create or update an event curation rule (auto_public, private_review, or ignore).",
+			InputSchema: objSchema(map[string]any{
+				"id":           map[string]any{"type": "string"},
+				"name":         map[string]any{"type": "string"},
+				"enabled":      map[string]any{"type": "boolean"},
+				"source":       map[string]any{"type": "string"},
+				"typePattern":  map[string]any{"type": "string"},
+				"repo":         map[string]any{"type": "string"},
+				"action":       map[string]any{"type": "string", "enum": []string{"auto_public", "private_review", "ignore"}},
+				"allowPrivate": map[string]any{"type": "boolean"},
+				"publicKind":   map[string]any{"type": "string"},
+				"priority":     map[string]any{"type": "integer"},
+				"tags":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			}, "name", "action"),
+		},
+		{
+			Name:        "bigboi_delete_event_rule",
+			Description: "Delete an event curation rule by ID.",
+			InputSchema: objSchema(map[string]any{
+				"id": map[string]any{"type": "string"},
+			}, "id"),
+		},
 	}
 }
 
@@ -678,6 +727,160 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 		}
 		emitStudio(deps, "site.published", outcome)
 		return prettyJSON(outcome), false
+
+	case "bigboi_list_events":
+		var in struct {
+			PublicOnly bool `json:"publicOnly"`
+		}
+		_ = json.Unmarshal(rawArgs, &in)
+		evts, err := deps.Repo.ListEvents(ctx, in.PublicOnly)
+		if err != nil {
+			return errJSON(err), true
+		}
+		return prettyJSON(evts), false
+
+	case "bigboi_curate_event":
+		var in struct {
+			ID      string   `json:"id"`
+			Action  string   `json:"action"`
+			Public  *bool    `json:"public"`
+			Title   *string  `json:"title"`
+			Summary *string  `json:"summary"`
+			Kind    *string  `json:"kind"`
+			Tags    []string `json:"tags"`
+		}
+		if err := json.Unmarshal(rawArgs, &in); err != nil || strings.TrimSpace(in.ID) == "" {
+			return `{"error":"id is required"}`, true
+		}
+		id := strings.TrimSpace(in.ID)
+		if strings.ToLower(strings.TrimSpace(in.Action)) == "delete" {
+			if err := deps.Repo.DeleteEvent(ctx, id); err != nil {
+				return errJSON(err), true
+			}
+			emitStudio(deps, "event.deleted", map[string]string{"id": id})
+			return prettyJSON(map[string]any{"deleted": true, "id": id}), false
+		}
+		existing, err := deps.Repo.GetEvent(ctx, id)
+		if err != nil {
+			return errJSON(err), true
+		}
+		if existing == nil {
+			return `{"error":"event not found"}`, true
+		}
+		switch strings.ToLower(strings.TrimSpace(in.Action)) {
+		case "promote":
+			existing.Public = true
+			existing.RuleAction = model.EventRuleActionAutoPublic
+		case "demote":
+			existing.Public = false
+			existing.RuleAction = model.EventRuleActionPrivateReview
+		}
+		if in.Public != nil {
+			existing.Public = *in.Public
+			if *in.Public {
+				existing.RuleAction = model.EventRuleActionAutoPublic
+			} else {
+				existing.RuleAction = model.EventRuleActionPrivateReview
+			}
+		}
+		if in.Title != nil {
+			existing.Title = strings.TrimSpace(*in.Title)
+		}
+		if in.Summary != nil {
+			existing.Summary = strings.TrimSpace(*in.Summary)
+		}
+		if in.Kind != nil {
+			existing.Kind = strings.TrimSpace(*in.Kind)
+		}
+		if in.Tags != nil {
+			existing.Tags = in.Tags
+		}
+		saved, err := deps.Repo.UpsertEvent(ctx, *existing)
+		if err != nil {
+			return errJSON(err), true
+		}
+		emitStudio(deps, "event.projected", saved)
+		livePublished := false
+		if saved.Public && deps.PublishConfig.AppSync != nil {
+			if pe := model.ToPublicEvent(saved); pe != nil {
+				pubCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				err := deps.PublishConfig.AppSync.Publish(pubCtx, "/public/events", map[string]any{
+					"kind":  "public.event",
+					"event": *pe,
+				})
+				cancel()
+				livePublished = err == nil
+			}
+		}
+		return prettyJSON(map[string]any{"event": saved, "livePublished": livePublished}), false
+
+	case "bigboi_list_event_rules":
+		rules, err := deps.Repo.ListEventRules(ctx)
+		if err != nil {
+			return errJSON(err), true
+		}
+		return prettyJSON(rules), false
+
+	case "bigboi_upsert_event_rule":
+		var in struct {
+			ID           string   `json:"id"`
+			Name         string   `json:"name"`
+			Enabled      *bool    `json:"enabled"`
+			Source       string   `json:"source"`
+			TypePattern  string   `json:"typePattern"`
+			Repo         string   `json:"repo"`
+			Action       string   `json:"action"`
+			AllowPrivate bool     `json:"allowPrivate"`
+			PublicKind   string   `json:"publicKind"`
+			Priority     int      `json:"priority"`
+			Tags         []string `json:"tags"`
+		}
+		if err := json.Unmarshal(rawArgs, &in); err != nil || strings.TrimSpace(in.Name) == "" {
+			return `{"error":"name is required"}`, true
+		}
+		switch in.Action {
+		case model.EventRuleActionAutoPublic, model.EventRuleActionPrivateReview, model.EventRuleActionIgnore:
+		default:
+			return `{"error":"action must be auto_public, private_review, or ignore"}`, true
+		}
+		enabled := true
+		if in.Enabled != nil {
+			enabled = *in.Enabled
+		}
+		ruleID := strings.TrimSpace(in.ID)
+		if ruleID == "" {
+			ruleID = "rule-" + randHex(6)
+		}
+		saved, err := deps.Repo.UpsertEventRule(ctx, model.EventRule{
+			ID:           ruleID,
+			Name:         strings.TrimSpace(in.Name),
+			Enabled:      enabled,
+			Source:       strings.TrimSpace(in.Source),
+			TypePattern:  strings.TrimSpace(in.TypePattern),
+			Repo:         strings.TrimSpace(in.Repo),
+			Action:       in.Action,
+			AllowPrivate: in.AllowPrivate,
+			PublicKind:   strings.TrimSpace(in.PublicKind),
+			Priority:     in.Priority,
+			Tags:         in.Tags,
+		})
+		if err != nil {
+			return errJSON(err), true
+		}
+		return prettyJSON(saved), false
+
+	case "bigboi_delete_event_rule":
+		var in struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(rawArgs, &in); err != nil || strings.TrimSpace(in.ID) == "" {
+			return `{"error":"id is required"}`, true
+		}
+		id := strings.TrimSpace(in.ID)
+		if err := deps.Repo.DeleteEventRule(ctx, id); err != nil {
+			return errJSON(err), true
+		}
+		return prettyJSON(map[string]any{"deleted": true, "id": id}), false
 
 	default:
 		return fmt.Sprintf(`{"error":"unknown tool: %s"}`, name), true

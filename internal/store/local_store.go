@@ -85,6 +85,11 @@ var defaultLocalCollections = map[string]localCollectionSpec{
 		SearchFields: []string{"title", "summary", "source"},
 		FilterFields: []string{"public", "kind", "source"},
 	},
+	CollectionEventRules: {
+		Schema:       "event_rule.schema.json",
+		SearchFields: []string{"name", "typePattern", "repo", "action"},
+		FilterFields: []string{"enabled", "action"},
+	},
 	CollectionArtifacts: {
 		Schema:       "artifact.schema.json",
 		SearchFields: []string{"title", "caption", "assetKey"},

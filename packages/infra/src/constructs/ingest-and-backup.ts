@@ -29,7 +29,6 @@ export class IngestAndBackupConstruct extends Construct {
   public readonly ingestDeadLetterQueue: sqs.Queue;
   public readonly ingestQueue: sqs.Queue;
   public readonly deviceTokensParameter: ssm.StringParameter;
-  public readonly webhookSecretParameter: ssm.StringParameter;
   public readonly ingestFunction: nodejs.NodejsFunction;
   public readonly ingestFunctionUrl: lambda.FunctionUrl;
   public readonly lighthousePublisherPolicy: iam.ManagedPolicy;
@@ -87,13 +86,6 @@ export class IngestAndBackupConstruct extends Construct {
       tier: ssm.ParameterTier.STANDARD,
     });
 
-    this.webhookSecretParameter = new ssm.StringParameter(this, "WebhookSecretParameter", {
-      parameterName: `/big-boi/${config.stage}/ingest-webhook-secret`,
-      stringValue: "UNCONFIGURED",
-      description: "HMAC-SHA256 shared secret for external webhooks",
-      tier: ssm.ParameterTier.STANDARD,
-    });
-
     const ingestLogGroup = new logs.LogGroup(this, "IngestLambdaLogGroup", {
       logGroupName: `/aws/lambda/big-boi-ingest-${config.stage}`,
       retention: logs.RetentionDays.ONE_WEEK,
@@ -113,7 +105,6 @@ export class IngestAndBackupConstruct extends Construct {
         INGEST_QUEUE_URL: this.ingestQueue.queueUrl,
         BACKUP_BUCKET_NAME: this.backupBucket.bucketName,
         DEVICE_TOKENS_PARAM_NAME: this.deviceTokensParameter.parameterName,
-        WEBHOOK_SECRET_PARAM_NAME: this.webhookSecretParameter.parameterName,
       },
       bundling: {
         format: nodejs.OutputFormat.ESM,
@@ -126,7 +117,6 @@ export class IngestAndBackupConstruct extends Construct {
     this.ingestQueue.grantSendMessages(this.ingestFunction);
     this.backupBucket.grantPut(this.ingestFunction, "ingest-tmp/*");
     this.deviceTokensParameter.grantRead(this.ingestFunction);
-    this.webhookSecretParameter.grantRead(this.ingestFunction);
 
     this.ingestFunctionUrl = this.ingestFunction.addFunctionUrl({
       authType: lambda.FunctionUrlAuthType.NONE,

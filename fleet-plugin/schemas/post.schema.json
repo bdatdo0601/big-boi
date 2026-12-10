@@ -33,6 +33,11 @@
     },
     "body": { "type": "string" },
     "coverAssetKey": { "type": "string", "minLength": 1 },
+    "mediaAssetKeys": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "embedStatus": { "type": "string" },
     "externalUrl": { "type": "string", "minLength": 1 },
     "publishedAt": { "type": "string", "minLength": 1 },
     "updatedAt": { "type": "string", "minLength": 1 },

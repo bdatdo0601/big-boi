@@ -52,6 +52,11 @@
         "search_fields": ["title", "summary", "source"],
         "filter_fields": ["public", "kind", "source"]
       },
+      "event_rules": {
+        "schema": "schemas/event_rule.schema.json",
+        "search_fields": ["name", "typePattern", "repo", "action"],
+        "filter_fields": ["enabled", "action"]
+      },
       "artifacts": {
         "schema": "schemas/artifact.schema.json",
         "search_fields": ["title", "caption", "assetKey"],
@@ -137,11 +142,6 @@
         "provider": "aws_ssm:/big-boi/prod/ingest-device-tokens"
       },
       {
-        "env": "BIGBOI_INGEST_WEBHOOK_SECRET",
-        "field": "ingest_webhook_secret",
-        "provider": "aws_ssm:/big-boi/prod/ingest-webhook-secret"
-      },
-      {
         "env": "POCKET_ID_CLIENT_ID",
         "field": "pocket_id_client_id",
         "required": false,
@@ -197,8 +197,17 @@
   },
   "events": {
     "emits_prefix": "bigboi.",
-    "subscribes": ["bigboi.*", "github.*"],
-    "webhook": "http://127.0.0.1:7810/internal/fleet-events"
+    "subscribes": ["bigboi.*", "github.*", "rss.*", "bluesky.*"],
+    "webhook": "http://127.0.0.1:7810/internal/fleet-events",
+    "pull_sources": [
+      {
+        "name": "bluesky",
+        "kind": "plugin_pull",
+        "interval_minutes": 15,
+        "url": "http://127.0.0.1:7810/internal/pull/bluesky",
+        "default_channel": "general"
+      }
+    ]
   },
   "skills": ["./skills/big-boi"]
 }

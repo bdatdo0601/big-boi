@@ -99,7 +99,6 @@ APPSYNC_HTTP_DNS="$(read_existing_op "appsync_http_dns")"
 APPSYNC_REALTIME_DNS="$(read_existing_op "appsync_realtime_dns")"
 APPSYNC_API_KEY="$(read_existing_op "appsync_api_key")"
 INGEST_DEVICE_TOKENS="$(read_existing_op "ingest_device_tokens")"
-INGEST_WEBHOOK_SECRET="$(read_existing_op "ingest_webhook_secret")"
 SESSION_SECRET="$(read_existing_op "session_secret")"
 AWS_ACCESS_KEY_ID_VAL="$(read_existing_op "aws_access_key_id")"
 AWS_SECRET_ACCESS_KEY_VAL="$(read_existing_op "aws_secret_access_key")"
@@ -141,9 +140,6 @@ if command -v aws >/dev/null 2>&1 && aws sts get-caller-identity --region "${REG
   if [[ -z "${INGEST_DEVICE_TOKENS}" ]]; then
     INGEST_DEVICE_TOKENS="$(aws ssm get-parameter --name "/big-boi/${STAGE}/ingest-device-tokens" --region "${REGION}" --query "Parameter.Value" --output text 2>/dev/null || true)"
   fi
-  if [[ -z "${INGEST_WEBHOOK_SECRET}" ]]; then
-    INGEST_WEBHOOK_SECRET="$(aws ssm get-parameter --name "/big-boi/${STAGE}/ingest-webhook-secret" --region "${REGION}" --query "Parameter.Value" --output text 2>/dev/null || true)"
-  fi
 else
   echo "  [info] AWS CLI not authenticated or unavailable; skipping live AWS discovery."
 fi
@@ -161,9 +157,6 @@ if [[ -f "${SECRETS_FALLBACK_FILE}" ]]; then
     case "${k}" in
       BIGBOI_INGEST_DEVICE_TOKENS)
         INGEST_DEVICE_TOKENS="${INGEST_DEVICE_TOKENS:-${v}}"
-        ;;
-      BIGBOI_INGEST_WEBHOOK_SECRET)
-        INGEST_WEBHOOK_SECRET="${INGEST_WEBHOOK_SECRET:-${v}}"
         ;;
       BIGBOI_APPSYNC_API_KEY)
         APPSYNC_API_KEY="${APPSYNC_API_KEY:-${v}}"
@@ -286,7 +279,6 @@ add_field() {
 add_field "session_secret" "password" "${SESSION_SECRET}"
 add_field "appsync_api_key" "password" "${APPSYNC_API_KEY}"
 add_field "ingest_device_tokens" "password" "${INGEST_DEVICE_TOKENS}"
-add_field "ingest_webhook_secret" "password" "${INGEST_WEBHOOK_SECRET}"
 add_field "aws_access_key_id" "text" "${AWS_ACCESS_KEY_ID_VAL}"
 add_field "aws_secret_access_key" "password" "${AWS_SECRET_ACCESS_KEY_VAL}"
 add_field "pocket_id_client_secret" "password" "${POCKET_ID_CLIENT_SECRET}"
