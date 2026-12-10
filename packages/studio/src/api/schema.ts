@@ -739,6 +739,90 @@ export const ExprValidationResultSchema = z.object({
 
 export type ExprValidationResult = z.infer<typeof ExprValidationResultSchema>;
 
+export const OutboundEventSpecSchema = z.object({
+  type: z.string(),
+  label: z.string(),
+  description: z.string(),
+  transport: z.enum(["push", "pull"]),
+  enabled: z.boolean(),
+});
+
+export type OutboundEventSpec = z.infer<typeof OutboundEventSpecSchema>;
+
+export const KnownStreamEventTypeSchema = z.object({
+  type: z.string(),
+  group: z.string(),
+  label: z.string(),
+  description: z.string(),
+  defaultPublicKind: z.string(),
+  defaultDisplayLabel: z.string(),
+  defaultDisplaySource: z.string(),
+  defaultExpr: z.string(),
+  supportsAutoThought: z.boolean().optional(),
+});
+
+export type KnownStreamEventType = z.infer<typeof KnownStreamEventTypeSchema>;
+
+export const EventStreamCatalogSchema = z.object({
+  outbound: z
+    .array(OutboundEventSpecSchema)
+    .nullish()
+    .transform((val) => val ?? []),
+  knownTypes: z
+    .array(KnownStreamEventTypeSchema)
+    .nullish()
+    .transform((val) => val ?? []),
+  subscribes: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? []),
+});
+
+export type EventStreamCatalog = z.infer<typeof EventStreamCatalogSchema>;
+
+export const OutboundUpdateResponseSchema = z.object({
+  outbound: z
+    .array(OutboundEventSpecSchema)
+    .nullish()
+    .transform((val) => val ?? []),
+});
+
+export const FleetBusEventSchema = z.object({
+  id: z.number(),
+  type: z.string(),
+  severity: z.string().optional().default("info"),
+  source: z.string(),
+  actor: z.string().optional(),
+  subject: z.string().optional(),
+  channel_hint: z.string().optional(),
+  dedupe_key: z.string().optional(),
+  title: z.string().optional(),
+  summary: z.string().optional(),
+  payload: z
+    .object({
+      url: z.string().optional().catch(undefined),
+      html_url: z.string().optional().catch(undefined),
+    })
+    .catchall(z.unknown())
+    .nullish()
+    .transform((val) => val ?? undefined),
+  created_at: z.string(),
+});
+
+export type FleetBusEvent = z.infer<typeof FleetBusEventSchema>;
+
+export const FleetBusEventsResponseSchema = z.object({
+  available: z.boolean(),
+  reason: z.string().optional(),
+  events: z
+    .array(FleetBusEventSchema)
+    .nullish()
+    .transform((val) => val ?? []),
+  has_more: z.boolean().optional().default(false),
+});
+
+export type FleetBusEventsResponse = z.infer<typeof FleetBusEventsResponseSchema>;
+
 export const MediaStatusSchema = z.enum(["queued", "started", "consumed"]);
 
 export type MediaStatus = z.infer<typeof MediaStatusSchema>;

@@ -1,15 +1,32 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ExternalLink, Eye, EyeOff, Radio, RefreshCw, Sparkles, Trash2 } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Ban,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Radio,
+  RefreshCw,
+  Send,
+  Sparkles,
+  Trash2,
+  X,
+} from "lucide-react";
 
 import {
   deleteCuratedEvent,
   getBlueskyStatus,
+  getFleetBusEvents,
   patchCuratedEvent,
   promoteEventToThought,
   triggerBlueskyPull,
 } from "../api/client.js";
-import type { BlueskyDiagnostics, CuratedEvent, PublicEvent } from "../api/schema.js";
-import { FleetStreamPanel } from "./FleetStreamPanel.js";
+import type {
+  BlueskyDiagnostics,
+  CuratedEvent,
+  FleetBusEvent,
+  PublicEvent,
+} from "../api/schema.js";
+import { FleetStreamPanel, type PendingTypeAction } from "./FleetStreamPanel.js";
 
 export interface EventCuratorViewProps {
   readonly events: readonly CuratedEvent[];
@@ -22,6 +39,37 @@ export interface EventCuratorViewProps {
 }
 
 type FeedTab = "preview" | "all";
+
+interface UnifiedTimelineItem {
+  readonly key: string;
+  readonly origin: "stored" | "fleet";
+  readonly eventType: string;
+  readonly isPublic: boolean;
+  readonly title: string;
+  readonly summary: string | undefined;
+  readonly source: string;
+  readonly actor: string | undefined;
+  readonly timestamp: string;
+  readonly url: string | undefined;
+  readonly storedEvent: CuratedEvent | undefined;
+}
+
+function compareTimestampDesc(a: string, b: string): number {
+  const ta = Date.parse(a);
+  const tb = Date.parse(b);
+
+  if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) {
+    return tb - ta;
+  }
+
+  return b.localeCompare(a);
+}
+
+function extractFleetEventUrl(fe: FleetBusEvent): string | undefined {
+  const rawUrl = fe.payload?.url ?? fe.payload?.html_url;
+
+  return rawUrl !== undefined && rawUrl.length > 0 ? rawUrl : undefined;
+}
 
 export function EventCuratorView(props: EventCuratorViewProps): React.ReactElement {
   const {
@@ -40,6 +88,14 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
   const [blueskyStatus, setBlueskyStatus] = useState<BlueskyDiagnostics | null>(null);
   const [pullingBluesky, setPullingBluesky] = useState(false);
 
+  const [selectedEventType, setSelectedEventType] = useState<string | null>(null);
+  const [pendingTypeAction, setPendingTypeAction] = useState<PendingTypeAction | null>(null);
+  const actionNonceRef = useRef(0);
+
+  const [fleetEvents, setFleetEvents] = useState<FleetBusEvent[]>([]);
+  const [fleetBusAvailable, setFleetBusAvailable] = useState(false);
+  const [fleetBusReason, setFleetBusReason] = useState<string | null>(null);
+
   const curatedById = useMemo(() => {
     const byId = new Map<string, CuratedEvent>();
 
@@ -50,6 +106,89 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
     return byId;
   }, [events]);
 
+  const allTimelineItems = useMemo((): readonly UnifiedTimelineItem[] => {
+    const seenFleetIds = new Set<number>();
+    const combined: UnifiedTimelineItem[] = [];
+
+    for (const ev of events) {
+      if (ev.fleetEventId !== undefined && ev.fleetEventId > 0) {
+        seenFleetIds.add(ev.fleetEventId);
+      }
+
+      combined.push({
+        key: `stored:${ev.id}`,
+        origin: "stored",
+        eventType: ev.rawType || ev.kind,
+        isPublic: ev.public,
+        title: ev.title,
+        summary: ev.summary,
+        source: ev.displaySource ?? ev.source,
+        actor: undefined,
+        timestamp: ev.timestamp,
+        url: ev.url,
+        storedEvent: ev,
+      });
+    }
+
+    for (const fe of fleetEvents) {
+      if (seenFleetIds.has(fe.id)) {
+        continue;
+      }
+
+      combined.push({
+        key: `fleet:${String(fe.id)}`,
+        origin: "fleet",
+        eventType: fe.type,
+        isPublic: false,
+        title: fe.title && fe.title.length > 0 ? fe.title : fe.type,
+        summary: fe.summary,
+        source: fe.source,
+        actor: fe.actor,
+        timestamp: fe.created_at,
+        url: extractFleetEventUrl(fe),
+        storedEvent: undefined,
+      });
+    }
+
+    combined.sort((a, b) => compareTimestampDesc(a.timestamp, b.timestamp));
+
+    return combined;
+  }, [events, fleetEvents]);
+
+  const filteredPublicEvents = useMemo((): readonly PublicEvent[] => {
+    if (selectedEventType === null) {
+      return publicEvents;
+    }
+
+    const out: PublicEvent[] = [];
+
+    for (const evt of publicEvents) {
+      const rawType = curatedById.get(evt.id)?.rawType ?? evt.type;
+
+      if (rawType === selectedEventType) {
+        out.push(evt);
+      }
+    }
+
+    return out;
+  }, [publicEvents, curatedById, selectedEventType]);
+
+  const filteredAllTimelineItems = useMemo((): readonly UnifiedTimelineItem[] => {
+    if (selectedEventType === null) {
+      return allTimelineItems;
+    }
+
+    const out: UnifiedTimelineItem[] = [];
+
+    for (const item of allTimelineItems) {
+      if (item.eventType === selectedEventType) {
+        out.push(item);
+      }
+    }
+
+    return out;
+  }, [allTimelineItems, selectedEventType]);
+
   const loadBlueskyDiagnostics = useCallback(async () => {
     try {
       const diag = await getBlueskyStatus();
@@ -59,15 +198,36 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
     }
   }, []);
 
+  const loadFleetBus = useCallback(async () => {
+    try {
+      const res = await getFleetBusEvents({ limit: 100 });
+      setFleetBusAvailable(res.available);
+      setFleetBusReason(res.reason ?? null);
+      setFleetEvents(res.events);
+    } catch {
+      setFleetBusAvailable(false);
+    }
+  }, []);
+
   useEffect(() => {
     void loadBlueskyDiagnostics();
-  }, [loadBlueskyDiagnostics]);
+    void loadFleetBus();
+  }, [loadBlueskyDiagnostics, loadFleetBus]);
+
+  function triggerTypeAction(eventType: string, intent: PendingTypeAction["intent"]): void {
+    actionNonceRef.current += 1;
+    setPendingTypeAction({
+      nonce: actionNonceRef.current,
+      eventType,
+      intent,
+    });
+  }
 
   async function handleRefresh(): Promise<void> {
     setRefreshing(true);
 
     try {
-      await Promise.all([onRefreshEvents(), loadBlueskyDiagnostics()]);
+      await Promise.all([onRefreshEvents(), loadBlueskyDiagnostics(), loadFleetBus()]);
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Failed to refresh events.");
     } finally {
@@ -81,7 +241,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
 
     try {
       const res = await triggerBlueskyPull();
-      await Promise.all([loadBlueskyDiagnostics(), onRefreshEvents()]);
+      await Promise.all([loadBlueskyDiagnostics(), onRefreshEvents(), loadFleetBus()]);
 
       if (res.directError) {
         onToast(`Bluesky test pull error: ${res.directError}`);
@@ -175,6 +335,18 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
     }
   }
 
+  const unprojectedFleetCount = useMemo(() => {
+    let count = 0;
+
+    for (const item of allTimelineItems) {
+      if (item.origin === "fleet") {
+        count += 1;
+      }
+    }
+
+    return count;
+  }, [allTimelineItems]);
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-4 py-2.5 text-xs shadow-sm">
@@ -219,8 +391,14 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <FleetStreamPanel
           className="lg:col-span-7"
-          onRefreshEvents={onRefreshEvents}
+          onRefreshEvents={async () => {
+            await Promise.all([onRefreshEvents(), loadFleetBus()]);
+          }}
           onToast={onToast}
+          selectedEventType={selectedEventType}
+          onSelectEventType={setSelectedEventType}
+          pendingTypeAction={pendingTypeAction}
+          fleetEvents={fleetEvents}
         />
 
         <section className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-border bg-card p-4 shadow-md lg:col-span-5">
@@ -228,7 +406,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
             <div className="flex items-center gap-2">
               <Radio className="h-4 w-4 shrink-0 text-primary" />
               <h2 className="text-sm font-bold text-primary">
-                {rightTab === "preview" ? "Live Public Feed" : "All Stored Events"}
+                {rightTab === "preview" ? "Live Public Feed" : "All Events Stream"}
               </h2>
             </div>
 
@@ -243,7 +421,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
                       : "text-muted-foreground hover:text-primary"
                   }`}
                 >
-                  Public Feed ({String(publicEvents.length)})
+                  Public Feed ({String(filteredPublicEvents.length)})
                 </button>
                 <button
                   type="button"
@@ -254,7 +432,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
                       : "text-muted-foreground hover:text-primary"
                   }`}
                 >
-                  All Stored ({String(events.length)})
+                  All Events ({String(filteredAllTimelineItems.length)})
                 </button>
               </div>
 
@@ -273,22 +451,61 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
           <p className="text-xs text-muted-foreground">
             {rightTab === "preview"
               ? "Live stream as visitors and AppSync subscribers see it on datbdo.com."
-              : "All events stored in Big Boi. Promote any item or toggle its public visibility."}
+              : fleetBusAvailable
+                ? `Showing ${String(publicEvents.length)} public · ${String(events.length)} stored · ${String(unprojectedFleetCount)} Fleet bus filtered events.`
+                : `Showing ${String(events.length)} stored events${fleetBusReason ? ` (${fleetBusReason})` : ""}.`}
           </p>
 
+          {selectedEventType !== null && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-primary/40 bg-primary/10 px-2.5 py-1.5 text-[11px]">
+              <span className="truncate font-semibold text-primary">
+                Filtered: <code className="font-mono">{selectedEventType}</code>
+              </span>
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => triggerTypeAction(selectedEventType, "publish")}
+                  className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-0.5 text-[10px] font-semibold text-popover-foreground hover:border-primary"
+                >
+                  <Send className="h-2.5 w-2.5 text-primary" />
+                  Stream Type
+                </button>
+                <button
+                  type="button"
+                  onClick={() => triggerTypeAction(selectedEventType, "mute")}
+                  className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-0.5 text-[10px] font-semibold text-destructive hover:border-destructive"
+                >
+                  <Ban className="h-2.5 w-2.5" />
+                  Mute Type
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedEventType(null)}
+                  className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-muted-foreground hover:text-primary"
+                >
+                  <X className="h-3 w-3" />
+                  Clear
+                </button>
+              </div>
+            </div>
+          )}
+
           {rightTab === "preview" ? (
-            publicEvents.length === 0 ? (
+            filteredPublicEvents.length === 0 ? (
               <p className="rounded border border-dashed border-border p-4 text-xs text-muted-foreground">
-                No public events projected yet. Enable a category in What Goes Public or click Save
-                &amp; Sync.
+                {selectedEventType !== null
+                  ? `No public events found for ${selectedEventType}.`
+                  : "No public events projected yet. Enable a rule in 3. Public Rules or click Save & Sync."}
               </p>
             ) : (
               <div className="max-h-[42rem] space-y-2 overflow-y-auto overflow-x-hidden pr-0.5">
-                {publicEvents.map((evt) => {
+                {filteredPublicEvents.map((evt) => {
                   const pubBusy = busyId === `pub:${evt.id}`;
                   const delBusy = busyId === `delete-ev:${evt.id}`;
                   const thoughtBusy = busyId === `thought:${evt.id}`;
                   const curatedEv = curatedById.get(evt.id);
+                  const rawType = curatedEv?.rawType ?? evt.type;
+                  const typeSelected = selectedEventType === rawType;
 
                   const isPromoted =
                     curatedEv?.promotedPostId !== undefined && curatedEv.promotedPostId.length > 0;
@@ -299,11 +516,22 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
                       className="min-w-0 space-y-1.5 overflow-hidden rounded border border-border bg-background/60 p-3 text-xs"
                     >
                       <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                        <span className="flex min-w-0 items-center gap-1.5 truncate font-semibold text-primary">
+                        <span className="flex min-w-0 flex-wrap items-center gap-1.5 font-semibold text-primary">
                           <span className="truncate">
                             {evt.displayLabel ?? evt.type} &middot;{" "}
                             {evt.displaySource ?? evt.source}
                           </span>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedEventType(typeSelected ? null : rawType)}
+                            className={`rounded border px-1 py-0.5 font-mono text-[10px] transition ${
+                              typeSelected
+                                ? "border-primary bg-primary text-primary-foreground"
+                                : "border-border bg-popover text-muted-foreground hover:border-primary hover:text-primary"
+                            }`}
+                          >
+                            {rawType}
+                          </button>
                           {evt.count !== undefined && evt.count > 1 && (
                             <span className="shrink-0 rounded bg-popover px-1 py-0.5 text-[10px] font-semibold text-primary">
                               ×{String(evt.count)}
@@ -344,6 +572,14 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
                         </ul>
                       )}
                       <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => triggerTypeAction(rawType, "mute")}
+                          className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-0.5 text-[11px] font-semibold text-muted-foreground hover:border-destructive hover:text-destructive"
+                        >
+                          <Ban className="h-3 w-3" />
+                          Mute Type
+                        </button>
                         {curatedEv !== undefined &&
                           (isPromoted ? (
                             <span className="rounded border border-success bg-popover px-2 py-0.5 text-[10px] font-semibold text-success">
@@ -384,94 +620,157 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
                 })}
               </div>
             )
-          ) : events.length === 0 ? (
+          ) : filteredAllTimelineItems.length === 0 ? (
             <p className="rounded border border-dashed border-border p-4 text-xs text-muted-foreground">
-              No events recorded yet.
+              {selectedEventType !== null
+                ? `No stored or Fleet events matched ${selectedEventType}.`
+                : "No events recorded yet."}
             </p>
           ) : (
             <div className="max-h-[42rem] space-y-2 overflow-y-auto overflow-x-hidden pr-0.5">
-              {events.map((ev) => {
-                const pubBusy = busyId === `pub:${ev.id}`;
-                const delBusy = busyId === `delete-ev:${ev.id}`;
-                const thoughtBusy = busyId === `thought:${ev.id}`;
+              {filteredAllTimelineItems.map((item) => {
+                const storedEv = item.storedEvent;
+                const typeSelected = selectedEventType === item.eventType;
+                const pubBusy = storedEv !== undefined && busyId === `pub:${storedEv.id}`;
+                const delBusy = storedEv !== undefined && busyId === `delete-ev:${storedEv.id}`;
+                const thoughtBusy = storedEv !== undefined && busyId === `thought:${storedEv.id}`;
 
-                const isPromoted = ev.promotedPostId !== undefined && ev.promotedPostId.length > 0;
+                const isPromoted =
+                  storedEv?.promotedPostId !== undefined && storedEv.promotedPostId.length > 0;
 
                 return (
                   <article
-                    key={ev.id}
+                    key={item.key}
                     className="min-w-0 space-y-1.5 overflow-hidden rounded border border-border bg-background/60 p-3 text-xs"
                   >
-                    <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                      <span className="min-w-0 truncate font-mono text-primary">
-                        {ev.rawType || ev.kind} &middot; {ev.source}
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                      <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedEventType(typeSelected ? null : item.eventType)}
+                          className={`rounded border px-1.5 py-0.5 font-mono text-[10px] transition ${
+                            typeSelected
+                              ? "border-primary bg-primary text-primary-foreground"
+                              : "border-border bg-popover text-primary hover:border-primary"
+                          }`}
+                        >
+                          {item.eventType}
+                        </button>
+                        <span className="truncate">
+                          {item.source}
+                          {item.actor ? ` · ${item.actor}` : ""}
+                        </span>
                       </span>
                       <span className="shrink-0">
-                        {ev.timestamp.slice(0, 16).replace("T", " ")}
+                        {item.timestamp.slice(0, 16).replace("T", " ")}
                       </span>
                     </div>
+
                     <p className="break-words font-semibold text-input [overflow-wrap:anywhere]">
-                      {ev.title}
+                      {item.url !== undefined && item.url.length > 0 ? (
+                        <a
+                          href={item.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-baseline gap-1 underline hover:text-primary"
+                        >
+                          <span>{item.title}</span>
+                          <ExternalLink className="inline h-3 w-3 shrink-0" />
+                        </a>
+                      ) : (
+                        item.title
+                      )}
                     </p>
-                    {ev.summary !== undefined && ev.summary.length > 0 && (
+
+                    {item.summary !== undefined && item.summary.length > 0 && (
                       <p className="break-words text-[11px] text-muted-foreground [overflow-wrap:anywhere]">
-                        {ev.summary}
+                        {item.summary}
                       </p>
                     )}
+
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                       <span
                         className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
-                          ev.public
+                          item.isPublic
                             ? "border-success text-success"
-                            : "border-border text-muted-foreground"
+                            : item.origin === "fleet"
+                              ? "border-amber-500/50 text-amber-500"
+                              : "border-border text-muted-foreground"
                         }`}
                       >
-                        {ev.public ? "public" : "private"}
+                        {item.isPublic
+                          ? "Public"
+                          : item.origin === "fleet"
+                            ? "Fleet · Filtered"
+                            : "Stored · Private"}
                       </span>
 
                       <div className="flex flex-wrap items-center gap-1.5">
-                        {isPromoted ? (
-                          <span className="rounded border border-success bg-popover px-2 py-0.5 text-[10px] font-semibold text-success">
-                            Thought ✓
-                          </span>
-                        ) : (
+                        {!item.isPublic && (
                           <button
                             type="button"
-                            disabled={pubBusy || delBusy || thoughtBusy}
-                            onClick={() => void handlePromoteThought(ev)}
-                            className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-0.5 text-[11px] font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
+                            onClick={() => triggerTypeAction(item.eventType, "publish")}
+                            className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-0.5 text-[11px] font-semibold text-primary hover:border-primary"
                           >
-                            <Sparkles className="h-3 w-3 text-primary" />
-                            {thoughtBusy ? "Promoting..." : "Thought"}
+                            <Send className="h-3 w-3" />
+                            Stream Type
                           </button>
                         )}
                         <button
                           type="button"
-                          disabled={pubBusy || delBusy || thoughtBusy}
-                          onClick={() => void handleSetPublic(ev.id, !ev.public)}
-                          className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-0.5 text-[11px] font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
+                          onClick={() => triggerTypeAction(item.eventType, "mute")}
+                          className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-0.5 text-[11px] font-semibold text-muted-foreground hover:border-destructive hover:text-destructive"
                         >
-                          {ev.public ? (
-                            <>
-                              <EyeOff className="h-3 w-3" />
-                              {pubBusy ? "Hiding..." : "Hide"}
-                            </>
-                          ) : (
-                            <>
-                              <Eye className="h-3 w-3" />
-                              {pubBusy ? "Publishing..." : "Make Public"}
-                            </>
-                          )}
+                          <Ban className="h-3 w-3" />
+                          Mute Type
                         </button>
-                        <button
-                          type="button"
-                          disabled={pubBusy || delBusy || thoughtBusy}
-                          onClick={() => void handleDeleteEvent(ev.id)}
-                          className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-0.5 text-[11px] font-semibold text-destructive hover:border-destructive disabled:opacity-50"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                          {delBusy ? "Deleting..." : "Delete"}
-                        </button>
+
+                        {storedEv !== undefined && (
+                          <>
+                            {isPromoted ? (
+                              <span className="rounded border border-success bg-popover px-2 py-0.5 text-[10px] font-semibold text-success">
+                                Thought ✓
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={pubBusy || delBusy || thoughtBusy}
+                                onClick={() => void handlePromoteThought(storedEv)}
+                                className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-0.5 text-[11px] font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
+                              >
+                                <Sparkles className="h-3 w-3 text-primary" />
+                                {thoughtBusy ? "Promoting..." : "Thought"}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={pubBusy || delBusy || thoughtBusy}
+                              onClick={() => void handleSetPublic(storedEv.id, !storedEv.public)}
+                              className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-0.5 text-[11px] font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
+                            >
+                              {storedEv.public ? (
+                                <>
+                                  <EyeOff className="h-3 w-3" />
+                                  {pubBusy ? "Hiding..." : "Hide"}
+                                </>
+                              ) : (
+                                <>
+                                  <Eye className="h-3 w-3" />
+                                  {pubBusy ? "Publishing..." : "Make Public"}
+                                </>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={pubBusy || delBusy || thoughtBusy}
+                              onClick={() => void handleDeleteEvent(storedEv.id)}
+                              className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-0.5 text-[11px] font-semibold text-destructive hover:border-destructive disabled:opacity-50"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              {delBusy ? "Deleting..." : "Delete"}
+                            </button>
+                          </>
+                        )}
                       </div>
                     </div>
                   </article>

@@ -15,10 +15,13 @@ import {
   CuratedEventSchema,
   EventRuleSchema,
   EventRulesReapplySummarySchema,
+  EventStreamCatalogSchema,
   ExprValidationResultSchema,
+  FleetBusEventsResponseSchema,
   FleetStreamPreviewSchema,
   FleetStreamReplaySchema,
   FleetStreamResponseSchema,
+  OutboundUpdateResponseSchema,
   type AssistantChannel,
   type AssistantFeed,
   type BlueskyDiagnostics,
@@ -28,13 +31,16 @@ import {
   type EventRuleAction,
   type EventRuleMatchMode,
   type EventRulesReapplySummary,
+  type EventStreamCatalog,
   type ExprValidationResult,
+  type FleetBusEventsResponse,
   type FleetStreamConfig,
   type FleetStreamPreview,
   type FleetStreamReplay,
   type FleetStreamResponse,
   type MediaReview,
   type ObsidianSyncResult,
+  type OutboundEventSpec,
   type PublishStatus,
   ReferenceSchema,
   ResumeCompilePreviewSchema,
@@ -736,6 +742,44 @@ export async function validateStreamExpr(
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ expr, until: until ?? "" }),
   });
+}
+
+export async function getEventStreamCatalog(): Promise<EventStreamCatalog> {
+  return fetchJson("/api/event-stream/catalog", EventStreamCatalogSchema);
+}
+
+export async function updateOutboundEvents(
+  enabled: Record<string, boolean>,
+): Promise<OutboundEventSpec[]> {
+  return (
+    await fetchJson("/api/event-stream/outbound", OutboundUpdateResponseSchema, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ enabled }),
+    })
+  ).outbound;
+}
+
+export async function getFleetBusEvents(opts?: {
+  readonly limit?: number;
+  readonly type?: string;
+}): Promise<FleetBusEventsResponse> {
+  const params = new URLSearchParams();
+
+  if (opts?.limit !== undefined) {
+    params.set("limit", String(opts.limit));
+  }
+
+  if (opts?.type !== undefined && opts.type.trim().length > 0) {
+    params.set("type", opts.type.trim());
+  }
+
+  const qs = params.toString();
+
+  return fetchJson(
+    qs.length > 0 ? `/api/event-stream/fleet-events?${qs}` : "/api/event-stream/fleet-events",
+    FleetBusEventsResponseSchema,
+  );
 }
 
 const MediaReviewsResponseSchema = z.object({ media: z.array(MediaReviewSchema) });
