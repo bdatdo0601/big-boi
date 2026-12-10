@@ -789,3 +789,218 @@ func TestManifestStreamExprsValid(t *testing.T) {
 		}
 	}
 }
+
+type spyFleetEmitter struct {
+	mu     sync.Mutex
+	events []publish.FleetEventEnvelope
+}
+
+func (s *spyFleetEmitter) Emit(_ context.Context, evt publish.FleetEventEnvelope) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.events = append(s.events, evt)
+	return nil
+}
+
+func (s *spyFleetEmitter) types() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]string, 0, len(s.events))
+	for _, ev := range s.events {
+		out = append(out, ev.Type)
+	}
+	return out
+}
+
+func TestEventCatalogAndOutboundEmitToggle(t *testing.T) {
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	tmpDir := t.TempDir()
+	emitter := &spyFleetEmitter{}
+	h := NewHandler(Config{
+		Repo:    store.NewRepository(st),
+		DataDir: tmpDir,
+		Auth: auth.Config{
+			SessionSecret: "test-secret",
+			DevBypassAuth: true,
+		},
+		FleetEmitter: emitter,
+	})
+
+	// 1. Catalog exposes outbound events and grouped knownTypes (including zero-count & bigboi.* types).
+	recCat := httptest.NewRecorder()
+	h.ServeHTTP(recCat, httptest.NewRequest(http.MethodGet, "/api/event-stream/catalog", nil))
+	if recCat.Code != http.StatusOK ||
+		!strings.Contains(recCat.Body.String(), `"bigboi.post.published"`) ||
+		!strings.Contains(recCat.Body.String(), `"github.pr.merged"`) ||
+		!strings.Contains(recCat.Body.String(), `"bluesky.post"`) {
+		t.Fatalf("GET /api/event-stream/catalog unexpected response: %d %s", recCat.Code, recCat.Body.String())
+	}
+
+	// 2. Publishing a post emits bigboi.post.published while enabled.
+	recPost1 := httptest.NewRecorder()
+	h.ServeHTTP(recPost1, httptest.NewRequest(http.MethodPost, "/api/posts", strings.NewReader(`{
+		"title":"Enabled Post",
+		"kind":"article",
+		"publish":true,
+		"bodyMdx":"Hello world"
+	}`)))
+	if recPost1.Code != http.StatusCreated {
+		t.Fatalf("POST /api/posts failed: %d %s", recPost1.Code, recPost1.Body.String())
+	}
+	if types := emitter.types(); len(types) != 1 || types[0] != "bigboi.post.published" {
+		t.Fatalf("expected [bigboi.post.published], got %+v", types)
+	}
+
+	// 3. Disable bigboi.post.published via PUT /api/event-stream/outbound.
+	recToggle := httptest.NewRecorder()
+	h.ServeHTTP(recToggle, httptest.NewRequest(http.MethodPut, "/api/event-stream/outbound", strings.NewReader(`{
+		"enabled":{"bigboi.post.published":false}
+	}`)))
+	if recToggle.Code != http.StatusOK || !strings.Contains(recToggle.Body.String(), `"type":"bigboi.post.published"`) {
+		t.Fatalf("PUT /api/event-stream/outbound failed: %d %s", recToggle.Code, recToggle.Body.String())
+	}
+
+	// 4. Subsequent blog post is suppressed, while thought post and public reference still emit.
+	recPost2 := httptest.NewRecorder()
+	h.ServeHTTP(recPost2, httptest.NewRequest(http.MethodPost, "/api/posts", strings.NewReader(`{
+		"title":"Suppressed Post",
+		"kind":"article",
+		"publish":true,
+		"bodyMdx":"Muted"
+	}`)))
+	if recPost2.Code != http.StatusCreated {
+		t.Fatalf("POST /api/posts failed: %d", recPost2.Code)
+	}
+
+	recThought := httptest.NewRecorder()
+	h.ServeHTTP(recThought, httptest.NewRequest(http.MethodPost, "/api/posts", strings.NewReader(`{
+		"title":"Allowed Thought",
+		"kind":"thought",
+		"publish":true,
+		"bodyMdx":"Quick note"
+	}`)))
+	if recThought.Code != http.StatusCreated {
+		t.Fatalf("POST thought failed: %d", recThought.Code)
+	}
+
+	recRef := httptest.NewRecorder()
+	h.ServeHTTP(recRef, httptest.NewRequest(http.MethodPost, "/api/references", strings.NewReader(`{
+		"url":"https://example.com",
+		"title":"Allowed Ref",
+		"visibility":"public"
+	}`)))
+	if recRef.Code != http.StatusCreated {
+		t.Fatalf("POST /api/references failed: %d", recRef.Code)
+	}
+
+	gotTypes := emitter.types()
+	wantTypes := []string{"bigboi.post.published", "bigboi.thought.posted", "bigboi.reference.saved", "bigboi.reference.published"}
+	if len(gotTypes) != len(wantTypes) {
+		t.Fatalf("emitted types=%+v want=%+v", gotTypes, wantTypes)
+	}
+	for i := range wantTypes {
+		if gotTypes[i] != wantTypes[i] {
+			t.Fatalf("emitted types[%d]=%q want=%q (all=%+v)", i, gotTypes[i], wantTypes[i], gotTypes)
+		}
+	}
+
+	// 5. Persisted config reloads with bigboi.post.published still disabled.
+	reloadedStore := NewEventEmitStore(tmpDir)
+	if reloadedStore.IsEnabled("bigboi.post.published") {
+		t.Fatalf("expected persisted disabled state for bigboi.post.published")
+	}
+	if !reloadedStore.IsEnabled("bigboi.thought.posted") {
+		t.Fatalf("expected bigboi.thought.posted to remain enabled")
+	}
+}
+
+func TestFleetBusEventsProxy(t *testing.T) {
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+
+	// 1. Offline / local mode fallback when FleetAssistant is nil.
+	offlineHandler := NewHandler(Config{
+		Repo: repo,
+		Auth: auth.Config{
+			SessionSecret: "test-secret",
+			DevBypassAuth: true,
+		},
+	})
+	recOffline := httptest.NewRecorder()
+	offlineHandler.ServeHTTP(recOffline, httptest.NewRequest(http.MethodGet, "/api/event-stream/fleet-events", nil))
+	if recOffline.Code != http.StatusOK {
+		t.Fatalf("expected 200 offline fallback, got %d %s", recOffline.Code, recOffline.Body.String())
+	}
+	var offlineBody map[string]any
+	if err := json.Unmarshal(recOffline.Body.Bytes(), &offlineBody); err != nil {
+		t.Fatalf("decode offline response: %v", err)
+	}
+	if avail, _ := offlineBody["available"].(bool); avail {
+		t.Fatalf("expected available=false offline, got %+v", offlineBody)
+	}
+
+	// 2. Connected mode forwards limit and type filter and returns available=true.
+	var seenQuery string
+	fleetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/events" {
+			http.NotFound(w, r)
+			return
+		}
+		seenQuery = r.URL.RawQuery
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"events": [
+				{
+					"id": 42,
+					"type": "github.push",
+					"severity": "info",
+					"source": "github",
+					"actor": "bdatdo0601",
+					"subject": "big-boi",
+					"dedupe_key": "gh:push:42",
+					"title": "Pushed 2 commits",
+					"created_at": "2026-12-10T10:00:00Z"
+				}
+			],
+			"has_more": false
+		}`))
+	}))
+	defer fleetSrv.Close()
+
+	h := NewHandler(Config{
+		Repo: repo,
+		Auth: auth.Config{
+			SessionSecret: "test-secret",
+			DevBypassAuth: true,
+		},
+		FleetAssistant: fleetassistant.NewClient(fleetSrv.URL, "adm-token"),
+	})
+
+	recOnline := httptest.NewRecorder()
+	h.ServeHTTP(recOnline, httptest.NewRequest(http.MethodGet, "/api/event-stream/fleet-events?limit=50&type=github.push", nil))
+	if recOnline.Code != http.StatusOK {
+		t.Fatalf("expected 200 online, got %d %s", recOnline.Code, recOnline.Body.String())
+	}
+	if !strings.Contains(seenQuery, "limit=50") || !strings.Contains(seenQuery, "type=github.push") {
+		t.Fatalf("expected forwarded query params, got %q", seenQuery)
+	}
+	var onlineBody struct {
+		Available bool             `json:"available"`
+		Events    []map[string]any `json:"events"`
+	}
+	if err := json.Unmarshal(recOnline.Body.Bytes(), &onlineBody); err != nil {
+		t.Fatalf("decode online response: %v", err)
+	}
+	if !onlineBody.Available || len(onlineBody.Events) != 1 || onlineBody.Events[0]["type"] != "github.push" {
+		t.Fatalf("unexpected online response: %+v", onlineBody)
+	}
+}

@@ -224,9 +224,10 @@ func runServe(args []string) error {
 			}
 		}
 	}
+	emitStore := server.NewEventEmitStore(dataDir)
 	if !*local {
 		if fleetURL := os.Getenv("FLEET_API_URL"); fleetURL != "" {
-			fleetEmitter = publish.NewHTTPFleetEventEmitter(fleetURL, "")
+			fleetEmitter = server.NewFilteringFleetEventEmitter(publish.NewHTTPFleetEventEmitter(fleetURL, ""), emitStore)
 		}
 	}
 
@@ -326,6 +327,7 @@ func runServe(args []string) error {
 		ObsidianArchiveDir: archiveDir,
 		ObsidianMediaDir:   mediaVaultDir,
 		ObsidianDocsDir:    docsDir,
+		DataDir:            dataDir,
 		MediaDir:           mediaDir,
 		MediaStore:         mediaStore,
 		PosterFetcher:      posterFetcher,
@@ -337,6 +339,7 @@ func runServe(args []string) error {
 		PublishConfig:      pubCfg,
 		AutoPublisher:      autoPub,
 		FleetEmitter:       fleetEmitter,
+		EventEmitStore:     emitStore,
 		TypstRunner:        typstRunner,
 		FleetAssistant:     assistantClient,
 		ResumeAgent:        resumeAgent,

@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { artifactFileUrl, deriveImageTitle, resolvePostBadge } from "../src/api/client.js";
 import {
+  EventStreamCatalogSchema,
+  FleetBusEventsResponseSchema,
   FleetStreamConfigSchema,
   FleetStreamPreviewSchema,
   FleetStreamReplaySchema,
@@ -163,6 +165,45 @@ describe("Studio client helpers", () => {
     expect(resp.available).toBe(true);
     expect(resp.observed_categories).toBeUndefined();
     expect(resp.items).toBeUndefined();
+
+    const offlineBus = FleetBusEventsResponseSchema.parse({
+      available: false,
+      reason: "offline",
+      events: null,
+    });
+
+    expect(offlineBus.available).toBe(false);
+    expect(offlineBus.events).toEqual([]);
+
+    const liveBus = FleetBusEventsResponseSchema.parse({
+      available: true,
+      has_more: true,
+      events: [
+        {
+          id: 99,
+          type: "github.push",
+          source: "github",
+          actor: "bdatdo0601",
+          title: "Pushed commits",
+          payload: null,
+          created_at: "2026-12-10T12:00:00Z",
+        },
+      ],
+    });
+
+    expect(liveBus.available).toBe(true);
+    expect(liveBus.events).toHaveLength(1);
+    expect(liveBus.events[0]?.payload).toBeUndefined();
+
+    const catalog = EventStreamCatalogSchema.parse({
+      outbound: null,
+      knownTypes: null,
+      subscribes: null,
+    });
+
+    expect(catalog.outbound).toEqual([]);
+    expect(catalog.knownTypes).toEqual([]);
+    expect(catalog.subscribes).toEqual([]);
   });
 
   it("parses two-layer ResumeDocument, ResumeRenderMeta, and ResumeVersion payloads", () => {

@@ -96,6 +96,7 @@ type Config struct {
 	ObsidianArchiveDir string
 	ObsidianMediaDir   string
 	ObsidianDocsDir    string
+	DataDir            string
 	MediaDir           string
 	MediaStore         media.ObjectStore
 	PosterFetcher      content.PosterFetcher
@@ -106,6 +107,7 @@ type Config struct {
 	PublishConfig      publish.Config
 	AutoPublisher      *publish.AutoPublisher
 	FleetEmitter       publish.FleetEventEmitter
+	EventEmitStore     *EventEmitStore
 	TypstRunner        resume.TypstRunner
 	FleetAssistant     *fleetassistant.Client
 	ResumeAgent        resume.TailorAgent
@@ -153,6 +155,12 @@ func NewHandler(cfg Config) http.Handler {
 		}
 	}
 
+	emitStore := cfg.EventEmitStore
+	if emitStore == nil {
+		emitStore = NewEventEmitStore(cfg.DataDir)
+	}
+	fleetEmitter := NewFilteringFleetEventEmitter(cfg.FleetEmitter, emitStore)
+
 	mcpHandler := mcp.Handler(mcp.Deps{
 		Repo:             cfg.Repo,
 		ObsidianPostsDir: draftsDir,
@@ -160,7 +168,7 @@ func NewHandler(cfg Config) http.Handler {
 		MediaStore:       mediaStore,
 		PublishConfig:    cfg.PublishConfig,
 		AutoPublisher:    cfg.AutoPublisher,
-		FleetEmitter:     cfg.FleetEmitter,
+		FleetEmitter:     fleetEmitter,
 		TypstRunner:      cfg.TypstRunner,
 		HTTPClient:       cfg.HTTPClient,
 		OnStudioEvent:    broker.Publish,
@@ -414,8 +422,8 @@ func NewHandler(cfg Config) http.Handler {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		if cfg.FleetEmitter != nil {
-			_ = cfg.FleetEmitter.Emit(r.Context(), publish.FleetEventEnvelope{
+		if fleetEmitter != nil {
+			_ = fleetEmitter.Emit(r.Context(), publish.FleetEventEnvelope{
 				Type:      "bigboi.portfolio.updated",
 				Source:    "plugin:big-boi",
 				Subject:   "portfolio/master",
@@ -1271,6 +1279,7 @@ func NewHandler(cfg Config) http.Handler {
 		b, _ := json.Marshal(dto)
 		broker.Publish("post.updated", string(b))
 		if saved.Published {
+			emitPublishedPostEvent(r.Context(), fleetEmitter, saved)
 			schedulePublish("post.published")
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{"post": dto})
@@ -1373,6 +1382,9 @@ func NewHandler(cfg Config) http.Handler {
 		dto := saved.ToStudioPost()
 		b, _ := json.Marshal(dto)
 		broker.Publish("post.updated", string(b))
+		if saved.Published {
+			emitPublishedPostEvent(r.Context(), fleetEmitter, saved)
+		}
 		if wasPublished || saved.Published {
 			schedulePublish("post.updated")
 		}
@@ -1680,7 +1692,9 @@ func NewHandler(cfg Config) http.Handler {
 		dto := saved.ToStudioReference()
 		b, _ := json.Marshal(dto)
 		broker.Publish("reference.saved", string(b))
+		emitReferenceEvent(r.Context(), fleetEmitter, saved, "bigboi.reference.saved")
 		if saved.Visibility == "public" {
+			emitReferenceEvent(r.Context(), fleetEmitter, saved, "bigboi.reference.published")
 			schedulePublish("reference.published")
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{"reference": dto})
@@ -1732,6 +1746,9 @@ func NewHandler(cfg Config) http.Handler {
 		dto := saved.ToStudioReference()
 		b, _ := json.Marshal(dto)
 		broker.Publish("reference.saved", string(b))
+		if prevVis != "public" && saved.Visibility == "public" {
+			emitReferenceEvent(r.Context(), fleetEmitter, saved, "bigboi.reference.published")
+		}
 		if prevVis == "public" || saved.Visibility == "public" {
 			schedulePublish("reference.updated")
 		}
@@ -2080,7 +2097,7 @@ func NewHandler(cfg Config) http.Handler {
 		writeJSON(w, http.StatusOK, resp)
 	}))
 
-	registerFleetEventStreamAndBlueskyRoutes(mux, cfg, requireAuth)
+	registerFleetEventStreamAndBlueskyRoutes(mux, cfg, emitStore, requireAuth)
 
 	mux.HandleFunc("GET /api/search", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		q := strings.TrimSpace(r.URL.Query().Get("q"))
@@ -3007,6 +3024,7 @@ func resolveBlueskyHandle(ctx context.Context, cfg Config, explicit string) (str
 func registerFleetEventStreamAndBlueskyRoutes(
 	mux *http.ServeMux,
 	cfg Config,
+	emitStore *EventEmitStore,
 	requireAuth func(http.HandlerFunc) http.HandlerFunc,
 ) {
 	proxyStream := func(w http.ResponseWriter, r *http.Request, method, upstreamPath string, offlineFallback bool) {
@@ -3118,6 +3136,45 @@ func registerFleetEventStreamAndBlueskyRoutes(
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"valid": true})
 	}))
+	mux.HandleFunc("GET /api/event-stream/catalog", requireAuth(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"outbound":   emitStore.ListOutbound(),
+			"knownTypes": KnownStreamEventTypes(),
+			"subscribes": []string{"*"},
+		})
+	}))
+	mux.HandleFunc("PUT /api/event-stream/outbound", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Enabled map[string]bool `json:"enabled"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+			return
+		}
+		updated, err := emitStore.UpdateEnabled(req.Enabled)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"outbound": updated})
+	}))
+	mux.HandleFunc("GET /api/event-stream/fleet-events", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		q := url.Values{}
+		limit := 100
+		if rawLimit := strings.TrimSpace(r.URL.Query().Get("limit")); rawLimit != "" {
+			if n, err := strconv.Atoi(rawLimit); err == nil && n > 0 {
+				limit = min(n, 200)
+			}
+		}
+		q.Set("limit", strconv.Itoa(limit))
+		if evType := strings.TrimSpace(r.URL.Query().Get("type")); evType != "" {
+			q.Set("type", evType)
+		}
+		if source := strings.TrimSpace(r.URL.Query().Get("source")); source != "" {
+			q.Set("source", source)
+		}
+		proxyStream(w, r, http.MethodGet, "/v1/events?"+q.Encode(), true)
+	}))
 
 	mux.HandleFunc("GET /api/events/bluesky/status", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		handle, source := resolveBlueskyHandle(r.Context(), cfg, "")
@@ -3186,6 +3243,61 @@ func registerFleetEventStreamAndBlueskyRoutes(
 		}
 		writeJSON(w, http.StatusOK, resp)
 	}))
+}
+
+func emitPublishedPostEvent(ctx context.Context, emitter publish.FleetEventEmitter, post model.Post) {
+	if emitter == nil || !post.Published {
+		return
+	}
+	evType := "bigboi.post.published"
+	switch strings.ToLower(strings.TrimSpace(post.Kind)) {
+	case "thought":
+		evType = "bigboi.thought.posted"
+	case "doc":
+		evType = "bigboi.doc.published"
+	}
+	postPath := "/blogs/" + url.PathEscape(post.Slug)
+	if evType == "bigboi.doc.published" {
+		postPath = "/docs/" + url.PathEscape(post.Slug)
+	}
+	_ = emitter.Emit(ctx, publish.FleetEventEnvelope{
+		Type:      evType,
+		Source:    "plugin:big-boi",
+		Subject:   "bigboi:post:" + post.ID,
+		Severity:  "info",
+		Title:     post.Title,
+		DedupeKey: fmt.Sprintf("%s:%s:%s", evType, post.ID, post.ContentHash),
+		Payload: map[string]any{
+			"id":         post.ID,
+			"slug":       post.Slug,
+			"kind":       post.Kind,
+			"summary":    post.Summary,
+			"url":        postPath,
+			"tags":       post.Tags,
+			"visibility": "public",
+		},
+	})
+}
+
+func emitReferenceEvent(ctx context.Context, emitter publish.FleetEventEmitter, ref model.Reference, evType string) {
+	if emitter == nil {
+		return
+	}
+	_ = emitter.Emit(ctx, publish.FleetEventEnvelope{
+		Type:      evType,
+		Source:    "plugin:big-boi",
+		Subject:   "bigboi:ref:" + ref.ID,
+		Severity:  "info",
+		Title:     ref.Title,
+		DedupeKey: fmt.Sprintf("%s:%s:%s", evType, ref.ID, ref.UpdatedAt),
+		Payload: map[string]any{
+			"id":         ref.ID,
+			"url":        ref.URL,
+			"summary":    ref.Description,
+			"tags":       ref.Tags,
+			"visibility": ref.Visibility,
+		},
+	})
 }
 
 func extractBlueskyPullStatus(statusMap map[string]any) map[string]any {
