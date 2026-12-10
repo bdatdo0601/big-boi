@@ -1,0 +1,182 @@
+package publish
+
+import (
+	"bytes"
+	"context"
+	"crypto/md5"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/bdatdo0601/big-boi/internal/store"
+)
+
+type fakeS3API struct {
+	mu      sync.Mutex
+	objects map[string][]byte
+	puts    []string
+	deletes []string
+}
+
+func (f *fakeS3API) ListObjectsV2(_ context.Context, _ *s3.ListObjectsV2Input, _ ...func(*s3.Options)) (*s3.ListObjectsV2Output, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var contents []s3types.Object
+	for k, v := range f.objects {
+		sum := md5.Sum(v)
+		etag := `"` + hex.EncodeToString(sum[:]) + `"`
+		contents = append(contents, s3types.Object{
+			Key:  aws.String(k),
+			ETag: aws.String(etag),
+		})
+	}
+	isTrunc := false
+	return &s3.ListObjectsV2Output{Contents: contents, IsTruncated: &isTrunc}, nil
+}
+
+func (f *fakeS3API) GetObject(_ context.Context, params *s3.GetObjectInput, _ ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
+	f.mu.Lock()
+	data, ok := f.objects[*params.Key]
+	f.mu.Unlock()
+	if !ok {
+		return nil, &s3types.NoSuchKey{}
+	}
+	return &s3.GetObjectOutput{Body: io.NopCloser(bytes.NewReader(data))}, nil
+}
+
+func (f *fakeS3API) PutObject(_ context.Context, params *s3.PutObjectInput, _ ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
+	b, _ := io.ReadAll(params.Body)
+	f.mu.Lock()
+	f.objects[*params.Key] = b
+	f.puts = append(f.puts, *params.Key)
+	f.mu.Unlock()
+	return &s3.PutObjectOutput{}, nil
+}
+
+func (f *fakeS3API) DeleteObject(_ context.Context, params *s3.DeleteObjectInput, _ ...func(*s3.Options)) (*s3.DeleteObjectOutput, error) {
+	f.mu.Lock()
+	delete(f.objects, *params.Key)
+	f.deletes = append(f.deletes, *params.Key)
+	f.mu.Unlock()
+	return &s3.DeleteObjectOutput{}, nil
+}
+
+type fakeCF struct {
+	paths [][]string
+}
+
+func (f *fakeCF) Invalidate(_ context.Context, _ string, paths []string) error {
+	f.paths = append(f.paths, paths)
+	return nil
+}
+
+func TestS3DiffSyncSkipsUnchangedAndDeletesStaleManagedOnly(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<h1>Hi</h1>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "new.txt"), []byte("new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	manifestBytes, _ := json.Marshal(siteKeysManifest{Keys: []string{"index.html", "stale.html", "assets/legacy/PHOTO_UPLOAD/paintball.jpeg"}})
+	fake := &fakeS3API{
+		objects: map[string][]byte{
+			"index.html":                                 []byte("<h1>Hi</h1>"),
+			"stale.html":                                 []byte("old"),
+			"images/legacy-pic.jpg":                      []byte("keep-me"),
+			"assets/legacy/PHOTO_UPLOAD/paintball.jpeg": []byte("keep-legacy-gallery"),
+			s3SiteManifestKey:                            manifestBytes,
+		},
+	}
+
+	client := &AWSS3SyncClient{Client: fake}
+	res, err := client.SyncDirectory(ctx, dir, "bucket")
+	if err != nil {
+		t.Fatalf("SyncDirectory: %v", err)
+	}
+	if res.SkippedFiles != 1 || res.UploadedFiles != 1 || res.DeletedFiles != 1 {
+		t.Fatalf("unexpected sync counts: %+v", res)
+	}
+	if _, ok := fake.objects["images/legacy-pic.jpg"]; !ok {
+		t.Fatal("legacy unmanaged image was unexpectedly deleted")
+	}
+	if _, ok := fake.objects["assets/legacy/PHOTO_UPLOAD/paintball.jpeg"]; !ok {
+		t.Fatal("legacy gallery image under assets/legacy/ was unexpectedly deleted")
+	}
+	if _, ok := fake.objects["stale.html"]; ok {
+		t.Fatal("stale managed file was not deleted")
+	}
+}
+
+func TestPublishSiteEndToEnd(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	if err := store.SeedLocalStoreIfEmpty(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+
+	fake := &fakeS3API{objects: map[string][]byte{}}
+	cf := &fakeCF{}
+	outDir := filepath.Join(t.TempDir(), "site")
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+
+	outcome, err := PublishSite(ctx, Config{
+		Repo:           repo,
+		OutDir:         outDir,
+		CacheDir:       cacheDir,
+		SiteBucket:     "test-bucket",
+		DistributionID: "DIST123",
+		S3Sync:         &AWSS3SyncClient{Client: fake},
+		CloudFront:     cf,
+		Now:            time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("PublishSite: %v", err)
+	}
+	if outcome.UploadedFiles == 0 || !outcome.Invalidated || len(cf.paths) != 1 {
+		t.Fatalf("unexpected publish outcome: %+v cf=%+v", outcome, cf.paths)
+	}
+
+	// Second publish with no content changes (only a later timestamp) should upload 0 files and skip invalidation.
+	outcome2, err := PublishSite(ctx, Config{
+		Repo:           repo,
+		OutDir:         outDir,
+		CacheDir:       cacheDir,
+		SiteBucket:     "test-bucket",
+		DistributionID: "DIST123",
+		S3Sync:         &AWSS3SyncClient{Client: fake},
+		CloudFront:     cf,
+		Now:            time.Date(2026, 12, 9, 12, 5, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("PublishSite #2: %v", err)
+	}
+	if outcome2.UploadedFiles != 0 || outcome2.Invalidated || len(cf.paths) != 1 {
+		t.Fatalf("expected zero-upload no-op on PublishSite #2, got %+v cf=%+v", outcome2, cf.paths)
+	}
+}
+
+func TestProjectFleetEventAllowlist(t *testing.T) {
+	if got := ProjectFleetEvent(RawFleetBusEvent{ID: 1, Type: "github.pr.merged", Repo: "other/private", Title: "secret"}); got != nil {
+		t.Fatalf("expected non-allowlisted repo to be rejected, got %+v", got)
+	}
+	got := ProjectFleetEvent(RawFleetBusEvent{ID: 2, Type: "github.pr.merged", Repo: "bdatdo0601/big-boi", Title: "Cutover PR"})
+	if got == nil || !got.Public || got.Kind != "github.pr.merged" {
+		t.Fatalf("expected allowlisted repo event to project, got %+v", got)
+	}
+}

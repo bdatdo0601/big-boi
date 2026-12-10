@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+bin/
+dist/
+dist-release/
+dist-site/
+build/
+.astro/
+cdk.out/
+*.tsbuildinfo
+internal/server/studiodist/*
+!internal/server/studiodist/.gitkeep
+
+# Testing & coverage
+coverage/
+
+# Environment & local secrets
+.env
+.env.*
+!.env.example
+.secret-*
+
+# OS & editor
+.DS_Store
+*.log

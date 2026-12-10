@@ -1,0 +1,880 @@
+package render
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/a-h/templ"
+	"github.com/bdatdo0601/big-boi/internal/content"
+	"github.com/bdatdo0601/big-boi/internal/media"
+	"github.com/bdatdo0601/big-boi/internal/model"
+	"github.com/bdatdo0601/big-boi/internal/render/templates"
+	"github.com/bdatdo0601/big-boi/internal/resume"
+	"github.com/bdatdo0601/big-boi/internal/store"
+)
+
+const templateEpochVersion = "v2.go.1"
+
+// BuildOptions configures one incremental SSG build run.
+type BuildOptions struct {
+	OutDir      string
+	CacheDir    string
+	Config      templates.SiteConfig
+	Changelogs  []model.ChangelogEntry
+	TypstRunner resume.TypstRunner
+	MediaStore  media.ObjectStore
+	Now         time.Time
+}
+
+// BuildReport summarizes what an incremental build wrote or skipped.
+type BuildReport struct {
+	OutDir        string   `json:"outDir"`
+	TotalRoutes   int      `json:"totalRoutes"`
+	RenderedFiles int      `json:"renderedFiles"`
+	SkippedFiles  int      `json:"skippedFiles"`
+	RemovedFiles  int      `json:"removedFiles"`
+	ChangedPaths  []string `json:"changedPaths"`
+	DurationMs    int64    `json:"durationMs"`
+}
+
+// SearchIndexEntry is emitted to /data/search-index.json for static search.
+type SearchIndexEntry struct {
+	Type    string   `json:"type"`
+	ID      string   `json:"id"`
+	Title   string   `json:"title"`
+	URL     string   `json:"url"`
+	Summary string   `json:"summary,omitempty"`
+	Tags    []string `json:"tags,omitempty"`
+}
+
+type buildManifest struct {
+	Version string            `json:"version"`
+	Hashes  map[string]string `json:"hashes"`
+}
+
+type rssFeed struct {
+	XMLName xml.Name   `xml:"rss"`
+	Version string     `xml:"version,attr"`
+	Channel rssChannel `xml:"channel"`
+}
+
+type rssChannel struct {
+	Title         string    `xml:"title"`
+	Link          string    `xml:"link"`
+	Description   string    `xml:"description"`
+	LastBuildDate string    `xml:"lastBuildDate"`
+	Items         []rssItem `xml:"item"`
+}
+
+type rssItem struct {
+	Title       string `xml:"title"`
+	Link        string `xml:"link"`
+	GUID        string `xml:"guid"`
+	PubDate     string `xml:"pubDate"`
+	Description string `xml:"description"`
+}
+
+// Builder executes incremental content-addressed static site builds.
+type Builder struct {
+	repo *store.Repository
+	md   *MarkdownRenderer
+}
+
+// NewBuilder constructs a static site Builder backed by repo.
+func NewBuilder(repo *store.Repository) *Builder {
+	return &Builder{
+		repo: repo,
+		md:   NewMarkdownRenderer(),
+	}
+}
+
+// Build incrementally renders changed routes and data files to opts.OutDir.
+func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, error) {
+	started := time.Now()
+	now := opts.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	nowISO := now.UTC().Format(time.RFC3339)
+
+	outDir := filepath.Clean(opts.OutDir)
+	cacheDir := opts.CacheDir
+	if cacheDir == "" {
+		cacheDir = filepath.Join(outDir, ".bigboi-cache")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return BuildReport{}, err
+	}
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		return BuildReport{}, err
+	}
+
+	prevManifest := loadBuildManifest(filepath.Join(cacheDir, "manifest.json"))
+	nextManifest := buildManifest{
+		Version: templateEpochVersion,
+		Hashes:  make(map[string]string),
+	}
+
+	master, _, err := b.repo.GetPortfolio(ctx)
+	if err != nil {
+		return BuildReport{}, err
+	}
+	var publicPortfolio model.PublicPortfolio
+	if master != nil {
+		publicPortfolio = model.ToPublicPortfolio(*master)
+	} else {
+		publicPortfolio = emptyPublicPortfolio(nowISO)
+	}
+
+	posts, err := b.repo.ListPosts(ctx, true)
+	if err != nil {
+		return BuildReport{}, err
+	}
+	docs, err := b.repo.ListDocs(ctx)
+	if err != nil {
+		return BuildReport{}, err
+	}
+	refs, err := b.repo.ListReferences(ctx, "public")
+	if err != nil {
+		return BuildReport{}, err
+	}
+	publicRefs := make([]model.PublicReference, 0, len(refs))
+	for _, r := range refs {
+		if pr := model.ToPublicReference(r); pr != nil {
+			publicRefs = append(publicRefs, *pr)
+		}
+	}
+	evts, err := b.repo.ListEvents(ctx, true)
+	if err != nil {
+		return BuildReport{}, err
+	}
+	publicEvents := make([]model.PublicEvent, 0, len(evts))
+	for _, e := range evts {
+		if pe := model.ToPublicEvent(e); pe != nil {
+			publicEvents = append(publicEvents, *pe)
+		}
+	}
+	artifacts, err := b.repo.ListArtifacts(ctx, "public")
+	if err != nil {
+		return BuildReport{}, err
+	}
+	artifactURLByKey := buildArtifactURLMap(artifacts)
+
+	galleryPhotos := make([]model.GalleryPhoto, 0)
+	publicAssetURLs := make(map[string]string, len(artifacts)*4)
+	for _, art := range artifacts {
+		imgURL := art.URL
+		if imgURL == "" && art.FilePath != "" {
+			imgURL = "/assets/" + filepath.Base(art.FilePath)
+		}
+		if imgURL != "" {
+			publicAssetURLs[art.AssetKey] = imgURL
+			publicAssetURLs[art.ID] = imgURL
+			if art.Title != "" {
+				publicAssetURLs[art.Title] = imgURL
+				publicAssetURLs[strings.ToLower(art.Title)] = imgURL
+				publicAssetURLs[content.Slugify(art.Title)] = imgURL
+			}
+			if art.FilePath != "" {
+				base := filepath.Base(art.FilePath)
+				publicAssetURLs[base] = imgURL
+				publicAssetURLs[strings.ToLower(base)] = imgURL
+			}
+		}
+		if art.Gallery {
+			if imgURL == "" {
+				continue
+			}
+			galleryPhotos = append(galleryPhotos, model.GalleryPhoto{Key: art.Title, URL: imgURL})
+		}
+	}
+
+	defaultResumeVariant, err := b.repo.GetPublicDefaultResume(ctx)
+	if err != nil {
+		return BuildReport{}, err
+	}
+	resumePortfolio := publicPortfolio
+	if defaultResumeVariant != nil && defaultResumeVariant.Resume != nil {
+		resumePortfolio = *defaultResumeVariant.Resume
+	}
+
+	variants, err := b.repo.ListResumeVariants(ctx)
+	if err != nil {
+		return BuildReport{}, err
+	}
+
+	renderedPosts := make([]templates.RenderedPost, 0, len(posts))
+	for _, p := range posts {
+		htmlStr, rErr := b.md.RenderHTMLWithAssets(p.Body, docs, publicAssetURLs)
+		if rErr != nil {
+			return BuildReport{}, fmt.Errorf("render post %s: %w", p.Slug, rErr)
+		}
+		pubAt := p.PublishedAt
+		if pubAt == "" {
+			pubAt = p.UpdatedAt
+		}
+		mediaURLs, thumbURL := resolvePostMedia(p, mergeAssetURLMaps(artifactURLByKey, publicAssetURLs))
+		renderedPosts = append(renderedPosts, templates.RenderedPost{
+			Post:               p,
+			HTML:               htmlStr,
+			WordCount:          WordCount(p.Body),
+			ReadingTimeMinutes: ReadingTimeMinutes(p.Body),
+			FormattedDate:      templates.FormatReadableDate(pubAt),
+			ThumbnailURL:       thumbURL,
+			MediaURLs:          mediaURLs,
+			IGShortcode:        templates.ExtractInstagramShortcode(p.ExternalURL),
+			CanonicalURL:       "https://blogs.datbdo.com/" + p.Slug,
+		})
+	}
+
+	renderedDocs := make([]templates.RenderedDoc, 0, len(docs))
+	for _, d := range docs {
+		if !d.Published {
+			continue
+		}
+		htmlStr, rErr := b.md.RenderHTMLWithAssets(d.Body, docs, publicAssetURLs)
+		if rErr != nil {
+			return BuildReport{}, fmt.Errorf("render doc %s: %w", d.Slug, rErr)
+		}
+		renderedDocs = append(renderedDocs, templates.RenderedDoc{
+			Doc:  d,
+			HTML: htmlStr,
+		})
+	}
+	docsTS := latestDocTimestamp(docs, "2026-01-01T00:00:00Z")
+	graph := content.BuildDocGraph(docs, docsTS)
+
+	mediaItems, err := b.repo.ListMediaReviews(ctx)
+	if err != nil {
+		return BuildReport{}, err
+	}
+	resolvedAssetMap := mergeAssetURLMaps(artifactURLByKey, publicAssetURLs)
+	renderedMedia := make([]templates.RenderedMediaReview, 0, len(mediaItems))
+	publicMedia := make([]model.MediaReview, 0, len(mediaItems))
+	for _, mr := range mediaItems {
+		posterURL := strings.TrimSpace(mr.PosterURL)
+		if mr.PosterAssetKey != "" {
+			if resolved := resolvedAssetMap[mr.PosterAssetKey]; resolved != "" {
+				posterURL = resolved
+			}
+		}
+		htmlStr := ""
+		if strings.TrimSpace(mr.Body) != "" {
+			renderedBody, rErr := b.md.RenderHTMLWithAssets(mr.Body, docs, publicAssetURLs)
+			if rErr != nil {
+				return BuildReport{}, fmt.Errorf("render media %s: %w", mr.Slug, rErr)
+			}
+			htmlStr = renderedBody
+		}
+		renderedMedia = append(renderedMedia, templates.RenderedMediaReview{
+			Review:    mr,
+			PosterURL: posterURL,
+			HTML:      htmlStr,
+		})
+		pubMR := mr
+		pubMR.PosterURL = posterURL
+		pubMR.SourceFilePath = ""
+		publicMedia = append(publicMedia, pubMR)
+	}
+
+	eventsTS := latestEventTimestamp(publicEvents, "2026-01-01T00:00:00Z")
+	const eventPageSize = 50
+	firstPageCount := min(len(publicEvents), eventPageSize)
+	firstFeed := model.PublicEventFeed{
+		GeneratedAt: eventsTS,
+		Events:      publicEvents[:firstPageCount],
+		TotalCount:  len(publicEvents),
+		Page:        0,
+		PageSize:    eventPageSize,
+		HasMore:     len(publicEvents) > eventPageSize,
+	}
+	if firstFeed.HasMore {
+		firstFeed.NextPageURL = "/data/events/page-1.json"
+	}
+
+	changelogs := opts.Changelogs
+	if len(changelogs) == 0 {
+		changelogs = defaultChangelogs()
+	}
+
+	hasResumePDF := false
+	if defaultResumeVariant != nil && defaultResumeVariant.PDFAssetKey != "" {
+		if art, aErr := b.repo.GetArtifactByKey(ctx, defaultResumeVariant.PDFAssetKey); aErr == nil && art != nil {
+			if rawPDF, rErr := readArtifactBytes(ctx, opts.MediaStore, *art); rErr == nil && len(rawPDF) > 0 {
+				hasResumePDF = true
+				if err := writeHashedFile(outDir, "resume.pdf", rawPDF, prevManifest, &nextManifest); err != nil {
+					return BuildReport{}, err
+				}
+			}
+		}
+	}
+	if !hasResumePDF && opts.TypstRunner != nil && resumePortfolio.Basic.Name != "" {
+		densityHint := "auto"
+		if defaultResumeVariant != nil && defaultResumeVariant.DensityHint != "" {
+			densityHint = defaultResumeVariant.DensityHint
+		}
+		resumeInputHash := sha256HexBytes([]byte(templateEpochVersion + "|" + densityHint + "|" + mustJSON(resumePortfolio)))
+		resumePDFPath := filepath.Join(outDir, "resume.pdf")
+		fittedCachePath := filepath.Join(cacheDir, "resume-fitted.json")
+		if prevManifest.Version == templateEpochVersion &&
+			prevManifest.Hashes["resume.pdf:input"] == resumeInputHash &&
+			prevManifest.Hashes["resume.pdf"] != "" {
+			if _, statErr := os.Stat(resumePDFPath); statErr == nil {
+				hasResumePDF = true
+				nextManifest.Hashes["resume.pdf"] = prevManifest.Hashes["resume.pdf"]
+				nextManifest.Hashes["resume.pdf:input"] = resumeInputHash
+				if rawFitted, fErr := os.ReadFile(fittedCachePath); fErr == nil {
+					var fitted model.PublicPortfolio
+					if uErr := json.Unmarshal(rawFitted, &fitted); uErr == nil && fitted.Basic.Name != "" {
+						resumePortfolio = fitted
+					}
+				}
+			}
+		}
+		if !hasResumePDF {
+			compiled, cErr := resume.PackSinglePageUSLetter(ctx, resumePortfolio, densityHint, opts.TypstRunner)
+			if cErr != nil {
+				if errors.Is(cErr, exec.ErrNotFound) || errors.Is(cErr, os.ErrNotExist) {
+					log.Printf("skipping /resume.pdf generation: %v", cErr)
+				} else {
+					return BuildReport{}, fmt.Errorf("compile default resume pdf: %w", cErr)
+				}
+			} else if len(compiled.PDFBytes) > 0 {
+				hasResumePDF = true
+				resumePortfolio = compiled.FittedResume
+				if err := writeHashedFile(outDir, "resume.pdf", compiled.PDFBytes, prevManifest, &nextManifest); err != nil {
+					return BuildReport{}, err
+				}
+				nextManifest.Hashes["resume.pdf:input"] = resumeInputHash
+				_ = os.WriteFile(fittedCachePath, []byte(mustJSON(compiled.FittedResume)), 0o644)
+			}
+		}
+	}
+
+	for _, rv := range variants {
+		if rv.PDFAssetKey == "" {
+			continue
+		}
+		if art, aErr := b.repo.GetArtifactByKey(ctx, rv.PDFAssetKey); aErr == nil && art != nil {
+			if rawPDF, rErr := readArtifactBytes(ctx, opts.MediaStore, *art); rErr == nil && len(rawPDF) > 0 {
+				rel := filepath.ToSlash(filepath.Join("resume", rv.Slug+".pdf"))
+				if err := writeHashedFile(outDir, rel, rawPDF, prevManifest, &nextManifest); err != nil {
+					return BuildReport{}, err
+				}
+			}
+		}
+	}
+
+	var report BuildReport
+	report.OutDir = outDir
+
+	recordWrite := func(relPath string, data []byte, hashInput string) error {
+		report.TotalRoutes++
+		written, wErr := writeRouteHashed(outDir, relPath, data, hashInput, prevManifest, &nextManifest)
+		if wErr != nil {
+			return wErr
+		}
+		if written {
+			report.RenderedFiles++
+			report.ChangedPaths = append(report.ChangedPaths, "/"+strings.TrimSuffix(relPath, "index.html"))
+		} else {
+			report.SkippedFiles++
+		}
+		return nil
+	}
+
+	renderTemplRoute := func(relPath string, hashParts any, comp templ.Component) error {
+		hashInput := templateEpochVersion + "|" + mustJSON(hashParts)
+		sum := sha256HexBytes([]byte(hashInput))
+		if prevManifest.Version == templateEpochVersion && prevManifest.Hashes[relPath] == sum {
+			if _, statErr := os.Stat(filepath.Join(outDir, filepath.FromSlash(relPath))); statErr == nil {
+				nextManifest.Hashes[relPath] = sum
+				report.TotalRoutes++
+				report.SkippedFiles++
+				return nil
+			}
+		}
+		var buf bytes.Buffer
+		if err := comp.Render(ctx, &buf); err != nil {
+			return fmt.Errorf("render %s: %w", relPath, err)
+		}
+		return recordWrite(relPath, buf.Bytes(), hashInput)
+	}
+
+	// HTML routes (directory index paths matching CloudFront router.js).
+	if err := renderTemplRoute("index.html", []any{publicPortfolio, firstFeed, galleryPhotos, opts.Config},
+		templates.HomePage(publicPortfolio, firstFeed, galleryPhotos, opts.Config)); err != nil {
+		return report, err
+	}
+	if err := renderTemplRoute("blogs/index.html", []any{posts, publicAssetURLs, opts.Config},
+		templates.BlogsPage(renderedPosts, opts.Config)); err != nil {
+		return report, err
+	}
+	for _, rp := range renderedPosts {
+		rel := "blogs/" + rp.Post.Slug + "/index.html"
+		if err := renderTemplRoute(rel, []any{rp.Post, publicAssetURLs, opts.Config}, templates.BlogPostPage(rp, opts.Config)); err != nil {
+			return report, err
+		}
+	}
+	if err := renderTemplRoute("docs/index.html", []any{docs, graph, opts.Config},
+		templates.DocsIndexPage(docs, graph, opts.Config)); err != nil {
+		return report, err
+	}
+	for _, rd := range renderedDocs {
+		rel := "docs/" + rd.Doc.Slug + "/index.html"
+		if err := renderTemplRoute(rel, []any{rd.Doc, publicAssetURLs, graph, opts.Config}, templates.DocDetailPage(rd, graph, opts.Config)); err != nil {
+			return report, err
+		}
+	}
+	if err := renderTemplRoute("changelogs/index.html", []any{changelogs, opts.Config},
+		templates.ChangelogsPage(changelogs, opts.Config)); err != nil {
+		return report, err
+	}
+	if err := renderTemplRoute("events/index.html", []any{firstFeed, opts.Config},
+		templates.EventsPage(firstFeed, opts.Config)); err != nil {
+		return report, err
+	}
+	if err := renderTemplRoute("reference/index.html", []any{publicRefs, opts.Config},
+		templates.ReferencesPage(publicRefs, opts.Config)); err != nil {
+		return report, err
+	}
+	if err := renderTemplRoute("hall-of-media/index.html", []any{publicMedia, opts.Config},
+		templates.MediaPage(renderedMedia, opts.Config)); err != nil {
+		return report, err
+	}
+	if err := renderTemplRoute("portfolio/index.html", []any{publicPortfolio, opts.Config},
+		templates.PortfolioPage(publicPortfolio, opts.Config)); err != nil {
+		return report, err
+	}
+	if err := renderTemplRoute("resume/index.html", []any{resumePortfolio, hasResumePDF, opts.Config},
+		templates.ResumePage(resumePortfolio, hasResumePDF, opts.Config)); err != nil {
+		return report, err
+	}
+	if err := renderTemplRoute("faq/index.html", []any{publicPortfolio.FAQ, opts.Config},
+		templates.FAQPage(templates.GroupFaqs(publicPortfolio.FAQ), opts.Config)); err != nil {
+		return report, err
+	}
+	if err := renderTemplRoute("share-target/index.html", opts.Config,
+		templates.ShareTargetPage(opts.Config)); err != nil {
+		return report, err
+	}
+	if err := renderTemplRoute("404.html", opts.Config, templates.NotFoundPage(opts.Config)); err != nil {
+		return report, err
+	}
+
+	// RSS XML.
+	postsTime := latestPostTime(posts, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	rssBytes, err := buildRSSXML(posts, postsTime)
+	if err != nil {
+		return report, err
+	}
+	if err := recordWrite("rss.xml", rssBytes, string(rssBytes)); err != nil {
+		return report, err
+	}
+
+	// JSON data endpoints.
+	searchIndex := buildSearchIndex(posts, docs, publicRefs, publicMedia)
+	jsonFiles := map[string]any{
+		"data/portfolio.json":     publicPortfolio,
+		"data/resume.json":        resumePortfolio,
+		"data/posts.json":         posts,
+		"data/docs.json":          docs,
+		"data/graph.json":         graph,
+		"data/references.json":    publicRefs,
+		"data/media.json":         publicMedia,
+		"data/gallery.json":       galleryPhotos,
+		"data/changelogs.json":    changelogs,
+		"data/search-index.json":  searchIndex,
+		"data/events/latest.json": firstFeed,
+	}
+	for page := 1; page*eventPageSize < len(publicEvents); page++ {
+		start := page * eventPageSize
+		end := min(start+eventPageSize, len(publicEvents))
+		hasMore := end < len(publicEvents)
+		pf := model.PublicEventFeed{
+			GeneratedAt: eventsTS,
+			Events:      publicEvents[start:end],
+			TotalCount:  len(publicEvents),
+			Page:        page,
+			PageSize:    eventPageSize,
+			HasMore:     hasMore,
+		}
+		if hasMore {
+			pf.NextPageURL = fmt.Sprintf("/data/events/page-%d.json", page+1)
+		}
+		jsonFiles[fmt.Sprintf("data/events/page-%d.json", page)] = pf
+	}
+
+	for rel, payload := range jsonFiles {
+		raw, mErr := json.MarshalIndent(payload, "", "  ")
+		if mErr != nil {
+			return report, mErr
+		}
+		raw = append(raw, '\n')
+		if err := recordWrite(rel, raw, string(raw)); err != nil {
+			return report, err
+		}
+	}
+
+	// Embedded static files and compiled assets.
+	if err := copyEmbeddedFS(StaticFS, "static", "", outDir, prevManifest, &nextManifest, &report); err != nil {
+		return report, err
+	}
+	if err := copyEmbeddedFS(AssetsFS, "assets", "assets", outDir, prevManifest, &nextManifest, &report); err != nil {
+		return report, err
+	}
+
+	// Public local-only disk artifacts -> assets/<basename>.
+	// S3-backed media artifacts carry a /media/... URL served directly by CloudFront.
+	for _, art := range artifacts {
+		if art.FilePath == "" || art.URL != "" {
+			continue
+		}
+		raw, rErr := os.ReadFile(art.FilePath)
+		if rErr != nil {
+			continue
+		}
+		rel := "assets/" + filepath.Base(art.FilePath)
+		if err := recordWrite(rel, raw, sha256HexBytes(raw)); err != nil {
+			return report, err
+		}
+	}
+
+	// Clean up stale files previously built by us that are no longer emitted.
+	for oldRel := range prevManifest.Hashes {
+		if strings.Contains(oldRel, ":") {
+			continue
+		}
+		if _, keep := nextManifest.Hashes[oldRel]; !keep {
+			_ = os.Remove(filepath.Join(outDir, filepath.FromSlash(oldRel)))
+			report.RemovedFiles++
+		}
+	}
+
+	if err := saveBuildManifest(filepath.Join(cacheDir, "manifest.json"), nextManifest); err != nil {
+		return report, err
+	}
+	report.DurationMs = time.Since(started).Milliseconds()
+	return report, nil
+}
+
+func copyEmbeddedFS(
+	fsys fs.FS,
+	srcRoot string,
+	dstPrefix string,
+	outDir string,
+	prev buildManifest,
+	next *buildManifest,
+	report *BuildReport,
+) error {
+	return fs.WalkDir(fsys, srcRoot, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel := strings.TrimPrefix(path, srcRoot+"/")
+		if strings.HasPrefix(rel, ".") || filepath.Base(rel) == ".gitkeep" {
+			return nil
+		}
+		if dstPrefix != "" {
+			rel = dstPrefix + "/" + rel
+		}
+		raw, rErr := fs.ReadFile(fsys, path)
+		if rErr != nil {
+			return rErr
+		}
+		report.TotalRoutes++
+		written, wErr := writeRouteHashed(outDir, rel, raw, sha256HexBytes(raw), prev, next)
+		if wErr != nil {
+			return wErr
+		}
+		if written {
+			report.RenderedFiles++
+			report.ChangedPaths = append(report.ChangedPaths, "/"+rel)
+		} else {
+			report.SkippedFiles++
+		}
+		return nil
+	})
+}
+
+func writeHashedFile(outDir, relPath string, data []byte, prev buildManifest, next *buildManifest) error {
+	_, err := writeRouteHashed(outDir, relPath, data, sha256HexBytes(data), prev, next)
+	return err
+}
+
+func writeRouteHashed(
+	outDir, relPath string,
+	data []byte,
+	hashInput string,
+	prev buildManifest,
+	next *buildManifest,
+) (bool, error) {
+	sum := sha256HexBytes([]byte(hashInput))
+	next.Hashes[relPath] = sum
+	target := filepath.Join(outDir, filepath.FromSlash(relPath))
+	if prev.Hashes[relPath] == sum {
+		if _, err := os.Stat(target); err == nil {
+			return false, nil
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return false, err
+	}
+	if err := os.WriteFile(target, data, 0o644); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func loadBuildManifest(path string) buildManifest {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return buildManifest{Hashes: make(map[string]string)}
+	}
+	var m buildManifest
+	if err := json.Unmarshal(raw, &m); err != nil || m.Hashes == nil {
+		return buildManifest{Hashes: make(map[string]string)}
+	}
+	return m
+}
+
+func saveBuildManifest(path string, m buildManifest) error {
+	raw, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, raw, 0o644)
+}
+
+func readArtifactBytes(ctx context.Context, mediaStore media.ObjectStore, art model.Artifact) ([]byte, error) {
+	if mediaStore != nil && (art.StorageKey != "" || art.FilePath != "") {
+		raw, _, err := mediaStore.Get(ctx, art.StorageKey, art.FilePath)
+		if err == nil && len(raw) > 0 {
+			return raw, nil
+		}
+	}
+	if art.FilePath != "" {
+		return os.ReadFile(art.FilePath)
+	}
+	return nil, os.ErrNotExist
+}
+
+func sha256HexBytes(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+func latestTimestamp(fallback string, candidates ...string) string {
+	var bestTime time.Time
+	hasBest := false
+	for _, c := range candidates {
+		s := strings.TrimSpace(c)
+		if s == "" {
+			continue
+		}
+		if t, err := time.Parse(time.RFC3339, s); err == nil {
+			if !hasBest || t.After(bestTime) {
+				bestTime = t.UTC()
+				hasBest = true
+			}
+		}
+	}
+	if hasBest {
+		return bestTime.Format(time.RFC3339)
+	}
+	return fallback
+}
+
+func latestDocTimestamp(docs []model.Doc, fallback string) string {
+	vals := make([]string, 0, len(docs))
+	for _, d := range docs {
+		if d.Published {
+			vals = append(vals, d.UpdatedAt)
+		}
+	}
+	return latestTimestamp(fallback, vals...)
+}
+
+func latestEventTimestamp(evts []model.PublicEvent, fallback string) string {
+	vals := make([]string, 0, len(evts))
+	for _, e := range evts {
+		vals = append(vals, e.Timestamp)
+	}
+	return latestTimestamp(fallback, vals...)
+}
+
+func latestPostTime(posts []model.Post, fallback time.Time) time.Time {
+	vals := make([]string, 0, len(posts)*2)
+	for _, p := range posts {
+		if p.PublishedAt != "" {
+			vals = append(vals, p.PublishedAt)
+		}
+		if p.UpdatedAt != "" {
+			vals = append(vals, p.UpdatedAt)
+		}
+	}
+	ts := latestTimestamp("", vals...)
+	if ts == "" {
+		return fallback
+	}
+	parsed, err := time.Parse(time.RFC3339, ts)
+	if err != nil {
+		return fallback
+	}
+	return parsed.UTC()
+}
+
+func mustJSON(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+func buildRSSXML(posts []model.Post, now time.Time) ([]byte, error) {
+	items := make([]rssItem, 0, len(posts))
+	for _, p := range posts {
+		pubStr := p.PublishedAt
+		if pubStr == "" {
+			pubStr = p.UpdatedAt
+		}
+		t, err := time.Parse(time.RFC3339, pubStr)
+		if err != nil {
+			t = now
+		}
+		link := "https://datbdo.com/blogs/" + p.Slug
+		desc := p.Summary
+		if desc == "" {
+			desc = p.Title
+		}
+		items = append(items, rssItem{
+			Title:       p.Title,
+			Link:        link,
+			GUID:        link,
+			PubDate:     t.UTC().Format(time.RFC1123Z),
+			Description: desc,
+		})
+	}
+	feed := rssFeed{
+		Version: "2.0",
+		Channel: rssChannel{
+			Title:         "Dat Do — Big Boi",
+			Link:          "https://datbdo.com",
+			Description:   "Articles, thoughts, and engineering notes from Dat Do.",
+			LastBuildDate: now.UTC().Format(time.RFC1123Z),
+			Items:         items,
+		},
+	}
+	body, err := xml.MarshalIndent(feed, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append([]byte(xml.Header), body...), nil
+}
+
+func buildSearchIndex(posts []model.Post, docs []model.Doc, refs []model.PublicReference, mediaItems []model.MediaReview) []SearchIndexEntry {
+	out := make([]SearchIndexEntry, 0, len(posts)+len(docs)+len(refs)+len(mediaItems))
+	for _, p := range posts {
+		out = append(out, SearchIndexEntry{
+			Type:    "post",
+			ID:      p.ID,
+			Title:   p.Title,
+			URL:     "/blogs/" + p.Slug,
+			Summary: p.Summary,
+			Tags:    p.Tags,
+		})
+	}
+	for _, d := range docs {
+		if !d.Published {
+			continue
+		}
+		out = append(out, SearchIndexEntry{
+			Type:  "doc",
+			ID:    d.ID,
+			Title: d.Title,
+			URL:   "/docs/" + d.Slug,
+			Tags:  d.Tags,
+		})
+	}
+	for _, r := range refs {
+		out = append(out, SearchIndexEntry{
+			Type:    "reference",
+			ID:      r.ID,
+			Title:   r.Title,
+			URL:     "/reference",
+			Summary: r.Description,
+			Tags:    r.Tags,
+		})
+	}
+	for _, m := range mediaItems {
+		out = append(out, SearchIndexEntry{
+			Type:    "media",
+			ID:      m.ID,
+			Title:   m.Title,
+			URL:     "/hall-of-media",
+			Summary: m.MediaType,
+			Tags:    m.Genres,
+		})
+	}
+	return out
+}
+
+func emptyPublicPortfolio(nowISO string) model.PublicPortfolio {
+	return model.PublicPortfolio{
+		SchemaVersion: "2.0.0",
+		UpdatedAt:     nowISO,
+		Basic: model.PublicBasicInfo{
+			Name:     "Big Boi",
+			Label:    "Software Engineer",
+			Email:    "",
+			Website:  "https://example.com",
+			Profiles: []model.Profile{},
+		},
+		Work:         []model.PublicWorkEntry{},
+		Volunteer:    []model.VolunteerEntry{},
+		Education:    []model.EducationEntry{},
+		Awards:       []model.AwardEntry{},
+		Publications: []model.PublicationEntry{},
+		Skills:       []model.SkillGroup{},
+		Languages:    []model.LanguageEntry{},
+		Projects:     []model.PublicProjectEntry{},
+		Interests:    []model.InterestEntry{},
+		References:   []model.EndorsementEntry{},
+		Custom: model.CustomPortfolio{
+			Affiliations: []model.Affiliation{},
+			Bio:          []string{},
+			KeywordTags:  []string{},
+			Contacts:     []model.ContactLink{},
+		},
+		FAQ:       []model.FaqEntry{},
+		Artifacts: []model.Artifact{},
+	}
+}
+
+func defaultChangelogs() []model.ChangelogEntry {
+	return []model.ChangelogEntry{
+		{
+			ID:           "v2.0.0",
+			Repo:         "bdatdo0601/big-boi",
+			Version:      "2.0.0",
+			Title:        "Big Boi v2 Go + templ + Typst Cutover",
+			BodyMarkdown: "Single Go binary with Fleet Plugin Store, incremental Go SSG, Swup transitions, and 1-page US Letter Typst resumes.",
+			ReleaseURL:   "https://github.com/bdatdo0601/big-boi/releases",
+			PublishedAt:  "2026-12-09T12:00:00Z",
+		},
+	}
+}

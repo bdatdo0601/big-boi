@@ -1,0 +1,210 @@
+var PASSTHROUGH_PREFIXES = [
+  "/assets/",
+  "/media/",
+  "/images/",
+  "/_astro/",
+  "/data/",
+  "/pagefind/",
+  "/api/",
+  "/favicon",
+  "/robots.txt",
+  "/rss.xml",
+  "/manifest.json",
+  "/sw.js",
+];
+
+var APEX_ONLY_PREFIXES = [
+  "/portfolio",
+  "/resume",
+  "/faq",
+  "/events",
+  "/hall-of-media",
+  "/changelogs",
+  "/change-logs",
+  "/documentations",
+];
+
+function startsWithAny(uri, prefixes) {
+  for (var i = 0; i < prefixes.length; i++) {
+    if (uri.indexOf(prefixes[i]) === 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function matchesSegmentPrefix(uri, prefix) {
+  return uri === prefix || uri.indexOf(prefix + "/") === 0;
+}
+
+function matchesAnySegmentPrefix(uri, prefixes) {
+  for (var i = 0; i < prefixes.length; i++) {
+    if (matchesSegmentPrefix(uri, prefixes[i])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function formatQueryString(qs) {
+  if (!qs) {
+    return "";
+  }
+  var parts = [];
+  for (var key in qs) {
+    if (Object.prototype.hasOwnProperty.call(qs, key)) {
+      var entry = qs[key];
+      if (entry && entry.multiValue) {
+        for (var j = 0; j < entry.multiValue.length; j++) {
+          parts.push(encodeURIComponent(key) + "=" + encodeURIComponent(entry.multiValue[j].value));
+        }
+      } else if (entry && entry.value !== undefined) {
+        if (entry.value === "") {
+          parts.push(encodeURIComponent(key));
+        } else {
+          parts.push(encodeURIComponent(key) + "=" + encodeURIComponent(entry.value));
+        }
+      }
+    }
+  }
+  return parts.length > 0 ? "?" + parts.join("&") : "";
+}
+
+function normalizeLegacyAliases(uri) {
+  if (uri === "/documentations" || uri === "/documentations/") {
+    return "/docs/";
+  }
+  if (uri.indexOf("/documentations/") === 0) {
+    return "/docs" + uri.slice("/documentations".length);
+  }
+  if (uri === "/change-logs" || uri === "/change-logs/") {
+    return "/changelogs/";
+  }
+  if (uri.indexOf("/change-logs/") === 0) {
+    return "/changelogs" + uri.slice("/change-logs".length);
+  }
+  return uri;
+}
+
+function toCleanHtmlPath(uri) {
+  if (uri.charAt(uri.length - 1) === "/") {
+    return uri + "index.html";
+  }
+  var lastSlash = uri.lastIndexOf("/");
+  var lastSegment = lastSlash >= 0 ? uri.slice(lastSlash + 1) : uri;
+  if (lastSegment.indexOf(".") === -1) {
+    return uri + "/index.html";
+  }
+  return uri;
+}
+
+function shouldRedirectToApexFromSubdomain(host, uri) {
+  if (
+    host !== "reference.datbdo.com" &&
+    host !== "docs.datbdo.com" &&
+    host !== "blogs.datbdo.com"
+  ) {
+    return false;
+  }
+
+  if (matchesAnySegmentPrefix(uri, APEX_ONLY_PREFIXES)) {
+    return true;
+  }
+
+  if (host === "blogs.datbdo.com") {
+    return (
+      matchesSegmentPrefix(uri, "/docs") ||
+      matchesSegmentPrefix(uri, "/reference") ||
+      matchesSegmentPrefix(uri, "/share-target")
+    );
+  }
+
+  if (host === "docs.datbdo.com") {
+    return (
+      matchesSegmentPrefix(uri, "/blogs") ||
+      matchesSegmentPrefix(uri, "/reference") ||
+      matchesSegmentPrefix(uri, "/share-target")
+    );
+  }
+
+  if (host === "reference.datbdo.com") {
+    return matchesSegmentPrefix(uri, "/blogs") || matchesSegmentPrefix(uri, "/docs");
+  }
+
+  return false;
+}
+
+function rewriteSubdomainUri(host, uri) {
+  if (host === "reference.datbdo.com") {
+    if (uri === "/share-target" || uri.indexOf("/share-target/") === 0) {
+      return uri;
+    }
+    if (uri === "/") {
+      return "/reference/";
+    }
+    if (uri.indexOf("/reference/") === 0 || uri === "/reference") {
+      return uri;
+    }
+    return "/reference" + uri;
+  }
+
+  if (host === "docs.datbdo.com") {
+    if (uri === "/") {
+      return "/docs/";
+    }
+    if (uri.indexOf("/docs/") === 0 || uri === "/docs") {
+      return uri;
+    }
+    return "/docs" + uri;
+  }
+
+  if (host === "blogs.datbdo.com") {
+    if (uri === "/") {
+      return "/blogs/";
+    }
+    if (uri.indexOf("/blogs/") === 0 || uri === "/blogs") {
+      return uri;
+    }
+    return "/blogs" + uri;
+  }
+
+  return uri;
+}
+
+function handler(event) {
+  var request = event.request;
+  var hostHeader = request.headers && request.headers.host;
+  var host = hostHeader && hostHeader.value ? hostHeader.value.toLowerCase() : "";
+  var uri = request.uri || "/";
+  var query = formatQueryString(request.querystring);
+
+  if (host === "www.datbdo.com") {
+    return {
+      statusCode: 301,
+      statusDescription: "Moved Permanently",
+      headers: {
+        location: { value: "https://datbdo.com" + uri + query },
+      },
+    };
+  }
+
+  if (startsWithAny(uri, PASSTHROUGH_PREFIXES)) {
+    return request;
+  }
+
+  var normalizedUri = normalizeLegacyAliases(uri);
+
+  if (shouldRedirectToApexFromSubdomain(host, normalizedUri)) {
+    return {
+      statusCode: 302,
+      statusDescription: "Found",
+      headers: {
+        location: { value: "https://datbdo.com" + normalizedUri + query },
+      },
+    };
+  }
+
+  var rewritten = rewriteSubdomainUri(host, normalizedUri);
+  request.uri = toCleanHtmlPath(rewritten);
+  return request;
+}

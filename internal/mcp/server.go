@@ -1,0 +1,1024 @@
+// Package mcp implements the Streamable HTTP MCP server for Big Boi.
+package mcp
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/bdatdo0601/big-boi/internal/content"
+	"github.com/bdatdo0601/big-boi/internal/ingest"
+	"github.com/bdatdo0601/big-boi/internal/media"
+	"github.com/bdatdo0601/big-boi/internal/model"
+	"github.com/bdatdo0601/big-boi/internal/publish"
+	"github.com/bdatdo0601/big-boi/internal/resume"
+	"github.com/bdatdo0601/big-boi/internal/store"
+)
+
+// Deps supplies dependencies for Big Boi MCP tool execution.
+type Deps struct {
+	Repo             *store.Repository
+	ObsidianPostsDir string
+	MediaDir         string
+	MediaStore       media.ObjectStore
+	PublishConfig    publish.Config
+	FleetEmitter     publish.FleetEventEmitter
+	TypstRunner      resume.TypstRunner
+	HTTPClient       *http.Client
+	OnStudioEvent    func(eventType, dataJSON string)
+}
+
+type rpcRequest struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params,omitempty"`
+}
+
+type rpcResponse struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Result  any             `json:"result,omitempty"`
+	Error   *rpcError       `json:"error,omitempty"`
+}
+
+type rpcError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+type toolDefinition struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	InputSchema map[string]any `json:"inputSchema"`
+}
+
+// Handler returns an http.Handler serving Streamable HTTP JSON-RPC 2.0 MCP requests at /mcp.
+func Handler(deps Deps) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"name":      "big-boi",
+				"version":   "2.0.0",
+				"transport": "streamable-http",
+			})
+			return
+		}
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		var req rpcRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, rpcResponse{
+				JSONRPC: "2.0",
+				Error:   &rpcError{Code: -32700, Message: "invalid JSON"},
+			})
+			return
+		}
+
+		// JSON-RPC notifications have no ID.
+		if strings.HasPrefix(req.Method, "notifications/") {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+
+		switch req.Method {
+		case "initialize":
+			writeJSON(w, http.StatusOK, rpcResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Result: map[string]any{
+					"protocolVersion": "2025-03-26",
+					"capabilities": map[string]any{
+						"tools": map[string]any{},
+					},
+					"serverInfo": map[string]any{
+						"name":    "big-boi",
+						"version": "2.0.0",
+					},
+				},
+			})
+		case "ping":
+			writeJSON(w, http.StatusOK, rpcResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Result:  map[string]any{},
+			})
+		case "tools/list":
+			writeJSON(w, http.StatusOK, rpcResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Result: map[string]any{
+					"tools": toolCatalog(),
+				},
+			})
+		case "tools/call":
+			var params struct {
+				Name      string          `json:"name"`
+				Arguments json.RawMessage `json:"arguments"`
+			}
+			if err := json.Unmarshal(req.Params, &params); err != nil {
+				writeJSON(w, http.StatusOK, rpcResponse{
+					JSONRPC: "2.0",
+					ID:      req.ID,
+					Error:   &rpcError{Code: -32602, Message: "invalid tools/call params"},
+				})
+				return
+			}
+			res, isErr := callTool(r.Context(), deps, params.Name, params.Arguments)
+			writeJSON(w, http.StatusOK, rpcResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Result: map[string]any{
+					"content": []map[string]any{{"type": "text", "text": res}},
+					"isError": isErr,
+				},
+			})
+		default:
+			writeJSON(w, http.StatusOK, rpcResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Error:   &rpcError{Code: -32601, Message: "method not found: " + req.Method},
+			})
+		}
+	})
+}
+
+func toolCatalog() []toolDefinition {
+	return []toolDefinition{
+		{
+			Name:        "bigboi_search",
+			Description: "Full-text search across Big Boi posts, docs, references, resume variants, and artifacts.",
+			InputSchema: objSchema(map[string]any{
+				"query": map[string]any{"type": "string"},
+				"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 50},
+			}, "query"),
+		},
+		{
+			Name:        "bigboi_list_posts",
+			Description: "List blog posts and thoughts, optionally filtering to published only.",
+			InputSchema: objSchema(map[string]any{
+				"publishedOnly": map[string]any{"type": "boolean"},
+			}),
+		},
+		{
+			Name:        "bigboi_get_post",
+			Description: "Fetch one post by ID or slug.",
+			InputSchema: objSchema(map[string]any{
+				"idOrSlug": map[string]any{"type": "string"},
+			}, "idOrSlug"),
+		},
+		{
+			Name:        "bigboi_upsert_post",
+			Description: "Create or update a blog post/thought in Studio store (defaults to published=false draft).",
+			InputSchema: objSchema(map[string]any{
+				"id":        map[string]any{"type": "string"},
+				"title":     map[string]any{"type": "string"},
+				"slug":      map[string]any{"type": "string"},
+				"kind":      map[string]any{"type": "string", "enum": []string{"article", "thought"}},
+				"summary":   map[string]any{"type": "string"},
+				"tags":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"body":      map[string]any{"type": "string"},
+				"published": map[string]any{"type": "boolean"},
+			}, "title", "body"),
+		},
+		{
+			Name:        "bigboi_delete_post",
+			Description: "Delete a blog post or thought by ID or slug (and remove its ungraduated Obsidian draft file if present).",
+			InputSchema: objSchema(map[string]any{
+				"idOrSlug": map[string]any{"type": "string"},
+			}, "idOrSlug"),
+		},
+		{
+			Name:        "bigboi_delete_artifact",
+			Description: "Delete an artifact record by ID or asset:// key and remove its stored media object.",
+			InputSchema: objSchema(map[string]any{
+				"idOrAssetKey": map[string]any{"type": "string"},
+			}, "idOrAssetKey"),
+		},
+		{
+			Name:        "bigboi_list_references",
+			Description: "List saved references/bookmarks, optionally filtered by visibility.",
+			InputSchema: objSchema(map[string]any{
+				"visibility": map[string]any{"type": "string", "enum": []string{"private", "public"}},
+			}),
+		},
+		{
+			Name:        "bigboi_save_reference",
+			Description: "Save a URL or note to Big Boi references (private by default) with automatic metadata extraction.",
+			InputSchema: objSchema(map[string]any{
+				"url":        map[string]any{"type": "string"},
+				"title":      map[string]any{"type": "string"},
+				"notes":      map[string]any{"type": "string"},
+				"category":   map[string]any{"type": "string"},
+				"tags":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"visibility": map[string]any{"type": "string", "enum": []string{"private", "public"}},
+			}),
+		},
+		{
+			Name:        "bigboi_get_portfolio",
+			Description: "Read the master portfolio JSON including private brag evidence.",
+			InputSchema: objSchema(map[string]any{}),
+		},
+		{
+			Name:        "bigboi_upsert_portfolio",
+			Description: "Update master portfolio JSON or append private evidence to a work/project entry.",
+			InputSchema: objSchema(map[string]any{
+				"portfolioJson": map[string]any{"type": "string"},
+				"appendEvidence": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"targetType": map[string]any{"type": "string", "enum": []string{"work", "project"}},
+						"targetId":   map[string]any{"type": "string"},
+						"evidence":   map[string]any{"type": "object"},
+					},
+				},
+			}),
+		},
+		{
+			Name:        "bigboi_list_resume_variants",
+			Description: "List saved tailored US Letter resume variants.",
+			InputSchema: objSchema(map[string]any{}),
+		},
+		{
+			Name:        "bigboi_upsert_resume_variant",
+			Description: "Create or update a tailored resume variant (with optional JD, overrides, hidden_ids, density_hint).",
+			InputSchema: objSchema(map[string]any{
+				"id":              map[string]any{"type": "string"},
+				"slug":            map[string]any{"type": "string"},
+				"name":            map[string]any{"type": "string"},
+				"targetCompany":   map[string]any{"type": "string"},
+				"roleTitle":       map[string]any{"type": "string"},
+				"job_description": map[string]any{"type": "string"},
+				"prompt":          map[string]any{"type": "string"},
+				"isPublicDefault": map[string]any{"type": "boolean"},
+				"hidden_ids":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"density_hint":    map[string]any{"type": "string", "enum": []string{"auto", "comfortable", "balanced", "compact"}},
+				"overrides":       map[string]any{"type": "object"},
+			}, "name"),
+		},
+		{
+			Name:        "bigboi_render_resume_pdf",
+			Description: "Pack and compile a guaranteed 1-page US Letter Typst PDF for a resume variant (or inline JD).",
+			InputSchema: objSchema(map[string]any{
+				"variantId":       map[string]any{"type": "string"},
+				"company":         map[string]any{"type": "string"},
+				"roleTitle":       map[string]any{"type": "string"},
+				"job_description": map[string]any{"type": "string"},
+				"prompt":          map[string]any{"type": "string"},
+				"density_hint":    map[string]any{"type": "string", "enum": []string{"auto", "comfortable", "balanced", "compact"}},
+				"isPublicDefault": map[string]any{"type": "boolean"},
+			}),
+		},
+		{
+			Name:        "bigboi_publish_site",
+			Description: "Build incremental Go SSG output and publish to S3 + CloudFront + AppSync Events. Requires confirmPublic=true.",
+			InputSchema: objSchema(map[string]any{
+				"confirmPublic": map[string]any{"type": "boolean"},
+			}, "confirmPublic"),
+		},
+		{
+			Name:        "bigboi_list_events",
+			Description: "List Big Boi projected events (both public events and items awaiting private review).",
+			InputSchema: objSchema(map[string]any{
+				"publicOnly": map[string]any{"type": "boolean"},
+			}),
+		},
+		{
+			Name:        "bigboi_curate_event",
+			Description: "Promote a private-review event to public (publishes live via AppSync), demote it, edit its fields, or dismiss/delete it.",
+			InputSchema: objSchema(map[string]any{
+				"id":      map[string]any{"type": "string"},
+				"action":  map[string]any{"type": "string", "enum": []string{"promote", "demote", "delete", "update"}},
+				"public":  map[string]any{"type": "boolean"},
+				"title":   map[string]any{"type": "string"},
+				"summary": map[string]any{"type": "string"},
+				"kind":    map[string]any{"type": "string"},
+				"tags":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			}, "id"),
+		},
+		{
+			Name:        "bigboi_list_event_rules",
+			Description: "List Fleet -> Big Boi event projection curation rules.",
+			InputSchema: objSchema(map[string]any{}),
+		},
+		{
+			Name:        "bigboi_upsert_event_rule",
+			Description: "Create or update an event curation rule (auto_public, private_review, or ignore).",
+			InputSchema: objSchema(map[string]any{
+				"id":           map[string]any{"type": "string"},
+				"name":         map[string]any{"type": "string"},
+				"enabled":      map[string]any{"type": "boolean"},
+				"matchMode":    map[string]any{"type": "string", "enum": []string{"glob", "regex"}},
+				"source":       map[string]any{"type": "string"},
+				"typePattern":  map[string]any{"type": "string"},
+				"repo":         map[string]any{"type": "string"},
+				"titlePattern": map[string]any{"type": "string"},
+				"action":       map[string]any{"type": "string", "enum": []string{"auto_public", "private_review", "ignore"}},
+				"allowPrivate":     map[string]any{"type": "boolean"},
+				"publicKind":       map[string]any{"type": "string"},
+				"promoteToThought": map[string]any{"type": "boolean"},
+				"priority":         map[string]any{"type": "integer"},
+				"tags":             map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			}, "name", "action"),
+		},
+		{
+			Name:        "bigboi_delete_event_rule",
+			Description: "Delete an event curation rule by ID.",
+			InputSchema: objSchema(map[string]any{
+				"id": map[string]any{"type": "string"},
+			}, "id"),
+		},
+		{
+			Name:        "bigboi_list_media",
+			Description: "List Hall of Media reviews and watchlist items, optionally filtered by status or mediaType.",
+			InputSchema: objSchema(map[string]any{
+				"status":    map[string]any{"type": "string", "enum": []string{"queued", "started", "consumed"}},
+				"mediaType": map[string]any{"type": "string"},
+			}),
+		},
+	}
+}
+
+func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessage) (string, bool) {
+	if len(rawArgs) == 0 {
+		rawArgs = []byte("{}")
+	}
+	nowISO := time.Now().UTC().Format(time.RFC3339)
+
+	switch name {
+	case "bigboi_search":
+		var in struct {
+			Query string `json:"query"`
+			Limit int    `json:"limit"`
+		}
+		if err := json.Unmarshal(rawArgs, &in); err != nil || strings.TrimSpace(in.Query) == "" {
+			return `{"error":"query is required"}`, true
+		}
+		hits, err := deps.Repo.KnowledgeSearch(ctx, in.Query, in.Limit)
+		if err != nil {
+			return errJSON(err), true
+		}
+		return prettyJSON(map[string]any{"hits": hits}), false
+
+	case "bigboi_list_posts":
+		var in struct {
+			PublishedOnly bool `json:"publishedOnly"`
+		}
+		_ = json.Unmarshal(rawArgs, &in)
+		posts, err := deps.Repo.ListPosts(ctx, in.PublishedOnly)
+		if err != nil {
+			return errJSON(err), true
+		}
+		return prettyJSON(map[string]any{"posts": posts}), false
+
+	case "bigboi_get_post":
+		var in struct {
+			IDOrSlug string `json:"idOrSlug"`
+		}
+		if err := json.Unmarshal(rawArgs, &in); err != nil || in.IDOrSlug == "" {
+			return `{"error":"idOrSlug is required"}`, true
+		}
+		p, err := deps.Repo.GetPost(ctx, in.IDOrSlug)
+		if err != nil {
+			return errJSON(err), true
+		}
+		if p == nil {
+			return `{"error":"post not found"}`, true
+		}
+		return prettyJSON(p), false
+
+	case "bigboi_upsert_post":
+		var in struct {
+			ID        string   `json:"id"`
+			Title     string   `json:"title"`
+			Slug      string   `json:"slug"`
+			Kind      string   `json:"kind"`
+			Summary   string   `json:"summary"`
+			Tags      []string `json:"tags"`
+			Body      string   `json:"body"`
+			Published bool     `json:"published"`
+		}
+		if err := json.Unmarshal(rawArgs, &in); err != nil || strings.TrimSpace(in.Title) == "" {
+			return `{"error":"title is required"}`, true
+		}
+		id := in.ID
+		if id == "" {
+			id = "post-" + randHex(6)
+		}
+		slug := content.Slugify(in.Slug)
+		if in.Slug == "" {
+			slug = content.Slugify(in.Title)
+		}
+		kind := in.Kind
+		if kind == "" {
+			kind = "article"
+		}
+		status := "draft"
+		pubAt := ""
+		if in.Published {
+			status = "published"
+			pubAt = nowISO
+		}
+		post := model.Post{
+			ID:                    id,
+			Slug:                  slug,
+			Title:                 in.Title,
+			Kind:                  kind,
+			Source:                "studio",
+			Status:                status,
+			Published:             in.Published,
+			Summary:               in.Summary,
+			Tags:                  in.Tags,
+			Body:                  in.Body,
+			PublishedAt:           pubAt,
+			UpdatedAt:             nowISO,
+			GiscusEnabled:         true,
+			HasUnpublishedChanges: true,
+		}
+		saved, err := deps.Repo.UpsertPost(ctx, post)
+		if err != nil {
+			return errJSON(err), true
+		}
+		emitStudio(deps, "post.updated", saved.ToStudioPost())
+		return prettyJSON(saved), false
+
+	case "bigboi_delete_post":
+		var in struct {
+			IDOrSlug string `json:"idOrSlug"`
+		}
+		if err := json.Unmarshal(rawArgs, &in); err != nil || strings.TrimSpace(in.IDOrSlug) == "" {
+			return `{"error":"idOrSlug is required"}`, true
+		}
+		existing, err := deps.Repo.GetPost(ctx, strings.TrimSpace(in.IDOrSlug))
+		if err != nil {
+			return errJSON(err), true
+		}
+		if existing == nil {
+			return `{"error":"post not found"}`, true
+		}
+		if err := deps.Repo.DeletePost(ctx, existing.ID); err != nil {
+			return errJSON(err), true
+		}
+		if !existing.Published && strings.TrimSpace(existing.SourceFilePath) != "" {
+			if err := content.MoveOrDeleteDraftFile(existing.SourceFilePath, ""); err != nil {
+				return errJSON(err), true
+			}
+		}
+		emitStudio(deps, "post.deleted", map[string]any{"id": existing.ID})
+		return prettyJSON(map[string]any{"deleted": true, "id": existing.ID}), false
+
+	case "bigboi_delete_artifact":
+		var in struct {
+			IDOrAssetKey string `json:"idOrAssetKey"`
+		}
+		if err := json.Unmarshal(rawArgs, &in); err != nil || strings.TrimSpace(in.IDOrAssetKey) == "" {
+			return `{"error":"idOrAssetKey is required"}`, true
+		}
+		existing, err := deps.Repo.GetArtifactByKey(ctx, strings.TrimSpace(in.IDOrAssetKey))
+		if err != nil {
+			return errJSON(err), true
+		}
+		if existing == nil {
+			return `{"error":"artifact not found"}`, true
+		}
+		if err := deps.Repo.DeleteArtifact(ctx, existing.ID); err != nil {
+			return errJSON(err), true
+		}
+		if deps.MediaStore != nil {
+			if err := deps.MediaStore.Delete(ctx, existing.StorageKey, existing.FilePath); err != nil {
+				return errJSON(err), true
+			}
+		}
+		emitStudio(deps, "artifact.updated", map[string]any{"id": existing.ID, "deleted": true})
+		return prettyJSON(map[string]any{"deleted": true, "id": existing.ID}), false
+
+	case "bigboi_list_references":
+		var in struct {
+			Visibility string `json:"visibility"`
+		}
+		_ = json.Unmarshal(rawArgs, &in)
+		refs, err := deps.Repo.ListReferences(ctx, in.Visibility)
+		if err != nil {
+			return errJSON(err), true
+		}
+		return prettyJSON(map[string]any{"references": refs}), false
+
+	case "bigboi_save_reference":
+		var in struct {
+			URL        string   `json:"url"`
+			Title      string   `json:"title"`
+			Notes      string   `json:"notes"`
+			Category   string   `json:"category"`
+			Tags       []string `json:"tags"`
+			Visibility string   `json:"visibility"`
+		}
+		if err := json.Unmarshal(rawArgs, &in); err != nil {
+			return errJSON(err), true
+		}
+		vis := in.Visibility
+		if vis != "public" {
+			vis = "private"
+		}
+		var meta ingest.URLMetadata
+		if in.URL != "" {
+			meta = ingest.ResolveURLMetadata(ctx, in.URL, deps.HTTPClient)
+		}
+		title := in.Title
+		if title == "" {
+			title = meta.Title
+		}
+		if title == "" {
+			title = in.URL
+		}
+		if title == "" {
+			title = "Saved Note"
+		}
+		ref, err := deps.Repo.UpsertReference(ctx, model.Reference{
+			ID:          "ref-" + randHex(6),
+			URL:         in.URL,
+			Title:       title,
+			Description: meta.Description,
+			Notes:       in.Notes,
+			ImageURL:    meta.ImageURL,
+			Tags:        in.Tags,
+			Category:    in.Category,
+			Source:      "assistant",
+			ReadState:   "unread",
+			Visibility:  vis,
+			CreatedAt:   nowISO,
+			UpdatedAt:   nowISO,
+		})
+		if err != nil {
+			return errJSON(err), true
+		}
+		emitStudio(deps, "reference.saved", ref.ToStudioReference())
+		return prettyJSON(ref), false
+
+	case "bigboi_get_portfolio":
+		mp, hash, err := deps.Repo.GetPortfolio(ctx)
+		if err != nil {
+			return errJSON(err), true
+		}
+		if mp == nil {
+			return `{"portfolio":null,"message":"No master portfolio initialized yet"}`, false
+		}
+		return prettyJSON(map[string]any{"portfolio": mp, "contentHash": hash}), false
+
+	case "bigboi_upsert_portfolio":
+		var in struct {
+			PortfolioJSON  string `json:"portfolioJson"`
+			AppendEvidence *struct {
+				TargetType string             `json:"targetType"`
+				TargetID   string             `json:"targetId"`
+				Evidence   model.EvidenceItem `json:"evidence"`
+			} `json:"appendEvidence"`
+		}
+		if err := json.Unmarshal(rawArgs, &in); err != nil {
+			return errJSON(err), true
+		}
+		if in.PortfolioJSON != "" {
+			var mp model.MasterPortfolio
+			if err := json.Unmarshal([]byte(in.PortfolioJSON), &mp); err != nil {
+				return errJSON(err), true
+			}
+			mp.UpdatedAt = nowISO
+			hash, err := deps.Repo.SavePortfolio(ctx, mp)
+			if err != nil {
+				return errJSON(err), true
+			}
+			emitStudio(deps, "portfolio.updated", map[string]string{"contentHash": hash})
+			return prettyJSON(map[string]any{"updated": true, "contentHash": hash}), false
+		}
+		if in.AppendEvidence != nil {
+			mp, _, err := deps.Repo.GetPortfolio(ctx)
+			if err != nil || mp == nil {
+				return `{"updated":false,"reason":"No master portfolio initialized"}`, true
+			}
+			switch in.AppendEvidence.TargetType {
+			case "work":
+				for i := range mp.Work {
+					if mp.Work[i].ID == in.AppendEvidence.TargetID {
+						mp.Work[i].Evidence = append(mp.Work[i].Evidence, in.AppendEvidence.Evidence)
+					}
+				}
+			case "project":
+				for i := range mp.Projects {
+					if mp.Projects[i].ID == in.AppendEvidence.TargetID {
+						mp.Projects[i].Evidence = append(mp.Projects[i].Evidence, in.AppendEvidence.Evidence)
+					}
+				}
+			}
+			mp.UpdatedAt = nowISO
+			hash, err := deps.Repo.SavePortfolio(ctx, *mp)
+			if err != nil {
+				return errJSON(err), true
+			}
+			emitStudio(deps, "portfolio.updated", map[string]string{"contentHash": hash})
+			return prettyJSON(map[string]any{"updated": true, "contentHash": hash}), false
+		}
+		return `{"updated":false,"reason":"Provide portfolioJson or appendEvidence"}`, true
+
+	case "bigboi_list_resume_variants":
+		variants, err := deps.Repo.ListResumeVariants(ctx)
+		if err != nil {
+			return errJSON(err), true
+		}
+		return prettyJSON(map[string]any{"variants": variants}), false
+
+	case "bigboi_upsert_resume_variant":
+		var rv model.ResumeVariant
+		if err := json.Unmarshal(rawArgs, &rv); err != nil {
+			return errJSON(err), true
+		}
+		if rv.ID == "" {
+			rv.ID = "rv-" + randHex(6)
+		}
+		if rv.Slug == "" {
+			rv.Slug = content.Slugify(rv.Name)
+		}
+		if rv.CreatedAt == "" {
+			rv.CreatedAt = nowISO
+		}
+		rv.UpdatedAt = nowISO
+		saved, err := deps.Repo.UpsertResumeVariant(ctx, rv)
+		if err != nil {
+			return errJSON(err), true
+		}
+		return prettyJSON(saved), false
+
+	case "bigboi_render_resume_pdf":
+		var in struct {
+			VariantID       string `json:"variantId"`
+			Company         string `json:"company"`
+			RoleTitle       string `json:"roleTitle"`
+			JobDescription  string `json:"job_description"`
+			Prompt          string `json:"prompt"`
+			DensityHint     string `json:"density_hint"`
+			IsPublicDefault bool   `json:"isPublicDefault"`
+		}
+		if err := json.Unmarshal(rawArgs, &in); err != nil {
+			return errJSON(err), true
+		}
+		mp, baseHash, err := deps.Repo.GetPortfolio(ctx)
+		if err != nil || mp == nil {
+			return `{"error":"Master portfolio not initialized"}`, true
+		}
+		var variant model.ResumeVariant
+		if in.VariantID != "" {
+			existing, gErr := deps.Repo.GetResumeVariant(ctx, in.VariantID)
+			if gErr != nil {
+				return errJSON(gErr), true
+			}
+			if existing == nil {
+				return `{"error":"resume variant not found"}`, true
+			}
+			variant = *existing
+		} else {
+			id := "rv-" + randHex(6)
+			name := strings.TrimSpace(in.Company + " " + in.RoleTitle)
+			if name == "" {
+				name = "Tailored " + id
+			}
+			variant = model.ResumeVariant{
+				ID:              id,
+				Slug:            content.Slugify(name + "-" + id),
+				Name:            name,
+				TargetCompany:   in.Company,
+				RoleTitle:       in.RoleTitle,
+				JobDescription:  in.JobDescription,
+				Prompt:          in.Prompt,
+				IsPublicDefault: in.IsPublicDefault,
+				DensityHint:     in.DensityHint,
+				CreatedAt:       nowISO,
+			}
+		}
+		if in.JobDescription != "" {
+			variant.JobDescription = in.JobDescription
+		}
+		if in.DensityHint != "" {
+			variant.DensityHint = in.DensityHint
+		}
+		merged := resume.MergeVariant(*mp, variant)
+		compiled, err := resume.PackSinglePageUSLetter(ctx, merged, variant.DensityHint, deps.TypstRunner)
+		if err != nil {
+			return errJSON(err), true
+		}
+		var (
+			pdfPath    string
+			storageKey string
+		)
+		if deps.MediaStore != nil {
+			stored, sErr := deps.MediaStore.Put(ctx, media.PutInput{
+				Category:    media.CategoryResumes,
+				Visibility:  "private",
+				VariantID:   variant.ID,
+				Ext:         ".pdf",
+				ContentType: "application/pdf",
+				Data:        compiled.PDFBytes,
+			})
+			if sErr != nil {
+				return errJSON(sErr), true
+			}
+			storageKey = stored.StorageKey
+			pdfPath = stored.LocalPath
+		} else {
+			if err := os.MkdirAll(deps.MediaDir, 0o755); err != nil {
+				return errJSON(err), true
+			}
+			pdfPath = filepath.Join(deps.MediaDir, "resume-"+variant.ID+".pdf")
+			if err := os.WriteFile(pdfPath, compiled.PDFBytes, 0o644); err != nil {
+				return errJSON(err), true
+			}
+		}
+		assetKey := "asset://resume-" + variant.ID + ".pdf"
+		vis := "private"
+		if variant.IsPublicDefault {
+			vis = "public"
+		}
+		if _, err := deps.Repo.SaveArtifact(ctx, model.Artifact{
+			ID:         "resume-" + variant.ID,
+			AssetKey:   assetKey,
+			Kind:       "pdf",
+			Title:      variant.Name,
+			FilePath:   pdfPath,
+			StorageKey: storageKey,
+			MimeType:   "application/pdf",
+			Visibility: vis,
+			CreatedAt:  nowISO,
+		}); err != nil {
+			return errJSON(err), true
+		}
+		variant.BasePortfolioHash = baseHash
+		variant.Resume = &compiled.FittedResume
+		variant.PDFAssetKey = assetKey
+		variant.PageCount = compiled.PageCount
+		variant.UpdatedAt = nowISO
+		saved, err := deps.Repo.UpsertResumeVariant(ctx, variant)
+		if err != nil {
+			return errJSON(err), true
+		}
+		emitStudio(deps, "resume.generated", saved.ToStudioResumeVersion(compiled.FittedResume))
+		return prettyJSON(map[string]any{
+			"id":        saved.ID,
+			"slug":      saved.Slug,
+			"pageCount": saved.PageCount,
+			"pdfPath":   pdfPath,
+			"assetKey":  assetKey,
+			"paperSize": "us-letter",
+		}), false
+
+	case "bigboi_publish_site":
+		var in struct {
+			ConfirmPublic bool `json:"confirmPublic"`
+		}
+		_ = json.Unmarshal(rawArgs, &in)
+		if !in.ConfirmPublic {
+			return `{"published":false,"reason":"Explicit confirmPublic: true is required before publishing publicly."}`, false
+		}
+		pubCfg := deps.PublishConfig
+		pubCfg.Repo = deps.Repo
+		if pubCfg.FleetEmitter == nil {
+			pubCfg.FleetEmitter = deps.FleetEmitter
+		}
+		outcome, err := publish.PublishSite(ctx, pubCfg)
+		if err != nil {
+			return errJSON(err), true
+		}
+		emitStudio(deps, "site.published", outcome)
+		return prettyJSON(outcome), false
+
+	case "bigboi_list_events":
+		var in struct {
+			PublicOnly bool `json:"publicOnly"`
+		}
+		_ = json.Unmarshal(rawArgs, &in)
+		evts, err := deps.Repo.ListEvents(ctx, in.PublicOnly)
+		if err != nil {
+			return errJSON(err), true
+		}
+		return prettyJSON(evts), false
+
+	case "bigboi_curate_event":
+		var in struct {
+			ID      string   `json:"id"`
+			Action  string   `json:"action"`
+			Public  *bool    `json:"public"`
+			Title   *string  `json:"title"`
+			Summary *string  `json:"summary"`
+			Kind    *string  `json:"kind"`
+			Tags    []string `json:"tags"`
+		}
+		if err := json.Unmarshal(rawArgs, &in); err != nil || strings.TrimSpace(in.ID) == "" {
+			return `{"error":"id is required"}`, true
+		}
+		id := strings.TrimSpace(in.ID)
+		if strings.ToLower(strings.TrimSpace(in.Action)) == "delete" {
+			if err := deps.Repo.DeleteEvent(ctx, id); err != nil {
+				return errJSON(err), true
+			}
+			emitStudio(deps, "event.deleted", map[string]string{"id": id})
+			return prettyJSON(map[string]any{"deleted": true, "id": id}), false
+		}
+		existing, err := deps.Repo.GetEvent(ctx, id)
+		if err != nil {
+			return errJSON(err), true
+		}
+		if existing == nil {
+			return `{"error":"event not found"}`, true
+		}
+		switch strings.ToLower(strings.TrimSpace(in.Action)) {
+		case "promote":
+			existing.Public = true
+			existing.RuleAction = model.EventRuleActionAutoPublic
+		case "demote":
+			existing.Public = false
+			existing.RuleAction = model.EventRuleActionPrivateReview
+		}
+		if in.Public != nil {
+			existing.Public = *in.Public
+			if *in.Public {
+				existing.RuleAction = model.EventRuleActionAutoPublic
+			} else {
+				existing.RuleAction = model.EventRuleActionPrivateReview
+			}
+		}
+		if in.Title != nil {
+			existing.Title = strings.TrimSpace(*in.Title)
+		}
+		if in.Summary != nil {
+			existing.Summary = strings.TrimSpace(*in.Summary)
+		}
+		if in.Kind != nil {
+			existing.Kind = strings.TrimSpace(*in.Kind)
+		}
+		if in.Tags != nil {
+			existing.Tags = in.Tags
+		}
+		saved, err := deps.Repo.UpsertEvent(ctx, *existing)
+		if err != nil {
+			return errJSON(err), true
+		}
+		emitStudio(deps, "event.projected", saved)
+		livePublished := false
+		if saved.Public && deps.PublishConfig.AppSync != nil {
+			if pe := model.ToPublicEvent(saved); pe != nil {
+				pubCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				err := deps.PublishConfig.AppSync.Publish(pubCtx, "/public/events", map[string]any{
+					"kind":  "public.event",
+					"event": *pe,
+				})
+				cancel()
+				livePublished = err == nil
+			}
+		}
+		return prettyJSON(map[string]any{"event": saved, "livePublished": livePublished}), false
+
+	case "bigboi_list_event_rules":
+		rules, err := deps.Repo.ListEventRules(ctx)
+		if err != nil {
+			return errJSON(err), true
+		}
+		return prettyJSON(rules), false
+
+	case "bigboi_upsert_event_rule":
+		var in struct {
+			ID               string   `json:"id"`
+			Name             string   `json:"name"`
+			Enabled          *bool    `json:"enabled"`
+			MatchMode        string   `json:"matchMode"`
+			Source           string   `json:"source"`
+			TypePattern      string   `json:"typePattern"`
+			Repo             string   `json:"repo"`
+			TitlePattern     string   `json:"titlePattern"`
+			Action           string   `json:"action"`
+			AllowPrivate     bool     `json:"allowPrivate"`
+			PublicKind       string   `json:"publicKind"`
+			PromoteToThought bool     `json:"promoteToThought"`
+			Priority         int      `json:"priority"`
+			Tags             []string `json:"tags"`
+		}
+		if err := json.Unmarshal(rawArgs, &in); err != nil {
+			return `{"error":"invalid arguments"}`, true
+		}
+		enabled := true
+		if in.Enabled != nil {
+			enabled = *in.Enabled
+		}
+		ruleID := strings.TrimSpace(in.ID)
+		if ruleID == "" {
+			ruleID = "rule-" + randHex(6)
+		}
+		rule := model.EventRule{
+			ID:               ruleID,
+			Name:             strings.TrimSpace(in.Name),
+			Enabled:          enabled,
+			MatchMode:        strings.ToLower(strings.TrimSpace(in.MatchMode)),
+			Source:           strings.TrimSpace(in.Source),
+			TypePattern:      strings.TrimSpace(in.TypePattern),
+			Repo:             strings.TrimSpace(in.Repo),
+			TitlePattern:     strings.TrimSpace(in.TitlePattern),
+			Action:           strings.TrimSpace(in.Action),
+			AllowPrivate:     in.AllowPrivate,
+			PublicKind:       strings.TrimSpace(in.PublicKind),
+			PromoteToThought: in.PromoteToThought,
+			Priority:         in.Priority,
+			Tags:             in.Tags,
+		}
+		if err := publish.ValidateEventRule(rule); err != nil {
+			return errJSON(err), true
+		}
+		saved, err := deps.Repo.UpsertEventRule(ctx, rule)
+		if err != nil {
+			return errJSON(err), true
+		}
+		return prettyJSON(saved), false
+
+	case "bigboi_delete_event_rule":
+		var in struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(rawArgs, &in); err != nil || strings.TrimSpace(in.ID) == "" {
+			return `{"error":"id is required"}`, true
+		}
+		id := strings.TrimSpace(in.ID)
+		if err := deps.Repo.DeleteEventRule(ctx, id); err != nil {
+			return errJSON(err), true
+		}
+		return prettyJSON(map[string]any{"deleted": true, "id": id}), false
+
+	case "bigboi_list_media":
+		var in struct {
+			Status    string `json:"status"`
+			MediaType string `json:"mediaType"`
+		}
+		_ = json.Unmarshal(rawArgs, &in)
+		items, err := deps.Repo.ListMediaReviews(ctx)
+		if err != nil {
+			return errJSON(err), true
+		}
+		filtered := make([]model.MediaReview, 0, len(items))
+		for _, item := range items {
+			if in.Status != "" && !strings.EqualFold(item.Status, strings.TrimSpace(in.Status)) {
+				continue
+			}
+			if in.MediaType != "" && !strings.EqualFold(item.MediaType, strings.TrimSpace(in.MediaType)) {
+				continue
+			}
+			filtered = append(filtered, item)
+		}
+		return prettyJSON(map[string]any{"media": filtered}), false
+
+	default:
+		return fmt.Sprintf(`{"error":"unknown tool: %s"}`, name), true
+	}
+}
+
+func objSchema(props map[string]any, required ...string) map[string]any {
+	out := map[string]any{
+		"type":       "object",
+		"properties": props,
+	}
+	if len(required) > 0 {
+		out["required"] = required
+	}
+	return out
+}
+
+func emitStudio(deps Deps, eventType string, payload any) {
+	if deps.OnStudioEvent == nil {
+		return
+	}
+	b, _ := json.Marshal(payload)
+	deps.OnStudioEvent(eventType, string(b))
+}
+
+func randHex(nBytes int) string {
+	b := make([]byte, nBytes)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func prettyJSON(v any) string {
+	b, _ := json.MarshalIndent(v, "", "  ")
+	return string(b)
+}
+
+func errJSON(err error) string {
+	b, _ := json.Marshal(map[string]string{"error": err.Error()})
+	return string(b)
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}

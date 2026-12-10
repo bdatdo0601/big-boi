@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://big-boi.local/schemas/resume_variant.schema.json",
+  "title": "ResumeVariant",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "slug", "name", "updated_at"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "slug": { "type": "string", "minLength": 1 },
+    "name": { "type": "string", "minLength": 1 },
+    "targetCompany": { "type": "string" },
+    "roleTitle": { "type": "string" },
+    "job_description": { "type": "string" },
+    "prompt": { "type": "string" },
+    "isPublicDefault": { "type": "boolean" },
+    "overrides": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "label": { "type": "string" },
+        "summary": { "type": "string" },
+        "workHighlights": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        },
+        "projectOrder": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "skillOrder": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "hidden_ids": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "density_hint": {
+      "type": "string",
+      "enum": ["auto", "comfortable", "balanced", "compact"]
+    },
+    "basePortfolioHash": { "type": "string" },
+    "resume": { "type": "object" },
+    "pdfAssetKey": { "type": "string" },
+    "pageCount": { "type": "integer", "minimum": 1 },
+    "createdAt": { "type": "string", "minLength": 1 },
+    "updated_at": { "type": "string", "minLength": 1 }
+  }
+}

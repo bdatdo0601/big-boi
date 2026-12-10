@@ -1,0 +1,61 @@
+name: Emergency Static Publish (Escape Hatch)
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: "Target stage (staging or prod)"
+        required: true
+        default: "prod"
+        type: choice
+        options:
+          - staging
+          - prod
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12.28.0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: "pnpm"
+
+      - name: Configure AWS Credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_PUBLISHER_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Migrate S3 SQLite backup and build static site
+        run: |
+          pnpm install --frozen-lockfile
+          make generate
+          BACKUP_BUCKET="big-private-backup-${{ inputs.stage }}"
+          aws s3 cp "s3://${BACKUP_BUCKET}/bootstrap/bigboi.db" /tmp/bigboi.db --region us-east-1
+          go run ./cmd/big-boi migrate --from /tmp/bigboi.db --local --data-dir /tmp/bigboi-local
+          go run ./cmd/big-boi build --local --data-dir /tmp/bigboi-local --out /tmp/public-dist
+
+      - name: Sync to S3 (preserving legacy media) and invalidate CloudFront
+        run: |
+          BUCKET="big-public-site-${{ inputs.stage }}"
+          aws s3 sync /tmp/public-dist "s3://${BUCKET}" --delete --exclude "images/*"
+          if [ -n "${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }}" ]; then
+            aws cloudfront create-invalidation \
+              --distribution-id "${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }}" \
+              --paths "/*"
+          fi

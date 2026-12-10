@@ -1,0 +1,550 @@
+import {
+  Activity,
+  Bookmark,
+  Briefcase,
+  FileText,
+  Film,
+  Images,
+  Lock,
+  MessageSquare,
+  Rocket,
+  ScrollText,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import {
+  getAuthStatus,
+  getPortfolio,
+  listArtifacts,
+  listCuratedEvents,
+  listEventRules,
+  listMediaReviews,
+  listPosts,
+  listPublicEventsPreview,
+  listReferences,
+  listResumes,
+  publishSiteNow,
+  type AuthMeResponse,
+} from "./api/client.js";
+import type {
+  Artifact,
+  CuratedEvent,
+  EventRule,
+  MasterPortfolio,
+  MediaReview,
+  PostDocument,
+  PublicEvent,
+  Reference,
+  ResumeVersion,
+} from "./api/schema.js";
+import { AssistantPanel, type StudioEmbedContext } from "./components/AssistantPanel.js";
+import { BlogEditorView } from "./components/BlogEditorView.js";
+import { EventCuratorView } from "./components/EventCuratorView.js";
+import { GalleryView } from "./components/GalleryView.js";
+import { MediaView } from "./components/MediaView.js";
+import { PortfolioView } from "./components/PortfolioView.js";
+import { ReferencesEventsView } from "./components/ReferencesEventsView.js";
+import { ResumeStudioView } from "./components/ResumeStudioView.js";
+
+type StudioTab = "posts" | "media" | "gallery" | "portfolio" | "resumes" | "references" | "events";
+
+export function App() {
+  const [auth, setAuth] = useState<AuthMeResponse | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [activeTab, setActiveTab] = useState<StudioTab>("posts");
+  const [selectedPostId, setSelectedPostId] = useState<string | null>(null);
+  const [selectedResumeId, setSelectedResumeId] = useState<string | null>(null);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [sseConnected, setSseConnected] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [statusBanner, setStatusBanner] = useState<string>("");
+  const [statusError, setStatusError] = useState<string>("");
+
+  const [posts, setPosts] = useState<PostDocument[]>([]);
+  const [portfolio, setPortfolio] = useState<MasterPortfolio | null>(null);
+  const [artifacts, setArtifacts] = useState<Artifact[]>([]);
+  const [resumes, setResumes] = useState<ResumeVersion[]>([]);
+  const [references, setReferences] = useState<Reference[]>([]);
+  const [events, setEvents] = useState<PublicEvent[]>([]);
+  const [curatedEvents, setCuratedEvents] = useState<CuratedEvent[]>([]);
+  const [eventRules, setEventRules] = useState<EventRule[]>([]);
+  const [mediaReviews, setMediaReviews] = useState<MediaReview[]>([]);
+  const suppressEventsSseUntilRef = useRef<number>(0);
+
+  const applyCuratedEventsUpdate = useCallback((nextCurated: CuratedEvent[]) => {
+    setCuratedEvents(nextCurated);
+    const nextPreview: PublicEvent[] = [];
+
+    for (const ev of nextCurated) {
+      if (!ev.public) {
+        continue;
+      }
+
+      nextPreview.push({
+        id: ev.id,
+        type: ev.kind,
+        source: ev.source,
+        title: ev.title,
+        summary: ev.summary,
+        url: ev.url,
+        tags: ev.tags,
+        timestamp: ev.timestamp,
+      });
+    }
+
+    setEvents(nextPreview);
+  }, []);
+
+  const markLocalEventMutation = useCallback(() => {
+    suppressEventsSseUntilRef.current = Date.now() + 1500;
+  }, []);
+
+  const refreshEventsOnly = useCallback(async () => {
+    const [nextEvents, nextCuratedEvents, nextEventRules] = await Promise.all([
+      listPublicEventsPreview(),
+      listCuratedEvents(),
+      listEventRules(),
+    ]);
+
+    setEvents(nextEvents);
+    setCuratedEvents(nextCuratedEvents);
+    setEventRules(nextEventRules);
+  }, []);
+
+  const refreshAll = useCallback(async () => {
+    const [
+      nextPosts,
+      nextPortfolio,
+      nextArtifacts,
+      nextResumes,
+      nextRefs,
+      nextEvents,
+      nextCuratedEvents,
+      nextEventRules,
+      nextMedia,
+    ] = await Promise.all([
+      listPosts(),
+      getPortfolio(),
+      listArtifacts(),
+      listResumes(),
+      listReferences(),
+      listPublicEventsPreview(),
+      listCuratedEvents(),
+      listEventRules(),
+      listMediaReviews(),
+    ]);
+
+    setPosts(nextPosts);
+    setPortfolio(nextPortfolio);
+    setArtifacts(nextArtifacts);
+    setResumes(nextResumes);
+    setReferences(nextRefs);
+    setEvents(nextEvents);
+    setCuratedEvents(nextCuratedEvents);
+    setEventRules(nextEventRules);
+    setMediaReviews(nextMedia);
+  }, []);
+
+  useEffect(() => {
+    void getAuthStatus().then((status) => {
+      setAuth(status);
+      setAuthChecked(true);
+
+      if (status !== null) {
+        void refreshAll();
+      }
+    });
+  }, [refreshAll]);
+
+  useEffect(() => {
+    if (auth === null) {
+      return;
+    }
+
+    let sseEventsTimer: ReturnType<typeof setTimeout> | null = null;
+
+    function handleEventsSse(): void {
+      if (Date.now() < suppressEventsSseUntilRef.current) {
+        return;
+      }
+
+      if (sseEventsTimer !== null) {
+        clearTimeout(sseEventsTimer);
+      }
+
+      sseEventsTimer = setTimeout(() => {
+        sseEventsTimer = null;
+        void refreshEventsOnly();
+      }, 250);
+    }
+
+    const source = new EventSource("/api/sse");
+    source.addEventListener("ready", () => setSseConnected(true));
+    source.addEventListener("post.updated", () => void refreshAll());
+    source.addEventListener("post.deleted", () => void refreshAll());
+    source.addEventListener("media.updated", () => void refreshAll());
+    source.addEventListener("obsidian.synced", () => void refreshAll());
+    source.addEventListener("artifact.updated", () => void refreshAll());
+    source.addEventListener("reference.saved", () => void refreshAll());
+    source.addEventListener("portfolio.updated", () => void refreshAll());
+    source.addEventListener("resume.generated", () => void refreshAll());
+    source.addEventListener("site.published", () => void refreshAll());
+    source.addEventListener("event.projected", handleEventsSse);
+    source.addEventListener("event.deleted", handleEventsSse);
+    source.onerror = () => setSseConnected(false);
+
+    return () => {
+      if (sseEventsTimer !== null) {
+        clearTimeout(sseEventsTimer);
+      }
+
+      source.close();
+    };
+  }, [auth, refreshAll, refreshEventsOnly]);
+
+  const embedContext = useMemo<StudioEmbedContext>(() => {
+    const origin =
+      typeof window !== "undefined" ? window.location.origin : "https://bigboi.fleet.datbdo.com";
+
+    if (activeTab === "posts") {
+      const post = posts.find((p) => p.frontmatter.id === selectedPostId) ?? posts[0];
+
+      return {
+        plugin: "big-boi",
+        view: "studio_posts",
+        title: post !== undefined ? post.frontmatter.title : "Posts & Thoughts",
+        url: origin,
+        entity_id: post?.frontmatter.id,
+        summary: post?.frontmatter.summary ?? post?.bodyMdx.slice(0, 240),
+      };
+    }
+
+    if (activeTab === "resumes") {
+      const rv = resumes.find((r) => r.id === selectedResumeId) ?? resumes[0];
+
+      return {
+        plugin: "big-boi",
+        view: "studio_resumes",
+        title: rv !== undefined ? rv.name || rv.slug : "US Letter Resume Studio",
+        url: origin,
+        entity_id: rv?.id,
+        summary: rv?.jdText?.slice(0, 240),
+      };
+    }
+
+    if (activeTab === "gallery") {
+      return {
+        plugin: "big-boi",
+        view: "studio_gallery",
+        title: "Gallery & Images",
+        url: origin,
+        summary: `${String(artifacts.length)} stored artifacts`,
+      };
+    }
+
+    if (activeTab === "portfolio") {
+      return {
+        plugin: "big-boi",
+        view: "studio_portfolio",
+        title: portfolio?.basic.name ?? "Master Portfolio",
+        url: origin,
+        entity_id: "master",
+        summary: portfolio?.basic.summary,
+      };
+    }
+
+    if (activeTab === "media") {
+      return {
+        plugin: "big-boi",
+        view: "studio_media",
+        title: "Hall of Media",
+        url: origin,
+        summary: `${String(mediaReviews.length)} tracked media items`,
+      };
+    }
+
+    if (activeTab === "events") {
+      return {
+        plugin: "big-boi",
+        view: "studio_events",
+        title: "Events & Filter Rules",
+        url: origin,
+        summary: `${String(eventRules.length)} filter rules, ${String(curatedEvents.length)} stored events`,
+      };
+    }
+
+    return {
+      plugin: "big-boi",
+      view: "studio_references",
+      title: "References",
+      url: origin,
+      summary: `${String(references.length)} saved references, ${String(events.length)} public events`,
+    };
+  }, [
+    activeTab,
+    posts,
+    selectedPostId,
+    resumes,
+    selectedResumeId,
+    portfolio,
+    artifacts.length,
+    mediaReviews.length,
+    references.length,
+    events.length,
+    eventRules.length,
+    curatedEvents.length,
+  ]);
+
+  async function handlePublish() {
+    setPublishing(true);
+    setStatusBanner("");
+    setStatusError("");
+
+    try {
+      const outcome = await publishSiteNow();
+      setStatusBanner(
+        `Published ${String(outcome.bundle.exportedPosts)} posts, ${String(outcome.bundle.exportedDocs)} docs, ${String(outcome.bundle.exportedReferences)} refs (${String(outcome.uploadedFiles)} files${outcome.invalidated ? ", CloudFront invalidated" : ""}).`,
+      );
+      await refreshAll();
+    } catch (error) {
+      setStatusError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPublishing(false);
+    }
+  }
+
+  if (!authChecked) {
+    return (
+      <main className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">
+        Checking Pocket ID session...
+      </main>
+    );
+  }
+
+  if (auth === null) {
+    return (
+      <main className="flex min-h-screen flex-col items-center justify-center gap-4 p-6">
+        <Lock className="h-8 w-8 text-primary" />
+        <h1 className="text-xl font-bold text-primary">Big Boi Private Studio</h1>
+        <p className="text-sm text-muted-foreground">
+          Authenticate with your Passkey via Pocket ID on the Fleet mesh.
+        </p>
+        <a
+          href="/auth/login"
+          className="rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90"
+        >
+          Sign in with Pocket ID
+        </a>
+      </main>
+    );
+  }
+
+  const fleetUrl = auth.fleetUrl;
+
+  return (
+    <div className="min-h-screen overflow-x-hidden bg-background text-input">
+      <header className="border-b border-border bg-muted/95 px-4 py-3 shadow-sm">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <span className="text-base font-bold tracking-tight text-primary">Big Boi Studio</span>
+            <span
+              className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                sseConnected
+                  ? "border-success bg-popover text-input"
+                  : "border-border bg-popover text-muted-foreground"
+              }`}
+            >
+              {sseConnected ? "Live SSE" : "Connecting"}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setAssistantOpen((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-popover px-3 py-1.5 text-xs font-semibold text-popover-foreground hover:border-primary"
+            >
+              <MessageSquare className="h-3.5 w-3.5 text-primary" />
+              Fleet Assistant
+            </button>
+            <button
+              type="button"
+              disabled={publishing}
+              onClick={() => void handlePublish()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+            >
+              <Rocket className="h-3.5 w-3.5" />
+              {publishing ? "Publishing..." : "Publish Public Site"}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <nav className="border-b border-border bg-popover/70 px-4">
+        <div className="mx-auto flex max-w-7xl gap-2 overflow-x-auto py-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab("posts")}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded px-3 py-1.5 text-xs font-semibold ${
+              activeTab === "posts"
+                ? "bg-muted text-primary"
+                : "text-muted-foreground hover:text-primary"
+            }`}
+          >
+            <FileText className="h-3.5 w-3.5" />
+            Posts &amp; Thoughts
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("media")}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded px-3 py-1.5 text-xs font-semibold ${
+              activeTab === "media"
+                ? "bg-muted text-primary"
+                : "text-muted-foreground hover:text-primary"
+            }`}
+          >
+            <Film className="h-3.5 w-3.5" />
+            Hall of Media
+            {mediaReviews.length > 0 && (
+              <span className="rounded-full border border-border bg-popover px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                {String(mediaReviews.length)}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("gallery")}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded px-3 py-1.5 text-xs font-semibold ${
+              activeTab === "gallery"
+                ? "bg-muted text-primary"
+                : "text-muted-foreground hover:text-primary"
+            }`}
+          >
+            <Images className="h-3.5 w-3.5" />
+            Gallery &amp; Images
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("portfolio")}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded px-3 py-1.5 text-xs font-semibold ${
+              activeTab === "portfolio"
+                ? "bg-muted text-primary"
+                : "text-muted-foreground hover:text-primary"
+            }`}
+          >
+            <Briefcase className="h-3.5 w-3.5" />
+            Portfolio &amp; Artifacts
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("resumes")}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded px-3 py-1.5 text-xs font-semibold ${
+              activeTab === "resumes"
+                ? "bg-muted text-primary"
+                : "text-muted-foreground hover:text-primary"
+            }`}
+          >
+            <ScrollText className="h-3.5 w-3.5" />
+            US Letter Resume Studio
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("references")}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded px-3 py-1.5 text-xs font-semibold ${
+              activeTab === "references"
+                ? "bg-muted text-primary"
+                : "text-muted-foreground hover:text-primary"
+            }`}
+          >
+            <Bookmark className="h-3.5 w-3.5" />
+            References
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("events")}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded px-3 py-1.5 text-xs font-semibold ${
+              activeTab === "events"
+                ? "bg-muted text-primary"
+                : "text-muted-foreground hover:text-primary"
+            }`}
+          >
+            <Activity className="h-3.5 w-3.5" />
+            Events &amp; Rules
+            {eventRules.length > 0 && (
+              <span className="rounded-full border border-border bg-popover px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                {String(eventRules.length)}
+              </span>
+            )}
+          </button>
+        </div>
+      </nav>
+
+      <main className="mx-auto max-w-7xl space-y-4 p-4">
+        {statusBanner.length > 0 && (
+          <div className="break-words rounded border border-success bg-card px-3 py-2 text-xs text-input [overflow-wrap:anywhere]">
+            {statusBanner}
+          </div>
+        )}
+        {statusError.length > 0 && (
+          <div className="break-words rounded border border-destructive bg-card px-3 py-2 text-xs text-destructive [overflow-wrap:anywhere]">
+            {statusError}
+          </div>
+        )}
+
+        {activeTab === "posts" && (
+          <BlogEditorView
+            posts={posts}
+            artifacts={artifacts}
+            selectedId={selectedPostId}
+            onSelectId={setSelectedPostId}
+            onRefresh={refreshAll}
+            onToast={(message) => setStatusBanner(message)}
+          />
+        )}
+        {activeTab === "media" && (
+          <MediaView
+            media={mediaReviews}
+            onRefresh={refreshAll}
+            onToast={(message) => setStatusBanner(message)}
+          />
+        )}
+        {activeTab === "gallery" && <GalleryView artifacts={artifacts} onRefresh={refreshAll} />}
+        {activeTab === "portfolio" && (
+          <PortfolioView portfolio={portfolio} artifacts={artifacts} onRefresh={refreshAll} />
+        )}
+        {activeTab === "resumes" && (
+          <ResumeStudioView
+            resumes={resumes}
+            selectedId={selectedResumeId}
+            onSelectId={setSelectedResumeId}
+            onRefresh={refreshAll}
+          />
+        )}
+        {activeTab === "references" && (
+          <ReferencesEventsView references={references} onRefresh={refreshAll} />
+        )}
+        {activeTab === "events" && (
+          <EventCuratorView
+            events={curatedEvents}
+            publicEvents={events}
+            rules={eventRules}
+            onEventsChange={applyCuratedEventsUpdate}
+            onPublicEventsChange={setEvents}
+            onRulesChange={setEventRules}
+            onRefreshEvents={refreshEventsOnly}
+            onPostPromoted={refreshAll}
+            onLocalEventMutation={markLocalEventMutation}
+            onToast={(message) => setStatusBanner(message)}
+          />
+        )}
+      </main>
+
+      <AssistantPanel
+        open={assistantOpen}
+        fleetUrl={fleetUrl}
+        embedContext={embedContext}
+        onClose={() => setAssistantOpen(false)}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,101 @@
+package templates
+
+import (
+	"fmt"
+	"github.com/bdatdo0601/big-boi/internal/model"
+)
+
+templ DocGraphCard(graph model.DocGraph) {
+	<div class="rounded-lg border border-border bg-card p-4 shadow-md">
+		<div class="mb-2 flex items-center justify-between text-xs text-muted-foreground">
+			<span>Knowledge Graph ({ fmt.Sprintf("%d", len(graph.Nodes)) } notes)</span>
+			<span>Click any node to open</span>
+		</div>
+		<svg data-doc-graph viewBox="0 0 400 320" class="h-72 w-full rounded border border-border bg-popover">
+			for _, edge := range computeEdges(graph) {
+				<line
+					data-graph-edge
+					data-source={ edge.Source }
+					data-target={ edge.Target }
+					x1={ edge.X1 }
+					y1={ edge.Y1 }
+					x2={ edge.X2 }
+					y2={ edge.Y2 }
+					stroke="var(--border)"
+					stroke-width="1.2"
+				></line>
+			}
+			for _, node := range computeNodes(graph) {
+				<a href={ templ.SafeURL("/docs/" + node.Slug) }>
+					<g data-graph-node={ node.ID } class="cursor-pointer">
+						<circle cx={ node.X } cy={ node.Y } r="6" fill="var(--secondary)"></circle>
+						<text x={ node.X } y={ node.Y } dy="18" text-anchor="middle" fill="var(--input)" font-size="10">
+							{ node.Title }
+						</text>
+					</g>
+				</a>
+			}
+		</svg>
+	</div>
+}
+
+templ DocsIndexPage(docs []model.Doc, graph model.DocGraph, cfg SiteConfig) {
+	@Layout(PageMeta{
+		Title:       "Documentations — Dat Do",
+		Description: "Interlinked documentation and architecture notes.",
+		CurrentPath: "/docs",
+		EmbedJSON:   BuildEmbedJSON("docs", "Documentation & Architecture Garden", "/docs", "", "Digital garden docs and wikilink graph"),
+	}, cfg) {
+		<div class="fn-headings space-y-8">
+			<header class="space-y-2">
+				<h1 class="text-4xl font-bold text-primary">Documentation &amp; Architecture Garden</h1>
+				<h4 class="text-lg text-success">Interlinked notes with build-time wikilink graph resolution</h4>
+			</header>
+			@DocGraphCard(graph)
+			<section class="grid grid-cols-1 gap-3 md:grid-cols-2">
+				for _, doc := range docs {
+					<a
+						href={ templ.SafeURL("/docs/" + doc.Slug) }
+						class="rounded-lg border border-border bg-card p-4 shadow-md transition-colors hover:border-primary"
+					>
+						<span class="text-xs font-bold uppercase tracking-wider text-primary">{ doc.Category }</span>
+						<h2 class="mt-1 text-lg font-bold text-input">{ doc.Title }</h2>
+					</a>
+				}
+			</section>
+		</div>
+	}
+}
+
+templ DocDetailPage(rd RenderedDoc, graph model.DocGraph, cfg SiteConfig) {
+	@Layout(PageMeta{
+		Title:       rd.Doc.Title + " — Docs",
+		Description: rd.Doc.Title,
+		CurrentPath: "/docs/" + rd.Doc.Slug,
+		EmbedJSON:   BuildEmbedJSON("doc", rd.Doc.Title, "/docs/"+rd.Doc.Slug, rd.Doc.ID, "Section: "+rd.Doc.Category),
+	}, cfg) {
+		<div class="fn-headings space-y-6">
+			<div class="flex items-center justify-between text-sm text-muted-foreground">
+				<a href="/docs" class="font-medium text-primary underline hover:opacity-80">← All Docs</a>
+				<span>Section: { rd.Doc.Category }</span>
+			</div>
+			<article class="space-y-4 rounded-lg border border-border bg-card p-6 shadow-xl">
+				<h1 class="text-3xl font-bold text-primary">{ rd.Doc.Title }</h1>
+				<div class="prose-content">
+					@templ.Raw(rd.HTML)
+				</div>
+			</article>
+			@DocGraphCard(graph)
+		</div>
+	}
+}
+
+func computeNodes(graph model.DocGraph) []GraphNodePos {
+	nodes, _ := ComputeGraphLayout(graph)
+	return nodes
+}
+
+func computeEdges(graph model.DocGraph) []GraphEdgePos {
+	_, edges := ComputeGraphLayout(graph)
+	return edges
+}

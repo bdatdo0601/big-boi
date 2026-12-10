@@ -1,0 +1,42 @@
+import Swup from "swup";
+
+import { initBlogsIsland } from "./blogs.js";
+import { initEventsIsland } from "./events.js";
+import { initGraphIsland } from "./graph.js";
+import { initHeader } from "./header.js";
+import { initMediaIsland } from "./media.js";
+import { initMeshBanner, postCurrentEmbedContext } from "./mesh.js";
+import { initReferencesIsland } from "./references.js";
+import { initShareAndComments } from "./share.js";
+import { initHomePhysics } from "./spring.js";
+
+function initPageIslands(): void {
+  initHeader();
+  initHomePhysics();
+  initBlogsIsland();
+  initMediaIsland();
+  initReferencesIsland();
+  initEventsIsland();
+  initGraphIsland();
+  initShareAndComments();
+  initMeshBanner();
+  postCurrentEmbedContext();
+}
+
+function boot(): void {
+  initPageIslands();
+
+  const swup = new Swup({
+    containers: ["#swup"],
+  });
+
+  swup.hooks.on("page:view", () => {
+    initPageIslands();
+  });
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", boot, { once: true });
+} else {
+  boot();
+}

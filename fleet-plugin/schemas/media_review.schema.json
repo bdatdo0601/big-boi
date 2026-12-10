@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://big-boi.local/schemas/media_review.schema.json",
+  "title": "MediaReview",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "slug", "title", "mediaType", "status", "updatedAt"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "slug": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+    "title": { "type": "string", "minLength": 1 },
+    "mediaType": { "type": "string", "minLength": 1 },
+    "tags": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "genres": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "ended": { "type": "boolean" },
+    "rating": { "type": "string" },
+    "ratingValue": { "type": "number" },
+    "priority": { "type": "integer" },
+    "addedDate": { "type": "string" },
+    "consumed": { "type": "boolean" },
+    "started": { "type": "boolean" },
+    "status": {
+      "type": "string",
+      "enum": ["queued", "started", "consumed"]
+    },
+    "body": { "type": "string" },
+    "posterUrl": { "type": "string" },
+    "posterAssetKey": { "type": "string" },
+    "posterStatus": {
+      "type": "string",
+      "enum": ["", "found", "not_found", "manual"]
+    },
+    "sourceFilePath": { "type": "string" },
+    "contentHash": { "type": "string" },
+    "updatedAt": { "type": "string", "minLength": 1 }
+  }
+}

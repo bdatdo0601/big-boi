@@ -1,0 +1,606 @@
+import { z } from "zod";
+
+import {
+  ArtifactSchema,
+  MasterPortfolioSchema,
+  MediaReviewSchema,
+  ObsidianSyncResultSchema,
+  PostDocumentSchema,
+  PublicEventSchema,
+  CuratedEventSchema,
+  EventRuleSchema,
+  EventRulesReapplySummarySchema,
+  type CuratedEvent,
+  type EventRule,
+  type EventRuleAction,
+  type EventRuleMatchMode,
+  type EventRulesReapplySummary,
+  type MediaReview,
+  type ObsidianSyncResult,
+  ReferenceSchema,
+  ResumeVersionSchema,
+  type Artifact,
+  type MasterPortfolio,
+  type PostDocument,
+  type PublicEvent,
+  type Reference,
+  type ResumeOverrides,
+  type ResumeVersion,
+} from "./schema.js";
+
+const AuthMeSchema = z.object({
+  authenticated: z.boolean(),
+  fleetUrl: z.string().default("https://fleet.datbdo.com"),
+  user: z
+    .object({
+      sub: z.string(),
+      email: z.string().optional(),
+      name: z.string().optional(),
+    })
+    .nullable(),
+});
+
+export type AuthMeResponse = z.infer<typeof AuthMeSchema>;
+
+const PostsListSchema = z.object({ posts: z.array(PostDocumentSchema) });
+const PostSingleSchema = z.object({ post: PostDocumentSchema });
+
+const PortfolioGetSchema = z.object({
+  portfolio: MasterPortfolioSchema.nullable(),
+  contentHash: z.string().nullable(),
+});
+
+const ArtifactsListSchema = z.object({ artifacts: z.array(ArtifactSchema) });
+const ArtifactSingleSchema = z.object({ artifact: ArtifactSchema });
+const ArtifactDeleteSchema = z.object({ ok: z.boolean(), id: z.string() });
+
+const MediaGCReportSchema = z.object({
+  scanned: z.number(),
+  orphanCount: z.number(),
+  cleanedCount: z.number(),
+  dryRun: z.boolean(),
+  orphanKeys: z.array(z.string()),
+});
+
+const MediaGCResponseSchema = z.object({ report: MediaGCReportSchema });
+
+export type MediaGCReport = z.infer<typeof MediaGCReportSchema>;
+
+const ResumesListSchema = z.object({ resumes: z.array(ResumeVersionSchema) });
+const ResumeTailorResultSchema = z.object({ version: ResumeVersionSchema });
+const ReferencesListSchema = z.object({ references: z.array(ReferenceSchema) });
+const ReferenceSingleSchema = z.object({ reference: ReferenceSchema });
+const EventsPreviewSchema = z.object({ events: z.array(PublicEventSchema) });
+
+const PublishResultSchema = z.object({
+  uploadedFiles: z.number(),
+  invalidated: z.boolean(),
+  bundle: z.object({
+    exportedPosts: z.number(),
+    exportedDocs: z.number(),
+    exportedReferences: z.number(),
+    exportedEvents: z.number(),
+    exportedMedia: z.number().optional(),
+  }),
+});
+
+export type PublishResult = z.infer<typeof PublishResultSchema>;
+
+export interface PostBadge {
+  readonly label: string;
+  readonly tone: "green" | "amber" | "slate" | "zinc";
+}
+
+export function resolvePostBadge(post: PostDocument): PostBadge {
+  if (post.frontmatter.status === "archived") {
+    return { label: "Archived", tone: "zinc" };
+  }
+
+  if (post.frontmatter.publish && post.frontmatter.status === "published") {
+    return post.hasUnpublishedChanges
+      ? { label: "Unpublished Changes", tone: "amber" }
+      : { label: "Published", tone: "green" };
+  }
+
+  return { label: "Draft", tone: "slate" };
+}
+
+const ApiErrorBodySchema = z.object({
+  error: z.string().optional(),
+});
+
+async function fetchJson<T>(url: string, schema: z.ZodType<T>, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, {
+    credentials: "include",
+    ...init,
+  });
+
+  if (!response.ok) {
+    let detail = "";
+
+    try {
+      const parsedErr = ApiErrorBodySchema.safeParse(await response.json());
+
+      if (parsedErr.success && parsedErr.data.error !== undefined) {
+        detail = `: ${parsedErr.data.error}`;
+      }
+    } catch {
+      detail = "";
+    }
+
+    throw new Error(`Request ${url} failed (${String(response.status)})${detail}`);
+  }
+
+  return schema.parse(await response.json());
+}
+
+export async function getAuthStatus(): Promise<AuthMeResponse | null> {
+  const response = await fetch("/auth/me", { credentials: "include" });
+
+  if (response.status === 401) {
+    return null;
+  }
+
+  if (!response.ok) {
+    throw new Error(`Auth check failed (${String(response.status)})`);
+  }
+
+  return AuthMeSchema.parse(await response.json());
+}
+
+export async function listPosts(): Promise<PostDocument[]> {
+  return (await fetchJson("/api/posts", PostsListSchema)).posts;
+}
+
+export async function createPost(input: {
+  readonly title: string;
+  readonly kind: "article" | "thought";
+  readonly bodyMdx: string;
+  readonly tags: readonly string[];
+  readonly summary?: string | undefined;
+}): Promise<PostDocument> {
+  return (
+    await fetchJson("/api/posts", PostSingleSchema, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    })
+  ).post;
+}
+
+export async function updatePost(
+  id: string,
+  patch: {
+    readonly title?: string | undefined;
+    readonly summary?: string | undefined;
+    readonly tags?: readonly string[] | undefined;
+    readonly status?: "draft" | "published" | "archived" | undefined;
+    readonly publish?: boolean | undefined;
+    readonly giscusEnabled?: boolean | undefined;
+    readonly bodyMdx?: string | undefined;
+  },
+): Promise<PostDocument> {
+  return (
+    await fetchJson(`/api/posts/${encodeURIComponent(id)}`, PostSingleSchema, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(patch),
+    })
+  ).post;
+}
+
+export async function deletePost(id: string): Promise<void> {
+  await fetchJson(
+    `/api/posts/${encodeURIComponent(id)}`,
+    z.object({ deleted: z.boolean(), id: z.string() }),
+    { method: "DELETE" },
+  );
+}
+
+export async function syncObsidianVault(): Promise<ObsidianSyncResult> {
+  return fetchJson("/api/obsidian/sync", ObsidianSyncResultSchema, {
+    method: "POST",
+  });
+}
+
+export async function getPortfolio(): Promise<MasterPortfolio | null> {
+  return (await fetchJson("/api/portfolio", PortfolioGetSchema)).portfolio;
+}
+
+export async function savePortfolio(portfolio: MasterPortfolio): Promise<void> {
+  await fetchJson("/api/portfolio", z.object({ ok: z.boolean() }), {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(portfolio),
+  });
+}
+
+export function artifactFileUrl(id: string): string {
+  return `/api/artifacts/${encodeURIComponent(id)}/file`;
+}
+
+export function deriveImageTitle(filename: string): string {
+  const base = filename.split(/[/\\]/).pop() ?? filename;
+  const dotIdx = base.lastIndexOf(".");
+  const stem = dotIdx >= 0 ? base.slice(0, dotIdx) : base;
+  const cleaned = stem.replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
+
+  return cleaned.length > 0 ? cleaned : "Untitled Image";
+}
+
+export async function listArtifacts(): Promise<Artifact[]> {
+  return (await fetchJson("/api/artifacts", ArtifactsListSchema)).artifacts;
+}
+
+export async function uploadArtifact(input: {
+  readonly title?: string | undefined;
+  readonly kind: "image" | "diagram" | "video" | "pdf";
+  readonly visibility: "private" | "public";
+  readonly gallery?: boolean | undefined;
+  readonly caption?: string | undefined;
+  readonly alt?: string | undefined;
+  readonly file: File;
+}): Promise<Artifact> {
+  const form = new FormData();
+  const title = input.title?.trim() ?? "";
+
+  if (title.length > 0) {
+    form.set("title", title);
+  }
+
+  if (input.caption !== undefined && input.caption.trim().length > 0) {
+    form.set("caption", input.caption.trim());
+  }
+
+  if (input.alt !== undefined && input.alt.trim().length > 0) {
+    form.set("alt", input.alt.trim());
+  }
+
+  form.set("kind", input.kind);
+  form.set("visibility", input.visibility);
+  form.set("gallery", input.gallery === true ? "true" : "false");
+  form.set("file", input.file);
+
+  const response = await fetch("/api/artifacts", {
+    method: "POST",
+    credentials: "include",
+    body: form,
+  });
+
+  if (!response.ok) {
+    let detail = "";
+
+    try {
+      const parsedErr = ApiErrorBodySchema.safeParse(await response.json());
+
+      if (parsedErr.success && parsedErr.data.error !== undefined) {
+        detail = `: ${parsedErr.data.error}`;
+      }
+    } catch (parseErr) {
+      detail = parseErr instanceof Error ? "" : "";
+    }
+
+    throw new Error(`Artifact upload failed (${String(response.status)})${detail}`);
+  }
+
+  return ArtifactSingleSchema.parse(await response.json()).artifact;
+}
+
+export async function updateArtifact(
+  id: string,
+  patch: {
+    readonly title?: string | undefined;
+    readonly caption?: string | undefined;
+    readonly alt?: string | undefined;
+    readonly visibility?: "private" | "public" | undefined;
+    readonly gallery?: boolean | undefined;
+  },
+): Promise<Artifact> {
+  return (
+    await fetchJson(`/api/artifacts/${encodeURIComponent(id)}`, ArtifactSingleSchema, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(patch),
+    })
+  ).artifact;
+}
+
+export async function deleteArtifact(id: string): Promise<void> {
+  await fetchJson(`/api/artifacts/${encodeURIComponent(id)}`, ArtifactDeleteSchema, {
+    method: "DELETE",
+  });
+}
+
+export async function runMediaGC(dryRun: boolean): Promise<MediaGCReport> {
+  return (
+    await fetchJson("/api/artifacts/gc", MediaGCResponseSchema, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ dryRun }),
+    })
+  ).report;
+}
+
+export async function listResumes(): Promise<ResumeVersion[]> {
+  return (await fetchJson("/api/resumes", ResumesListSchema)).resumes;
+}
+
+export async function tailorResume(input: {
+  readonly name?: string | undefined;
+  readonly jdText: string;
+  readonly company?: string | undefined;
+  readonly roleTitle?: string | undefined;
+  readonly prompt?: string | undefined;
+  readonly densityHint?: string | undefined;
+  readonly isPublicDefault: boolean;
+}): Promise<ResumeVersion> {
+  return (
+    await fetchJson("/api/resumes/tailor", ResumeTailorResultSchema, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    })
+  ).version;
+}
+
+export async function updateResumeVariant(
+  id: string,
+  patch: {
+    readonly name?: string | undefined;
+    readonly targetCompany?: string | undefined;
+    readonly roleTitle?: string | undefined;
+    readonly jdText?: string | undefined;
+    readonly prompt?: string | undefined;
+    readonly isPublicDefault?: boolean | undefined;
+    readonly densityHint?: string | undefined;
+    readonly hiddenIds?: readonly string[] | undefined;
+    readonly overrides?: ResumeOverrides | undefined;
+  },
+): Promise<ResumeVersion> {
+  return (
+    await fetchJson(`/api/resumes/${encodeURIComponent(id)}`, ResumeTailorResultSchema, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(patch),
+    })
+  ).version;
+}
+
+export async function listReferences(): Promise<Reference[]> {
+  return (await fetchJson("/api/references", ReferencesListSchema)).references;
+}
+
+export async function createReference(input: {
+  readonly url?: string | undefined;
+  readonly title?: string | undefined;
+  readonly note?: string | undefined;
+  readonly tags: readonly string[];
+  readonly visibility: "private" | "public";
+}): Promise<Reference> {
+  return (
+    await fetchJson("/api/references", ReferenceSingleSchema, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    })
+  ).reference;
+}
+
+export async function patchReference(
+  id: string,
+  patch: {
+    readonly readState?: "unread" | "reading" | "archived" | undefined;
+    readonly visibility?: "private" | "public" | undefined;
+  },
+): Promise<Reference> {
+  return (
+    await fetchJson(`/api/references/${encodeURIComponent(id)}`, ReferenceSingleSchema, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(patch),
+    })
+  ).reference;
+}
+
+export async function listPublicEventsPreview(): Promise<PublicEvent[]> {
+  return (await fetchJson("/api/events/public-preview", EventsPreviewSchema)).events;
+}
+
+const CuratedEventsListSchema = z.object({ events: z.array(CuratedEventSchema) });
+
+const CuratedEventPatchResultSchema = z.object({
+  event: CuratedEventSchema,
+  livePublished: z.boolean().default(false),
+});
+
+const EventRulesListSchema = z.object({ rules: z.array(EventRuleSchema) });
+
+const EventRuleSingleSchema = z.object({
+  rule: EventRuleSchema,
+  reapply: EventRulesReapplySummarySchema.optional(),
+  events: z.array(CuratedEventSchema).optional(),
+  rules: z.array(EventRuleSchema).optional(),
+  publicEvents: z.array(PublicEventSchema).optional(),
+});
+
+const DeleteAckSchema = z.object({
+  deleted: z.boolean(),
+  id: z.string(),
+  reapply: EventRulesReapplySummarySchema.optional(),
+  events: z.array(CuratedEventSchema).optional(),
+  rules: z.array(EventRuleSchema).optional(),
+  publicEvents: z.array(PublicEventSchema).optional(),
+});
+
+export interface PatchEventPayload {
+  readonly public?: boolean | undefined;
+  readonly title?: string | undefined;
+  readonly summary?: string | undefined;
+  readonly kind?: string | undefined;
+  readonly tags?: readonly string[] | undefined;
+  readonly ruleAction?: string | undefined;
+}
+
+export interface UpsertEventRulePayload {
+  readonly id?: string | undefined;
+  readonly name: string;
+  readonly enabled: boolean;
+  readonly priority?: number | undefined;
+  readonly matchMode?: EventRuleMatchMode | undefined;
+  readonly typePattern?: string | undefined;
+  readonly source?: string | undefined;
+  readonly repo?: string | undefined;
+  readonly titlePattern?: string | undefined;
+  readonly allowPrivate?: boolean | undefined;
+  readonly action: EventRuleAction;
+  readonly publicKind?: string | undefined;
+  readonly promoteToThought?: boolean | undefined;
+  readonly tags?: readonly string[] | undefined;
+}
+
+export interface MutateEventRuleResult {
+  readonly rule: EventRule;
+  readonly reapply?: EventRulesReapplySummary | undefined;
+  readonly events?: readonly CuratedEvent[] | undefined;
+  readonly rules?: readonly EventRule[] | undefined;
+  readonly publicEvents?: readonly PublicEvent[] | undefined;
+}
+
+export interface DeleteEventRuleResult {
+  readonly deleted: boolean;
+  readonly id: string;
+  readonly reapply?: EventRulesReapplySummary | undefined;
+  readonly events?: readonly CuratedEvent[] | undefined;
+  readonly rules?: readonly EventRule[] | undefined;
+  readonly publicEvents?: readonly PublicEvent[] | undefined;
+}
+
+export async function listCuratedEvents(publicFilter?: boolean): Promise<CuratedEvent[]> {
+  const qs = publicFilter === undefined ? "" : `?public=${publicFilter ? "true" : "false"}`;
+
+  return (await fetchJson(`/api/events${qs}`, CuratedEventsListSchema)).events;
+}
+
+export async function patchCuratedEvent(
+  id: string,
+  patch: PatchEventPayload,
+): Promise<{ readonly event: CuratedEvent; readonly livePublished: boolean }> {
+  return fetchJson(`/api/events/${encodeURIComponent(id)}`, CuratedEventPatchResultSchema, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function deleteCuratedEvent(id: string): Promise<void> {
+  await fetchJson(`/api/events/${encodeURIComponent(id)}`, DeleteAckSchema, {
+    method: "DELETE",
+  });
+}
+
+const PromoteThoughtResultSchema = z.object({
+  post: PostDocumentSchema,
+  event: CuratedEventSchema,
+});
+
+export async function promoteEventToThought(
+  id: string,
+): Promise<{ readonly post: PostDocument; readonly event: CuratedEvent }> {
+  return fetchJson(
+    `/api/events/${encodeURIComponent(id)}/promote-thought`,
+    PromoteThoughtResultSchema,
+    {
+      method: "POST",
+    },
+  );
+}
+
+const MediaReviewsResponseSchema = z.object({ media: z.array(MediaReviewSchema) });
+const MediaReviewSingleSchema = z.object({ media: MediaReviewSchema });
+
+export async function listMediaReviews(): Promise<MediaReview[]> {
+  return (await fetchJson("/api/media", MediaReviewsResponseSchema)).media;
+}
+
+export async function updateMediaReview(
+  id: string,
+  patch: {
+    readonly title?: string | undefined;
+    readonly body?: string | undefined;
+    readonly rating?: string | undefined;
+    readonly consumed?: boolean | undefined;
+    readonly started?: boolean | undefined;
+    readonly ended?: boolean | undefined;
+    readonly priority?: number | undefined;
+    readonly posterUrl?: string | undefined;
+  },
+): Promise<MediaReview> {
+  return (
+    await fetchJson(`/api/media/${encodeURIComponent(id)}`, MediaReviewSingleSchema, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(patch),
+    })
+  ).media;
+}
+
+export async function refreshMediaPoster(id: string): Promise<MediaReview> {
+  return (
+    await fetchJson(
+      `/api/media/${encodeURIComponent(id)}/refresh-poster`,
+      MediaReviewSingleSchema,
+      {
+        method: "POST",
+      },
+    )
+  ).media;
+}
+
+export async function listEventRules(): Promise<EventRule[]> {
+  return (await fetchJson("/api/event-rules", EventRulesListSchema)).rules;
+}
+
+export async function createEventRule(
+  input: UpsertEventRulePayload,
+  reapply = false,
+): Promise<MutateEventRuleResult> {
+  const qs = reapply ? "?reapply=true" : "";
+
+  return fetchJson(`/api/event-rules${qs}`, EventRuleSingleSchema, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+
+export async function updateEventRule(
+  id: string,
+  patch: Partial<UpsertEventRulePayload>,
+  reapply = false,
+): Promise<MutateEventRuleResult> {
+  const qs = reapply ? "?reapply=true" : "";
+
+  return fetchJson(`/api/event-rules/${encodeURIComponent(id)}${qs}`, EventRuleSingleSchema, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function deleteEventRule(id: string, reapply = false): Promise<DeleteEventRuleResult> {
+  const qs = reapply ? "?reapply=true" : "";
+
+  return fetchJson(`/api/event-rules/${encodeURIComponent(id)}${qs}`, DeleteAckSchema, {
+    method: "DELETE",
+  });
+}
+
+export async function reapplyEventRules(): Promise<EventRulesReapplySummary> {
+  return fetchJson("/api/event-rules/reapply", EventRulesReapplySummarySchema, {
+    method: "POST",
+  });
+}
+
+export async function publishSiteNow(): Promise<PublishResult> {
+  return fetchJson("/api/publish", PublishResultSchema, { method: "POST" });
+}

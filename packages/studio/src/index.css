@@ -1,0 +1,79 @@
+@import url("https://fonts.googleapis.com/css2?family=Inconsolata:wght@200..900&family=Poppins:wght@300;400;500;600;700&display=swap");
+@import "tailwindcss";
+
+@custom-variant dark (&:is(.dark *));
+
+@layer base {
+  :root {
+    --background: #c5cdde;
+    --foreground: #395252;
+    --muted: #7bc5c5;
+    --muted-foreground: #395252;
+    --popover: #eeeeff;
+    --popover-foreground: #395252;
+    --border: #7394a4;
+    --input: #395252;
+    --card: #fafafa;
+    --card-foreground: #395252;
+    --primary: #e65239;
+    --primary-foreground: #eeeeff;
+    --secondary: #7b8bac;
+    --secondary-foreground: #eeeeff;
+    --accent: #5ab46a;
+    --accent-foreground: #395252;
+    --success: #5ab46a;
+    --destructive: #e65239;
+    --radius: 0.5rem;
+  }
+
+  .dark {
+    --background: #292029;
+    --foreground: #395a9c;
+    --muted: #292010;
+    --muted-foreground: #8fb0eb;
+    --popover: #413941;
+    --popover-foreground: #e5edff;
+    --border: #525252;
+    --input: #fafafa;
+    --card: #352936;
+    --card-foreground: #f4d7e3;
+    --primary: #bd527b;
+    --primary-foreground: #fafafa;
+    --secondary: #18316a;
+    --secondary-foreground: #fafafa;
+    --accent: #525252;
+    --accent-foreground: #fafafa;
+    --success: #19994f;
+    --destructive: #e93d3d;
+    --radius: 0.5rem;
+  }
+}
+
+@theme {
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-destructive: var(--destructive);
+  --color-success: var(--success);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --radius-lg: var(--radius);
+  --font-mono: "Inconsolata", monospace;
+}
+
+@layer base {
+  body {
+    font-family: "Inconsolata", monospace;
+    background-color: var(--background);
+    color: var(--input);
+  }
+}

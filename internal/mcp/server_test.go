@@ -1,0 +1,218 @@
+package mcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/bdatdo0601/big-boi/internal/media"
+	"github.com/bdatdo0601/big-boi/internal/model"
+	"github.com/bdatdo0601/big-boi/internal/publish"
+	"github.com/bdatdo0601/big-boi/internal/resume"
+	"github.com/bdatdo0601/big-boi/internal/store"
+)
+
+func callMCP(t *testing.T, h http.Handler, body string) map[string]any {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	var out map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode rpc response: %v", err)
+	}
+	return out
+}
+
+func TestMCPToolsAndHITLGuard(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	if err := store.SeedLocalStoreIfEmpty(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+
+	tmpDir := t.TempDir()
+	mediaStore := media.NewLocalObjectStore(filepath.Join(tmpDir, "media"))
+	h := Handler(Deps{
+		Repo:             repo,
+		ObsidianPostsDir: tmpDir + "/posts",
+		MediaDir:         tmpDir + "/media",
+		MediaStore:       mediaStore,
+		TypstRunner:      resume.NewCLITypstRunner("typst"),
+		PublishConfig: publish.Config{
+			OutDir:   tmpDir + "/out",
+			CacheDir: tmpDir + "/cache",
+		},
+	})
+
+	initRes := callMCP(t, h, `{"jsonrpc":"2.0","id":1,"method":"initialize"}`)
+	if initRes["result"] == nil {
+		t.Fatalf("expected initialize result, got %+v", initRes)
+	}
+
+	listRes := callMCP(t, h, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	tools := listRes["result"].(map[string]any)["tools"].([]any)
+	if len(tools) != 20 {
+		t.Fatalf("expected 20 MCP tools, got %d", len(tools))
+	}
+
+	// HITL guard on bigboi_publish_site without confirmPublic=true.
+	pubGuard := callMCP(t, h, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"bigboi_publish_site","arguments":{"confirmPublic":false}}}`)
+	txt := pubGuard["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(txt, `"published":false`) {
+		t.Fatalf("expected HITL refusal, got %s", txt)
+	}
+
+	// Render US Letter PDF via MCP.
+	pdfRes := callMCP(t, h, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"bigboi_render_resume_pdf","arguments":{"company":"Anthropic","roleTitle":"Systems Engineer","job_description":"Go SQLite distributed systems"}}}`)
+	pdfTxt := pdfRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	var pdfOut struct {
+		PageCount int    `json:"pageCount"`
+		PDFPath   string `json:"pdfPath"`
+		PaperSize string `json:"paperSize"`
+	}
+	if err := json.Unmarshal([]byte(pdfTxt), &pdfOut); err != nil {
+		t.Fatalf("decode pdf tool output: %v raw=%s", err, pdfTxt)
+	}
+	if pdfOut.PageCount != 1 || pdfOut.PaperSize != "us-letter" {
+		t.Fatalf("unexpected pdf output: %+v", pdfOut)
+	}
+	rawPDF, err := os.ReadFile(pdfOut.PDFPath)
+	if err != nil || !bytes.HasPrefix(rawPDF, []byte("%PDF-")) {
+		t.Fatalf("expected valid PDF at %s, err=%v", pdfOut.PDFPath, err)
+	}
+
+	// Event pipeline curation & rules MCP tools.
+	if _, err := repo.UpsertEvent(ctx, model.Event{
+		ID:         "evt-private-1",
+		Kind:       "github.release",
+		Source:     "example-user/secret-repo",
+		Title:      "Private Release v1",
+		Public:     false,
+		RuleAction: model.EventRuleActionPrivateReview,
+		Timestamp:  "2026-12-10T10:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	evListRes := callMCP(t, h, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"bigboi_list_events","arguments":{"publicOnly":false}}}`)
+	evListTxt := evListRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(evListTxt, "evt-private-1") {
+		t.Fatalf("expected evt-private-1 in list_events, got %s", evListTxt)
+	}
+
+	curateRes := callMCP(t, h, `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"bigboi_curate_event","arguments":{"id":"evt-private-1","action":"promote"}}}`)
+	curateTxt := curateRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(curateTxt, `"public": true`) {
+		t.Fatalf("expected promoted public event, got %s", curateTxt)
+	}
+
+	ruleUpsertRes := callMCP(t, h, `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"bigboi_upsert_event_rule","arguments":{"id":"rule-rss-blog","name":"Publish RSS Blog","source":"rss","typePattern":"rss.*","action":"auto_public"}}}`)
+	ruleUpsertTxt := ruleUpsertRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(ruleUpsertTxt, "rule-rss-blog") {
+		t.Fatalf("unexpected upsert rule output: %s", ruleUpsertTxt)
+	}
+
+	ruleListRes := callMCP(t, h, `{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"bigboi_list_event_rules","arguments":{}}}`)
+	ruleListTxt := ruleListRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(ruleListTxt, "Publish RSS Blog") {
+		t.Fatalf("expected rule in list_event_rules, got %s", ruleListTxt)
+	}
+
+	ruleDelRes := callMCP(t, h, `{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"bigboi_delete_event_rule","arguments":{"id":"rule-rss-blog"}}}`)
+	ruleDelTxt := ruleDelRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(ruleDelTxt, `"deleted": true`) {
+		t.Fatalf("unexpected delete rule output: %s", ruleDelTxt)
+	}
+
+	mediaListRes := callMCP(t, h, `{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"bigboi_list_media","arguments":{"status":"consumed"}}}`)
+	mediaListTxt := mediaListRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(mediaListTxt, "Andor") {
+		t.Fatalf("expected seeded consumed media in bigboi_list_media, got %s", mediaListTxt)
+	}
+
+	// Delete draft post + Obsidian draft file via MCP.
+	if err := os.MkdirAll(filepath.Join(tmpDir, "posts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	draftPath := filepath.Join(tmpDir, "posts", "mcp-delete-post.mdx")
+	if err := os.WriteFile(draftPath, []byte("# Draft"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.UpsertPost(ctx, model.Post{
+		ID:             "post-mcp-del",
+		Slug:           "mcp-delete-post",
+		Title:          "MCP Delete Post",
+		Body:           "hello",
+		Source:         "obsidian",
+		Status:         "draft",
+		Published:      false,
+		SourceFilePath: draftPath,
+		UpdatedAt:      "2026-12-10T10:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	postDelRes := callMCP(t, h, `{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"bigboi_delete_post","arguments":{"idOrSlug":"post-mcp-del"}}}`)
+	postDelTxt := postDelRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(postDelTxt, `"deleted": true`) {
+		t.Fatalf("unexpected delete post output: %s", postDelTxt)
+	}
+	if gotPost, err := repo.GetPost(ctx, "post-mcp-del"); err != nil || gotPost != nil {
+		t.Fatalf("expected deleted post gone, got %+v err=%v", gotPost, err)
+	}
+	if _, err := os.Stat(draftPath); !os.IsNotExist(err) {
+		t.Fatalf("expected obsidian draft file removed, err=%v", err)
+	}
+
+	// Save and delete artifact via MCP.
+	storedObj, err := mediaStore.Put(ctx, media.PutInput{
+		Category:    media.CategoryUploads,
+		Visibility:  "private",
+		SHA256:      "deadbeef",
+		Ext:         ".png",
+		ContentType: "image/png",
+		Data:        []byte("png"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SaveArtifact(ctx, model.Artifact{
+		ID:         "art-mcp-del",
+		AssetKey:   "asset://art-mcp-del",
+		Kind:       "image",
+		Title:      "MCP Art",
+		URL:        storedObj.PublicURL,
+		FilePath:   storedObj.LocalPath,
+		StorageKey: storedObj.StorageKey,
+		Visibility: "private",
+		CreatedAt:  "2026-12-10T10:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	artDelRes := callMCP(t, h, `{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"bigboi_delete_artifact","arguments":{"idOrAssetKey":"asset://art-mcp-del"}}}`)
+	artDelTxt := artDelRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(artDelTxt, `"deleted": true`) {
+		t.Fatalf("unexpected delete artifact output: %s", artDelTxt)
+	}
+	if gotArt, err := repo.GetArtifactByKey(ctx, "art-mcp-del"); err != nil || gotArt != nil {
+		t.Fatalf("expected deleted artifact gone, got %+v err=%v", gotArt, err)
+	}
+	if _, err := os.Stat(storedObj.LocalPath); !os.IsNotExist(err) {
+		t.Fatalf("expected stored media file removed, err=%v", err)
+	}
+}

@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>io.github.bdatdo0601.big-boi</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__NODE_BIN__</string>
+    <string>__REPO_DIR__/packages/daemon/dist/bin/daemon.js</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    <key>BIGBOI_HOST</key>
+    <string>127.0.0.1</string>
+    <key>BIGBOI_PORT</key>
+    <string>7810</string>
+    <key>BIGBOI_CONFIG_FILE</key>
+    <string>__HOME__/.config/big-boi/config.env</string>
+    <key>BIGBOI_DATA_DIR</key>
+    <string>__HOME__/.local/share/big-boi</string>
+    <key>BIGBOI_OBSIDIAN_POSTS_DIR</key>
+    <string>__OBSIDIAN_POSTS_DIR__</string>
+    <key>BIGBOI_OBSIDIAN_DOCS_DIR</key>
+    <string>__OBSIDIAN_DOCS_DIR__</string>
+    <key>BIGBOI_STUDIO_DIST_DIR</key>
+    <string>__REPO_DIR__/packages/studio/dist</string>
+    <key>BIGBOI_WEB_PACKAGE_DIR</key>
+    <string>__REPO_DIR__/packages/web</string>
+    <key>POCKET_ID_ISSUER</key>
+    <string>https://auth.fleet.datbdo.com</string>
+    <key>POCKET_ID_CLIENT_ID</key>
+    <string>big-boi-studio</string>
+    <key>POCKET_ID_REDIRECT_URI</key>
+    <string>https://bigboi.fleet.datbdo.com/auth/callback</string>
+    <key>FLEET_API_URL</key>
+    <string>http://127.0.0.1:7443</string>
+    <key>FLEET_UI_URL</key>
+    <string>https://fleet.datbdo.com</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>__HOME__/Library/Logs/big-boi-daemon.log</string>
+  <key>StandardErrorPath</key>
+  <string>__HOME__/Library/Logs/big-boi-daemon.err.log</string>
+</dict>
+</plist>

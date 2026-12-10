@@ -1,0 +1,258 @@
+{
+  "name": "big-boi",
+  "version": "2.0.0",
+  "description": "Private second-brain studio, US Letter Typst resume engine, and incremental Go public publisher plugin",
+  "source": "github:bdatdo0601/big-boi",
+  "auto_update": true,
+  "service": {
+    "upstream": "http://127.0.0.1:7810",
+    "health": "/healthz",
+    "command": ["./runtime/big-boi", "serve"],
+    "env": {
+      "BIGBOI_HOST": "127.0.0.1",
+      "BIGBOI_PORT": "7810",
+      "BIGBOI_DATA_DIR": "${DATA_DIR}",
+      "AWS_REGION": "us-east-1",
+      "POCKET_ID_ISSUER": "https://auth.fleet.datbdo.com",
+      "POCKET_ID_REDIRECT_URI": "https://bigboi.fleet.datbdo.com/auth/callback",
+      "FLEET_API_URL": "http://127.0.0.1:7443",
+      "FLEET_UI_URL": "https://fleet.datbdo.com",
+      "TYPST_BIN": "${PLUGIN_DIR}/runtime/typst"
+    }
+  },
+  "storage": {
+    "collections": {
+      "posts": {
+        "schema": "schemas/post.schema.json",
+        "search_fields": ["title", "summary", "body", "tags"],
+        "filter_fields": ["published", "tags", "source"]
+      },
+      "docs": {
+        "schema": "schemas/doc.schema.json",
+        "search_fields": ["title", "body", "tags"],
+        "filter_fields": ["published", "category", "tags"]
+      },
+      "portfolio": {
+        "schema": "schemas/portfolio.schema.json"
+      },
+      "resume_variants": {
+        "schema": "schemas/resume_variant.schema.json",
+        "search_fields": ["name", "targetCompany", "roleTitle", "job_description"],
+        "filter_fields": ["isPublicDefault", "density_hint"]
+      },
+      "references": {
+        "schema": "schemas/reference.schema.json",
+        "search_fields": ["title", "url", "notes", "category", "tags"],
+        "filter_fields": ["category", "tags", "read", "visibility"]
+      },
+      "events": {
+        "schema": "schemas/event.schema.json",
+        "search_fields": ["title", "summary", "source"],
+        "filter_fields": ["public", "kind", "source"]
+      },
+      "event_rules": {
+        "schema": "schemas/event_rule.schema.json",
+        "search_fields": ["name", "typePattern", "repo", "action"],
+        "filter_fields": ["enabled", "action"]
+      },
+      "artifacts": {
+        "schema": "schemas/artifact.schema.json",
+        "search_fields": ["title", "caption", "assetKey"],
+        "filter_fields": ["kind", "visibility", "gallery"]
+      },
+      "media_reviews": {
+        "schema": "schemas/media_review.schema.json",
+        "search_fields": ["title", "mediaType", "genres", "tags", "body"],
+        "filter_fields": ["status", "mediaType", "consumed", "started"]
+      }
+    }
+  },
+  "secrets": {
+    "vault": "FleetAgent",
+    "item": "plugin-big-boi",
+    "fields": [
+      {
+        "env": "BIGBOI_SESSION_SECRET",
+        "field": "session_secret",
+        "required": true,
+        "generate": "hex32",
+        "description": "32-byte HMAC session signing key for Studio"
+      },
+      {
+        "env": "AWS_ACCESS_KEY_ID",
+        "field": "aws_access_key_id",
+        "provider": "aws_iam",
+        "concealed": false,
+        "description": "IAM access key ID for S3 publish, CloudFront invalidation, SQS, and AppSync"
+      },
+      {
+        "env": "AWS_SECRET_ACCESS_KEY",
+        "field": "aws_secret_access_key",
+        "provider": "aws_iam",
+        "description": "IAM secret access key for lighthouse publisher user"
+      },
+      {
+        "env": "BIGBOI_SITE_BUCKET",
+        "field": "site_bucket",
+        "provider": "aws_cfn:PublicSiteBucketName",
+        "concealed": false
+      },
+      {
+        "env": "BIGBOI_DISTRIBUTION_ID",
+        "field": "distribution_id",
+        "provider": "aws_cfn:DistributionId",
+        "concealed": false
+      },
+      {
+        "env": "BIGBOI_BACKUP_BUCKET",
+        "field": "backup_bucket",
+        "provider": "aws_cfn:BackupBucketName",
+        "concealed": false
+      },
+      {
+        "env": "BIGBOI_MEDIA_BUCKET",
+        "field": "media_bucket",
+        "provider": "aws_cfn:MediaBucketName",
+        "required": false,
+        "concealed": false
+      },
+      {
+        "env": "BIGBOI_INGEST_QUEUE_URL",
+        "field": "ingest_queue_url",
+        "provider": "aws_cfn:IngestQueueUrl",
+        "concealed": false
+      },
+      {
+        "env": "BIGBOI_APPSYNC_HTTP_DNS",
+        "field": "appsync_http_dns",
+        "provider": "aws_cfn:AppSyncEventsHttpDns",
+        "concealed": false
+      },
+      {
+        "env": "BIGBOI_APPSYNC_REALTIME_DNS",
+        "field": "appsync_realtime_dns",
+        "provider": "aws_cfn:AppSyncEventsRealtimeDns",
+        "concealed": false
+      },
+      {
+        "env": "BIGBOI_APPSYNC_API_KEY",
+        "field": "appsync_api_key",
+        "provider": "aws_cfn:AppSyncEventsApiKey"
+      },
+      {
+        "env": "BIGBOI_INGEST_DEVICE_TOKENS",
+        "field": "ingest_device_tokens",
+        "provider": "aws_ssm:/big-boi/prod/ingest-device-tokens"
+      },
+      {
+        "env": "POCKET_ID_CLIENT_ID",
+        "field": "pocket_id_client_id",
+        "required": false,
+        "concealed": false,
+        "description": "Pocket ID OIDC Client ID (UUID from Pocket ID admin UI)"
+      },
+      {
+        "env": "POCKET_ID_CLIENT_SECRET",
+        "field": "pocket_id_client_secret",
+        "required": false
+      },
+      {
+        "env": "BIGBOI_GISCUS_REPO",
+        "field": "giscus_repo",
+        "required": false,
+        "concealed": false
+      },
+      {
+        "env": "BIGBOI_GISCUS_REPO_ID",
+        "field": "giscus_repo_id",
+        "required": false,
+        "concealed": false
+      },
+      {
+        "env": "BIGBOI_GISCUS_CATEGORY",
+        "field": "giscus_category",
+        "required": false,
+        "concealed": false
+      },
+      {
+        "env": "BIGBOI_GISCUS_CATEGORY_ID",
+        "field": "giscus_category_id",
+        "required": false,
+        "concealed": false
+      },
+      {
+        "env": "BIGBOI_OBSIDIAN_VAULT_DIR",
+        "field": "obsidian_vault_dir",
+        "required": false,
+        "concealed": false,
+        "description": "Root path of your Obsidian Sync vault on Lighthouse"
+      },
+      {
+        "env": "BIGBOI_OBSIDIAN_DRAFTS_DIR",
+        "field": "obsidian_drafts_dir",
+        "required": false,
+        "concealed": false,
+        "description": "Blog drafts folder inside Obsidian vault (relative to vault root or absolute path)"
+      },
+      {
+        "env": "BIGBOI_OBSIDIAN_ARCHIVE_DIR",
+        "field": "obsidian_archive_dir",
+        "required": false,
+        "concealed": false,
+        "description": "Optional folder to move published draft files into; leave blank to delete draft files on publish"
+      },
+      {
+        "env": "BIGBOI_OBSIDIAN_MEDIA_DIR",
+        "field": "obsidian_media_dir",
+        "required": false,
+        "concealed": false,
+        "description": "Hall of Media folder inside Obsidian vault (relative to vault root or absolute path)"
+      },
+      {
+        "env": "BIGBOI_OBSIDIAN_DOCS_DIR",
+        "field": "obsidian_docs_dir",
+        "required": false,
+        "concealed": false,
+        "description": "Optional Docs folder inside Obsidian vault (relative to vault root or absolute path)"
+      },
+      {
+        "env": "BIGBOI_TMDB_API_KEY",
+        "field": "tmdb_api_key",
+        "required": false,
+        "concealed": true,
+        "description": "Optional TMDB v3 API key or v4 Bearer token for movie/TV poster lookup"
+      }
+    ]
+  },
+  "aws": {
+    "region": "us-east-1",
+    "stack_name": "BigBoiPublicStack-prod",
+    "iam_user": "fleet-plugin-big-boi-prod",
+    "policy_arn_output": "LighthousePublisherPolicyArn"
+  },
+  "edge": {
+    "subdomain": "bigboi",
+    "exposure": "mesh_only",
+    "frame_ancestors": ["https://datbdo.com", "https://*.datbdo.com"]
+  },
+  "mcp": {
+    "url": "http://127.0.0.1:7810/mcp",
+    "transport": "streamable-http",
+    "tags": ["personal"]
+  },
+  "events": {
+    "emits_prefix": "bigboi.",
+    "subscribes": ["*"],
+    "webhook": "http://127.0.0.1:7810/internal/fleet-events",
+    "pull_sources": [
+      {
+        "name": "bluesky",
+        "kind": "plugin_pull",
+        "interval_minutes": 15,
+        "url": "http://127.0.0.1:7810/internal/pull/bluesky",
+        "default_channel": "general"
+      }
+    ]
+  },
+  "skills": ["./skills/big-boi"]
+}

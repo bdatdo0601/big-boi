@@ -1,0 +1,27 @@
+{
+  "name": "big-boi",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "oxlint --type-aware",
+    "fmt": "oxfmt --write .",
+    "fmt:check": "oxfmt --check .",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "build": "pnpm -r build",
+    "check": "pnpm fmt:check && pnpm lint && pnpm typecheck && pnpm test"
+  },
+  "devDependencies": {
+    "@interfere/landmines": "0.4.0",
+    "@oxlint/plugins": "1.97.0",
+    "@types/node": "^22.15.0",
+    "oxfmt": "0.82.0",
+    "oxlint": "1.97.0",
+    "oxlint-tsgolint": "^7.0.2009",
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.4"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}

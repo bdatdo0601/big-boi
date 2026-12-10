@@ -1,0 +1,693 @@
+// Command big-boi runs the Big Boi Studio, MCP server, incremental Go SSG, Typst resume engine, and CLI tools.
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/bdatdo0601/big-boi/internal/auth"
+	"github.com/bdatdo0601/big-boi/internal/content"
+	"github.com/bdatdo0601/big-boi/internal/ingest"
+	"github.com/bdatdo0601/big-boi/internal/media"
+	"github.com/bdatdo0601/big-boi/internal/migrate"
+	"github.com/bdatdo0601/big-boi/internal/publish"
+	"github.com/bdatdo0601/big-boi/internal/render"
+	"github.com/bdatdo0601/big-boi/internal/render/templates"
+	"github.com/bdatdo0601/big-boi/internal/resume"
+	"github.com/bdatdo0601/big-boi/internal/server"
+	"github.com/bdatdo0601/big-boi/internal/store"
+)
+
+func main() {
+	if len(os.Args) < 2 {
+		printUsage()
+		return
+	}
+	sub := os.Args[1]
+	args := os.Args[2:]
+
+	var err error
+	switch sub {
+	case "serve":
+		err = runServe(args)
+	case "build":
+		err = runBuild(args)
+	case "migrate":
+		err = runMigrate(args)
+	case "import-instagram":
+		err = runImportInstagram(args)
+	case "doctor":
+		err = runDoctor(args)
+	case "help", "-h", "--help":
+		printUsage()
+	default:
+		printUsage()
+		err = fmt.Errorf("unknown command %q", sub)
+	}
+	if err != nil {
+		log.Fatalf("big-boi %s: %v", sub, err)
+	}
+}
+
+func printUsage() {
+	fmt.Println(`big-boi — Private second-brain Studio, US Letter Typst resume engine, and Go SSG
+
+Usage:
+  big-boi serve   [--local] [--host 127.0.0.1] [--port 7810] [--public-port 4321] [--data-dir <dir>]
+  big-boi build   [--local] [--out ./dist-site] [--data-dir <dir>]
+  big-boi migrate --from <legacy-bigboi.db> [--local] [--data-dir <dir>]
+  big-boi doctor`)
+}
+
+func defaultDataDir() string {
+	if v := strings.TrimSpace(os.Getenv("BIGBOI_DATA_DIR")); v != "" {
+		return v
+	}
+	home, _ := os.UserHomeDir()
+	if home == "" {
+		home = "."
+	}
+	return filepath.Join(home, ".local", "share", "big-boi")
+}
+
+func openStoreAndRepo(ctx context.Context, local bool, dataDir string) (*store.Repository, func() error, error) {
+	if local {
+		dbPath := filepath.Join(dataDir, "local-store.db")
+		ls, err := store.OpenLocalStore(dbPath)
+		if err != nil {
+			return nil, nil, err
+		}
+		repo := store.NewRepository(ls)
+		if err := store.SeedLocalStoreIfEmpty(ctx, repo); err != nil {
+			_ = ls.Close()
+			return nil, nil, err
+		}
+		return repo, ls.Close, nil
+	}
+	fs := store.NewFleetStore(envOrDefault("FLEET_API_URL", "http://127.0.0.1:7443"), "big-boi", "")
+	return store.NewRepository(fs), fs.Close, nil
+}
+
+func siteConfigFromEnv(local bool, publicURL string) templates.SiteConfig {
+	pingURL := "https://bigboi.fleet.datbdo.com/api/ping"
+	studioURL := "https://bigboi.fleet.datbdo.com"
+	if local {
+		pingURL = "http://127.0.0.1:7810/api/ping"
+		studioURL = "http://127.0.0.1:7810"
+		_ = publicURL
+	}
+	return templates.SiteConfig{
+		AppSyncRealtimeDNS: os.Getenv("BIGBOI_APPSYNC_REALTIME_DNS"),
+		AppSyncHTTPDNS:     os.Getenv("BIGBOI_APPSYNC_HTTP_DNS"),
+		AppSyncAPIKey:      os.Getenv("BIGBOI_APPSYNC_API_KEY"),
+		GiscusRepo:         firstNonEmptyEnv("BIGBOI_GISCUS_REPO", "PUBLIC_GISCUS_REPO"),
+		GiscusRepoID:       firstNonEmptyEnv("BIGBOI_GISCUS_REPO_ID", "PUBLIC_GISCUS_REPO_ID"),
+		GiscusCategory:     firstNonEmptyEnv("BIGBOI_GISCUS_CATEGORY", "PUBLIC_GISCUS_CATEGORY"),
+		GiscusCategoryID:   firstNonEmptyEnv("BIGBOI_GISCUS_CATEGORY_ID", "PUBLIC_GISCUS_CATEGORY_ID"),
+		PingURL:            pingURL,
+		StudioURL:          studioURL,
+		FleetURL:           envOrDefault("FLEET_UI_URL", "https://fleet.datbdo.com"),
+	}
+}
+
+func runServe(args []string) error {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	local := fs.Bool("local", false, "Run standalone local SQLite mode without Fleet or Pocket ID")
+	host := fs.String("host", envOrDefault("BIGBOI_HOST", "127.0.0.1"), "Listen host")
+	port := fs.String("port", envOrDefault("BIGBOI_PORT", "7810"), "Studio/MCP HTTP port")
+	publicPort := fs.String("public-port", envOrDefault("BIGBOI_PUBLIC_PORT", "4321"), "Local public site preview port (--local)")
+	dataDirFlag := fs.String("data-dir", defaultDataDir(), "Data directory")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer cancel()
+
+	dataDir := *dataDirFlag
+	mediaDir := envOrDefault("BIGBOI_MEDIA_DIR", filepath.Join(dataDir, "media"))
+	outDir := envOrDefault("BIGBOI_PUBLIC_OUT_DIR", filepath.Join(dataDir, "public-dist"))
+	cacheDir := filepath.Join(dataDir, "ssg-cache")
+
+	for _, dir := range []string{dataDir, mediaDir, outDir, cacheDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+
+	vaultRoot := expandHome(os.Getenv("BIGBOI_OBSIDIAN_VAULT_DIR"))
+	draftsDir := resolveVaultDir(vaultRoot, firstNonEmptyEnv("BIGBOI_OBSIDIAN_DRAFTS_DIR", "BIGBOI_OBSIDIAN_POSTS_DIR"))
+	archiveDir := resolveVaultDir(vaultRoot, os.Getenv("BIGBOI_OBSIDIAN_ARCHIVE_DIR"))
+	mediaVaultDir := resolveVaultDir(vaultRoot, os.Getenv("BIGBOI_OBSIDIAN_MEDIA_DIR"))
+	docsDir := resolveVaultDir(vaultRoot, os.Getenv("BIGBOI_OBSIDIAN_DOCS_DIR"))
+
+	repo, closeStore, err := openStoreAndRepo(ctx, *local, dataDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = closeStore() }()
+
+	if imported, gErr := store.EnsureLegacyGalleryImported(ctx, repo); gErr != nil {
+		log.Printf("legacy gallery import warning: %v", gErr)
+	} else if imported > 0 {
+		log.Printf("imported %d legacy gallery photos", imported)
+	}
+
+	awsRegion := envOrDefault("AWS_REGION", "us-east-1")
+	siteBucket := firstNonEmptyEnv("BIGBOI_SITE_BUCKET", "BIGBOI_PUBLIC_BUCKET")
+	mediaBucket := os.Getenv("BIGBOI_MEDIA_BUCKET")
+	distID := os.Getenv("BIGBOI_DISTRIBUTION_ID")
+	awsDisabled := *local || os.Getenv("BIGBOI_DISABLE_AWS_PUBLISH") == "true"
+
+	var mediaStore media.ObjectStore = media.NewLocalObjectStore(mediaDir)
+	if !awsDisabled && mediaBucket != "" && mediaBucket != "UNCONFIGURED" {
+		if ms, mErr := media.NewS3ObjectStore(ctx, awsRegion, mediaBucket, mediaDir); mErr == nil {
+			mediaStore = ms
+		} else {
+			log.Printf("s3 media store init warning: %v", mErr)
+		}
+	}
+
+	posterFetcher := &content.HTTPPosterFetcher{
+		TMDBAPIKey: os.Getenv("BIGBOI_TMDB_API_KEY"),
+		MediaStore: mediaStore,
+		Repo:       repo,
+	}
+	obsidianSyncMu := &sync.Mutex{}
+	sseBroker := server.NewSSEBroker()
+
+	runObsidianSyncPass(ctx, obsidianSyncMu, draftsDir, mediaVaultDir, docsDir, repo, mediaStore, posterFetcher, sseBroker)
+
+	var s3Sync publish.S3SyncClient
+	var cfInv publish.CloudFrontInvalidator
+	var appSyncPub publish.AppSyncPublisher
+	var fleetEmitter publish.FleetEventEmitter
+
+	if !awsDisabled && siteBucket != "" && siteBucket != "UNCONFIGURED" {
+		if c, sErr := publish.NewAWSS3SyncClient(ctx, awsRegion); sErr == nil {
+			s3Sync = c
+		} else {
+			log.Printf("s3 client init warning: %v", sErr)
+		}
+	}
+	if !awsDisabled && distID != "" && distID != "UNCONFIGURED" {
+		if c, cErr := publish.NewAWSCloudFrontInvalidator(ctx, awsRegion); cErr == nil {
+			cfInv = c
+		} else {
+			log.Printf("cloudfront client init warning: %v", cErr)
+		}
+	}
+	if !awsDisabled {
+		if httpDNS := os.Getenv("BIGBOI_APPSYNC_HTTP_DNS"); httpDNS != "" && httpDNS != "UNCONFIGURED" {
+			if p, aErr := publish.NewAWSAppSyncPublisher(ctx, httpDNS, awsRegion); aErr == nil {
+				appSyncPub = p
+			} else {
+				log.Printf("appsync client init warning: %v", aErr)
+			}
+		}
+	}
+	if !*local {
+		if fleetURL := os.Getenv("FLEET_API_URL"); fleetURL != "" {
+			fleetEmitter = publish.NewHTTPFleetEventEmitter(fleetURL, "")
+		}
+	}
+
+	siteCfg := siteConfigFromEnv(*local, "http://127.0.0.1:"+*publicPort)
+	typstRunner := resume.NewCLITypstRunner(os.Getenv("TYPST_BIN"))
+	pubCfg := publish.Config{
+		Repo:           repo,
+		OutDir:         outDir,
+		CacheDir:       cacheDir,
+		SiteBucket:     siteBucket,
+		DistributionID: distID,
+		SiteConfig:     siteCfg,
+		S3Sync:         s3Sync,
+		CloudFront:     cfInv,
+		AppSync:        appSyncPub,
+		FleetEmitter:   fleetEmitter,
+		TypstRunner:    typstRunner,
+		MediaStore:     mediaStore,
+	}
+
+	if *local {
+		if _, err := render.NewBuilder(repo).Build(ctx, render.BuildOptions{
+			OutDir:      outDir,
+			CacheDir:    cacheDir,
+			Config:      siteCfg,
+			TypstRunner: typstRunner,
+			MediaStore:  mediaStore,
+		}); err != nil {
+			return fmt.Errorf("initial local public build: %w", err)
+		}
+	}
+
+	sessionSecret := os.Getenv("BIGBOI_SESSION_SECRET")
+	if sessionSecret == "" {
+		var rnd [32]byte
+		_, _ = rand.Read(rnd[:])
+		sessionSecret = hex.EncodeToString(rnd[:])
+	}
+
+	devBypass := *local || os.Getenv("BIGBOI_DEV_BYPASS_AUTH") == "true"
+	handler := server.NewHandler(server.Config{
+		Repo: repo,
+		Auth: auth.Config{
+			IssuerURL:     envOrDefault("POCKET_ID_ISSUER", "https://auth.fleet.datbdo.com"),
+			ClientID:      envOrDefault("POCKET_ID_CLIENT_ID", "big-boi-studio"),
+			ClientSecret:  os.Getenv("POCKET_ID_CLIENT_SECRET"),
+			RedirectURI:   envOrDefault("POCKET_ID_REDIRECT_URI", "https://bigboi.fleet.datbdo.com/auth/callback"),
+			SessionSecret: sessionSecret,
+			DevBypassAuth: devBypass,
+		},
+		ObsidianDraftsDir:  draftsDir,
+		ObsidianArchiveDir: archiveDir,
+		ObsidianMediaDir:   mediaVaultDir,
+		ObsidianDocsDir:    docsDir,
+		MediaDir:           mediaDir,
+		MediaStore:         mediaStore,
+		PosterFetcher:      posterFetcher,
+		SyncMutex:          obsidianSyncMu,
+		SSEBroker:          sseBroker,
+		FleetUIURL:         envOrDefault("FLEET_UI_URL", "https://fleet.datbdo.com"),
+		BlueskyHandle:      os.Getenv("BIGBOI_BLUESKY_HANDLE"),
+		BlueskyBaseURL:     os.Getenv("BIGBOI_BLUESKY_BASE_URL"),
+		PublishConfig:      pubCfg,
+		FleetEmitter:       fleetEmitter,
+		TypstRunner:        typstRunner,
+	})
+
+	// Optional SQS ingest worker in production mode.
+	if !*local && os.Getenv("BIGBOI_DISABLE_SQS_WORKER") != "true" {
+		if queueURL := os.Getenv("BIGBOI_INGEST_QUEUE_URL"); queueURL != "" {
+			backupBucket := envOrDefault("BIGBOI_BACKUP_BUCKET", "big-private-backup-prod")
+			startSQSWorker(ctx, repo, mediaDir, awsRegion, queueURL, backupBucket, fleetEmitter)
+		}
+	}
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, 2)
+
+	if draftsDir != "" || mediaVaultDir != "" || docsDir != "" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ticker := time.NewTicker(30 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					runObsidianSyncPass(ctx, obsidianSyncMu, draftsDir, mediaVaultDir, docsDir, repo, mediaStore, posterFetcher, sseBroker)
+				}
+			}
+		}()
+	}
+
+	studioAddr := *host + ":" + *port
+	studioSrv := &http.Server{
+		Addr:              studioAddr,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		log.Printf("big-boi studio+mcp listening on http://%s (local=%v)", studioAddr, *local)
+		if err := studioSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+	}()
+
+	var publicSrv *http.Server
+	if *local {
+		pubAddr := *host + ":" + *publicPort
+		publicSrv = &http.Server{
+			Addr:              pubAddr,
+			Handler:           localStaticPreviewHandler(outDir),
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			log.Printf("big-boi local public site preview listening on http://%s", pubAddr)
+			if err := publicSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errCh <- err
+			}
+		}()
+	}
+
+	select {
+	case <-ctx.Done():
+	case srvErr := <-errCh:
+		cancel()
+		return srvErr
+	}
+
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer shutdownCancel()
+	_ = studioSrv.Shutdown(shutdownCtx)
+	if publicSrv != nil {
+		_ = publicSrv.Shutdown(shutdownCtx)
+	}
+	wg.Wait()
+	return nil
+}
+
+func localStaticPreviewHandler(outDir string) http.Handler {
+	root := filepath.Clean(outDir)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reqPath := r.URL.Path
+		if reqPath == "" {
+			reqPath = "/"
+		}
+		clean := filepath.Clean(filepath.FromSlash(strings.TrimPrefix(reqPath, "/")))
+		candidates := []string{
+			filepath.Join(root, clean),
+			filepath.Join(root, clean, "index.html"),
+		}
+		if reqPath == "/" {
+			candidates = []string{filepath.Join(root, "index.html")}
+		}
+		for _, cand := range candidates {
+			if cand != root && !strings.HasPrefix(cand, root+string(os.PathSeparator)) {
+				http.Error(w, "Forbidden", http.StatusForbidden)
+				return
+			}
+			info, err := os.Stat(cand)
+			if err == nil && !info.IsDir() {
+				http.ServeFile(w, r, cand)
+				return
+			}
+		}
+		notFound := filepath.Join(root, "404.html")
+		if raw, err := os.ReadFile(notFound); err == nil {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write(raw)
+			return
+		}
+		http.NotFound(w, r)
+	})
+}
+
+func startSQSWorker(
+	ctx context.Context,
+	repo *store.Repository,
+	mediaDir, region, queueURL, backupBucket string,
+	emitter publish.FleetEventEmitter,
+) {
+	sqsClient, err := ingest.NewAWSSQSClient(ctx, region)
+	if err != nil {
+		log.Printf("sqs worker init warning: %v", err)
+		return
+	}
+	s3Down, err := ingest.NewAWSS3Downloader(ctx, region)
+	if err != nil {
+		log.Printf("s3 downloader init warning: %v", err)
+		return
+	}
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			default:
+			}
+			res, pErr := ingest.ProcessBatch(ctx, ingest.WorkerDeps{
+				SQS:          sqsClient,
+				Downloader:   s3Down,
+				Repo:         repo,
+				MediaDir:     mediaDir,
+				BackupBucket: backupBucket,
+				QueueURL:     queueURL,
+				FleetEmitter: emitter,
+			})
+			if pErr != nil && ctx.Err() == nil {
+				log.Printf("sqs poll error: %v", pErr)
+				time.Sleep(5 * time.Second)
+				continue
+			}
+			if res.Processed > 0 || res.Failed > 0 {
+				log.Printf("sqs batch processed=%d failed=%d", res.Processed, res.Failed)
+			}
+		}
+	}()
+}
+
+func runBuild(args []string) error {
+	fs := flag.NewFlagSet("build", flag.ContinueOnError)
+	local := fs.Bool("local", true, "Use local SQLite store")
+	outDir := fs.String("out", "./dist-site", "Output directory")
+	dataDir := fs.String("data-dir", defaultDataDir(), "Data directory")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	ctx := context.Background()
+	repo, closeStore, err := openStoreAndRepo(ctx, *local, *dataDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = closeStore() }()
+
+	report, err := render.NewBuilder(repo).Build(ctx, render.BuildOptions{
+		OutDir: *outDir,
+		Config: siteConfigFromEnv(*local, ""),
+	})
+	if err != nil {
+		return err
+	}
+	raw, _ := json.MarshalIndent(report, "", "  ")
+	fmt.Println(string(raw))
+	return nil
+}
+
+func runMigrate(args []string) error {
+	fs := flag.NewFlagSet("migrate", flag.ContinueOnError)
+	from := fs.String("from", "", "Path to legacy bigboi.db")
+	local := fs.Bool("local", false, "Migrate into local standalone SQLite store instead of Fleet Plugin Store")
+	dataDir := fs.String("data-dir", defaultDataDir(), "Data directory")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if strings.TrimSpace(*from) == "" {
+		return errors.New("--from <legacy-bigboi.db> is required")
+	}
+	ctx := context.Background()
+	repo, closeStore, err := openStoreAndRepo(ctx, *local, *dataDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = closeStore() }()
+
+	summary, err := migrate.MigrateLegacySQLite(ctx, *from, repo)
+	if err != nil {
+		return err
+	}
+	raw, _ := json.MarshalIndent(summary, "", "  ")
+	fmt.Println(string(raw))
+	return nil
+}
+
+func runImportInstagram(args []string) error {
+	fs := flag.NewFlagSet("import-instagram", flag.ContinueOnError)
+	bundleDir := fs.String("bundle", "", "Path to Instagram export bundle directory containing manifest.json")
+	local := fs.Bool("local", false, "Import into local standalone SQLite store instead of Fleet Plugin Store")
+	dataDir := fs.String("data-dir", defaultDataDir(), "Data directory")
+	mediaDir := fs.String("media-dir", "", "Destination media directory (defaults to <data-dir>/media)")
+	postsDir := fs.String("posts-dir", "", "Optional Obsidian posts directory for synced MDX copies")
+	embedStatus := fs.String("embed-status", "deactivated", "Embed status assigned to imported posts")
+	dryRun := fs.Bool("dry-run", false, "Preview counts without writing files or database records")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if strings.TrimSpace(*bundleDir) == "" {
+		return errors.New("--bundle <export-bundle-dir> is required")
+	}
+
+	destMedia := strings.TrimSpace(*mediaDir)
+	if destMedia == "" {
+		destMedia = filepath.Join(*dataDir, "media")
+	}
+	destPosts := strings.TrimSpace(*postsDir)
+	if destPosts == "" {
+		destPosts = strings.TrimSpace(os.Getenv("BIGBOI_OBSIDIAN_POSTS_DIR"))
+	}
+
+	ctx := context.Background()
+	var (
+		repo       *store.Repository
+		closeStore func() error
+	)
+	if !*dryRun {
+		var err error
+		repo, closeStore, err = openStoreAndRepo(ctx, *local, *dataDir)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = closeStore() }()
+	}
+
+	summary, err := migrate.ImportInstagramBundle(ctx, migrate.InstagramImportOptions{
+		Repo:             repo,
+		BundleDir:        *bundleDir,
+		MediaDir:         destMedia,
+		ObsidianPostsDir: destPosts,
+		EmbedStatus:      *embedStatus,
+		DryRun:           *dryRun,
+	})
+	if err != nil {
+		return err
+	}
+	raw, _ := json.MarshalIndent(summary, "", "  ")
+	fmt.Println(string(raw))
+	return nil
+}
+
+func runDoctor(_ []string) error {
+	typstBin := resume.ResolveTypstBin(os.Getenv("TYPST_BIN"))
+	typstVer := "missing"
+	if path, err := exec.LookPath(typstBin); err == nil {
+		if out, rErr := exec.Command(path, "--version").CombinedOutput(); rErr == nil {
+			typstVer = strings.TrimSpace(string(out))
+		} else {
+			typstVer = path
+		}
+	}
+
+	fleetURL := envOrDefault("FLEET_API_URL", "http://127.0.0.1:7443")
+	pocketIssuer := envOrDefault("POCKET_ID_ISSUER", "https://auth.fleet.datbdo.com")
+	port := envOrDefault("BIGBOI_PORT", "7810")
+	siteBucket := firstNonEmptyEnv("BIGBOI_SITE_BUCKET", "BIGBOI_PUBLIC_BUCKET")
+	if siteBucket == "" {
+		siteBucket = "UNCONFIGURED"
+	}
+	mediaBucket := envOrDefault("BIGBOI_MEDIA_BUCKET", "UNCONFIGURED")
+	distID := envOrDefault("BIGBOI_DISTRIBUTION_ID", "UNCONFIGURED")
+
+	fleetStatus := checkHTTP(strings.TrimRight(fleetURL, "/") + "/v1/plugins/big-boi/store/collections")
+	oidcStatus := checkHTTP(strings.TrimRight(pocketIssuer, "/") + "/.well-known/openid-configuration")
+	localStatus := checkHTTP("http://127.0.0.1:" + port + "/healthz")
+
+	fmt.Printf("[%s] typst: %s\n", okWarn(typstVer != "missing"), typstVer)
+	fmt.Printf("[%s] public stack: bucket=%s media=%s distribution=%s\n", okWarn(siteBucket != "UNCONFIGURED" && distID != "UNCONFIGURED"), siteBucket, mediaBucket, distID)
+	fmt.Printf("[%s] fleet plugin store (%s): %s\n", okWarn(fleetStatus == "HTTP 200" || fleetStatus == "HTTP 401"), fleetURL, fleetStatus)
+	fmt.Printf("[%s] pocket-id oidc (%s): %s\n", okWarn(oidcStatus == "HTTP 200"), pocketIssuer, oidcStatus)
+	fmt.Printf("[%s] local daemon (127.0.0.1:%s): %s\n", okWarn(localStatus == "HTTP 200"), port, localStatus)
+	return nil
+}
+
+func checkHTTP(target string) string {
+	c := &http.Client{Timeout: 2 * time.Second}
+	resp, err := c.Get(target)
+	if err != nil {
+		return err.Error()
+	}
+	_ = resp.Body.Close()
+	return fmt.Sprintf("HTTP %d", resp.StatusCode)
+}
+
+func okWarn(ok bool) string {
+	if ok {
+		return "ok"
+	}
+	return "warn"
+}
+
+func envOrDefault(key, fallback string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func firstNonEmptyEnv(keys ...string) string {
+	for _, k := range keys {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func expandHome(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if trimmed == "~" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			return home
+		}
+		return trimmed
+	}
+	if strings.HasPrefix(trimmed, "~/") || strings.HasPrefix(trimmed, `~\`) {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			return filepath.Join(home, trimmed[2:])
+		}
+	}
+	return filepath.Clean(trimmed)
+}
+
+func resolveVaultDir(vaultRoot, configured string) string {
+	expanded := expandHome(configured)
+	if expanded == "" {
+		return ""
+	}
+	if filepath.IsAbs(expanded) || vaultRoot == "" {
+		return filepath.Clean(expanded)
+	}
+	return filepath.Join(vaultRoot, expanded)
+}
+
+func runObsidianSyncPass(
+	ctx context.Context,
+	mu *sync.Mutex,
+	draftsDir, mediaVaultDir, docsDir string,
+	repo *store.Repository,
+	mediaStore media.ObjectStore,
+	posterFetcher content.PosterFetcher,
+	broker *server.SSEBroker,
+) {
+	if draftsDir == "" && mediaVaultDir == "" && docsDir == "" {
+		return
+	}
+	mu.Lock()
+	defer mu.Unlock()
+
+	if draftsRes, err := content.SyncObsidianDraftsFolder(ctx, draftsDir, repo); err != nil {
+		log.Printf("obsidian drafts sync warning: %v", err)
+	} else if (draftsRes.Synced > 0 || draftsRes.Deleted > 0) && broker != nil {
+		broker.Publish("post.updated", "{}")
+	}
+
+	if mediaRes, err := content.SyncObsidianMediaFolder(ctx, mediaVaultDir, repo, mediaStore, posterFetcher); err != nil {
+		log.Printf("obsidian media sync warning: %v", err)
+	} else if (mediaRes.Synced > 0 || mediaRes.Deleted > 0 || mediaRes.PostersLoaded > 0) && broker != nil {
+		broker.Publish("media.updated", "{}")
+	}
+
+	if _, _, err := content.SyncObsidianDocsFolder(ctx, docsDir, repo, ""); err != nil {
+		log.Printf("obsidian docs sync warning: %v", err)
+	}
+	if syncedAtt, aErr := content.SyncObsidianAttachments(ctx, draftsDir, docsDir, repo, mediaStore); aErr != nil {
+		log.Printf("obsidian attachments sync warning: %v", aErr)
+	} else if syncedAtt > 0 {
+		log.Printf("synced %d obsidian attachments", syncedAtt)
+	}
+}

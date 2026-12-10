@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://big-boi.local/schemas/post.schema.json",
+  "title": "Post",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "slug", "title", "kind", "source", "status", "published", "body", "updatedAt"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "slug": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+    "title": { "type": "string", "minLength": 1 },
+    "kind": { "type": "string", "enum": ["article", "thought"] },
+    "source": {
+      "type": "string",
+      "enum": [
+        "obsidian",
+        "studio",
+        "bluesky",
+        "linkedin",
+        "instagram",
+        "x",
+        "notion",
+        "github",
+        "manual"
+      ]
+    },
+    "status": { "type": "string", "enum": ["draft", "published", "archived"] },
+    "published": { "type": "boolean" },
+    "summary": { "type": "string" },
+    "tags": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "body": { "type": "string" },
+    "coverAssetKey": { "type": "string", "minLength": 1 },
+    "mediaAssetKeys": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "embedStatus": { "type": "string" },
+    "externalUrl": { "type": "string", "minLength": 1 },
+    "publishedAt": { "type": "string", "minLength": 1 },
+    "updatedAt": { "type": "string", "minLength": 1 },
+    "giscusEnabled": { "type": "boolean" },
+    "sourceFilePath": { "type": "string" },
+    "sourceEventId": { "type": "string" },
+    "contentHash": { "type": "string" },
+    "hasUnpublishedChanges": { "type": "boolean" }
+  }
+}
