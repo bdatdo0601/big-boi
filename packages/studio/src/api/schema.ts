@@ -557,6 +557,14 @@ export const FleetStreamResponseSchema = z.object({
 
 export type FleetStreamResponse = z.infer<typeof FleetStreamResponseSchema>;
 
+export const ExprValidationResultSchema = z.object({
+  valid: z.boolean(),
+  error: z.string().optional(),
+  hint: z.string().optional(),
+});
+
+export type ExprValidationResult = z.infer<typeof ExprValidationResultSchema>;
+
 export const MediaStatusSchema = z.enum(["queued", "started", "consumed"]);
 
 export type MediaStatus = z.infer<typeof MediaStatusSchema>;

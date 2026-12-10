@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -667,5 +669,123 @@ func TestEventStreamProxyReturnsAvailableFalseOnUpstreamError(t *testing.T) {
 		!strings.Contains(rec.Body.String(), `"available":false`) ||
 		!strings.Contains(rec.Body.String(), `"Fleet HTTP 404: endpoint not found"`) {
 		t.Fatalf("expected 200 available:false fallback on upstream 404, got %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestValidateStreamExprAndEndpoint(t *testing.T) {
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	h := NewHandler(Config{
+		Repo: store.NewRepository(st),
+		Auth: auth.Config{
+			SessionSecret: "test-secret",
+			DevBypassAuth: true,
+		},
+	})
+
+	cases := []struct {
+		name     string
+		body     string
+		wantOK   bool
+		wantHint string
+	}{
+		{
+			name:   "valid boolean expression",
+			body:   `{"expr":"type == 'bluesky.post' && !repo_private"}`,
+			wantOK: true,
+		},
+		{
+			name:     "invalid single-quote backslash escape",
+			body:     `{"expr":"actor matches '(?i)\\[bot\\]'"}`,
+			wantOK:   false,
+			wantHint: "Use backticks",
+		},
+		{
+			name:   "valid backtick raw string regex",
+			body:   "{\"expr\":\"actor matches `(?i)\\\\[bot\\\\]`\"}",
+			wantOK: true,
+		},
+		{
+			name:     "unknown field name",
+			body:     `{"expr":"unknown_col == 'x'"}`,
+			wantOK:   false,
+			wantHint: "Available fields:",
+		},
+		{
+			name:   "non-boolean result",
+			body:   `{"expr":"type"}`,
+			wantOK: false,
+		},
+		{
+			name:   "invalid until timestamp",
+			body:   `{"expr":"type == 'bluesky.post'","until":"not-a-timestamp"}`,
+			wantOK: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/event-stream/validate", strings.NewReader(tc.body)))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("expected 200, got %d %s", rec.Code, rec.Body.String())
+			}
+			var out struct {
+				Valid bool   `json:"valid"`
+				Error string `json:"error"`
+				Hint  string `json:"hint"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+				t.Fatal(err)
+			}
+			if out.Valid != tc.wantOK {
+				t.Fatalf("valid=%v want=%v (error=%q hint=%q)", out.Valid, tc.wantOK, out.Error, out.Hint)
+			}
+			if tc.wantHint != "" && !strings.Contains(out.Hint, tc.wantHint) {
+				t.Fatalf("expected hint containing %q, got %q", tc.wantHint, out.Hint)
+			}
+		})
+	}
+}
+
+func TestManifestStreamExprsValid(t *testing.T) {
+	manifestPath := filepath.Join("..", "..", "fleet-plugin", "manifest.json")
+	raw, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatalf("read manifest: %v", err)
+	}
+	var doc struct {
+		Events struct {
+			Stream struct {
+				Rules []struct {
+					ID   string `json:"id"`
+					Expr string `json:"expr"`
+				} `json:"rules"`
+				Mutes []struct {
+					ID   string `json:"id"`
+					Expr string `json:"expr"`
+				} `json:"mutes"`
+			} `json:"stream"`
+		} `json:"events"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal manifest: %v", err)
+	}
+	if len(doc.Events.Stream.Rules) == 0 {
+		t.Fatal("expected at least 1 stream rule in manifest")
+	}
+	for _, r := range doc.Events.Stream.Rules {
+		if err := ValidateStreamExpr(r.Expr); err != nil {
+			t.Fatalf("manifest rule %q expr %q failed validation: %v", r.ID, r.Expr, err)
+		}
+	}
+	for _, m := range doc.Events.Stream.Mutes {
+		if err := ValidateStreamExpr(m.Expr); err != nil {
+			t.Fatalf("manifest mute %q expr %q failed validation: %v", m.ID, m.Expr, err)
+		}
 	}
 }
