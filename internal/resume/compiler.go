@@ -171,20 +171,37 @@ func (r *CLITypstRunner) Compile(ctx context.Context, inputJSONPath, outputPDFPa
 	return os.ReadFile(outputPDFPath)
 }
 
-// QueryMetrics runs `typst eval` to inspect `<resume-metric>` layout markers.
+// QueryMetrics runs `typst eval` (falling back to `typst query` on older Typst binaries)
+// to inspect `<resume-metric>` layout markers.
 func (r *CLITypstRunner) QueryMetrics(ctx context.Context, inputJSONPath, templatePath string) ([]LayoutMarker, error) {
 	relOrName := resolveTypstDataArg(inputJSONPath, templatePath)
 	bin := ResolveTypstBin(r.Bin)
-	cmd := exec.CommandContext(ctx, bin, "eval", "--input", "data="+relOrName, "--in", templatePath, "query(<resume-metric>).map(it => it.value)")
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("typst eval: %w (%s)", err, strings.TrimSpace(stderr.String()))
+
+	evalCmd := exec.CommandContext(ctx, bin, "eval", "--input", "data="+relOrName, "--in", templatePath, "query(<resume-metric>).map(it => it.value)")
+	var evalOut, evalErr bytes.Buffer
+	evalCmd.Stdout = &evalOut
+	evalCmd.Stderr = &evalErr
+	if err := evalCmd.Run(); err == nil {
+		var markers []LayoutMarker
+		if decErr := json.Unmarshal(evalOut.Bytes(), &markers); decErr == nil {
+			return markers, nil
+		} else {
+			evalErr.WriteString(" (decode: " + decErr.Error() + ")")
+		}
+	} else {
+		evalErr.WriteString(" (" + err.Error() + ")")
+	}
+
+	queryCmd := exec.CommandContext(ctx, bin, "query", "--input", "data="+relOrName, "--field", "value", templatePath, "<resume-metric>")
+	var queryOut, queryErr bytes.Buffer
+	queryCmd.Stdout = &queryOut
+	queryCmd.Stderr = &queryErr
+	if err := queryCmd.Run(); err != nil {
+		return nil, fmt.Errorf("typst metrics failed: eval=[%s], query=[%w (%s)]", strings.TrimSpace(evalErr.String()), err, strings.TrimSpace(queryErr.String()))
 	}
 	var markers []LayoutMarker
-	if err := json.Unmarshal(stdout.Bytes(), &markers); err != nil {
-		return nil, fmt.Errorf("decode typst metrics: %w", err)
+	if err := json.Unmarshal(queryOut.Bytes(), &markers); err != nil {
+		return nil, fmt.Errorf("decode typst query metrics: %w", err)
 	}
 	return markers, nil
 }

@@ -56,7 +56,7 @@ func TestTailorAndCompileOverflowFeedbackAndFallback(t *testing.T) {
 
 	t.Run("agent returns custom section order and fits on retry after overflow telemetry", func(t *testing.T) {
 		var heavyEntries []model.ResumeEntryItem
-		for i := range 16 {
+		for i := range 24 {
 			heavyEntries = append(heavyEntries, model.ResumeEntryItem{
 				ID:        string(rune('a' + i)),
 				Title:     "Staff Distributed Systems Engineer",
@@ -66,6 +66,7 @@ func TestTailorAndCompileOverflowFeedbackAndFallback(t *testing.T) {
 					"Architected multi-region consensus replication clusters across 24 availability zones with sub-10ms failover SLA.",
 					"Led migration of 180 stateful microservices from legacy monoliths into isolated Kubernetes control planes.",
 					"Reduced cloud compute spend by 38% via custom Go autoscalers, flamegraph profiling, and zero-copy RPC framing.",
+					"Established automated canary verification, chaos injection drills, and SLO burn-rate alerting across production clusters.",
 				},
 			})
 		}

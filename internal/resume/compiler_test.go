@@ -193,10 +193,10 @@ func TestCompileDocumentAutoDensityNeverDeletesContentAndReportsOverflow(t *test
 	ctx := context.Background()
 	runner := NewCLITypstRunner("typst")
 
-	// Build a heavy document that forces tightening and eventually overflows 1 page.
+	// Build a heavy document that forces tightening and eventually overflows 1 page under any font.
 	doc := sampleResumeDoc()
 	var manyEntries []model.ResumeEntryItem
-	for i := range 16 {
+	for i := range 24 {
 		manyEntries = append(manyEntries, model.ResumeEntryItem{
 			ID:        string(rune('a' + i)),
 			Title:     "Principal Distributed Systems Engineer",
@@ -206,6 +206,7 @@ func TestCompileDocumentAutoDensityNeverDeletesContentAndReportsOverflow(t *test
 				"Architected multi-region consensus replication clusters across 24 availability zones with sub-10ms failover SLA.",
 				"Led migration of 180 stateful microservices from legacy monoliths into isolated Kubernetes control planes.",
 				"Reduced cloud compute spend by 38% via custom Go autoscalers, flamegraph profiling, and zero-copy RPC framing.",
+				"Established automated canary verification, chaos injection drills, and SLO burn-rate alerting across production clusters.",
 			},
 		})
 	}
@@ -224,7 +225,7 @@ func TestCompileDocumentAutoDensityNeverDeletesContentAndReportsOverflow(t *test
 	if res.OverflowPt <= 0 {
 		t.Fatalf("expected positive OverflowPt, got %.1f", res.OverflowPt)
 	}
-	if len(doc.Sections[1].Entries) != 16 {
+	if len(doc.Sections[1].Entries) != 24 {
 		t.Fatalf("expected input document entries untouched, got %d", len(doc.Sections[1].Entries))
 	}
 }

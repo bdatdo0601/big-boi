@@ -17,7 +17,7 @@ jobs:
 
       - uses: typst-community/setup-typst@v3
         with:
-          typst-version: "0.13.1"
+          typst-version: "0.15.1"
 
       - uses: pnpm/action-setup@v6
         with:
