@@ -68,9 +68,10 @@ func printUsage() {
 	fmt.Println(`big-boi — Private second-brain Studio, US Letter Typst resume engine, and Go SSG
 
 Usage:
-  big-boi serve   [--local] [--host 127.0.0.1] [--port 7810] [--public-port 4321] [--data-dir <dir>]
-  big-boi build   [--local] [--out ./dist-site] [--data-dir <dir>]
-  big-boi migrate --from <legacy-bigboi.db> [--local] [--data-dir <dir>]
+  big-boi serve            [--local] [--host 127.0.0.1] [--port 7810] [--public-port 4321] [--data-dir <dir>]
+  big-boi build            [--local] [--out ./dist-site] [--data-dir <dir>]
+  big-boi migrate          --from <legacy-bigboi.db> [--local] [--data-dir <dir>]
+  big-boi import-instagram (--zip <archive.zip> | --bundle <dir>) [--local] [--include-reels] [--publish] [--extract-posters] [--dry-run]
   big-boi doctor`)
 }
 
@@ -507,17 +508,23 @@ func runMigrate(args []string) error {
 func runImportInstagram(args []string) error {
 	fs := flag.NewFlagSet("import-instagram", flag.ContinueOnError)
 	bundleDir := fs.String("bundle", "", "Path to Instagram export bundle directory containing manifest.json")
+	zipPath := fs.String("zip", "", "Path to Meta Instagram data download .zip archive")
 	local := fs.Bool("local", false, "Import into local standalone SQLite store instead of Fleet Plugin Store")
 	dataDir := fs.String("data-dir", defaultDataDir(), "Data directory")
 	mediaDir := fs.String("media-dir", "", "Destination media directory (defaults to <data-dir>/media)")
 	postsDir := fs.String("posts-dir", "", "Optional Obsidian posts directory for synced MDX copies")
 	embedStatus := fs.String("embed-status", "deactivated", "Embed status assigned to imported posts")
+	includeReels := fs.Bool("include-reels", true, "Import reels from reels.json when importing --zip")
+	publish := fs.Bool("publish", true, "Publish imported posts and media publicly")
+	extractPosters := fs.Bool("extract-posters", true, "Extract JPEG poster frames for video-first posts and reels via ffmpeg")
 	dryRun := fs.Bool("dry-run", false, "Preview counts without writing files or database records")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if strings.TrimSpace(*bundleDir) == "" {
-		return errors.New("--bundle <export-bundle-dir> is required")
+	hasBundle := strings.TrimSpace(*bundleDir) != ""
+	hasZip := strings.TrimSpace(*zipPath) != ""
+	if hasBundle == hasZip {
+		return errors.New("provide exactly one of --zip <archive.zip> or --bundle <export-bundle-dir>")
 	}
 
 	destMedia := strings.TrimSpace(*mediaDir)
@@ -525,7 +532,7 @@ func runImportInstagram(args []string) error {
 		destMedia = filepath.Join(*dataDir, "media")
 	}
 	destPosts := strings.TrimSpace(*postsDir)
-	if destPosts == "" {
+	if destPosts == "" && hasBundle {
 		destPosts = strings.TrimSpace(os.Getenv("BIGBOI_OBSIDIAN_POSTS_DIR"))
 	}
 
@@ -533,6 +540,7 @@ func runImportInstagram(args []string) error {
 	var (
 		repo       *store.Repository
 		closeStore func() error
+		mediaStore media.ObjectStore
 	)
 	if !*dryRun {
 		var err error
@@ -541,16 +549,43 @@ func runImportInstagram(args []string) error {
 			return err
 		}
 		defer func() { _ = closeStore() }()
+
+		mediaStore = media.NewLocalObjectStore(destMedia)
+		awsRegion := envOrDefault("AWS_REGION", "us-east-1")
+		mediaBucket := os.Getenv("BIGBOI_MEDIA_BUCKET")
+		awsDisabled := *local || os.Getenv("BIGBOI_DISABLE_AWS_PUBLISH") == "true"
+		if !awsDisabled && mediaBucket != "" && mediaBucket != "UNCONFIGURED" {
+			ms, mErr := media.NewS3ObjectStore(ctx, awsRegion, mediaBucket, destMedia)
+			if mErr != nil {
+				return fmt.Errorf("init s3 media store: %w", mErr)
+			}
+			mediaStore = ms
+		}
 	}
 
-	summary, err := migrate.ImportInstagramBundle(ctx, migrate.InstagramImportOptions{
-		Repo:             repo,
-		BundleDir:        *bundleDir,
-		MediaDir:         destMedia,
-		ObsidianPostsDir: destPosts,
-		EmbedStatus:      *embedStatus,
-		DryRun:           *dryRun,
-	})
+	opts := migrate.InstagramImportOptions{
+		Repo:                repo,
+		BundleDir:           *bundleDir,
+		ZipPath:             *zipPath,
+		MediaDir:            destMedia,
+		MediaStore:          mediaStore,
+		ObsidianPostsDir:    destPosts,
+		EmbedStatus:         *embedStatus,
+		DefaultPublished:    publish,
+		IncludeReels:        *includeReels,
+		ExtractVideoPosters: *extractPosters,
+		DryRun:              *dryRun,
+	}
+
+	var (
+		summary migrate.InstagramImportSummary
+		err     error
+	)
+	if hasZip {
+		summary, err = migrate.ImportInstagramZip(ctx, opts)
+	} else {
+		summary, err = migrate.ImportInstagramBundle(ctx, opts)
+	}
 	if err != nil {
 		return err
 	}

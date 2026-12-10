@@ -5,6 +5,104 @@ import (
 	"strings"
 )
 
+templ MediaCarousel(rp RenderedPost, variant string) {
+	if len(rp.MediaURLs) == 1 {
+		<div class="overflow-hidden rounded-lg border border-border bg-background/40">
+			if isVideoMediaURL(rp.MediaURLs[0]) {
+				<video
+					controls
+					playsinline
+					preload="metadata"
+					poster={ videoPosterURL(rp, 0) }
+					src={ rp.MediaURLs[0] }
+					class={ carouselSingleMediaClass(variant, true) }
+				></video>
+			} else {
+				<img
+					src={ rp.MediaURLs[0] }
+					alt={ rp.Post.Title }
+					loading="lazy"
+					class={ carouselSingleMediaClass(variant, false) }
+				/>
+			}
+		</div>
+	} else if len(rp.MediaURLs) > 1 {
+		<div data-carousel class="ig-carousel overflow-hidden rounded-lg border border-border bg-background/40">
+			<div class="relative">
+				<div
+					data-carousel-track
+					tabindex="0"
+					role="region"
+					aria-label={ rp.Post.Title + " media carousel" }
+					class="ig-carousel-track flex snap-x snap-mandatory overflow-x-auto scroll-smooth"
+				>
+					for idx, mediaURL := range rp.MediaURLs {
+						<div data-carousel-slide class="ig-carousel-slide flex w-full shrink-0 snap-center items-center justify-center bg-black/5 dark:bg-black/30">
+							if isVideoMediaURL(mediaURL) {
+								<video
+									controls
+									playsinline
+									preload="metadata"
+									poster={ videoPosterURL(rp, idx) }
+									src={ mediaURL }
+									class={ carouselSlideMediaClass(variant, true) }
+								></video>
+							} else {
+								<img
+									src={ mediaURL }
+									alt={ fmt.Sprintf("%s (%d/%d)", rp.Post.Title, idx+1, len(rp.MediaURLs)) }
+									loading="lazy"
+									class={ carouselSlideMediaClass(variant, false) }
+								/>
+							}
+						</div>
+					}
+				</div>
+				<span data-carousel-counter aria-live="polite" class="pointer-events-none absolute top-2.5 right-2.5 rounded-full bg-black/65 px-2.5 py-0.5 text-xs font-semibold text-white backdrop-blur-xs">
+					{ fmt.Sprintf("1 / %d", len(rp.MediaURLs)) }
+				</span>
+				<button
+					type="button"
+					data-carousel-prev
+					disabled
+					aria-label="Previous slide"
+					class="ig-carousel-btn absolute top-1/2 left-2 z-10 flex h-9 w-9 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black/55 text-lg font-bold text-white transition hover:bg-black/80"
+				>
+					‹
+				</button>
+				<button
+					type="button"
+					data-carousel-next
+					aria-label="Next slide"
+					class="ig-carousel-btn absolute top-1/2 right-2 z-10 flex h-9 w-9 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black/55 text-lg font-bold text-white transition hover:bg-black/80"
+				>
+					›
+				</button>
+			</div>
+			<div data-carousel-dots class="flex flex-wrap items-center justify-center gap-1.5 py-2">
+				for idx := range rp.MediaURLs {
+					if idx == 0 {
+						<button
+							type="button"
+							data-carousel-dot={ fmt.Sprintf("%d", idx) }
+							aria-current="true"
+							aria-label={ fmt.Sprintf("Go to slide %d", idx+1) }
+							class="ig-carousel-dot cursor-pointer"
+						></button>
+					} else {
+						<button
+							type="button"
+							data-carousel-dot={ fmt.Sprintf("%d", idx) }
+							aria-label={ fmt.Sprintf("Go to slide %d", idx+1) }
+							class="ig-carousel-dot cursor-pointer"
+						></button>
+					}
+				}
+			</div>
+		</div>
+	}
+}
+
 templ BlogsPage(posts []RenderedPost, cfg SiteConfig) {
 	@Layout(PageMeta{
 		Title:       "Blogs & Thoughts — Dat Do",
@@ -15,13 +113,13 @@ templ BlogsPage(posts []RenderedPost, cfg SiteConfig) {
 	}, cfg) {
 		<div class="fn-headings space-y-6">
 			<header class="space-y-3">
-				<h1 class="text-4xl font-bold text-primary sm:text-5xl">Dat Do Blogs &amp; Thoughts</h1>
-				<h4 class="text-xl text-success sm:text-2xl">Aggregation of my thoughts from various sources</h4>
+				<h1 class="text-3xl font-bold text-primary sm:text-5xl">Dat Do Blogs &amp; Thoughts</h1>
+				<h4 class="text-lg text-success sm:text-2xl">Aggregation of my thoughts from various sources</h4>
 			</header>
 			<div data-blogs-stream class="space-y-8">
-				<div class="rounded-lg bg-muted p-4 shadow-md">
-					<div class="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-3">
-						<div class="flex flex-wrap gap-6">
+				<div class="rounded-lg bg-muted p-3 shadow-md sm:p-4">
+					<div class="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3 sm:gap-4">
+						<div class="flex flex-wrap gap-3 sm:gap-6">
 							<button type="button" data-blog-tab="all" class="cursor-pointer border-b-2 border-primary pb-2 text-sm font-bold text-primary">
 								All ({ fmt.Sprintf("%d", len(posts)) })
 							</button>
@@ -32,7 +130,7 @@ templ BlogsPage(posts []RenderedPost, cfg SiteConfig) {
 								Thoughts &amp; Social ({ fmt.Sprintf("%d", countKind(posts, "thought")) })
 							</button>
 						</div>
-						<div class="relative min-w-[220px] flex-1 sm:max-w-xs">
+						<div class="relative w-full sm:w-auto sm:min-w-[220px] sm:max-w-xs">
 							<input
 								type="search"
 								data-blogs-search
@@ -42,13 +140,13 @@ templ BlogsPage(posts []RenderedPost, cfg SiteConfig) {
 						</div>
 					</div>
 				</div>
-				<div data-blogs-masonry class="flex w-full items-start gap-6">
+				<div data-blogs-masonry class="flex w-full items-start gap-4 sm:gap-6">
 					for _, rp := range posts {
 						<article
 							data-blog-card
 							data-post-kind={ rp.Post.Kind }
 							data-post-search={ rp.Post.Title + " " + rp.Post.Summary + " " + strings.Join(rp.Post.Tags, " ") + " " + rp.Post.Source }
-							class="min-w-0 overflow-hidden rounded-xl bg-popover p-5 text-left shadow-2xl transition-transform hover:-translate-y-0.5"
+							class="min-w-0 overflow-hidden rounded-xl bg-popover p-4 text-left shadow-2xl transition-transform hover:-translate-y-0.5 sm:p-5"
 						>
 							if rp.IGShortcode != "" && rp.Post.EmbedStatus != "deactivated" {
 								<div class="mb-3 overflow-hidden rounded-lg border border-border bg-white shadow-sm">
@@ -59,37 +157,24 @@ templ BlogsPage(posts []RenderedPost, cfg SiteConfig) {
 										class="h-[500px] w-full border-0"
 									></iframe>
 								</div>
-							} else if len(rp.MediaURLs) > 0 || rp.Post.EmbedStatus == "deactivated" {
-								<div class="mb-3 space-y-2 overflow-hidden rounded-lg border border-border bg-white p-3 shadow-sm">
-									for _, mediaURL := range rp.MediaURLs {
-										if isVideoMediaURL(mediaURL) {
-											<video controls preload="metadata" src={ mediaURL } class="max-h-[500px] w-full rounded object-contain"></video>
-										} else {
-											<img src={ mediaURL } alt={ rp.Post.Title } loading="lazy" class="max-h-[500px] w-full rounded object-cover" />
-										}
-									}
-									if rp.Post.Source == "instagram" && rp.Post.EmbedStatus == "deactivated" {
-										<p class="text-xs text-muted-foreground">
-											Archived Instagram snapshot
-											if rp.Post.ExternalURL != "" {
-												<span class="mx-1">&middot;</span>
-												<a href={ templ.SafeURL(rp.Post.ExternalURL) } target="_blank" rel="noopener noreferrer" class="underline hover:text-primary">Original permalink</a>
-											}
-										</p>
-									}
+							} else if len(rp.MediaURLs) > 0 {
+								<div class="mb-3">
+									@MediaCarousel(rp, "card")
 								</div>
 							}
-							<a href={ templ.SafeURL(cardHref(rp)) } class="block space-y-4">
+							<a href={ templ.SafeURL(cardHref(rp)) } class="block space-y-3 sm:space-y-4">
 								<div class="space-y-1.5">
-									<h4 class="break-words text-xl font-bold text-muted-foreground [overflow-wrap:anywhere]">{ rp.Post.Title }</h4>
+									<h4 class="break-words text-lg font-bold text-muted-foreground sm:text-xl [overflow-wrap:anywhere]">{ rp.Post.Title }</h4>
 									<time class="block text-sm text-muted-foreground">{ rp.FormattedDate }</time>
 								</div>
-								if rp.ThumbnailURL != "" {
+								if rp.ThumbnailURL != "" && len(rp.MediaURLs) == 0 && !(rp.IGShortcode != "" && rp.Post.EmbedStatus != "deactivated") {
 									<img src={ rp.ThumbnailURL } alt={ rp.Post.Title } loading="lazy" class="max-h-60 w-full rounded-lg border border-border object-cover"/>
 								}
-								<blockquote class="my-2 break-words border-l-4 border-primary pl-3 text-sm italic text-input [overflow-wrap:anywhere]">
-									{ cardExcerpt(rp) }
-								</blockquote>
+								if excerpt := cardExcerpt(rp); excerpt != "" {
+									<blockquote class="my-2 break-words border-l-4 border-primary pl-3 text-sm italic text-input [overflow-wrap:anywhere]">
+										{ excerpt }
+									</blockquote>
+								}
 								if len(rp.Post.Tags) > 0 {
 									<div class="flex flex-wrap gap-1.5">
 										for _, tag := range rp.Post.Tags {
@@ -114,7 +199,7 @@ templ BlogPostPage(rp RenderedPost, cfg SiteConfig) {
 		CurrentPath: "/blogs/" + rp.Post.Slug,
 		EmbedJSON:   BuildEmbedJSON("blog_post", rp.Post.Title, "/blogs/"+rp.Post.Slug, rp.Post.ID, rp.Post.Summary),
 	}, cfg) {
-		<article class="fn-headings mx-auto max-w-[1000px] space-y-5 px-2">
+		<article class="fn-headings mx-auto min-w-0 max-w-[1000px] space-y-5 px-1 sm:px-2">
 			<div class="flex flex-col items-start gap-3">
 				<a href="/blogs" class="inline-flex w-fit items-center gap-2 text-base font-semibold text-muted-foreground hover:text-primary">
 					← Back for more posts
@@ -122,7 +207,7 @@ templ BlogPostPage(rp RenderedPost, cfg SiteConfig) {
 				<div class="flex w-full flex-wrap items-center justify-between gap-3">
 					<div class="flex flex-wrap gap-2 py-2">
 						for _, tag := range rp.Post.Tags {
-							<span class="inline-block rounded-md border border-secondary-foreground/40 bg-secondary px-4 py-1 text-sm font-bold text-secondary-foreground shadow-lg">
+							<span class="inline-block rounded-md border border-secondary-foreground/40 bg-secondary px-3 py-1 text-xs font-bold text-secondary-foreground shadow-lg sm:px-4 sm:text-sm">
 								{ tag }
 							</span>
 						}
@@ -143,35 +228,22 @@ templ BlogPostPage(rp RenderedPost, cfg SiteConfig) {
 						</div>
 					}
 				</div>
-				<h1 class="mb-4 text-4xl font-bold text-primary sm:text-5xl">{ rp.Post.Title }</h1>
+				<h1 class="mb-4 break-words text-2xl font-bold text-primary sm:text-4xl lg:text-5xl [overflow-wrap:anywhere]">{ rp.Post.Title }</h1>
 			</div>
 			if rp.IGShortcode != "" && rp.Post.EmbedStatus != "deactivated" {
-				<div class="mx-auto max-w-[540px] overflow-hidden rounded-lg border border-border bg-white shadow-sm">
+				<div class="mx-auto w-full max-w-[540px] overflow-hidden rounded-lg border border-border bg-white shadow-sm">
 					<iframe src={ "https://www.instagram.com/p/" + rp.IGShortcode + "/embed/captioned/" } title={ rp.Post.Title } loading="lazy" class="h-[540px] w-full border-0"></iframe>
 				</div>
-			} else if len(rp.MediaURLs) > 0 || rp.Post.EmbedStatus == "deactivated" {
-				<div class="mx-auto max-w-[540px] space-y-3 overflow-hidden rounded-lg border border-border bg-white p-4 shadow-sm">
-					for _, mediaURL := range rp.MediaURLs {
-						if isVideoMediaURL(mediaURL) {
-							<video controls preload="metadata" src={ mediaURL } class="max-h-[540px] w-full rounded object-contain"></video>
-						} else {
-							<img src={ mediaURL } alt={ rp.Post.Title } loading="lazy" class="max-h-[540px] w-full rounded object-cover" />
-						}
-					}
-					if rp.Post.Source == "instagram" && rp.Post.EmbedStatus == "deactivated" {
-						<p class="text-xs text-muted-foreground">
-							Archived Instagram snapshot
-							if rp.Post.ExternalURL != "" {
-								<span class="mx-1">&middot;</span>
-								<a href={ templ.SafeURL(rp.Post.ExternalURL) } target="_blank" rel="noopener noreferrer" class="underline hover:text-primary">Original permalink</a>
-							}
-						</p>
-					}
+			} else if len(rp.MediaURLs) > 0 {
+				<div class="mx-auto w-full max-w-[680px]">
+					@MediaCarousel(rp, "detail")
 				</div>
 			}
-			<div class="prose-content max-w-none">
-				@templ.Raw(rp.HTML)
-			</div>
+			if strings.TrimSpace(rp.HTML) != "" {
+				<div class="prose-content max-w-none break-words [overflow-wrap:anywhere]">
+					@templ.Raw(rp.HTML)
+				</div>
+			}
 			if rp.Post.GiscusEnabled {
 				<div
 					data-giscus-mount
@@ -193,6 +265,39 @@ templ BlogPostPage(rp RenderedPost, cfg SiteConfig) {
 	}
 }
 
+func videoPosterURL(rp RenderedPost, idx int) string {
+	if idx == 0 && rp.ThumbnailURL != "" && !isVideoMediaURL(rp.ThumbnailURL) {
+		return rp.ThumbnailURL
+	}
+	return ""
+}
+
+func carouselSingleMediaClass(variant string, isVideo bool) string {
+	if variant == "detail" {
+		if isVideo {
+			return "max-h-[65vh] w-full bg-black object-contain sm:max-h-[75vh]"
+		}
+		return "max-h-[65vh] w-full object-contain sm:max-h-[75vh]"
+	}
+	if isVideo {
+		return "max-h-[420px] w-full bg-black object-contain"
+	}
+	return "max-h-[420px] w-full object-cover"
+}
+
+func carouselSlideMediaClass(variant string, isVideo bool) string {
+	if variant == "detail" {
+		if isVideo {
+			return "h-[360px] max-h-[75vh] w-full bg-black object-contain sm:h-[520px]"
+		}
+		return "h-[360px] max-h-[75vh] w-full object-contain sm:h-[520px]"
+	}
+	if isVideo {
+		return "h-[280px] w-full bg-black object-contain sm:h-[340px]"
+	}
+	return "h-[280px] w-full object-contain sm:h-[340px]"
+}
+
 func countKind(posts []RenderedPost, kind string) int {
 	n := 0
 	for _, p := range posts {
@@ -211,13 +316,27 @@ func cardHref(rp RenderedPost) string {
 }
 
 func cardExcerpt(rp RenderedPost) string {
-	if rp.Post.Summary != "" && rp.Post.Summary != rp.Post.Title {
-		return rp.Post.Summary
+	summary := strings.TrimSpace(rp.Post.Summary)
+	title := strings.TrimSpace(rp.Post.Title)
+	if summary != "" && summary != title {
+		return truncateRunesSafe(summary, 220)
 	}
-	if len(rp.Post.Body) > 220 {
-		return rp.Post.Body[:220]
+	body := strings.TrimSpace(rp.Post.Body)
+	if body == "" || body == title {
+		return ""
 	}
-	return rp.Post.Body
+	return truncateRunesSafe(body, 220)
+}
+
+func truncateRunesSafe(raw string, maxRunes int) string {
+	runes := []rune(strings.TrimSpace(raw))
+	if len(runes) <= maxRunes {
+		return string(runes)
+	}
+	if maxRunes <= 3 {
+		return string(runes[:maxRunes])
+	}
+	return strings.TrimSpace(string(runes[:maxRunes-3])) + "..."
 }
 
 func cardActionLabel(rp RenderedPost) string {

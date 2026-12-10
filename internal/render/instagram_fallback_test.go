@@ -76,8 +76,8 @@ func TestBuildDeactivatedInstagramFallbackRendersLocalAssetsAndSkipsIframe(t *te
 	if !strings.Contains(postHTML, "/assets/ig-photo-1.jpg") {
 		t.Fatalf("expected local asset fallback image in post HTML, got:\n%s", postHTML)
 	}
-	if !strings.Contains(postHTML, "Archived Instagram snapshot") {
-		t.Fatalf("expected archived fallback notice in post HTML")
+	if strings.Contains(postHTML, "Archived Instagram snapshot") {
+		t.Fatalf("post HTML must not render archived snapshot label")
 	}
 
 	feedHTMLBytes, err := os.ReadFile(filepath.Join(outDir, "blogs", "index.html"))
@@ -90,5 +90,106 @@ func TestBuildDeactivatedInstagramFallbackRendersLocalAssetsAndSkipsIframe(t *te
 	}
 	if !strings.Contains(feedHTML, "/assets/ig-photo-1.jpg") {
 		t.Fatalf("expected local asset fallback in blogs/index.html")
+	}
+	if strings.Contains(feedHTML, "Archived Instagram snapshot") {
+		t.Fatalf("feed HTML must not render archived snapshot label")
+	}
+}
+
+func TestBuildInstagramCarouselRendersHorizontalSwipeWithoutDuplicateThumb(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+
+	mediaDir := t.TempDir()
+	posterPath := filepath.Join(mediaDir, "ig-poster.jpg")
+	vidPath := filepath.Join(mediaDir, "ig-slide1.mp4")
+	img2Path := filepath.Join(mediaDir, "ig-slide2.jpg")
+	img3Path := filepath.Join(mediaDir, "ig-slide3.jpg")
+	for p, b := range map[string]string{
+		posterPath: "fake-poster-jpeg",
+		vidPath:    "fake-mp4-video",
+		img2Path:   "fake-jpg-2",
+		img3Path:   "fake-jpg-3",
+	} {
+		if wErr := os.WriteFile(p, []byte(b), 0o644); wErr != nil {
+			t.Fatal(wErr)
+		}
+	}
+
+	artifacts := []model.Artifact{
+		{ID: "art-poster", AssetKey: "asset://art-poster", Kind: "image", Title: "Poster", FilePath: posterPath, Visibility: "public", CreatedAt: "2026-12-10T10:00:00Z"},
+		{ID: "art-s1", AssetKey: "asset://art-s1", Kind: "video", Title: "Slide 1", FilePath: vidPath, Visibility: "public", CreatedAt: "2026-12-10T10:00:00Z"},
+		{ID: "art-s2", AssetKey: "asset://art-s2", Kind: "image", Title: "Slide 2", FilePath: img2Path, Visibility: "public", CreatedAt: "2026-12-10T10:00:00Z"},
+		{ID: "art-s3", AssetKey: "asset://art-s3", Kind: "image", Title: "Slide 3", FilePath: img3Path, Visibility: "public", CreatedAt: "2026-12-10T10:00:00Z"},
+	}
+	for _, art := range artifacts {
+		if _, sErr := repo.SaveArtifact(ctx, art); sErr != nil {
+			t.Fatal(sErr)
+		}
+	}
+
+	if _, err := repo.UpsertPost(ctx, model.Post{
+		ID:             "post-ig-carousel",
+		Slug:           "ig-carousel-post",
+		Title:          "Trip Carousel",
+		Kind:           "thought",
+		Source:         "instagram",
+		Status:         "published",
+		Published:      true,
+		CoverAssetKey:  "asset://art-poster",
+		MediaAssetKeys: []string{"asset://art-s1", "asset://art-s2", "asset://art-s3"},
+		EmbedStatus:    "deactivated",
+		Body:           "Trip Carousel",
+		PublishedAt:    "2026-12-10T10:00:00Z",
+		UpdatedAt:      "2026-12-10T10:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	outDir := filepath.Join(t.TempDir(), "out")
+	if _, err := NewBuilder(repo).Build(ctx, BuildOptions{
+		OutDir:   outDir,
+		CacheDir: filepath.Join(t.TempDir(), "cache"),
+	}); err != nil {
+		t.Fatalf("Build failed: %v", err)
+	}
+
+	for _, rel := range []string{filepath.Join("blogs", "index.html"), filepath.Join("blogs", "ig-carousel-post", "index.html")} {
+		raw, rErr := os.ReadFile(filepath.Join(outDir, rel))
+		if rErr != nil {
+			t.Fatalf("read %s: %v", rel, rErr)
+		}
+		html := string(raw)
+		for _, want := range []string{
+			"data-carousel",
+			"data-carousel-track",
+			"data-carousel-prev",
+			"data-carousel-next",
+			"1 / 3",
+			`poster="/assets/ig-poster.jpg"`,
+			`src="/assets/ig-slide1.mp4"`,
+			`src="/assets/ig-slide2.jpg"`,
+			`src="/assets/ig-slide3.jpg"`,
+		} {
+			if !strings.Contains(html, want) {
+				t.Fatalf("%s missing %q", rel, want)
+			}
+		}
+		if strings.Contains(html, `<img src="/assets/ig-poster.jpg"`) {
+			t.Fatalf("%s should not inject video poster as a duplicate image slide or duplicate thumbnail", rel)
+		}
+	}
+
+	feedRaw, err := os.ReadFile(filepath.Join(outDir, "blogs", "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(feedRaw), "<blockquote") {
+		t.Fatalf("expected no redundant blockquote when body equals title")
 	}
 }

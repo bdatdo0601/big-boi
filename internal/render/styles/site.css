@@ -315,6 +315,46 @@ html.is-animating .transition-fade {
   border: 1px solid var(--border);
 }
 
+.prose-content video {
+  margin-top: 1rem;
+  margin-bottom: 1rem;
+  max-width: 100%;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background-color: #000;
+}
+
+.ig-carousel-track {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;
+}
+
+.ig-carousel-track::-webkit-scrollbar {
+  display: none;
+}
+
+.ig-carousel-btn[disabled] {
+  opacity: 0.25;
+  pointer-events: none;
+}
+
+.ig-carousel-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 9999px;
+  background-color: var(--border);
+  transition:
+    transform 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.ig-carousel-dot[aria-current="true"] {
+  background-color: var(--primary);
+  transform: scale(1.25);
+}
+
 .card-stack-item {
   transition:
     transform 0.25s cubic-bezier(0.22, 1, 0.36, 1),

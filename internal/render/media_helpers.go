@@ -65,30 +65,52 @@ func resolvePostMedia(p model.Post, artifactURLByKey map[string]string) ([]strin
 		mediaURLs = append(mediaURLs, resolved)
 	}
 
-	addKey(p.CoverAssetKey)
-	for _, key := range p.MediaAssetKeys {
-		addKey(key)
+	if len(p.MediaAssetKeys) > 0 {
+		for _, key := range p.MediaAssetKeys {
+			addKey(key)
+		}
+	} else {
+		addKey(p.CoverAssetKey)
 	}
 
-	thumbURL := templates.ExtractThumbnailURL(p.Body)
-	if strings.HasPrefix(thumbURL, "asset://") {
-		if resolved := artifactURLByKey[thumbURL]; resolved != "" {
-			thumbURL = resolved
-		} else if resolved := artifactURLByKey[strings.TrimPrefix(thumbURL, "asset://")]; resolved != "" {
-			thumbURL = resolved
+	resolveKey := func(raw string) string {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return ""
 		}
+		if resolved := artifactURLByKey[trimmed]; resolved != "" {
+			return resolved
+		}
+		if resolved := artifactURLByKey[strings.TrimPrefix(trimmed, "asset://")]; resolved != "" {
+			return resolved
+		}
+		return ""
 	}
-	if thumbURL == "" && p.CoverAssetKey != "" {
-		if cover := artifactURLByKey[strings.TrimSpace(p.CoverAssetKey)]; cover != "" {
-			thumbURL = cover
-		} else if cover := artifactURLByKey[strings.TrimPrefix(strings.TrimSpace(p.CoverAssetKey), "asset://")]; cover != "" {
-			thumbURL = cover
+
+	isVideoURL := func(raw string) bool {
+		lower := strings.ToLower(strings.TrimSpace(raw))
+		if idx := strings.IndexByte(lower, '?'); idx >= 0 {
+			lower = lower[:idx]
+		}
+		return strings.HasSuffix(lower, ".mp4") || strings.HasSuffix(lower, ".webm") || strings.HasSuffix(lower, ".mov")
+	}
+
+	thumbURL := resolveKey(p.CoverAssetKey)
+	if isVideoURL(thumbURL) {
+		thumbURL = ""
+	}
+	if thumbURL == "" {
+		extracted := templates.ExtractThumbnailURL(p.Body)
+		if strings.HasPrefix(extracted, "asset://") {
+			extracted = resolveKey(extracted)
+		}
+		if !isVideoURL(extracted) {
+			thumbURL = extracted
 		}
 	}
 	if thumbURL == "" {
 		for _, candidate := range mediaURLs {
-			lower := strings.ToLower(candidate)
-			if !strings.HasSuffix(lower, ".mp4") && !strings.HasSuffix(lower, ".webm") && !strings.HasSuffix(lower, ".mov") {
+			if !isVideoURL(candidate) {
 				thumbURL = candidate
 				break
 			}
