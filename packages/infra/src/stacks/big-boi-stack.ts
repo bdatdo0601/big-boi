@@ -26,6 +26,7 @@ export class BigBoiPublicStack extends cdk.Stack {
     this.ingestAndBackup = new IngestAndBackupConstruct(this, "IngestAndBackup", {
       config,
       publicSiteBucket: this.publicSite.siteBucket,
+      mediaBucket: this.publicSite.mediaBucket,
       distribution: this.publicSite.distribution,
       eventApi: this.realtimeEvents.eventApi,
     });
@@ -36,6 +37,10 @@ export class BigBoiPublicStack extends cdk.Stack {
 
     new cdk.CfnOutput(this, "PublicSiteBucketName", {
       value: this.publicSite.siteBucket.bucketName,
+    });
+
+    new cdk.CfnOutput(this, "MediaBucketName", {
+      value: this.publicSite.mediaBucket.bucketName,
     });
 
     new cdk.CfnOutput(this, "DistributionId", {

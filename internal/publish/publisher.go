@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bdatdo0601/big-boi/internal/media"
 	"github.com/bdatdo0601/big-boi/internal/model"
 	"github.com/bdatdo0601/big-boi/internal/render"
 	"github.com/bdatdo0601/big-boi/internal/render/templates"
@@ -74,6 +75,7 @@ type Config struct {
 	AppSync      AppSyncPublisher
 	FleetEmitter FleetEventEmitter
 	TypstRunner  resume.TypstRunner
+	MediaStore   media.ObjectStore
 	Now          time.Time
 }
 
@@ -110,6 +112,7 @@ func PublishSite(ctx context.Context, cfg Config) (Outcome, error) {
 		Config:      cfg.SiteConfig,
 		Changelogs:  cfg.Changelogs,
 		TypstRunner: cfg.TypstRunner,
+		MediaStore:  cfg.MediaStore,
 		Now:         now,
 	})
 	if err != nil {

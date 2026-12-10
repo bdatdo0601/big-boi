@@ -15,6 +15,7 @@
     "url": { "type": "string" },
     "mimeType": { "type": "string" },
     "filePath": { "type": "string" },
+    "storageKey": { "type": "string" },
     "sha256": { "type": "string" },
     "width": { "type": "integer", "minimum": 1 },
     "height": { "type": "integer", "minimum": 1 },

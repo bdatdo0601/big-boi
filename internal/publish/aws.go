@@ -156,8 +156,8 @@ func (c *AWSS3SyncClient) SyncDirectory(ctx context.Context, localDir, bucketNam
 		if _, keep := localFiles[oldKey]; keep || oldKey == s3SiteManifestKey {
 			continue
 		}
-		// Never delete unmanaged legacy gallery media under /images/.
-		if strings.HasPrefix(oldKey, "images/") {
+		// Never delete unmanaged legacy gallery media under /images/ or /assets/legacy/.
+		if strings.HasPrefix(oldKey, "images/") || strings.HasPrefix(oldKey, "assets/legacy/") {
 			continue
 		}
 		toDelete = append(toDelete, oldKey)

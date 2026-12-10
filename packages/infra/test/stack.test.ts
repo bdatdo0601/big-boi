@@ -34,9 +34,36 @@ describe("BigBoiPublicStack", () => {
     template.resourceCountIs("AWS::CertificateManager::Certificate", 0);
     template.resourceCountIs("AWS::Route53::RecordSet", 0);
 
-    template.resourceCountIs("AWS::S3::Bucket", 2);
+    template.resourceCountIs("AWS::S3::Bucket", 3);
     template.resourceCountIs("AWS::CloudFront::Distribution", 1);
-    template.resourceCountIs("AWS::CloudFront::OriginAccessControl", 1);
+    template.resourceCountIs("AWS::CloudFront::OriginAccessControl", 2);
+
+    template.hasResourceProperties("AWS::S3::Bucket", {
+      BucketName: "big-media-staging",
+    });
+
+    template.hasOutput("MediaBucketName", {
+      Value: {
+        Ref: Match.stringLikeRegexp("PublicSiteMediaBucket.*"),
+      },
+    });
+
+    template.hasResourceProperties("AWS::IAM::ManagedPolicy", {
+      PolicyDocument: {
+        Statement: Match.arrayWith([
+          Match.objectLike({
+            Sid: "ManageMediaBucket",
+            Action: Match.arrayWith([
+              "s3:ListBucket",
+              "s3:GetObject",
+              "s3:PutObject",
+              "s3:DeleteObject",
+              "s3:PutObjectTagging",
+            ]),
+          }),
+        ]),
+      },
+    });
     template.resourceCountIs("AWS::AppSync::Api", 1);
     template.resourceCountIs("AWS::AppSync::ChannelNamespace", 1);
     template.resourceCountIs("AWS::SQS::Queue", 2);

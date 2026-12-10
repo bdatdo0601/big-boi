@@ -1,18 +1,22 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"io"
 	"io/fs"
 	"log"
 	"mime"
 	"net/http"
 	"net/url"
-	"os"
 	"path"
 	"path/filepath"
 	"strings"
@@ -23,6 +27,7 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/content"
 	"github.com/bdatdo0601/big-boi/internal/ingest"
 	"github.com/bdatdo0601/big-boi/internal/mcp"
+	"github.com/bdatdo0601/big-boi/internal/media"
 	"github.com/bdatdo0601/big-boi/internal/model"
 	"github.com/bdatdo0601/big-boi/internal/publish"
 	"github.com/bdatdo0601/big-boi/internal/resume"
@@ -83,6 +88,7 @@ type Config struct {
 	TokenVerifier    auth.TokenVerifier
 	ObsidianPostsDir string
 	MediaDir         string
+	MediaStore       media.ObjectStore
 	FleetUIURL       string
 	BlueskyHandle    string
 	BlueskyBaseURL   string
@@ -113,10 +119,16 @@ func NewHandler(cfg Config) http.Handler {
 		}
 	}
 
+	mediaStore := cfg.MediaStore
+	if mediaStore == nil {
+		mediaStore = media.NewLocalObjectStore(cfg.MediaDir)
+	}
+
 	mcpHandler := mcp.Handler(mcp.Deps{
 		Repo:             cfg.Repo,
 		ObsidianPostsDir: cfg.ObsidianPostsDir,
 		MediaDir:         cfg.MediaDir,
+		MediaStore:       mediaStore,
 		PublishConfig:    cfg.PublishConfig,
 		FleetEmitter:     cfg.FleetEmitter,
 		TypstRunner:      cfg.TypstRunner,
@@ -362,22 +374,35 @@ func NewHandler(cfg Config) http.Handler {
 	}))
 
 	mux.HandleFunc("POST /api/artifacts", requireAuth(func(w http.ResponseWriter, r *http.Request) {
-		if err := r.ParseMultipartForm(20 << 20); err != nil {
+		if err := r.ParseMultipartForm(32 << 20); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "expected multipart form"})
 			return
 		}
-		title := strings.TrimSpace(r.FormValue("title"))
 		file, hdr, err := r.FormFile("file")
-		if title == "" || err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "title and file are required"})
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "file is required"})
 			return
 		}
 		defer func() { _ = file.Close() }()
-		bytes, err := io.ReadAll(io.LimitReader(file, 20<<20))
+		data, err := io.ReadAll(io.LimitReader(file, 25<<20))
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
+		if len(data) == 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "file is empty"})
+			return
+		}
+
+		title := strings.TrimSpace(r.FormValue("title"))
+		if title == "" {
+			title = deriveTitleFromFilename(hdr.Filename)
+		}
+		caption := strings.TrimSpace(r.FormValue("caption"))
+		alt := strings.TrimSpace(r.FormValue("alt"))
+		galleryRaw := strings.TrimSpace(r.FormValue("gallery"))
+		inGallery := strings.EqualFold(galleryRaw, "true") || galleryRaw == "1"
+
 		kind := r.FormValue("kind")
 		switch kind {
 		case "diagram", "video", "pdf", "link":
@@ -388,17 +413,36 @@ func NewHandler(cfg Config) http.Handler {
 		if r.FormValue("visibility") == "public" {
 			vis = "public"
 		}
+
+		mimeType := strings.TrimSpace(hdr.Header.Get("Content-Type"))
+		if mimeType == "" || mimeType == "application/octet-stream" {
+			mimeType = http.DetectContentType(data)
+		}
+		ext := safeFileExt(hdr.Filename, mimeType)
+
+		var width, height int
+		if cfgImg, _, decErr := image.DecodeConfig(bytes.NewReader(data)); decErr == nil {
+			if cfgImg.Width > 0 && cfgImg.Height > 0 {
+				width = cfgImg.Width
+				height = cfgImg.Height
+			}
+		}
+
 		id := "art-" + randHex(6)
-		ext := filepath.Ext(hdr.Filename)
-		if ext == "" {
-			ext = ".bin"
+		sha := store.SHA256Hex(string(data))
+		cat := media.CategoryUploads
+		if inGallery {
+			cat = media.CategoryGallery
 		}
-		if err := os.MkdirAll(cfg.MediaDir, 0o755); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-		filePath := filepath.Join(cfg.MediaDir, id+ext)
-		if err := os.WriteFile(filePath, bytes, 0o644); err != nil {
+		stored, err := mediaStore.Put(r.Context(), media.PutInput{
+			Category:    cat,
+			Visibility:  vis,
+			SHA256:      sha,
+			Ext:         ext,
+			ContentType: mimeType,
+			Data:        data,
+		})
+		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
@@ -407,17 +451,199 @@ func NewHandler(cfg Config) http.Handler {
 			AssetKey:   "asset://" + id,
 			Kind:       kind,
 			Title:      title,
-			MimeType:   hdr.Header.Get("Content-Type"),
-			FilePath:   filePath,
-			SHA256:     "sha256:" + store.SHA256Hex(string(bytes)),
+			Caption:    caption,
+			Alt:        alt,
+			URL:        stored.PublicURL,
+			MimeType:   mimeType,
+			FilePath:   stored.LocalPath,
+			StorageKey: stored.StorageKey,
+			SHA256:     "sha256:" + sha,
+			Width:      width,
+			Height:     height,
 			Visibility: vis,
+			Gallery:    inGallery,
 			CreatedAt:  time.Now().UTC().Format(time.RFC3339),
 		})
+		if err != nil {
+			_ = mediaStore.Delete(r.Context(), stored.StorageKey, stored.LocalPath)
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		b, _ := json.Marshal(saved)
+		broker.Publish("artifact.updated", string(b))
+		writeJSON(w, http.StatusCreated, map[string]any{"artifact": saved})
+	}))
+
+	mux.HandleFunc("GET /api/artifacts/{id}/file", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		art, err := cfg.Repo.GetArtifactByKey(r.Context(), r.PathValue("id"))
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if art == nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "Artifact not found"})
+			return
+		}
+		if art.StorageKey != "" || art.FilePath != "" {
+			if data, detectedCT, gErr := mediaStore.Get(r.Context(), art.StorageKey, art.FilePath); gErr == nil {
+				ct := nonEmpty(art.MimeType, detectedCT)
+				if ct != "" {
+					w.Header().Set("Content-Type", ct)
+				}
+				w.Header().Set("Cache-Control", "private, max-age=300")
+				_, _ = w.Write(data)
+				return
+			}
+		}
+		if strings.HasPrefix(art.URL, "http://") || strings.HasPrefix(art.URL, "https://") {
+			http.Redirect(w, r, art.URL, http.StatusFound)
+			return
+		}
+		if strings.HasPrefix(art.URL, "/") {
+			http.Redirect(w, r, "https://datbdo.com"+art.URL, http.StatusFound)
+			return
+		}
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "Artifact file not found"})
+	}))
+
+	mux.HandleFunc("PATCH /api/artifacts/{id}", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		existing, err := cfg.Repo.GetArtifactByKey(r.Context(), r.PathValue("id"))
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if existing == nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "Artifact not found"})
+			return
+		}
+		var patch struct {
+			Title      *string `json:"title"`
+			Caption    *string `json:"caption"`
+			Alt        *string `json:"alt"`
+			Visibility *string `json:"visibility"`
+			Gallery    *bool   `json:"gallery"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&patch); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+			return
+		}
+		prevVis := existing.Visibility
+		prevGallery := existing.Gallery
+		if patch.Title != nil {
+			trimmed := strings.TrimSpace(*patch.Title)
+			if trimmed == "" {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "title cannot be empty"})
+				return
+			}
+			existing.Title = trimmed
+		}
+		if patch.Caption != nil {
+			existing.Caption = strings.TrimSpace(*patch.Caption)
+		}
+		if patch.Alt != nil {
+			existing.Alt = strings.TrimSpace(*patch.Alt)
+		}
+		if patch.Visibility != nil {
+			switch *patch.Visibility {
+			case "public", "private":
+				existing.Visibility = *patch.Visibility
+			default:
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "visibility must be public or private"})
+				return
+			}
+		}
+		if patch.Gallery != nil {
+			existing.Gallery = *patch.Gallery
+		}
+		if existing.StorageKey != "" && existing.Kind != "pdf" && (existing.Visibility != prevVis || existing.Gallery != prevGallery) {
+			cat := media.CategoryForKey(existing.StorageKey, existing.Gallery)
+			ext := filepath.Ext(existing.StorageKey)
+			sha := strings.TrimPrefix(existing.SHA256, "sha256:")
+			if sha == "" {
+				sha = strings.TrimSuffix(filepath.Base(existing.StorageKey), ext)
+			}
+			newKey := media.BuildKey(cat, existing.Visibility, sha, ext, "")
+			moved, mErr := mediaStore.Move(r.Context(), existing.StorageKey, newKey, existing.MimeType)
+			if mErr != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": mErr.Error()})
+				return
+			}
+			existing.StorageKey = moved.StorageKey
+			existing.URL = moved.PublicURL
+			existing.FilePath = moved.LocalPath
+		}
+		saved, err := cfg.Repo.SaveArtifact(r.Context(), *existing)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		writeJSON(w, http.StatusCreated, map[string]any{"artifact": saved})
+		b, _ := json.Marshal(saved)
+		broker.Publish("artifact.updated", string(b))
+		writeJSON(w, http.StatusOK, map[string]any{"artifact": saved})
+	}))
+
+	mux.HandleFunc("DELETE /api/artifacts/{id}", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		existing, err := cfg.Repo.GetArtifactByKey(r.Context(), r.PathValue("id"))
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if existing == nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "Artifact not found"})
+			return
+		}
+		if err := cfg.Repo.DeleteArtifact(r.Context(), existing.ID); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if err := mediaStore.Delete(r.Context(), existing.StorageKey, existing.FilePath); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		b, _ := json.Marshal(map[string]string{"id": existing.ID})
+		broker.Publish("artifact.updated", string(b))
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": existing.ID})
+	}))
+
+	mux.HandleFunc("POST /api/artifacts/restore-legacy", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		restored, err := store.RestoreLegacyGallery(r.Context(), cfg.Repo)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		b, _ := json.Marshal(map[string]int{"restored": restored})
+		broker.Publish("artifact.updated", string(b))
+		writeJSON(w, http.StatusOK, map[string]any{"restored": restored, "total": len(store.LegacyGalleryPhotos)})
+	}))
+
+	mux.HandleFunc("POST /api/artifacts/gc", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			DryRun *bool `json:"dryRun"`
+		}
+		if r.Body != nil {
+			_ = json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in)
+		}
+		dryRun := true
+		if in.DryRun != nil {
+			dryRun = *in.DryRun
+		}
+		arts, err := cfg.Repo.ListArtifacts(r.Context(), "")
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		refs := make(map[string]bool, len(arts))
+		for _, art := range arts {
+			if art.StorageKey != "" {
+				refs[art.StorageKey] = true
+			}
+		}
+		report, err := mediaStore.GC(r.Context(), refs, dryRun)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"report": report})
 	}))
 
 	mux.HandleFunc("GET /api/resumes", requireAuth(func(w http.ResponseWriter, r *http.Request) {
@@ -499,13 +725,16 @@ func NewHandler(cfg Config) http.Handler {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		if err := os.MkdirAll(cfg.MediaDir, 0o755); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-		pdfPath := filepath.Join(cfg.MediaDir, "resume-"+id+".pdf")
-		if err := os.WriteFile(pdfPath, compiled.PDFBytes, 0o644); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		storedPDF, sErr := mediaStore.Put(r.Context(), media.PutInput{
+			Category:    media.CategoryResumes,
+			Visibility:  "private",
+			VariantID:   id,
+			Ext:         ".pdf",
+			ContentType: "application/pdf",
+			Data:        compiled.PDFBytes,
+		})
+		if sErr != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": sErr.Error()})
 			return
 		}
 		assetKey := "asset://resume-" + id + ".pdf"
@@ -518,7 +747,8 @@ func NewHandler(cfg Config) http.Handler {
 			AssetKey:   assetKey,
 			Kind:       "pdf",
 			Title:      name,
-			FilePath:   pdfPath,
+			FilePath:   storedPDF.LocalPath,
+			StorageKey: storedPDF.StorageKey,
 			MimeType:   "application/pdf",
 			Visibility: vis,
 			CreatedAt:  nowISO,
@@ -603,10 +833,16 @@ func NewHandler(cfg Config) http.Handler {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": cErr.Error()})
 				return
 			}
-			_ = os.MkdirAll(cfg.MediaDir, 0o755)
-			pdfPath := filepath.Join(cfg.MediaDir, "resume-"+existing.ID+".pdf")
-			if wErr := os.WriteFile(pdfPath, compiled.PDFBytes, 0o644); wErr != nil {
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": wErr.Error()})
+			storedPDF, sErr := mediaStore.Put(r.Context(), media.PutInput{
+				Category:    media.CategoryResumes,
+				Visibility:  "private",
+				VariantID:   existing.ID,
+				Ext:         ".pdf",
+				ContentType: "application/pdf",
+				Data:        compiled.PDFBytes,
+			})
+			if sErr != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": sErr.Error()})
 				return
 			}
 			assetKey := "asset://resume-" + existing.ID + ".pdf"
@@ -619,7 +855,8 @@ func NewHandler(cfg Config) http.Handler {
 				AssetKey:   assetKey,
 				Kind:       "pdf",
 				Title:      existing.Name,
-				FilePath:   pdfPath,
+				FilePath:   storedPDF.LocalPath,
+				StorageKey: storedPDF.StorageKey,
 				MimeType:   "application/pdf",
 				Visibility: vis,
 				CreatedAt:  nowISO,
@@ -668,8 +905,8 @@ func NewHandler(cfg Config) http.Handler {
 		}
 		var pdfBytes []byte
 		if rv.PDFAssetKey != "" {
-			if art, _ := cfg.Repo.GetArtifactByKey(r.Context(), rv.PDFAssetKey); art != nil && art.FilePath != "" {
-				pdfBytes, _ = os.ReadFile(art.FilePath)
+			if art, _ := cfg.Repo.GetArtifactByKey(r.Context(), rv.PDFAssetKey); art != nil && (art.StorageKey != "" || art.FilePath != "") {
+				pdfBytes, _, _ = mediaStore.Get(r.Context(), art.StorageKey, art.FilePath)
 			}
 		}
 		if len(pdfBytes) == 0 {
@@ -1434,4 +1671,49 @@ func publishLivePublicEvent(ctx context.Context, publisher publish.AppSyncPublis
 		return false
 	}
 	return true
+}
+
+func deriveTitleFromFilename(filename string) string {
+	base := filepath.Base(strings.TrimSpace(filename))
+	ext := filepath.Ext(base)
+	stem := strings.TrimSuffix(base, ext)
+	stem = strings.NewReplacer("_", " ", "-", " ").Replace(stem)
+	stem = strings.Join(strings.Fields(stem), " ")
+	if stem == "" {
+		return "Untitled Image"
+	}
+	return stem
+}
+
+func safeFileExt(filename, mimeType string) string {
+	ext := strings.ToLower(strings.TrimSpace(filepath.Ext(filename)))
+	if len(ext) > 1 && len(ext) <= 10 && ext[0] == '.' {
+		valid := true
+		for _, ch := range ext[1:] {
+			if (ch < 'a' || ch > 'z') && (ch < '0' || ch > '9') {
+				valid = false
+				break
+			}
+		}
+		if valid {
+			return ext
+		}
+	}
+	baseMime := strings.ToLower(strings.TrimSpace(strings.Split(mimeType, ";")[0]))
+	switch baseMime {
+	case "image/jpeg":
+		return ".jpg"
+	case "image/png":
+		return ".png"
+	case "image/webp":
+		return ".webp"
+	case "image/gif":
+		return ".gif"
+	case "image/svg+xml":
+		return ".svg"
+	case "application/pdf":
+		return ".pdf"
+	default:
+		return ".bin"
+	}
 }

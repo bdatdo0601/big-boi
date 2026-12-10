@@ -1,5 +1,6 @@
 var PASSTHROUGH_PREFIXES = [
   "/assets/",
+  "/media/",
   "/images/",
   "/_astro/",
   "/data/",

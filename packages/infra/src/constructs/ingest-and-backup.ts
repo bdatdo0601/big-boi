@@ -19,6 +19,7 @@ const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
 export interface IngestAndBackupConstructProps {
   readonly config: InfraConfig;
   readonly publicSiteBucket: s3.IBucket;
+  readonly mediaBucket: s3.IBucket;
   readonly distribution: cloudfront.IDistribution;
   readonly eventApi: appsync.EventApi;
 }
@@ -164,6 +165,17 @@ export class IngestAndBackupConstruct extends Construct {
           sid: "ManagePrivateBackupBucket",
           actions: ["s3:ListBucket", "s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
           resources: [this.backupBucket.bucketArn, this.backupBucket.arnForObjects("*")],
+        }),
+        new iam.PolicyStatement({
+          sid: "ManageMediaBucket",
+          actions: [
+            "s3:ListBucket",
+            "s3:GetObject",
+            "s3:PutObject",
+            "s3:DeleteObject",
+            "s3:PutObjectTagging",
+          ],
+          resources: [props.mediaBucket.bucketArn, props.mediaBucket.arnForObjects("*")],
         }),
       ],
     });

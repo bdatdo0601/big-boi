@@ -30,6 +30,19 @@ func buildArtifactURLMap(artifacts []model.Artifact) map[string]string {
 	return out
 }
 
+func mergeAssetURLMaps(base, override map[string]string) map[string]string {
+	out := make(map[string]string, len(base)+len(override))
+	for k, v := range base {
+		out[k] = v
+	}
+	for k, v := range override {
+		if v != "" {
+			out[k] = v
+		}
+	}
+	return out
+}
+
 func resolvePostMedia(p model.Post, artifactURLByKey map[string]string) ([]string, string) {
 	seen := make(map[string]bool)
 	mediaURLs := make([]string, 0, len(p.MediaAssetKeys)+1)
@@ -58,6 +71,13 @@ func resolvePostMedia(p model.Post, artifactURLByKey map[string]string) ([]strin
 	}
 
 	thumbURL := templates.ExtractThumbnailURL(p.Body)
+	if strings.HasPrefix(thumbURL, "asset://") {
+		if resolved := artifactURLByKey[thumbURL]; resolved != "" {
+			thumbURL = resolved
+		} else if resolved := artifactURLByKey[strings.TrimPrefix(thumbURL, "asset://")]; resolved != "" {
+			thumbURL = resolved
+		}
+	}
 	if thumbURL == "" && p.CoverAssetKey != "" {
 		if cover := artifactURLByKey[strings.TrimSpace(p.CoverAssetKey)]; cover != "" {
 			thumbURL = cover

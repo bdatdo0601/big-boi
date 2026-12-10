@@ -547,6 +547,11 @@ func (r *Repository) SaveArtifact(ctx context.Context, art model.Artifact) (mode
 	return decodeRecord[model.Artifact](rec)
 }
 
+// DeleteArtifact removes one artifact record by ID.
+func (r *Repository) DeleteArtifact(ctx context.Context, id string) error {
+	return r.store.Delete(ctx, CollectionArtifacts, id)
+}
+
 // KnowledgeSearch searches across collections using the underlying FTS5 store.
 func (r *Repository) KnowledgeSearch(ctx context.Context, query string, limit int) ([]KnowledgeHit, error) {
 	trimmed := strings.TrimSpace(query)

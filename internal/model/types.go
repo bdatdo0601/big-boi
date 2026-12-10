@@ -51,6 +51,7 @@ type Artifact struct {
 	URL        string `json:"url,omitempty"`
 	MimeType   string `json:"mimeType,omitempty"`
 	FilePath   string `json:"filePath,omitempty"`
+	StorageKey string `json:"storageKey,omitempty"`
 	SHA256     string `json:"sha256,omitempty"`
 	Width      int    `json:"width,omitempty"`
 	Height     int    `json:"height,omitempty"`

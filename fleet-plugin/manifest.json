@@ -107,6 +107,13 @@
         "concealed": false
       },
       {
+        "env": "BIGBOI_MEDIA_BUCKET",
+        "field": "media_bucket",
+        "provider": "aws_cfn:MediaBucketName",
+        "required": false,
+        "concealed": false
+      },
+      {
         "env": "BIGBOI_INGEST_QUEUE_URL",
         "field": "ingest_queue_url",
         "provider": "aws_cfn:IngestQueueUrl",

@@ -23,6 +23,7 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/auth"
 	"github.com/bdatdo0601/big-boi/internal/content"
 	"github.com/bdatdo0601/big-boi/internal/ingest"
+	"github.com/bdatdo0601/big-boi/internal/media"
 	"github.com/bdatdo0601/big-boi/internal/migrate"
 	"github.com/bdatdo0601/big-boi/internal/publish"
 	"github.com/bdatdo0601/big-boi/internal/render"
@@ -157,17 +158,38 @@ func runServe(args []string) error {
 	}
 	defer func() { _ = closeStore() }()
 
+	if imported, gErr := store.EnsureLegacyGalleryImported(ctx, repo); gErr != nil {
+		log.Printf("legacy gallery import warning: %v", gErr)
+	} else if imported > 0 {
+		log.Printf("imported %d legacy gallery photos", imported)
+	}
+
+	awsRegion := envOrDefault("AWS_REGION", "us-east-1")
+	siteBucket := firstNonEmptyEnv("BIGBOI_SITE_BUCKET", "BIGBOI_PUBLIC_BUCKET")
+	mediaBucket := os.Getenv("BIGBOI_MEDIA_BUCKET")
+	distID := os.Getenv("BIGBOI_DISTRIBUTION_ID")
+	awsDisabled := *local || os.Getenv("BIGBOI_DISABLE_AWS_PUBLISH") == "true"
+
+	var mediaStore media.ObjectStore = media.NewLocalObjectStore(mediaDir)
+	if !awsDisabled && mediaBucket != "" && mediaBucket != "UNCONFIGURED" {
+		if ms, mErr := media.NewS3ObjectStore(ctx, awsRegion, mediaBucket, mediaDir); mErr == nil {
+			mediaStore = ms
+		} else {
+			log.Printf("s3 media store init warning: %v", mErr)
+		}
+	}
+
 	if _, err := content.SyncObsidianPostsFolder(ctx, postsDir, repo); err != nil {
 		log.Printf("obsidian posts sync warning: %v", err)
 	}
 	if _, _, err := content.SyncObsidianDocsFolder(ctx, docsDir, repo, ""); err != nil {
 		log.Printf("obsidian docs sync warning: %v", err)
 	}
-
-	awsRegion := envOrDefault("AWS_REGION", "us-east-1")
-	siteBucket := firstNonEmptyEnv("BIGBOI_SITE_BUCKET", "BIGBOI_PUBLIC_BUCKET")
-	distID := os.Getenv("BIGBOI_DISTRIBUTION_ID")
-	awsDisabled := *local || os.Getenv("BIGBOI_DISABLE_AWS_PUBLISH") == "true"
+	if syncedAtt, aErr := content.SyncObsidianAttachments(ctx, postsDir, docsDir, repo, mediaStore); aErr != nil {
+		log.Printf("obsidian attachments sync warning: %v", aErr)
+	} else if syncedAtt > 0 {
+		log.Printf("synced %d obsidian attachments", syncedAtt)
+	}
 
 	var s3Sync publish.S3SyncClient
 	var cfInv publish.CloudFrontInvalidator
@@ -217,6 +239,7 @@ func runServe(args []string) error {
 		AppSync:        appSyncPub,
 		FleetEmitter:   fleetEmitter,
 		TypstRunner:    typstRunner,
+		MediaStore:     mediaStore,
 	}
 
 	if *local {
@@ -225,6 +248,7 @@ func runServe(args []string) error {
 			CacheDir:    cacheDir,
 			Config:      siteCfg,
 			TypstRunner: typstRunner,
+			MediaStore:  mediaStore,
 		}); err != nil {
 			return fmt.Errorf("initial local public build: %w", err)
 		}
@@ -250,6 +274,7 @@ func runServe(args []string) error {
 		},
 		ObsidianPostsDir: postsDir,
 		MediaDir:         mediaDir,
+		MediaStore:       mediaStore,
 		FleetUIURL:       envOrDefault("FLEET_UI_URL", "https://fleet.datbdo.com"),
 		BlueskyHandle:    os.Getenv("BIGBOI_BLUESKY_HANDLE"),
 		BlueskyBaseURL:   os.Getenv("BIGBOI_BLUESKY_BASE_URL"),
@@ -527,6 +552,7 @@ func runDoctor(_ []string) error {
 	if siteBucket == "" {
 		siteBucket = "UNCONFIGURED"
 	}
+	mediaBucket := envOrDefault("BIGBOI_MEDIA_BUCKET", "UNCONFIGURED")
 	distID := envOrDefault("BIGBOI_DISTRIBUTION_ID", "UNCONFIGURED")
 
 	fleetStatus := checkHTTP(strings.TrimRight(fleetURL, "/") + "/v1/plugins/big-boi/store/collections")
@@ -534,7 +560,7 @@ func runDoctor(_ []string) error {
 	localStatus := checkHTTP("http://127.0.0.1:" + port + "/healthz")
 
 	fmt.Printf("[%s] typst: %s\n", okWarn(typstVer != "missing"), typstVer)
-	fmt.Printf("[%s] public stack: bucket=%s distribution=%s\n", okWarn(siteBucket != "UNCONFIGURED" && distID != "UNCONFIGURED"), siteBucket, distID)
+	fmt.Printf("[%s] public stack: bucket=%s media=%s distribution=%s\n", okWarn(siteBucket != "UNCONFIGURED" && distID != "UNCONFIGURED"), siteBucket, mediaBucket, distID)
 	fmt.Printf("[%s] fleet plugin store (%s): %s\n", okWarn(fleetStatus == "HTTP 200" || fleetStatus == "HTTP 401"), fleetURL, fleetStatus)
 	fmt.Printf("[%s] pocket-id oidc (%s): %s\n", okWarn(oidcStatus == "HTTP 200"), pocketIssuer, oidcStatus)
 	fmt.Printf("[%s] local daemon (127.0.0.1:%s): %s\n", okWarn(localStatus == "HTTP 200"), port, localStatus)
