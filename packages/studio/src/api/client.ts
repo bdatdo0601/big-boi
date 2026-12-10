@@ -7,9 +7,12 @@ import {
   PublicEventSchema,
   CuratedEventSchema,
   EventRuleSchema,
+  EventRulesReapplySummarySchema,
   type CuratedEvent,
   type EventRule,
   type EventRuleAction,
+  type EventRuleMatchMode,
+  type EventRulesReapplySummary,
   ReferenceSchema,
   ResumeVersionSchema,
   type Artifact,
@@ -403,8 +406,16 @@ const CuratedEventPatchResultSchema = z.object({
 
 const EventRulesListSchema = z.object({ rules: z.array(EventRuleSchema) });
 
-const EventRuleSingleSchema = z.object({ rule: EventRuleSchema });
-const DeleteAckSchema = z.object({ deleted: z.boolean(), id: z.string() });
+const EventRuleSingleSchema = z.object({
+  rule: EventRuleSchema,
+  reapply: EventRulesReapplySummarySchema.optional(),
+});
+
+const DeleteAckSchema = z.object({
+  deleted: z.boolean(),
+  id: z.string(),
+  reapply: EventRulesReapplySummarySchema.optional(),
+});
 
 export interface PatchEventPayload {
   readonly public?: boolean | undefined;
@@ -420,13 +431,26 @@ export interface UpsertEventRulePayload {
   readonly name: string;
   readonly enabled: boolean;
   readonly priority?: number | undefined;
+  readonly matchMode?: EventRuleMatchMode | undefined;
   readonly typePattern?: string | undefined;
   readonly source?: string | undefined;
   readonly repo?: string | undefined;
+  readonly titlePattern?: string | undefined;
   readonly allowPrivate?: boolean | undefined;
   readonly action: EventRuleAction;
   readonly publicKind?: string | undefined;
   readonly tags?: readonly string[] | undefined;
+}
+
+export interface MutateEventRuleResult {
+  readonly rule: EventRule;
+  readonly reapply?: EventRulesReapplySummary | undefined;
+}
+
+export interface DeleteEventRuleResult {
+  readonly deleted: boolean;
+  readonly id: string;
+  readonly reapply?: EventRulesReapplySummary | undefined;
 }
 
 export async function listCuratedEvents(publicFilter?: boolean): Promise<CuratedEvent[]> {
@@ -456,32 +480,44 @@ export async function listEventRules(): Promise<EventRule[]> {
   return (await fetchJson("/api/event-rules", EventRulesListSchema)).rules;
 }
 
-export async function createEventRule(input: UpsertEventRulePayload): Promise<EventRule> {
-  return (
-    await fetchJson("/api/event-rules", EventRuleSingleSchema, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(input),
-    })
-  ).rule;
+export async function createEventRule(
+  input: UpsertEventRulePayload,
+  reapply = false,
+): Promise<MutateEventRuleResult> {
+  const qs = reapply ? "?reapply=true" : "";
+
+  return fetchJson(`/api/event-rules${qs}`, EventRuleSingleSchema, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+  });
 }
 
 export async function updateEventRule(
   id: string,
   patch: Partial<UpsertEventRulePayload>,
-): Promise<EventRule> {
-  return (
-    await fetchJson(`/api/event-rules/${encodeURIComponent(id)}`, EventRuleSingleSchema, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(patch),
-    })
-  ).rule;
+  reapply = false,
+): Promise<MutateEventRuleResult> {
+  const qs = reapply ? "?reapply=true" : "";
+
+  return fetchJson(`/api/event-rules/${encodeURIComponent(id)}${qs}`, EventRuleSingleSchema, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(patch),
+  });
 }
 
-export async function deleteEventRule(id: string): Promise<void> {
-  await fetchJson(`/api/event-rules/${encodeURIComponent(id)}`, DeleteAckSchema, {
+export async function deleteEventRule(id: string, reapply = false): Promise<DeleteEventRuleResult> {
+  const qs = reapply ? "?reapply=true" : "";
+
+  return fetchJson(`/api/event-rules/${encodeURIComponent(id)}${qs}`, DeleteAckSchema, {
     method: "DELETE",
+  });
+}
+
+export async function reapplyEventRules(): Promise<EventRulesReapplySummary> {
+  return fetchJson("/api/event-rules/reapply", EventRulesReapplySummarySchema, {
+    method: "POST",
   });
 }
 

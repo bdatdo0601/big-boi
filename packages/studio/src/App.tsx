@@ -178,10 +178,20 @@ export function App() {
       };
     }
 
+    if (activeTab === "events") {
+      return {
+        plugin: "big-boi",
+        view: "studio_events",
+        title: "Events & Filter Rules",
+        url: origin,
+        summary: `${String(eventRules.length)} filter rules, ${String(curatedEvents.length)} stored events`,
+      };
+    }
+
     return {
       plugin: "big-boi",
       view: "studio_references",
-      title: "References & Public Events",
+      title: "References",
       url: origin,
       summary: `${String(references.length)} saved references, ${String(events.length)} public events`,
     };
@@ -195,6 +205,8 @@ export function App() {
     artifacts.length,
     references.length,
     events.length,
+    eventRules.length,
+    curatedEvents.length,
   ]);
 
   async function handlePublish() {
@@ -342,7 +354,7 @@ export function App() {
             }`}
           >
             <Bookmark className="h-3.5 w-3.5" />
-            References &amp; Events
+            References
           </button>
           <button
             type="button"
@@ -354,10 +366,10 @@ export function App() {
             }`}
           >
             <Activity className="h-3.5 w-3.5" />
-            Event Curator
-            {curatedEvents.filter((ev) => !ev.public).length > 0 && (
-              <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                {String(curatedEvents.filter((ev) => !ev.public).length)}
+            Events &amp; Rules
+            {eventRules.length > 0 && (
+              <span className="rounded-full border border-border bg-popover px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                {String(eventRules.length)}
               </span>
             )}
           </button>

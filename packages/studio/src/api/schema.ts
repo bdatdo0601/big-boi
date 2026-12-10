@@ -320,12 +320,27 @@ export const EventRuleActionSchema = z.enum(["auto_public", "private_review", "i
 
 export type EventRuleAction = z.infer<typeof EventRuleActionSchema>;
 
+export const EventRuleMatchModeSchema = z.enum(["glob", "regex"]);
+
+export type EventRuleMatchMode = z.infer<typeof EventRuleMatchModeSchema>;
+
+export const EventRulesReapplySummarySchema = z.object({
+  evaluated: z.number(),
+  promoted: z.number(),
+  demoted: z.number(),
+  deleted: z.number(),
+  unchanged: z.number(),
+});
+
+export type EventRulesReapplySummary = z.infer<typeof EventRulesReapplySummarySchema>;
+
 export const CuratedEventSchema = z.object({
   id: z.string().min(1),
   kind: z.string().min(1),
   rawType: z.string().optional(),
   source: z.string().min(1),
   repo: z.string().optional(),
+  repoPrivate: z.boolean().optional(),
   actor: z.string().optional(),
   subject: z.string().optional(),
   title: z.string().min(1),
@@ -349,9 +364,11 @@ export const EventRuleSchema = z.object({
   name: z.string().min(1),
   enabled: z.boolean(),
   priority: z.number().optional(),
+  matchMode: EventRuleMatchModeSchema.optional(),
   typePattern: z.string().optional(),
   source: z.string().optional(),
   repo: z.string().optional(),
+  titlePattern: z.string().optional(),
   allowPrivate: z.boolean().optional(),
   action: EventRuleActionSchema,
   publicKind: z.string().optional(),

@@ -1,19 +1,42 @@
-import React, { useState } from "react";
-import { Check, EyeOff, Plus, RefreshCw, ShieldAlert, Sparkles, Trash2 } from "lucide-react";
+import React, { useMemo, useState } from "react";
+import {
+  ChevronDown,
+  ChevronUp,
+  Filter,
+  Pencil,
+  Play,
+  Plus,
+  RefreshCw,
+  SlidersHorizontal,
+  Trash2,
+  X,
+} from "lucide-react";
+
 import {
   createEventRule,
-  deleteCuratedEvent,
   deleteEventRule,
-  patchCuratedEvent,
+  reapplyEventRules,
   updateEventRule,
   type UpsertEventRulePayload,
 } from "../api/client.js";
 import {
   EventRuleActionSchema,
+  EventRuleMatchModeSchema,
   type CuratedEvent,
   type EventRule,
   type EventRuleAction,
+  type EventRuleMatchMode,
+  type EventRulesReapplySummary,
 } from "../api/schema.js";
+import {
+  escapeRegexLiteral,
+  groupEventsByType,
+  matchesRuleDraft,
+  RULE_PRESETS,
+  validateRulePatterns,
+  type EventRulePreset,
+  type EventTypeGroup,
+} from "../lib/eventRules.js";
 
 export interface EventCuratorViewProps {
   readonly events: readonly CuratedEvent[];
@@ -26,77 +49,198 @@ export interface EventCuratorViewProps {
 
 interface RuleFormState {
   readonly name: string;
-  readonly source: string;
+  readonly matchMode: EventRuleMatchMode;
   readonly typePattern: string;
+  readonly source: string;
   readonly repo: string;
+  readonly titlePattern: string;
   readonly action: EventRuleAction;
   readonly allowPrivate: boolean;
   readonly publicKind: string;
   readonly priority: string;
   readonly tags: string;
+  readonly applyOnSave: boolean;
 }
 
 const INITIAL_RULE_FORM: RuleFormState = {
   name: "",
+  matchMode: "regex",
+  typePattern: "^github\\.pr\\.merged$",
   source: "",
-  typePattern: "github.release.*",
   repo: "",
+  titlePattern: "",
   action: "auto_public",
   allowPrivate: false,
   publicKind: "",
   priority: "50",
   tags: "",
+  applyOnSave: true,
 };
 
-function actionBadgeClass(action: EventRuleAction): string {
+function actionPillClass(action: EventRuleAction): string {
   switch (action) {
     case "auto_public":
-      return "bg-emerald-50 text-emerald-700 border-emerald-200";
+      return "border-success bg-popover text-success";
     case "private_review":
-      return "bg-amber-50 text-amber-800 border-amber-200";
+      return "border-border bg-popover text-input";
     case "ignore":
-      return "bg-slate-100 text-slate-600 border-slate-200";
+      return "border-destructive/60 bg-popover text-destructive";
   }
 }
 
-function formatRuleMatchers(rule: EventRule): string {
-  const matchers: string[] = [];
+function actionLabel(action: EventRuleAction): string {
+  switch (action) {
+    case "auto_public":
+      return "auto_public";
+    case "private_review":
+      return "private_review";
+    case "ignore":
+      return "ignore";
+  }
+}
+
+function formatReapplyMessage(prefix: string, summary: EventRulesReapplySummary): string {
+  return `${prefix} (evaluated ${String(summary.evaluated)}: ${String(summary.promoted)} promoted, ${String(summary.demoted)} demoted, ${String(summary.deleted)} removed).`;
+}
+
+function collectRuleBadges(rule: EventRule): string[] {
+  const badges: string[] = [];
+
+  badges.push(`mode=${rule.matchMode ?? "glob"}`);
 
   if (rule.typePattern) {
-    matchers.push(`type=${rule.typePattern}`);
+    badges.push(`type=${rule.typePattern}`);
   }
 
   if (rule.source) {
-    matchers.push(`src=${rule.source}`);
+    badges.push(`src=${rule.source}`);
   }
 
   if (rule.repo) {
-    matchers.push(`repo=${rule.repo}`);
+    badges.push(`repo=${rule.repo}`);
+  }
+
+  if (rule.titlePattern) {
+    badges.push(`title=${rule.titlePattern}`);
+  }
+
+  if (rule.publicKind) {
+    badges.push(`as=${rule.publicKind}`);
   }
 
   if (rule.allowPrivate) {
-    matchers.push("allowPrivate");
+    badges.push("allowPrivate");
   }
 
-  return matchers.join(" ") || "*";
+  return badges;
 }
 
 export function EventCuratorView(props: EventCuratorViewProps): React.ReactElement {
-  const { events, rules, onEventsChange, onRulesChange, onRefreshAll, onToast } = props;
+  const { events, rules, onRulesChange, onRefreshAll, onToast } = props;
   const [busyId, setBusyId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [reapplying, setReapplying] = useState(false);
+  const [savingRule, setSavingRule] = useState(false);
+  const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
   const [ruleForm, setRuleForm] = useState<RuleFormState>(INITIAL_RULE_FORM);
-  const [creatingRule, setCreatingRule] = useState(false);
+  const [expandedTypes, setExpandedTypes] = useState<Record<string, boolean>>({});
 
-  const pendingEvents: CuratedEvent[] = [];
-  const publicEvents: CuratedEvent[] = [];
+  const patternError = useMemo(() => {
+    return validateRulePatterns({
+      matchMode: ruleForm.matchMode,
+      typePattern: ruleForm.typePattern,
+      source: ruleForm.source,
+      repo: ruleForm.repo,
+      titlePattern: ruleForm.titlePattern,
+    });
+  }, [
+    ruleForm.matchMode,
+    ruleForm.typePattern,
+    ruleForm.source,
+    ruleForm.repo,
+    ruleForm.titlePattern,
+  ]);
 
-  for (const ev of events) {
-    if (ev.public) {
-      publicEvents.push(ev);
-    } else {
-      pendingEvents.push(ev);
+  const previewMatches = useMemo(() => {
+    if (patternError !== null) {
+      return [];
     }
+
+    const matched: CuratedEvent[] = [];
+
+    for (const ev of events) {
+      if (
+        matchesRuleDraft(ev, {
+          matchMode: ruleForm.matchMode,
+          typePattern: ruleForm.typePattern,
+          source: ruleForm.source,
+          repo: ruleForm.repo,
+          titlePattern: ruleForm.titlePattern,
+        })
+      ) {
+        matched.push(ev);
+      }
+    }
+
+    return matched;
+  }, [
+    events,
+    patternError,
+    ruleForm.matchMode,
+    ruleForm.typePattern,
+    ruleForm.source,
+    ruleForm.repo,
+    ruleForm.titlePattern,
+  ]);
+
+  const eventTypeGroups = useMemo(() => {
+    return groupEventsByType(events, rules);
+  }, [events, rules]);
+
+  function startEditRule(rule: EventRule): void {
+    setEditingRuleId(rule.id);
+    setRuleForm({
+      name: rule.name,
+      matchMode: rule.matchMode ?? "glob",
+      typePattern: rule.typePattern ?? "",
+      source: rule.source ?? "",
+      repo: rule.repo ?? "",
+      titlePattern: rule.titlePattern ?? "",
+      action: rule.action,
+      allowPrivate: Boolean(rule.allowPrivate),
+      publicKind: rule.publicKind ?? "",
+      priority: String(rule.priority ?? 50),
+      tags: rule.tags ? rule.tags.join(", ") : "",
+      applyOnSave: true,
+    });
+  }
+
+  function loadPreset(preset: EventRulePreset): void {
+    setEditingRuleId(null);
+    setRuleForm({
+      name: preset.name,
+      matchMode: preset.matchMode,
+      typePattern: preset.typePattern,
+      source: preset.source,
+      repo: preset.repo,
+      titlePattern: preset.titlePattern,
+      action: preset.action,
+      allowPrivate: false,
+      publicKind: "",
+      priority: String(preset.priority),
+      tags: "",
+      applyOnSave: true,
+    });
+  }
+
+  function prefillRuleForType(eventType: string): void {
+    setEditingRuleId(null);
+    setRuleForm({
+      ...INITIAL_RULE_FORM,
+      name: `Filter ${eventType}`,
+      matchMode: "regex",
+      typePattern: `^${escapeRegexLiteral(eventType)}$`,
+    });
   }
 
   async function handleRefresh(): Promise<void> {
@@ -109,58 +253,22 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
     }
   }
 
-  async function handleTogglePublic(ev: CuratedEvent, makePublic: boolean): Promise<void> {
-    setBusyId(ev.id);
+  async function handleReapplyAll(): Promise<void> {
+    setReapplying(true);
 
     try {
-      const res = await patchCuratedEvent(ev.id, { public: makePublic });
-      const next: CuratedEvent[] = [];
+      const summary = await reapplyEventRules();
 
-      for (const item of events) {
-        next.push(item.id === ev.id ? res.event : item);
-      }
-
-      onEventsChange(next);
-
-      if (makePublic) {
-        onToast(
-          res.livePublished
-            ? `Promoted "${ev.title}" and pushed live to AppSync.`
-            : `Promoted "${ev.title}" to public event feed.`,
-        );
-      } else {
-        onToast(`Moved "${ev.title}" back to Private Review.`);
-      }
+      await onRefreshAll();
+      onToast(formatReapplyMessage("Re-applied filter rules", summary));
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "Failed to update event visibility.");
+      onToast(err instanceof Error ? err.message : "Failed to re-apply filter rules.");
     } finally {
-      setBusyId(null);
+      setReapplying(false);
     }
   }
 
-  async function handleDeleteEvent(ev: CuratedEvent): Promise<void> {
-    setBusyId(ev.id);
-
-    try {
-      await deleteCuratedEvent(ev.id);
-      const next: CuratedEvent[] = [];
-
-      for (const item of events) {
-        if (item.id !== ev.id) {
-          next.push(item);
-        }
-      }
-
-      onEventsChange(next);
-      onToast(`Dismissed "${ev.title}".`);
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : "Failed to delete event.");
-    } finally {
-      setBusyId(null);
-    }
-  }
-
-  async function handleCreateRule(e: React.FormEvent): Promise<void> {
+  async function handleSaveRule(e: React.FormEvent): Promise<void> {
     e.preventDefault();
     const trimmedName = ruleForm.name.trim();
 
@@ -170,7 +278,13 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
       return;
     }
 
-    setCreatingRule(true);
+    if (patternError !== null) {
+      onToast(patternError);
+
+      return;
+    }
+
+    setSavingRule(true);
 
     try {
       const parsedPriority = Number.parseInt(ruleForm.priority, 10);
@@ -188,24 +302,84 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
         name: trimmedName,
         enabled: true,
         priority: Number.isFinite(parsedPriority) ? parsedPriority : 50,
+        matchMode: ruleForm.matchMode,
         typePattern: ruleForm.typePattern.trim() || undefined,
         source: ruleForm.source.trim() || undefined,
         repo: ruleForm.repo.trim() || undefined,
+        titlePattern: ruleForm.titlePattern.trim() || undefined,
         allowPrivate: ruleForm.allowPrivate,
         action: ruleForm.action,
         publicKind: ruleForm.publicKind.trim() || undefined,
         tags: parsedTags.length > 0 ? parsedTags : undefined,
       };
 
-      const created = await createEventRule(payload);
+      if (editingRuleId !== null) {
+        const res = await updateEventRule(editingRuleId, payload, ruleForm.applyOnSave);
 
-      onRulesChange([created, ...rules]);
+        if (res.reapply !== undefined) {
+          await onRefreshAll();
+          onToast(formatReapplyMessage(`Updated "${res.rule.name}"`, res.reapply));
+        } else {
+          const next: EventRule[] = [];
+
+          for (const r of rules) {
+            next.push(r.id === editingRuleId ? res.rule : r);
+          }
+
+          onRulesChange(next);
+          onToast(`Updated "${res.rule.name}".`);
+        }
+
+        setEditingRuleId(null);
+      } else {
+        const res = await createEventRule(payload, ruleForm.applyOnSave);
+
+        if (res.reapply !== undefined) {
+          await onRefreshAll();
+          onToast(formatReapplyMessage(`Saved "${res.rule.name}"`, res.reapply));
+        } else {
+          onRulesChange([res.rule, ...rules]);
+          onToast(`Saved "${res.rule.name}".`);
+        }
+      }
+
       setRuleForm(INITIAL_RULE_FORM);
-      onToast(`Saved rule "${created.name}".`);
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "Failed to create event rule.");
+      onToast(err instanceof Error ? err.message : "Failed to save event rule.");
     } finally {
-      setCreatingRule(false);
+      setSavingRule(false);
+    }
+  }
+
+  async function handleQuickTypeRule(eventType: string, action: EventRuleAction): Promise<void> {
+    setBusyId(`type:${eventType}`);
+
+    try {
+      const verb = action === "auto_public" ? "Auto-publish" : "Ignore";
+
+      const res = await createEventRule(
+        {
+          name: `${verb} ${eventType}`,
+          enabled: true,
+          priority: action === "ignore" ? 80 : 60,
+          matchMode: "regex",
+          typePattern: `^${escapeRegexLiteral(eventType)}$`,
+          action,
+        },
+        true,
+      );
+
+      await onRefreshAll();
+
+      if (res.reapply !== undefined) {
+        onToast(formatReapplyMessage(`Saved rule for ${eventType}`, res.reapply));
+      } else {
+        onToast(`Saved rule for ${eventType}.`);
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Failed to save type rule.");
+    } finally {
+      setBusyId(null);
     }
   }
 
@@ -213,14 +387,18 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
     setBusyId(rule.id);
 
     try {
-      const updated = await updateEventRule(rule.id, { enabled: !rule.enabled });
-      const next: EventRule[] = [];
+      const res = await updateEventRule(rule.id, { enabled: !rule.enabled }, true);
 
-      for (const r of rules) {
-        next.push(r.id === rule.id ? updated : r);
+      await onRefreshAll();
+
+      if (res.reapply !== undefined) {
+        onToast(
+          formatReapplyMessage(
+            `${res.rule.enabled ? "Enabled" : "Paused"} "${res.rule.name}"`,
+            res.reapply,
+          ),
+        );
       }
-
-      onRulesChange(next);
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Failed to update rule.");
     } finally {
@@ -232,17 +410,20 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
     setBusyId(rule.id);
 
     try {
-      await deleteEventRule(rule.id);
-      const next: EventRule[] = [];
+      const res = await deleteEventRule(rule.id, true);
 
-      for (const r of rules) {
-        if (r.id !== rule.id) {
-          next.push(r);
-        }
+      if (editingRuleId === rule.id) {
+        setEditingRuleId(null);
+        setRuleForm(INITIAL_RULE_FORM);
       }
 
-      onRulesChange(next);
-      onToast(`Deleted rule "${rule.name}".`);
+      await onRefreshAll();
+
+      if (res.reapply !== undefined) {
+        onToast(formatReapplyMessage(`Deleted "${rule.name}"`, res.reapply));
+      } else {
+        onToast(`Deleted "${rule.name}".`);
+      }
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Failed to delete rule.");
     } finally {
@@ -250,296 +431,439 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
     }
   }
 
+  function toggleTypeExpanded(eventType: string): void {
+    setExpandedTypes((prev) => ({
+      ...prev,
+      [eventType]: !prev[eventType],
+    }));
+  }
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold text-slate-900">Event Pipeline Curator</h2>
-          <p className="text-sm text-slate-500">
-            Review private Fleet events before publishing, inspect live public events, and manage
-            deterministic projection rules.
-          </p>
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      <section className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-border bg-card p-4 shadow-md lg:col-span-7">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <SlidersHorizontal className="h-4 w-4 shrink-0 text-primary" />
+              <h2 className="text-sm font-bold text-primary">Event Filter Rules</h2>
+            </div>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Route incoming Fleet events by type, repo, source, or title using regex or glob
+              filters.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={reapplying}
+              onClick={() => void handleReapplyAll()}
+              className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2.5 py-1 text-xs font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
+            >
+              <Play className={`h-3 w-3 ${reapplying ? "animate-pulse" : ""}`} />
+              {reapplying ? "Applying..." : "Re-apply Rules"}
+            </button>
+            <button
+              type="button"
+              disabled={refreshing}
+              onClick={() => void handleRefresh()}
+              className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2.5 py-1 text-xs font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`} />
+              Refresh
+            </button>
+          </div>
         </div>
-        <button
-          type="button"
-          onClick={() => void handleRefresh()}
-          disabled={refreshing}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-        >
-          <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
-          Refresh
-        </button>
-      </div>
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        <section className="rounded-xl border border-amber-200 bg-white p-5 shadow-xs">
-          <div className="mb-4 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <ShieldAlert className="h-4 w-4 text-amber-600" />
-              <h3 className="text-sm font-semibold text-slate-900">Pending Private Review</h3>
-            </div>
-            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800">
-              {String(pendingEvents.length)}
-            </span>
-          </div>
-
-          {pendingEvents.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-slate-200 p-4 text-sm text-slate-500">
-              No events waiting for private review.
-            </p>
-          ) : (
-            <div className="space-y-3">
-              {pendingEvents.map((ev) => (
-                <div key={ev.id} className="rounded-lg border border-slate-200 p-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
-                        <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-slate-700">
-                          {ev.rawType || ev.kind}
-                        </span>
-                        <span>{ev.repo || ev.source}</span>
-                        <span>{ev.timestamp}</span>
-                      </div>
-                      <h4 className="mt-1 truncate text-sm font-medium text-slate-900">
-                        {ev.title}
-                      </h4>
-                      {ev.summary ? (
-                        <p className="mt-0.5 text-xs text-slate-600">{ev.summary}</p>
-                      ) : null}
-                    </div>
-                  </div>
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={busyId === ev.id}
-                      onClick={() => void handleTogglePublic(ev, true)}
-                      className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
-                    >
-                      <Check className="h-3.5 w-3.5" />
-                      Promote Public
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyId === ev.id}
-                      onClick={() => void handleDeleteEvent(ev)}
-                      className="inline-flex items-center gap-1 rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      Dismiss
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-
-        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-          <div className="mb-4 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-emerald-600" />
-              <h3 className="text-sm font-semibold text-slate-900">Public Event Feed</h3>
-            </div>
-            <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-800">
-              {String(publicEvents.length)}
-            </span>
-          </div>
-
-          {publicEvents.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-slate-200 p-4 text-sm text-slate-500">
-              No public events projected yet.
-            </p>
-          ) : (
-            <div className="space-y-3">
-              {publicEvents.map((ev) => (
-                <div key={ev.id} className="rounded-lg border border-slate-200 p-3">
-                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
-                    <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-emerald-700">
-                      {ev.kind}
-                    </span>
-                    <span>{ev.source}</span>
-                    <span>{ev.timestamp}</span>
-                  </div>
-                  <h4 className="mt-1 text-sm font-medium text-slate-900">{ev.title}</h4>
-                  {ev.summary ? (
-                    <p className="mt-0.5 text-xs text-slate-600">{ev.summary}</p>
-                  ) : null}
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={busyId === ev.id}
-                      onClick={() => void handleTogglePublic(ev, false)}
-                      className="inline-flex items-center gap-1 rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                    >
-                      <EyeOff className="h-3.5 w-3.5" />
-                      Demote to Private
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyId === ev.id}
-                      onClick={() => void handleDeleteEvent(ev)}
-                      className="inline-flex items-center gap-1 rounded-md border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      Remove
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      </div>
-
-      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-        <div className="mb-4">
-          <h3 className="text-sm font-semibold text-slate-900">Event Routing Rules</h3>
-          <p className="text-xs text-slate-500">
-            Rules evaluate highest priority first. Private repositories fail closed to Private
-            Review unless Allow Private is checked.
-          </p>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-semibold text-muted-foreground">Presets:</span>
+          {RULE_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => loadPreset(preset)}
+              className="rounded border border-border bg-popover px-2 py-0.5 text-[11px] font-medium text-popover-foreground hover:border-primary hover:text-primary"
+            >
+              + {preset.label}
+            </button>
+          ))}
         </div>
 
         <form
-          onSubmit={(e) => void handleCreateRule(e)}
-          className="mb-6 grid gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 md:grid-cols-4"
+          onSubmit={(e) => void handleSaveRule(e)}
+          className="space-y-3 rounded border border-border bg-popover/50 p-3 text-xs"
         >
-          <input
-            type="text"
-            placeholder="Rule name (e.g. Auto Bluesky)"
-            value={ruleForm.name}
-            onChange={(e) => setRuleForm({ ...ruleForm, name: e.target.value })}
-            className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
-          />
-          <select
-            value={ruleForm.action}
-            onChange={(e) =>
-              setRuleForm({ ...ruleForm, action: EventRuleActionSchema.parse(e.target.value) })
-            }
-            className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
-          >
-            <option value="auto_public">auto_public</option>
-            <option value="private_review">private_review</option>
-            <option value="ignore">ignore</option>
-          </select>
-          <input
-            type="text"
-            placeholder="Type pattern (e.g. bluesky.*)"
-            value={ruleForm.typePattern}
-            onChange={(e) => setRuleForm({ ...ruleForm, typePattern: e.target.value })}
-            className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
-          />
-          <input
-            type="text"
-            placeholder="Repo (optional, owner/name)"
-            value={ruleForm.repo}
-            onChange={(e) => setRuleForm({ ...ruleForm, repo: e.target.value })}
-            className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
-          />
-          <input
-            type="text"
-            placeholder="Source (optional, e.g. github)"
-            value={ruleForm.source}
-            onChange={(e) => setRuleForm({ ...ruleForm, source: e.target.value })}
-            className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
-          />
-          <input
-            type="text"
-            placeholder="Public kind override"
-            value={ruleForm.publicKind}
-            onChange={(e) => setRuleForm({ ...ruleForm, publicKind: e.target.value })}
-            className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
-          />
-          <input
-            type="number"
-            placeholder="Priority"
-            value={ruleForm.priority}
-            onChange={(e) => setRuleForm({ ...ruleForm, priority: e.target.value })}
-            className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
-          />
-          <div className="flex items-center justify-between gap-2">
-            <label className="inline-flex items-center gap-1.5 text-xs text-slate-700">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-input">
+              {editingRuleId !== null ? "Edit Filter Rule" : "New Filter Rule"}
+            </span>
+            {editingRuleId !== null && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingRuleId(null);
+                  setRuleForm(INITIAL_RULE_FORM);
+                }}
+                className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-0.5 text-[11px] text-popover-foreground hover:border-primary"
+              >
+                <X className="h-3 w-3" />
+                Cancel Edit
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <input
+              type="text"
+              placeholder="Rule name (e.g. Auto Merged PRs)"
+              value={ruleForm.name}
+              onChange={(e) => setRuleForm({ ...ruleForm, name: e.target.value })}
+              className="min-w-0 rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                aria-label="Rule action"
+                value={ruleForm.action}
+                onChange={(e) =>
+                  setRuleForm({ ...ruleForm, action: EventRuleActionSchema.parse(e.target.value) })
+                }
+                className="min-w-0 rounded border border-border bg-popover px-2 py-1.5 text-xs text-popover-foreground"
+              >
+                <option value="auto_public">auto_public</option>
+                <option value="private_review">private_review</option>
+                <option value="ignore">ignore</option>
+              </select>
+              <select
+                aria-label="Match mode"
+                value={ruleForm.matchMode}
+                onChange={(e) =>
+                  setRuleForm({
+                    ...ruleForm,
+                    matchMode: EventRuleMatchModeSchema.parse(e.target.value),
+                  })
+                }
+                className="min-w-0 rounded border border-border bg-popover px-2 py-1.5 text-xs text-popover-foreground"
+              >
+                <option value="regex">regex</option>
+                <option value="glob">glob (*)</option>
+              </select>
+            </div>
+
+            <input
+              type="text"
+              placeholder={
+                ruleForm.matchMode === "regex"
+                  ? "Event type regex (e.g. ^github\\.pr\\.merged$)"
+                  : "Event type glob (e.g. github.*)"
+              }
+              value={ruleForm.typePattern}
+              onChange={(e) => setRuleForm({ ...ruleForm, typePattern: e.target.value })}
+              className="min-w-0 rounded border border-border bg-popover px-2.5 py-1.5 font-mono text-xs text-popover-foreground"
+            />
+            <input
+              type="text"
+              placeholder={
+                ruleForm.matchMode === "regex"
+                  ? "Repo regex (e.g. ^bdatdo0601/(big-boi|fleet)$)"
+                  : "Repo filter (optional, owner/name)"
+              }
+              value={ruleForm.repo}
+              onChange={(e) => setRuleForm({ ...ruleForm, repo: e.target.value })}
+              className="min-w-0 rounded border border-border bg-popover px-2.5 py-1.5 font-mono text-xs text-popover-foreground"
+            />
+
+            <input
+              type="text"
+              placeholder="Source filter (optional, e.g. github|bluesky)"
+              value={ruleForm.source}
+              onChange={(e) => setRuleForm({ ...ruleForm, source: e.target.value })}
+              className="min-w-0 rounded border border-border bg-popover px-2.5 py-1.5 font-mono text-xs text-popover-foreground"
+            />
+            <input
+              type="text"
+              placeholder="Title/summary filter (e.g. dependabot|\\[bot\\])"
+              value={ruleForm.titlePattern}
+              onChange={(e) => setRuleForm({ ...ruleForm, titlePattern: e.target.value })}
+              className="min-w-0 rounded border border-border bg-popover px-2.5 py-1.5 font-mono text-xs text-popover-foreground"
+            />
+
+            <input
+              type="text"
+              placeholder="Public kind override (optional)"
+              value={ruleForm.publicKind}
+              onChange={(e) => setRuleForm({ ...ruleForm, publicKind: e.target.value })}
+              className="min-w-0 rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground"
+            />
+            <div className="grid grid-cols-2 gap-2">
               <input
-                type="checkbox"
-                checked={ruleForm.allowPrivate}
-                onChange={(e) => setRuleForm({ ...ruleForm, allowPrivate: e.target.checked })}
+                type="number"
+                placeholder="Priority (50)"
+                value={ruleForm.priority}
+                onChange={(e) => setRuleForm({ ...ruleForm, priority: e.target.value })}
+                className="min-w-0 rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground"
               />
-              Allow private repo
-            </label>
+              <input
+                type="text"
+                placeholder="Tags (comma-sep)"
+                value={ruleForm.tags}
+                onChange={(e) => setRuleForm({ ...ruleForm, tags: e.target.value })}
+                className="min-w-0 rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground"
+              />
+            </div>
+          </div>
+
+          {patternError !== null && (
+            <p className="break-words rounded border border-destructive bg-card px-2.5 py-1.5 text-[11px] text-destructive [overflow-wrap:anywhere]">
+              {patternError}
+            </p>
+          )}
+
+          {patternError === null && (
+            <div className="rounded border border-border bg-background/60 px-2.5 py-2 text-[11px]">
+              <span className="font-semibold text-input">
+                Preview: matches {String(previewMatches.length)} of {String(events.length)} stored
+                events
+              </span>
+              {previewMatches.length > 0 && (
+                <ul className="mt-1 space-y-0.5 text-muted-foreground">
+                  {previewMatches.slice(0, 3).map((ev) => (
+                    <li key={ev.id} className="truncate">
+                      &bull; [{ev.rawType || ev.kind}] {ev.title}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
+              <label className="inline-flex items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  checked={ruleForm.allowPrivate}
+                  onChange={(e) => setRuleForm({ ...ruleForm, allowPrivate: e.target.checked })}
+                />
+                Allow private repo
+              </label>
+              <label className="inline-flex items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  checked={ruleForm.applyOnSave}
+                  onChange={(e) => setRuleForm({ ...ruleForm, applyOnSave: e.target.checked })}
+                />
+                Apply to stored events
+              </label>
+            </div>
+
             <button
               type="submit"
-              disabled={creatingRule}
-              className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+              disabled={savingRule || patternError !== null}
+              className="inline-flex items-center gap-1 rounded bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
             >
               <Plus className="h-3.5 w-3.5" />
-              Add Rule
+              {editingRuleId !== null ? "Save Rule" : "Add Rule"}
             </button>
           </div>
         </form>
 
         {rules.length === 0 ? (
-          <p className="text-sm text-slate-500">
-            No custom event rules configured; built-in allowlist defaults apply.
+          <p className="rounded border border-dashed border-border p-4 text-xs text-muted-foreground">
+            No custom rules yet. Built-in allowlist defaults apply until you add a filter rule.
           </p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-200 text-xs uppercase text-slate-500">
-                <tr>
-                  <th className="py-2 pr-3">Rule</th>
-                  <th className="py-2 pr-3">Action</th>
-                  <th className="py-2 pr-3">Matchers</th>
-                  <th className="py-2 pr-3">Priority</th>
-                  <th className="py-2 pr-3">Status</th>
-                  <th className="py-2 text-right">Manage</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {rules.map((rule) => (
-                  <tr key={rule.id}>
-                    <td className="py-2.5 pr-3 font-medium text-slate-900">{rule.name}</td>
-                    <td className="py-2.5 pr-3">
-                      <span
-                        className={`inline-block rounded-full border px-2 py-0.5 text-xs font-medium ${actionBadgeClass(rule.action)}`}
-                      >
-                        {rule.action}
-                      </span>
-                    </td>
-                    <td className="py-2.5 pr-3 font-mono text-xs text-slate-600">
-                      {formatRuleMatchers(rule)}
-                    </td>
-                    <td className="py-2.5 pr-3 text-xs text-slate-600">
-                      {String(rule.priority ?? 0)}
-                    </td>
-                    <td className="py-2.5 pr-3">
+          <div className="space-y-2">
+            {rules.map((rule) => {
+              const badges = collectRuleBadges(rule);
+
+              return (
+                <div
+                  key={rule.id}
+                  className="min-w-0 space-y-2 overflow-hidden rounded border border-border bg-background/60 p-3 text-xs"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="break-words font-semibold text-input [overflow-wrap:anywhere]">
+                          {rule.name}
+                        </span>
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${actionPillClass(rule.action)}`}
+                        >
+                          {actionLabel(rule.action)}
+                        </span>
+                        <span className="text-[11px] text-muted-foreground">
+                          p{String(rule.priority ?? 0)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
                         disabled={busyId === rule.id}
                         onClick={() => void handleToggleRuleEnabled(rule)}
-                        className={`rounded-md px-2 py-0.5 text-xs font-medium ${
+                        className={`rounded border px-2 py-1 text-[11px] font-semibold disabled:opacity-50 ${
                           rule.enabled
-                            ? "bg-emerald-50 text-emerald-700"
-                            : "bg-slate-100 text-slate-500"
+                            ? "border-success bg-popover text-success"
+                            : "border-border bg-popover text-muted-foreground"
                         }`}
                       >
                         {rule.enabled ? "Enabled" : "Paused"}
                       </button>
-                    </td>
-                    <td className="py-2.5 text-right">
+                      <button
+                        type="button"
+                        disabled={busyId === rule.id}
+                        onClick={() => startEditRule(rule)}
+                        className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground hover:border-primary disabled:opacity-50"
+                      >
+                        <Pencil className="h-3 w-3" />
+                        Edit
+                      </button>
                       <button
                         type="button"
                         disabled={busyId === rule.id}
                         onClick={() => void handleDeleteRule(rule)}
-                        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                        className="inline-flex items-center gap-1 rounded border border-destructive/60 bg-popover px-2 py-1 text-[11px] text-destructive hover:border-destructive disabled:opacity-50"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <Trash2 className="h-3 w-3" />
                         Delete
                       </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {badges.map((badge) => (
+                      <span
+                        key={badge}
+                        className="break-all rounded border border-border bg-popover px-1.5 py-0.5 font-mono text-[11px] text-popover-foreground"
+                      >
+                        {badge}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      <section className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-border bg-card p-4 shadow-md lg:col-span-5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Filter className="h-4 w-4 shrink-0 text-primary" />
+            <h2 className="text-sm font-bold text-primary">Observed Event Types</h2>
+          </div>
+          <span className="rounded-full border border-border bg-popover px-2 py-0.5 text-[11px] font-semibold text-popover-foreground">
+            {String(eventTypeGroups.length)} types
+          </span>
+        </div>
+
+        <p className="text-xs text-muted-foreground">
+          Events are grouped by type. Apply a rule per event type instead of curating one item at a
+          time.
+        </p>
+
+        {eventTypeGroups.length === 0 ? (
+          <p className="rounded border border-dashed border-border p-4 text-xs text-muted-foreground">
+            No events recorded yet. Observed types will appear here when Fleet or Bluesky dispatches
+            events.
+          </p>
+        ) : (
+          <div className="max-h-[42rem] space-y-2 overflow-y-auto overflow-x-hidden pr-0.5">
+            {eventTypeGroups.map((group: EventTypeGroup) => {
+              const isExpanded = Boolean(expandedTypes[group.eventType]);
+              const typeBusy = busyId === `type:${group.eventType}`;
+              const topRule = group.matchingRules[0];
+
+              return (
+                <div
+                  key={group.eventType}
+                  className="min-w-0 space-y-2 overflow-hidden rounded border border-border bg-background/60 p-3 text-xs"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="break-all font-mono font-semibold text-input">
+                        {group.eventType}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-muted-foreground">
+                        {String(group.publicCount)} public &middot; {String(group.privateCount)}{" "}
+                        private
+                      </p>
+                    </div>
+                    {topRule !== undefined ? (
+                      <span
+                        className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${actionPillClass(topRule.action)}`}
+                      >
+                        {topRule.name}
+                      </span>
+                    ) : (
+                      <span className="shrink-0 rounded-full border border-border bg-popover px-2 py-0.5 text-[10px] text-muted-foreground">
+                        default policy
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={typeBusy}
+                      onClick={() => void handleQuickTypeRule(group.eventType, "auto_public")}
+                      className="rounded border border-success bg-popover px-2 py-1 text-[11px] font-semibold text-success hover:opacity-90 disabled:opacity-50"
+                    >
+                      Auto-Publish Type
+                    </button>
+                    <button
+                      type="button"
+                      disabled={typeBusy}
+                      onClick={() => void handleQuickTypeRule(group.eventType, "ignore")}
+                      className="rounded border border-destructive/60 bg-popover px-2 py-1 text-[11px] font-semibold text-destructive hover:border-destructive disabled:opacity-50"
+                    >
+                      Ignore Type
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => prefillRuleForType(group.eventType)}
+                      className="rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground hover:border-primary"
+                    >
+                      Custom Filter
+                    </button>
+                  </div>
+
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => toggleTypeExpanded(group.eventType)}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted-foreground hover:text-primary"
+                    >
+                      {isExpanded ? (
+                        <ChevronUp className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      )}
+                      Recent samples ({String(group.recentEvents.length)})
+                    </button>
+
+                    {isExpanded && (
+                      <ul className="mt-1.5 space-y-1 border-t border-border pt-1.5 text-[11px]">
+                        {group.recentEvents.map((ev) => (
+                          <li key={ev.id} className="min-w-0 space-y-0.5">
+                            <p className="break-words font-medium text-input [overflow-wrap:anywhere]">
+                              {ev.title}
+                            </p>
+                            <p className="text-[10px] text-muted-foreground">
+                              {ev.public ? "public" : "private"} &middot; {ev.repo || ev.source}{" "}
+                              &middot; {ev.timestamp.slice(0, 16)}
+                            </p>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </section>

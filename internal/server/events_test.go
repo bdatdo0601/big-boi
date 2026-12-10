@@ -160,4 +160,80 @@ func TestEventPipelineRoutesRulesAppSyncAndBlueskyPull(t *testing.T) {
 	if err != nil || len(rules) != 0 {
 		t.Fatalf("expected 0 remaining rules, got %+v err=%v", rules, err)
 	}
+
+	// 7. Reject invalid regex rule with 400 Bad Request.
+	recBad := httptest.NewRecorder()
+	h.ServeHTTP(recBad, httptest.NewRequest(http.MethodPost, "/api/event-rules", strings.NewReader(`{
+		"name":"Broken Regex",
+		"enabled":true,
+		"matchMode":"regex",
+		"typePattern":"[broken",
+		"action":"auto_public"
+	}`)))
+	if recBad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid regex rule, got %d %s", recBad.Code, recBad.Body.String())
+	}
+
+	// 8. Re-apply regex rules across stored events (promote matching public-repo PR merge, ignore push).
+	if _, err := repo.UpsertEvent(ctx, model.Event{
+		ID:        "evt-pr-1",
+		Kind:      "github.pr.merged",
+		RawType:   "github.pr.merged",
+		Source:    "bdatdo0601/extra-repo",
+		Repo:      "bdatdo0601/extra-repo",
+		Title:     "Merge regex rule support",
+		Public:    false,
+		Timestamp: "2026-12-10T10:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.UpsertEvent(ctx, model.Event{
+		ID:        "evt-push-1",
+		Kind:      "github.push",
+		RawType:   "github.push",
+		Source:    "bdatdo0601/extra-repo",
+		Repo:      "bdatdo0601/extra-repo",
+		Title:     "Direct push commit",
+		Public:    false,
+		Timestamp: "2026-12-10T10:01:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	recIgnore := httptest.NewRecorder()
+	h.ServeHTTP(recIgnore, httptest.NewRequest(http.MethodPost, "/api/event-rules?reapply=true", strings.NewReader(`{
+		"id":"rule-ignore-push",
+		"name":"Ignore Pushes",
+		"enabled":true,
+		"matchMode":"regex",
+		"typePattern":"^github\\.push$",
+		"action":"ignore",
+		"priority":90
+	}`)))
+	if recIgnore.Code != http.StatusCreated || !strings.Contains(recIgnore.Body.String(), `"deleted":1`) {
+		t.Fatalf("expected ?reapply=true to delete matching push event, got %d %s", recIgnore.Code, recIgnore.Body.String())
+	}
+
+	recAutoPR := httptest.NewRecorder()
+	h.ServeHTTP(recAutoPR, httptest.NewRequest(http.MethodPost, "/api/event-rules", strings.NewReader(`{
+		"id":"rule-auto-pr",
+		"name":"Auto Merged PRs",
+		"enabled":true,
+		"matchMode":"regex",
+		"typePattern":"^github\\.pr\\.merged$",
+		"action":"auto_public",
+		"priority":80
+	}`)))
+	if recAutoPR.Code != http.StatusCreated {
+		t.Fatalf("POST /api/event-rules failed: %d %s", recAutoPR.Code, recAutoPR.Body.String())
+	}
+
+	recReapply := httptest.NewRecorder()
+	h.ServeHTTP(recReapply, httptest.NewRequest(http.MethodPost, "/api/event-rules/reapply", nil))
+	if recReapply.Code != http.StatusOK || !strings.Contains(recReapply.Body.String(), `"promoted":1`) {
+		t.Fatalf("expected POST /api/event-rules/reapply to promote PR event, got %d %s", recReapply.Code, recReapply.Body.String())
+	}
+	if len(appSyncSpy.channels) != 3 {
+		t.Fatalf("expected 3rd AppSync publish after reapply promotion, got %d", len(appSyncSpy.channels))
+	}
 }
