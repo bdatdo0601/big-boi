@@ -593,6 +593,10 @@ func (c *CompiledRuleSet) Reevaluate(evt model.Event) EventEvaluation {
 		Tags:        evt.Tags,
 		Timestamp:   evt.Timestamp,
 	}
+	if strings.EqualFold(strings.TrimSpace(evt.RawType), "github.release") &&
+		strings.EqualFold(strings.TrimSpace(evt.Kind), "github.release.published") {
+		raw.Payload = map[string]any{"action": "published"}
+	}
 	eval := c.Evaluate(raw)
 	if eval.Event != nil {
 		eval.Event.ID = evt.ID

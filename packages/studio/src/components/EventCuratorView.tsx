@@ -33,6 +33,7 @@ import {
 } from "../api/schema.js";
 import {
   buildTypeRuleId,
+  computeQuickTypeRulePriority,
   escapeRegexLiteral,
   findExactTypeRule,
   groupEventsByType,
@@ -62,6 +63,8 @@ interface InlineStateFields {
 }
 
 type RightPanelTab = "types" | "preview";
+
+type TypeFilterMode = "unhandled" | "all";
 
 interface RuleFormState {
   readonly name: string;
@@ -172,6 +175,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
   const [ruleForm, setRuleForm] = useState<RuleFormState>(INITIAL_RULE_FORM);
   const [expandedTypes, setExpandedTypes] = useState<Record<string, boolean>>({});
   const [rightTab, setRightTab] = useState<RightPanelTab>("types");
+  const [typeFilter, setTypeFilter] = useState<TypeFilterMode>("unhandled");
 
   const patternError = useMemo(() => {
     return validateRulePatterns({
@@ -224,6 +228,20 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
   const eventTypeGroups = useMemo(() => {
     return groupEventsByType(events, rules);
   }, [events, rules]);
+
+  const unhandledTypeGroups = useMemo(() => {
+    const out: EventTypeGroup[] = [];
+
+    for (const group of eventTypeGroups) {
+      if (!group.handled) {
+        out.push(group);
+      }
+    }
+
+    return out;
+  }, [eventTypeGroups]);
+
+  const visibleTypeGroups = typeFilter === "unhandled" ? unhandledTypeGroups : eventTypeGroups;
 
   function startEditRule(rule: EventRule): void {
     setEditingRuleId(rule.id);
@@ -409,8 +427,23 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
     try {
       const verb = action === "auto_public" ? "Auto-publish" : "Ignore";
       const existing = findExactTypeRule(rules, eventType);
-      const priority = action === "ignore" ? 80 : 60;
+      const priority = computeQuickTypeRulePriority(rules, eventType, action);
       const typePattern = `^${escapeRegexLiteral(eventType)}$`;
+      const deterministicId = buildTypeRuleId(eventType);
+      const hasDeterministicId = rules.some((rule) => rule.id === deterministicId);
+
+      const baseCreatePayload: UpsertEventRulePayload = {
+        name: `${verb} ${eventType}`,
+        enabled: true,
+        priority,
+        matchMode: "regex",
+        typePattern,
+        action,
+      };
+
+      const createPayload: UpsertEventRulePayload = hasDeterministicId
+        ? baseCreatePayload
+        : { ...baseCreatePayload, id: deterministicId };
 
       const res =
         existing !== null
@@ -426,18 +459,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
               },
               true,
             )
-          : await createEventRule(
-              {
-                id: buildTypeRuleId(eventType),
-                name: `${verb} ${eventType}`,
-                enabled: true,
-                priority,
-                matchMode: "regex",
-                typePattern,
-                action,
-              },
-              true,
-            );
+          : await createEventRule(createPayload, true);
 
       onLocalEventMutation();
       await applyInlineOrRefresh(res);
@@ -848,7 +870,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
                   : "text-muted-foreground hover:text-primary"
               }`}
             >
-              Types ({String(eventTypeGroups.length)})
+              Types ({String(unhandledTypeGroups.length)})
             </button>
             <button
               type="button"
@@ -865,10 +887,39 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
         </div>
 
         <p className="text-xs text-muted-foreground">
-          {rightTab === "types"
-            ? "Apply or ignore rules by event type instead of curating one item at a time."
-            : "Formatted public feed preview exactly as visitors and AppSync subscribers see it."}
+          {rightTab === "preview"
+            ? "Formatted public feed preview exactly as visitors and AppSync subscribers see it."
+            : typeFilter === "unhandled"
+              ? "Observed event types without a matching rule. Auto-Publish or Ignore moves a type into Event Filter Rules."
+              : "All stored event types, including types already covered by an active filter rule."}
         </p>
+
+        {rightTab === "types" && (
+          <div className="flex flex-wrap items-center gap-1 rounded border border-border bg-popover/50 p-0.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setTypeFilter("unhandled")}
+              className={`rounded px-2 py-1 font-semibold ${
+                typeFilter === "unhandled"
+                  ? "bg-muted text-primary"
+                  : "text-muted-foreground hover:text-primary"
+              }`}
+            >
+              Needs Rule ({String(unhandledTypeGroups.length)})
+            </button>
+            <button
+              type="button"
+              onClick={() => setTypeFilter("all")}
+              className={`rounded px-2 py-1 font-semibold ${
+                typeFilter === "all"
+                  ? "bg-muted text-primary"
+                  : "text-muted-foreground hover:text-primary"
+              }`}
+            >
+              All Observed ({String(eventTypeGroups.length)})
+            </button>
+          </div>
+        )}
 
         {rightTab === "types" ? (
           eventTypeGroups.length === 0 ? (
@@ -876,9 +927,14 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
               No events recorded yet. Observed types will appear here when Fleet or Bluesky
               dispatches events.
             </p>
+          ) : visibleTypeGroups.length === 0 ? (
+            <p className="rounded border border-dashed border-border p-4 text-xs text-muted-foreground">
+              All observed event types are covered by your filter rules. Switch to All Observed to
+              review configured types or Public to preview the live feed.
+            </p>
           ) : (
             <div className="max-h-[42rem] space-y-2 overflow-y-auto overflow-x-hidden pr-0.5">
-              {eventTypeGroups.map((group: EventTypeGroup) => {
+              {visibleTypeGroups.map((group: EventTypeGroup) => {
                 const isExpanded = Boolean(expandedTypes[group.eventType]);
                 const typeBusy = busyId === `type:${group.eventType}`;
                 const topRule = group.matchingRules[0];
@@ -912,22 +968,60 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={typeBusy}
-                        onClick={() => void handleQuickTypeRule(group.eventType, "auto_public")}
-                        className="rounded border border-success bg-popover px-2 py-1 text-[11px] font-semibold text-success hover:opacity-90 disabled:opacity-50"
-                      >
-                        Auto-Publish Type
-                      </button>
-                      <button
-                        type="button"
-                        disabled={typeBusy}
-                        onClick={() => void handleQuickTypeRule(group.eventType, "ignore")}
-                        className="rounded border border-destructive/60 bg-popover px-2 py-1 text-[11px] font-semibold text-destructive hover:border-destructive disabled:opacity-50"
-                      >
-                        Ignore Type
-                      </button>
+                      {group.handled ? (
+                        <>
+                          {topRule !== undefined && (
+                            <button
+                              type="button"
+                              onClick={() => startEditRule(topRule)}
+                              className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-1 text-[11px] font-semibold text-popover-foreground hover:border-primary"
+                            >
+                              <Pencil className="h-3 w-3" />
+                              Edit Rule
+                            </button>
+                          )}
+                          {topRule?.action === "auto_public" ? (
+                            <button
+                              type="button"
+                              disabled={typeBusy}
+                              onClick={() => void handleQuickTypeRule(group.eventType, "ignore")}
+                              className="rounded border border-destructive/60 bg-popover px-2 py-1 text-[11px] font-semibold text-destructive hover:border-destructive disabled:opacity-50"
+                            >
+                              Ignore Type
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={typeBusy}
+                              onClick={() =>
+                                void handleQuickTypeRule(group.eventType, "auto_public")
+                              }
+                              className="rounded border border-success bg-popover px-2 py-1 text-[11px] font-semibold text-success hover:opacity-90 disabled:opacity-50"
+                            >
+                              Auto-Publish Type
+                            </button>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            disabled={typeBusy}
+                            onClick={() => void handleQuickTypeRule(group.eventType, "auto_public")}
+                            className="rounded border border-success bg-popover px-2 py-1 text-[11px] font-semibold text-success hover:opacity-90 disabled:opacity-50"
+                          >
+                            Auto-Publish Type
+                          </button>
+                          <button
+                            type="button"
+                            disabled={typeBusy}
+                            onClick={() => void handleQuickTypeRule(group.eventType, "ignore")}
+                            className="rounded border border-destructive/60 bg-popover px-2 py-1 text-[11px] font-semibold text-destructive hover:border-destructive disabled:opacity-50"
+                          >
+                            Ignore Type
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
                         onClick={() => prefillRuleForType(group.eventType)}
