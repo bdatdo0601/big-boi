@@ -193,8 +193,9 @@ func PublishSite(ctx context.Context, cfg Config) (Outcome, error) {
 		return Outcome{}, err
 	}
 
+	s3Configured := cfg.S3Sync != nil && cfg.SiteBucket != "" && cfg.SiteBucket != "UNCONFIGURED"
 	var syncRes SiteSyncResult
-	if cfg.S3Sync != nil && cfg.SiteBucket != "" && cfg.SiteBucket != "UNCONFIGURED" {
+	if s3Configured {
 		syncRes, err = cfg.S3Sync.SyncDirectory(ctx, cfg.OutDir, cfg.SiteBucket)
 		if err != nil {
 			return Outcome{}, fmt.Errorf("s3 sync: %w", err)
@@ -203,8 +204,9 @@ func PublishSite(ctx context.Context, cfg Config) (Outcome, error) {
 
 	var paths []string
 	if cfg.CloudFront != nil && cfg.DistributionID != "" && cfg.DistributionID != "UNCONFIGURED" {
-		paths = syncRes.ChangedPaths
-		if len(paths) == 0 && buildReport.RenderedFiles > 0 {
+		if s3Configured {
+			paths = syncRes.ChangedPaths
+		} else if buildReport.RenderedFiles > 0 {
 			paths = buildReport.ChangedPaths
 		}
 		if len(paths) > 20 {
@@ -223,7 +225,7 @@ func PublishSite(ctx context.Context, cfg Config) (Outcome, error) {
 	}
 
 	hasChanges := buildReport.RenderedFiles > 0 || buildReport.RemovedFiles > 0
-	if cfg.S3Sync != nil && cfg.SiteBucket != "" && cfg.SiteBucket != "UNCONFIGURED" {
+	if s3Configured {
 		hasChanges = syncRes.UploadedFiles > 0 || syncRes.DeletedFiles > 0
 	}
 

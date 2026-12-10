@@ -250,6 +250,7 @@ func runServe(args []string) error {
 	}
 
 	autoPublishEnabled := envBoolDefault("BIGBOI_AUTO_PUBLISH", true)
+	autoPublishOnStartup := envBoolDefault("BIGBOI_AUTO_PUBLISH_ON_STARTUP", true)
 	autoPublishDebounce := envDurationDefault("BIGBOI_AUTO_PUBLISH_DEBOUNCE", 10*time.Second)
 	autoPublishMaxWait := envDurationDefault("BIGBOI_AUTO_PUBLISH_MAX_WAIT", 30*time.Second)
 	watchDebounce := envDurationDefault("BIGBOI_OBSIDIAN_WATCH_DEBOUNCE", 750*time.Millisecond)
@@ -278,8 +279,11 @@ func runServe(args []string) error {
 	})
 	autoPub.Start(ctx)
 	defer autoPub.Stop()
-	log.Printf("auto-publish config: enabled=%t debounce=%s maxWait=%s watchDebounce=%s fallbackSync=%s",
-		autoPublishEnabled, autoPublishDebounce, autoPublishMaxWait, watchDebounce, fallbackSyncInterval)
+	log.Printf("auto-publish config: enabled=%t startup=%t debounce=%s maxWait=%s watchDebounce=%s fallbackSync=%s",
+		autoPublishEnabled, autoPublishOnStartup, autoPublishDebounce, autoPublishMaxWait, watchDebounce, fallbackSyncInterval)
+	if shouldScheduleStartupPublish(*local, awsDisabled, autoPublishEnabled, autoPublishOnStartup, s3Sync) {
+		autoPub.Schedule("startup")
+	}
 
 	if *local {
 		if _, err := render.NewBuilder(repo).Build(ctx, render.BuildOptions{
@@ -928,4 +932,8 @@ func runObsidianSyncPass(
 	if publicChanged && onPublicChange != nil {
 		onPublicChange("obsidian.vault_changed")
 	}
+}
+
+func shouldScheduleStartupPublish(local, awsDisabled, autoPublishEnabled, autoPublishOnStartup bool, s3Sync publish.S3SyncClient) bool {
+	return !local && !awsDisabled && autoPublishEnabled && autoPublishOnStartup && s3Sync != nil
 }
