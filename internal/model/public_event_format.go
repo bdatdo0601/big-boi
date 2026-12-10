@@ -89,7 +89,7 @@ func FormatEventSource(rawSource, rawRepo string) string {
 		return strings.TrimSpace(candidate[idx+1:])
 	}
 	switch strings.ToLower(candidate) {
-	case "bluesky":
+	case "bluesky", "pull:bluesky":
 		return "Bluesky"
 	case "github", "github:webhook", "github:notifications":
 		return "GitHub"

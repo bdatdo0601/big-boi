@@ -24,6 +24,8 @@ type BlueskyPullRequest struct {
 
 // FleetPullItem matches Fleet's plugin_pull normalized item payload.
 type FleetPullItem struct {
+	Type       string         `json:"type"`
+	DedupeKey  string         `json:"dedupe_key"`
 	ExternalID string         `json:"external_id"`
 	EventType  string         `json:"event_type"`
 	Source     string         `json:"source"`
@@ -39,7 +41,7 @@ type FleetPullItem struct {
 // BlueskyPullResponse is returned to Fleet's plugin_pull poller.
 type BlueskyPullResponse struct {
 	Cursor string          `json:"cursor"`
-	Items  []FleetPullItem `json:"items"`
+	Events []FleetPullItem `json:"events"`
 }
 
 // BlueskyPullConfig configures the Bluesky author feed puller.
@@ -87,7 +89,7 @@ func PullBlueskyFeed(ctx context.Context, cfg BlueskyPullConfig, req BlueskyPull
 		handle = strings.TrimSpace(strings.TrimPrefix(cfg.Handle, "@"))
 	}
 	if handle == "" {
-		return BlueskyPullResponse{Cursor: req.Cursor, Items: []FleetPullItem{}}, nil
+		return BlueskyPullResponse{Cursor: req.Cursor, Events: []FleetPullItem{}}, nil
 	}
 
 	baseURL := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
@@ -161,7 +163,7 @@ func PullBlueskyFeed(ctx context.Context, cfg BlueskyPullConfig, req BlueskyPull
 
 	return BlueskyPullResponse{
 		Cursor: nextCursor,
-		Items:  items,
+		Events: items,
 	}, nil
 }
 
@@ -236,27 +238,29 @@ func toFleetPullItem(post bskyPostView, fallbackHandle string, ts time.Time) Fle
 	if extID == "" {
 		extID = strings.TrimSpace(post.CID)
 	}
-	summary := ""
-	if text != title {
-		summary = text
+	payload := map[string]any{
+		"uri":    post.URI,
+		"cid":    post.CID,
+		"handle": authorHandle,
+		"text":   text,
+		"url":    postURL,
+	}
+	if tsStr != "" {
+		payload["timestamp"] = tsStr
 	}
 	return FleetPullItem{
+		Type:       "bluesky.post",
+		DedupeKey:  extID,
 		ExternalID: extID,
 		EventType:  "bluesky.post",
 		Source:     "bluesky",
 		Title:      title,
-		Summary:    summary,
+		Summary:    text,
 		Body:       text,
 		URL:        postURL,
 		Actor:      authorHandle,
 		Timestamp:  tsStr,
-		Payload: map[string]any{
-			"uri":    post.URI,
-			"cid":    post.CID,
-			"handle": authorHandle,
-			"text":   text,
-			"url":    postURL,
-		},
+		Payload:    payload,
 	}
 }
 

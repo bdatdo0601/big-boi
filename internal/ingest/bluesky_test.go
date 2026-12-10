@@ -63,11 +63,17 @@ func TestPullBlueskyFeedCursorAndFiltering(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first pull failed: %v", err)
 	}
-	if len(first.Items) != 2 {
-		t.Fatalf("expected 2 non-repost items, got %d: %+v", len(first.Items), first.Items)
+	if len(first.Events) != 2 {
+		t.Fatalf("expected 2 non-repost items, got %d: %+v", len(first.Events), first.Events)
 	}
-	if first.Items[0].URL != "https://bsky.app/profile/example.bsky.social/post/post2" {
-		t.Fatalf("unexpected post URL: %s", first.Items[0].URL)
+	if first.Events[0].Type != "bluesky.post" || first.Events[0].DedupeKey != first.Events[0].ExternalID || first.Events[0].Summary != "Newest post" {
+		t.Fatalf("unexpected canonical pull fields: %+v", first.Events[0])
+	}
+	if first.Events[0].Payload["timestamp"] != "2026-12-10T10:00:00Z" {
+		t.Fatalf("expected payload.timestamp populated, got %+v", first.Events[0].Payload)
+	}
+	if first.Events[0].URL != "https://bsky.app/profile/example.bsky.social/post/post2" {
+		t.Fatalf("unexpected post URL: %s", first.Events[0].URL)
 	}
 	if first.Cursor != "2026-12-10T10:00:00Z" {
 		t.Fatalf("unexpected cursor: %q", first.Cursor)
@@ -78,8 +84,8 @@ func TestPullBlueskyFeedCursorAndFiltering(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second pull failed: %v", err)
 	}
-	if len(second.Items) != 1 || second.Items[0].ExternalID != "at://did:plc:abc/app.bsky.feed.post/post2" {
-		t.Fatalf("expected only post2 after cursor, got %+v", second.Items)
+	if len(second.Events) != 1 || second.Events[0].ExternalID != "at://did:plc:abc/app.bsky.feed.post/post2" {
+		t.Fatalf("expected only post2 after cursor, got %+v", second.Events)
 	}
 
 	// No new posts when cursor matches newest timestamp.
@@ -87,14 +93,14 @@ func TestPullBlueskyFeedCursorAndFiltering(t *testing.T) {
 	if err != nil {
 		t.Fatalf("third pull failed: %v", err)
 	}
-	if len(third.Items) != 0 || third.Cursor != first.Cursor {
+	if len(third.Events) != 0 || third.Cursor != first.Cursor {
 		t.Fatalf("expected 0 items and preserved cursor, got %+v", third)
 	}
 }
 
 func TestPullBlueskyFeedEmptyHandleAndPortfolioExtract(t *testing.T) {
 	res, err := PullBlueskyFeed(context.Background(), BlueskyPullConfig{}, BlueskyPullRequest{})
-	if err != nil || len(res.Items) != 0 {
+	if err != nil || len(res.Events) != 0 {
 		t.Fatalf("expected empty response without error, got %+v err=%v", res, err)
 	}
 

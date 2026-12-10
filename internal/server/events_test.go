@@ -172,8 +172,11 @@ func TestEventPipelineRoutesRulesAppSyncAndBlueskyPull(t *testing.T) {
 		t.Fatalf("POST /internal/pull/bluesky failed: %d %s", recBsky.Code, recBsky.Body.String())
 	}
 	var pullOut ingest.BlueskyPullResponse
-	if err := json.Unmarshal(recBsky.Body.Bytes(), &pullOut); err != nil || len(pullOut.Items) != 1 {
+	if err := json.Unmarshal(recBsky.Body.Bytes(), &pullOut); err != nil || len(pullOut.Events) != 1 {
 		t.Fatalf("expected 1 bluesky pull item, got %+v err=%v", pullOut, err)
+	}
+	if !strings.Contains(recBsky.Body.String(), `"events":[`) || !strings.Contains(recBsky.Body.String(), `"type":"bluesky.post"`) {
+		t.Fatalf("expected canonical events envelope and type field in JSON, got %s", recBsky.Body.String())
 	}
 
 	// 6. Delete event and rule.
