@@ -46,10 +46,10 @@ templ DocsIndexPage(docs []model.Doc, graph model.DocGraph, cfg SiteConfig) {
 		CurrentPath: "/docs",
 		EmbedJSON:   BuildEmbedJSON("docs", "Documentation & Architecture Garden", "/docs", "", "Digital garden docs and wikilink graph"),
 	}, cfg) {
-		<div class="fn-headings space-y-8">
+		<div class="space-y-8">
 			<header class="space-y-2">
-				<h1 class="text-4xl font-bold text-primary">Documentation &amp; Architecture Garden</h1>
-				<h4 class="text-lg text-success">Interlinked notes with build-time wikilink graph resolution</h4>
+				<h1 class="fn-heading text-4xl font-bold text-foreground">Documentation &amp; Architecture Garden</h1>
+				<p class="text-base text-muted-foreground">Interlinked notes with build-time wikilink graph resolution</p>
 			</header>
 			@DocGraphCard(graph)
 			<section class="grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -74,7 +74,7 @@ templ DocDetailPage(rd RenderedDoc, graph model.DocGraph, cfg SiteConfig) {
 		CurrentPath: "/docs/" + rd.Doc.Slug,
 		EmbedJSON:   BuildEmbedJSON("doc", rd.Doc.Title, "/docs/"+rd.Doc.Slug, rd.Doc.ID, "Section: "+rd.Doc.Category),
 	}, cfg) {
-		<div class="fn-headings space-y-6">
+		<div class="space-y-6">
 			<div class="flex items-center justify-between text-sm text-muted-foreground">
 				<a href="/docs" class="inline-flex items-center gap-1.5 font-medium text-primary underline hover:opacity-80">
 					@UIcon("arrow-left", "h-3.5 w-3.5 shrink-0")
@@ -83,7 +83,7 @@ templ DocDetailPage(rd RenderedDoc, graph model.DocGraph, cfg SiteConfig) {
 				<span>Section: { rd.Doc.Category }</span>
 			</div>
 			<article class="space-y-4 rounded-lg border border-border bg-card p-6 shadow-xl">
-				<h1 class="text-3xl font-bold text-primary">{ rd.Doc.Title }</h1>
+				<h1 class="fn-heading text-3xl font-bold text-foreground">{ rd.Doc.Title }</h1>
 				<div class="prose-content">
 					@templ.Raw(rd.HTML)
 				</div>

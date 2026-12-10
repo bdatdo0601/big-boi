@@ -13,10 +13,10 @@ templ ChangelogsPage(entries []model.ChangelogEntry, cfg SiteConfig) {
 		CurrentPath: "/changelogs",
 		EmbedJSON:   BuildEmbedJSON("changelogs", "Changelogs", "/changelogs", "", "Release history"),
 	}, cfg) {
-		<div class="fn-headings space-y-6">
+		<div class="space-y-6">
 			<header class="space-y-2">
-				<h1 class="text-4xl font-bold text-primary">Changelogs</h1>
-				<h4 class="text-lg text-success">Release history across public projects</h4>
+				<h1 class="fn-heading text-4xl font-bold text-foreground">Changelogs</h1>
+				<p class="text-base text-muted-foreground">Release history across public projects</p>
 			</header>
 			<div class="space-y-4">
 				for _, entry := range entries {
@@ -44,7 +44,7 @@ templ ReferencesPage(refs []model.PublicReference, cfg SiteConfig) {
 		<div class="space-y-6">
 			<header class="flex flex-wrap items-center justify-between gap-3">
 				<div>
-					<h1 class="text-4xl font-bold text-primary">Curated References</h1>
+					<h1 class="fn-heading text-4xl font-bold text-foreground">Curated References</h1>
 					<p class="text-base text-muted-foreground">Public bookmarks, articles, and tools updated live via AppSync Events.</p>
 				</div>
 				<a href="/share-target" class="inline-flex items-center gap-1.5 rounded-xl bg-secondary px-4 py-2 text-sm font-semibold text-secondary-foreground shadow-lg transition-colors hover:bg-primary hover:text-primary-foreground">

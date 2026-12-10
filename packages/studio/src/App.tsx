@@ -485,7 +485,9 @@ export function App() {
       return (
         <main className="flex min-h-screen flex-col items-center justify-center gap-3 bg-background p-6 text-center">
           <Lock className="h-6 w-6 text-primary" />
-          <h1 className="text-base font-bold text-primary">Sign in to use Fleet Assistant</h1>
+          <h1 className="fn-heading text-base font-bold text-foreground">
+            Sign in to use Fleet Assistant
+          </h1>
           <p className="text-xs text-muted-foreground">
             Authenticate your Big Boi Studio session on the Fleet mesh, then reopen this drawer.
           </p>
@@ -514,7 +516,7 @@ export function App() {
     return (
       <main className="flex min-h-screen flex-col items-center justify-center gap-4 p-6">
         <Lock className="h-8 w-8 text-primary" />
-        <h1 className="text-xl font-bold text-primary">Big Boi Private Studio</h1>
+        <h1 className="fn-heading text-xl font-bold text-foreground">Big Boi Private Studio</h1>
         <p className="text-sm text-muted-foreground">
           Authenticate with your Passkey via Pocket ID on the Fleet mesh.
         </p>
@@ -547,7 +549,7 @@ export function App() {
       <header className="border-b border-border bg-muted/95 px-4 py-3 shadow-sm">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <span className="text-base font-bold tracking-tight text-primary">Big Boi Studio</span>
+            <span className="fn-brand text-base font-bold text-foreground">Big Boi Studio</span>
             <span
               className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
                 sseConnected

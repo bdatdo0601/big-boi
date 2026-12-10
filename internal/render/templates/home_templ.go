@@ -141,14 +141,14 @@ func HomePage(
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 10, "\" draggable=\"false\" style=\"touch-action: pan-y;\" class=\"mb-6 h-56 w-56 cursor-grab select-none rounded-full border-8 border-foreground object-cover shadow-2xl active:cursor-grabbing\"><h1 class=\"text-5xl font-bold tracking-tight text-primary\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 10, "\" draggable=\"false\" style=\"touch-action: pan-y;\" class=\"mb-6 h-56 w-56 cursor-grab select-none rounded-full border-8 border-foreground object-cover shadow-2xl active:cursor-grabbing\"><h1 class=\"fn-heading text-5xl font-bold tracking-tight text-foreground\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var7 string
 			templ_7745c5c3_Var7, templ_7745c5c3_Err = templ.JoinStringErrs(portfolio.Basic.Name)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/home.templ`, Line: 49, Col: 86}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/home.templ`, Line: 49, Col: 100}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var7))
 			if templ_7745c5c3_Err != nil {

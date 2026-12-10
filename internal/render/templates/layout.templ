@@ -14,9 +14,11 @@ templ Layout(meta PageMeta, cfg SiteConfig) {
 			<link rel="preconnect" href="https://fonts.googleapis.com"/>
 			<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
 			<link
-				href="https://fonts.googleapis.com/css2?family=Inconsolata:ital,wght@0,200;0,300;0,400;0,500;0,600;0,700;0,800;0,900;1,400;1,700&family=Kalam:wght@400;700&family=Poppins:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&display=swap"
+				href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400..800;1,400..800&family=Kalam:wght@400;700&family=Lato:ital,wght@0,400;0,700;1,400;1,700&family=Poppins:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&display=swap"
 				rel="stylesheet"
 			/>
+			<meta name="theme-color" content="#F5F1EA" media="(prefers-color-scheme: light)"/>
+			<meta name="theme-color" content="#0E161C" media="(prefers-color-scheme: dark)"/>
 			<link rel="manifest" href="/manifest.json"/>
 			<link rel="alternate" type="application/rss+xml" title="Big Boi RSS" href="/rss.xml"/>
 			<link rel="stylesheet" href={ siteCSSHref(cfg) }/>
@@ -35,7 +37,7 @@ templ Layout(meta PageMeta, cfg SiteConfig) {
 				})();
 			</script>
 		</head>
-		<body class="flex min-h-screen flex-col overflow-x-clip bg-background text-input antialiased">
+		<body class="flex min-h-screen flex-col overflow-x-clip bg-background text-foreground antialiased">
 			@SiteHeader(meta.CurrentPath, cfg)
 			<main
 				id="swup"
@@ -82,7 +84,7 @@ templ SiteHeader(currentPath string, cfg SiteConfig) {
 						<line x1="3" y1="18" x2="21" y2="18"></line>
 					</svg>
 				</button>
-				<a href="/" class="flex items-baseline gap-1 text-lg font-bold tracking-tight text-primary hover:opacity-90">
+				<a href="/" class="fn-brand flex items-baseline text-lg font-bold text-foreground hover:opacity-90">
 					<span>Dat Do</span>
 				</a>
 			</div>
@@ -135,7 +137,7 @@ templ SiteHeader(currentPath string, cfg SiteConfig) {
 		<aside class="flex h-full w-[300px] flex-col justify-between overflow-y-auto border-r border-border bg-popover px-4 pb-5 pt-4 text-input shadow-2xl">
 			<div class="space-y-4">
 				<div class="flex items-center justify-between border-b border-border/60 pb-3">
-					<a href="/" class="text-2xl font-bold text-primary">Dat Do</a>
+					<a href="/" class="fn-brand text-2xl font-bold text-foreground">Dat Do</a>
 					<button
 						type="button"
 						data-close-drawer

@@ -512,7 +512,7 @@ func BlogsPage(posts []RenderedPost, cfg SiteConfig) templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 40, "<div class=\"space-y-6\"><header class=\"fn-headings space-y-3\"><h1 class=\"text-3xl font-bold text-primary sm:text-5xl\">Dat Do Blogs &amp; Thoughts</h1><h4 class=\"text-lg text-success sm:text-2xl\">Aggregation of my thoughts from various sources</h4></header><div data-blogs-stream class=\"overflow-hidden rounded-2xl border border-border/60 bg-card/55 shadow-lg\"><div class=\"border-b border-border/60 bg-popover/60 px-4 py-3 sm:px-5\"><div class=\"flex flex-wrap items-center justify-between gap-3 sm:gap-4\"><div class=\"flex flex-wrap gap-4 sm:gap-6\"><button type=\"button\" data-blog-tab=\"all\" class=\"cursor-pointer border-b-2 border-primary pb-1.5 text-sm font-bold text-primary\">All (")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 40, "<div class=\"space-y-6\"><header class=\"space-y-2\"><h1 class=\"fn-heading text-3xl font-bold text-foreground sm:text-5xl\">Dat Do Blogs &amp; Thoughts</h1><p class=\"text-base text-muted-foreground sm:text-lg\">Aggregation of my thoughts from various sources</p></header><div data-blogs-stream class=\"overflow-hidden rounded-2xl border border-border/60 bg-card/55 shadow-lg\"><div class=\"border-b border-border/60 bg-popover/60 px-4 py-3 sm:px-5\"><div class=\"flex flex-wrap items-center justify-between gap-3 sm:gap-4\"><div class=\"flex flex-wrap gap-4 sm:gap-6\"><button type=\"button\" data-blog-tab=\"all\" class=\"cursor-pointer border-b-2 border-primary pb-1.5 text-sm font-bold text-primary\">All (")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1758,14 +1758,14 @@ func BlogPostPage(rp RenderedPost, cfg SiteConfig) templ.Component {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 163, "</div><h1 class=\"break-words text-2xl font-bold leading-tight tracking-tight text-primary sm:text-4xl [overflow-wrap:anywhere]\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 163, "</div><h1 class=\"fn-heading break-words text-2xl font-bold leading-tight tracking-tight text-foreground sm:text-4xl [overflow-wrap:anywhere]\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var90 string
 			templ_7745c5c3_Var90, templ_7745c5c3_Err = templ.JoinStringErrs(rp.Post.Title)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/blogs.templ`, Line: 408, Col: 141}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/blogs.templ`, Line: 408, Col: 155}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var90))
 			if templ_7745c5c3_Err != nil {

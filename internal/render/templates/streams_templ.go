@@ -44,7 +44,7 @@ func ChangelogsPage(entries []model.ChangelogEntry, cfg SiteConfig) templ.Compon
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<div class=\"fn-headings space-y-6\"><header class=\"space-y-2\"><h1 class=\"text-4xl font-bold text-primary\">Changelogs</h1><h4 class=\"text-lg text-success\">Release history across public projects</h4></header><div class=\"space-y-4\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<div class=\"space-y-6\"><header class=\"space-y-2\"><h1 class=\"fn-heading text-4xl font-bold text-foreground\">Changelogs</h1><p class=\"text-base text-muted-foreground\">Release history across public projects</p></header><div class=\"space-y-4\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -167,7 +167,7 @@ func ReferencesPage(refs []model.PublicReference, cfg SiteConfig) templ.Componen
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "<div class=\"space-y-6\"><header class=\"flex flex-wrap items-center justify-between gap-3\"><div><h1 class=\"text-4xl font-bold text-primary\">Curated References</h1><p class=\"text-base text-muted-foreground\">Public bookmarks, articles, and tools updated live via AppSync Events.</p></div><a href=\"/share-target\" class=\"inline-flex items-center gap-1.5 rounded-xl bg-secondary px-4 py-2 text-sm font-semibold text-secondary-foreground shadow-lg transition-colors hover:bg-primary hover:text-primary-foreground\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "<div class=\"space-y-6\"><header class=\"flex flex-wrap items-center justify-between gap-3\"><div><h1 class=\"fn-heading text-4xl font-bold text-foreground\">Curated References</h1><p class=\"text-base text-muted-foreground\">Public bookmarks, articles, and tools updated live via AppSync Events.</p></div><a href=\"/share-target\" class=\"inline-flex items-center gap-1.5 rounded-xl bg-secondary px-4 py-2 text-sm font-semibold text-secondary-foreground shadow-lg transition-colors hover:bg-primary hover:text-primary-foreground\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

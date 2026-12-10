@@ -126,9 +126,9 @@ templ BlogsPage(posts []RenderedPost, cfg SiteConfig) {
 		EmbedJSON:   BuildEmbedJSON("blogs", "Blogs & Thoughts", "/blogs", "", "Articles and thoughts feed"),
 	}, cfg) {
 		<div class="space-y-6">
-			<header class="fn-headings space-y-3">
-				<h1 class="text-3xl font-bold text-primary sm:text-5xl">Dat Do Blogs &amp; Thoughts</h1>
-				<h4 class="text-lg text-success sm:text-2xl">Aggregation of my thoughts from various sources</h4>
+			<header class="space-y-2">
+				<h1 class="fn-heading text-3xl font-bold text-foreground sm:text-5xl">Dat Do Blogs &amp; Thoughts</h1>
+				<p class="text-base text-muted-foreground sm:text-lg">Aggregation of my thoughts from various sources</p>
 			</header>
 			<div data-blogs-stream class="overflow-hidden rounded-2xl border border-border/60 bg-card/55 shadow-lg">
 				<div class="border-b border-border/60 bg-popover/60 px-4 py-3 sm:px-5">
@@ -405,7 +405,7 @@ templ BlogPostPage(rp RenderedPost, cfg SiteConfig) {
 						<span>· { fmt.Sprintf("%d min read · %d words", rp.ReadingTimeMinutes, rp.WordCount) }</span>
 					}
 				</div>
-				<h1 class="break-words text-2xl font-bold leading-tight tracking-tight text-primary sm:text-4xl [overflow-wrap:anywhere]">{ rp.Post.Title }</h1>
+				<h1 class="fn-heading break-words text-2xl font-bold leading-tight tracking-tight text-foreground sm:text-4xl [overflow-wrap:anywhere]">{ rp.Post.Title }</h1>
 				if len(rp.Post.Tags) > 0 {
 					<div class="flex flex-wrap gap-2">
 						for _, tag := range rp.Post.Tags {
