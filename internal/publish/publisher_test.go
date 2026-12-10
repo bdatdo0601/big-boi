@@ -78,6 +78,18 @@ func (f *fakeCF) Invalidate(_ context.Context, _ string, paths []string) error {
 	return nil
 }
 
+type fakeFleetEmitter struct {
+	mu     sync.Mutex
+	events []FleetEventEnvelope
+}
+
+func (f *fakeFleetEmitter) Emit(_ context.Context, evt FleetEventEnvelope) error {
+	f.mu.Lock()
+	f.events = append(f.events, evt)
+	f.mu.Unlock()
+	return nil
+}
+
 func TestS3DiffSyncSkipsUnchangedAndDeletesStaleManagedOnly(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -132,6 +144,7 @@ func TestPublishSiteEndToEnd(t *testing.T) {
 
 	fake := &fakeS3API{objects: map[string][]byte{}}
 	cf := &fakeCF{}
+	emitter := &fakeFleetEmitter{}
 	outDir := filepath.Join(t.TempDir(), "site")
 	cacheDir := filepath.Join(t.TempDir(), "cache")
 
@@ -143,16 +156,17 @@ func TestPublishSiteEndToEnd(t *testing.T) {
 		DistributionID: "DIST123",
 		S3Sync:         &AWSS3SyncClient{Client: fake},
 		CloudFront:     cf,
+		FleetEmitter:   emitter,
 		Now:            time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC),
 	})
 	if err != nil {
 		t.Fatalf("PublishSite: %v", err)
 	}
-	if outcome.UploadedFiles == 0 || !outcome.Invalidated || len(cf.paths) != 1 {
-		t.Fatalf("unexpected publish outcome: %+v cf=%+v", outcome, cf.paths)
+	if outcome.UploadedFiles == 0 || !outcome.Invalidated || len(cf.paths) != 1 || len(emitter.events) != 1 {
+		t.Fatalf("unexpected publish outcome: %+v cf=%+v emitted=%d", outcome, cf.paths, len(emitter.events))
 	}
 
-	// Second publish with no content changes (only a later timestamp) should upload 0 files and skip invalidation.
+	// Second publish with no content changes (only a later timestamp) should upload 0 files and skip invalidation and Fleet emission.
 	outcome2, err := PublishSite(ctx, Config{
 		Repo:           repo,
 		OutDir:         outDir,
@@ -161,13 +175,14 @@ func TestPublishSiteEndToEnd(t *testing.T) {
 		DistributionID: "DIST123",
 		S3Sync:         &AWSS3SyncClient{Client: fake},
 		CloudFront:     cf,
+		FleetEmitter:   emitter,
 		Now:            time.Date(2026, 12, 9, 12, 5, 0, 0, time.UTC),
 	})
 	if err != nil {
 		t.Fatalf("PublishSite #2: %v", err)
 	}
-	if outcome2.UploadedFiles != 0 || outcome2.Invalidated || len(cf.paths) != 1 {
-		t.Fatalf("expected zero-upload no-op on PublishSite #2, got %+v cf=%+v", outcome2, cf.paths)
+	if outcome2.UploadedFiles != 0 || outcome2.Invalidated || len(cf.paths) != 1 || len(emitter.events) != 1 {
+		t.Fatalf("expected zero-upload no-op on PublishSite #2, got %+v cf=%+v emitted=%d", outcome2, cf.paths, len(emitter.events))
 	}
 }
 

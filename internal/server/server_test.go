@@ -21,6 +21,7 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/auth"
 	"github.com/bdatdo0601/big-boi/internal/content"
 	"github.com/bdatdo0601/big-boi/internal/fleetassistant"
+	"github.com/bdatdo0601/big-boi/internal/model"
 	"github.com/bdatdo0601/big-boi/internal/publish"
 	"github.com/bdatdo0601/big-boi/internal/resume"
 	"github.com/bdatdo0601/big-boi/internal/store"
@@ -552,5 +553,151 @@ func TestServerResumeAgentAndAssistantProxyRoutes(t *testing.T) {
 	h.ServeHTTP(recStream, httptest.NewRequest(http.MethodGet, "/api/assistant/stream", nil))
 	if recStream.Code != http.StatusOK || !strings.Contains(recStream.Body.String(), "event: ready") {
 		t.Fatalf("GET /api/assistant/stream failed: %d %s", recStream.Code, recStream.Body.String())
+	}
+}
+
+func TestServerAutoPublishTriggersAndLoopGuard(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+
+	if _, err := repo.UpsertMediaReview(ctx, model.MediaReview{
+		ID:        "media-dune",
+		Slug:      "dune",
+		Title:     "Dune",
+		MediaType: "Movie",
+		Status:    "queued",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	broker := NewSSEBroker()
+	sseCh, unsub := broker.Subscribe()
+	defer unsub()
+
+	var pubCalls atomic.Int32
+	publishedCh := make(chan string, 10)
+	autoPub := publish.NewAutoPublisher(publish.AutoPublishConfig{
+		Enabled:  true,
+		Debounce: 40 * time.Millisecond,
+		MaxWait:  120 * time.Millisecond,
+		PublishFunc: func(_ context.Context, _ publish.Config) (publish.Outcome, error) {
+			pubCalls.Add(1)
+			return publish.Outcome{UploadedFiles: 2, Invalidated: true}, nil
+		},
+		OnStateChange: func(status publish.AutoPublishStatus) {
+			b, _ := json.Marshal(status)
+			broker.Publish("publish.status", string(b))
+		},
+		OnPublished: func(_ context.Context, outcome publish.Outcome, trigger string) {
+			b, _ := json.Marshal(outcome)
+			broker.Publish("site.published", string(b))
+			publishedCh <- trigger
+		},
+	})
+	autoPub.Start(ctx)
+	defer autoPub.Stop()
+
+	h := NewHandler(Config{
+		Repo:          repo,
+		Auth:          auth.Config{SessionSecret: "test-secret", DevBypassAuth: true},
+		SSEBroker:     broker,
+		AutoPublisher: autoPub,
+	})
+
+	// 1. GET /api/publish/status returns initial idle state.
+	recStatus := httptest.NewRecorder()
+	h.ServeHTTP(recStatus, httptest.NewRequest(http.MethodGet, "/api/publish/status", nil))
+	if recStatus.Code != http.StatusOK || !strings.Contains(recStatus.Body.String(), `"enabled":true`) || !strings.Contains(recStatus.Body.String(), `"state":"idle"`) {
+		t.Fatalf("GET /api/publish/status unexpected: code=%d body=%s", recStatus.Code, recStatus.Body.String())
+	}
+
+	// 2. Private draft post create & patch must NOT trigger auto-publish.
+	recDraft := httptest.NewRecorder()
+	h.ServeHTTP(recDraft, httptest.NewRequest(http.MethodPost, "/api/posts", strings.NewReader(`{"title":"Secret Draft","kind":"article","bodyMdx":"Private","publish":false}`)))
+	if recDraft.Code != http.StatusCreated {
+		t.Fatalf("POST draft failed: %d %s", recDraft.Code, recDraft.Body.String())
+	}
+	var draftOut struct {
+		Post struct {
+			Frontmatter struct {
+				ID string `json:"id"`
+			} `json:"frontmatter"`
+		} `json:"post"`
+	}
+	if err := json.Unmarshal(recDraft.Body.Bytes(), &draftOut); err != nil {
+		t.Fatal(err)
+	}
+	recDraftPatch := httptest.NewRecorder()
+	h.ServeHTTP(recDraftPatch, httptest.NewRequest(http.MethodPatch, "/api/posts/"+draftOut.Post.Frontmatter.ID, strings.NewReader(`{"bodyMdx":"Still private","publish":false}`)))
+	if recDraftPatch.Code != http.StatusOK {
+		t.Fatalf("PATCH draft failed: %d %s", recDraftPatch.Code, recDraftPatch.Body.String())
+	}
+
+	// 3. bigboi.public.published webhook event must NOT trigger auto-publish (loop guard).
+	recLoop := httptest.NewRecorder()
+	h.ServeHTTP(recLoop, httptest.NewRequest(http.MethodPost, "/internal/fleet-events", strings.NewReader(`{"id":99,"type":"bigboi.public.published","source":"plugin:big-boi","title":"Published Big Boi public site","visibility":"public"}`)))
+	if recLoop.Code != http.StatusOK {
+		t.Fatalf("POST /internal/fleet-events failed: %d %s", recLoop.Code, recLoop.Body.String())
+	}
+
+	time.Sleep(100 * time.Millisecond)
+	if pubCalls.Load() != 0 {
+		t.Fatalf("expected 0 auto-publishes for private drafts / loop event, got %d", pubCalls.Load())
+	}
+
+	// 4. Publishing the post triggers debounced auto-publish and emits publish.status + site.published over SSE.
+	recPubPost := httptest.NewRecorder()
+	h.ServeHTTP(recPubPost, httptest.NewRequest(http.MethodPatch, "/api/posts/"+draftOut.Post.Frontmatter.ID, strings.NewReader(`{"publish":true}`)))
+	if recPubPost.Code != http.StatusOK {
+		t.Fatalf("PATCH publish failed: %d %s", recPubPost.Code, recPubPost.Body.String())
+	}
+
+	select {
+	case trig := <-publishedCh:
+		if trig != "post.updated" {
+			t.Fatalf("expected trigger post.updated, got %q", trig)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for auto-publish after publishing post")
+	}
+
+	var sawPublishStatus, sawSitePublished bool
+	deadline := time.After(500 * time.Millisecond)
+drainSSE:
+	for !sawPublishStatus || !sawSitePublished {
+		select {
+		case ev := <-sseCh:
+			if ev.Type == "publish.status" {
+				sawPublishStatus = true
+			}
+			if ev.Type == "site.published" {
+				sawSitePublished = true
+			}
+		case <-deadline:
+			break drainSSE
+		}
+	}
+	if !sawPublishStatus || !sawSitePublished {
+		t.Fatalf("expected SSE publish.status (%t) and site.published (%t)", sawPublishStatus, sawSitePublished)
+	}
+
+	// 5. Editing Hall of Media triggers debounced auto-publish.
+	recMedia := httptest.NewRecorder()
+	h.ServeHTTP(recMedia, httptest.NewRequest(http.MethodPatch, "/api/media/media-dune", strings.NewReader(`{"consumed":true,"rating":"9/10"}`)))
+	if recMedia.Code != http.StatusOK {
+		t.Fatalf("PATCH /api/media failed: %d %s", recMedia.Code, recMedia.Body.String())
+	}
+	select {
+	case trig := <-publishedCh:
+		if trig != "media.updated" {
+			t.Fatalf("expected trigger media.updated, got %q", trig)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for auto-publish after media edit")
 	}
 }

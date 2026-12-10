@@ -104,6 +104,7 @@ type Config struct {
 	BlueskyHandle      string
 	BlueskyBaseURL     string
 	PublishConfig      publish.Config
+	AutoPublisher      *publish.AutoPublisher
 	FleetEmitter       publish.FleetEventEmitter
 	TypstRunner        resume.TypstRunner
 	FleetAssistant     *fleetassistant.Client
@@ -157,11 +158,18 @@ func NewHandler(cfg Config) http.Handler {
 		MediaDir:         cfg.MediaDir,
 		MediaStore:       mediaStore,
 		PublishConfig:    cfg.PublishConfig,
+		AutoPublisher:    cfg.AutoPublisher,
 		FleetEmitter:     cfg.FleetEmitter,
 		TypstRunner:      cfg.TypstRunner,
 		HTTPClient:       cfg.HTTPClient,
 		OnStudioEvent:    broker.Publish,
 	})
+
+	schedulePublish := func(reason string) {
+		if cfg.AutoPublisher != nil {
+			cfg.AutoPublisher.Schedule(reason)
+		}
+	}
 
 	mux := http.NewServeMux()
 
@@ -258,6 +266,9 @@ func NewHandler(cfg Config) http.Handler {
 		livePublished := false
 		if saved.Public {
 			livePublished = publishLivePublicEvent(r.Context(), cfg.PublishConfig.AppSync, saved)
+		}
+		if raw.Type != "bigboi.public.published" && (saved.Public || promotedPostID != "") {
+			schedulePublish("event.public_ingested")
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"projected":      saved.Public,
@@ -398,6 +409,7 @@ func NewHandler(cfg Config) http.Handler {
 			})
 		}
 		broker.Publish("portfolio.updated", fmt.Sprintf(`{"contentHash":%q}`, hash))
+		schedulePublish("portfolio.updated")
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "contentHash": hash})
 	}))
 
@@ -508,6 +520,9 @@ func NewHandler(cfg Config) http.Handler {
 		}
 		b, _ := json.Marshal(saved)
 		broker.Publish("artifact.updated", string(b))
+		if saved.Visibility == "public" {
+			schedulePublish("artifact.created")
+		}
 		writeJSON(w, http.StatusCreated, map[string]any{"artifact": saved})
 	}))
 
@@ -616,6 +631,9 @@ func NewHandler(cfg Config) http.Handler {
 		}
 		b, _ := json.Marshal(saved)
 		broker.Publish("artifact.updated", string(b))
+		if prevVis == "public" || saved.Visibility == "public" {
+			schedulePublish("artifact.updated")
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"artifact": saved})
 	}))
 
@@ -639,6 +657,9 @@ func NewHandler(cfg Config) http.Handler {
 		}
 		b, _ := json.Marshal(map[string]string{"id": existing.ID})
 		broker.Publish("artifact.updated", string(b))
+		if existing.Visibility == "public" {
+			schedulePublish("artifact.deleted")
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": existing.ID})
 	}))
 
@@ -650,6 +671,9 @@ func NewHandler(cfg Config) http.Handler {
 		}
 		b, _ := json.Marshal(map[string]int{"restored": restored})
 		broker.Publish("artifact.updated", string(b))
+		if restored > 0 {
+			schedulePublish("artifact.restored")
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"restored": restored, "total": len(store.LegacyGalleryPhotos)})
 	}))
 
@@ -815,6 +839,9 @@ func NewHandler(cfg Config) http.Handler {
 		dto := saved.ToStudioResumeVersion(compiled.FittedResume)
 		b, _ := json.Marshal(dto)
 		broker.Publish("resume.generated", string(b))
+		if saved.IsPublicDefault {
+			schedulePublish("resume.default_updated")
+		}
 		resp := map[string]any{
 			"version":   dto,
 			"usedAgent": outcome.UsedAgent,
@@ -835,6 +862,7 @@ func NewHandler(cfg Config) http.Handler {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "Resume version not found"})
 			return
 		}
+		wasPublicDefault := existing.IsPublicDefault
 		var in struct {
 			Name            *string                `json:"name"`
 			TargetCompany   *string                `json:"targetCompany"`
@@ -947,6 +975,9 @@ func NewHandler(cfg Config) http.Handler {
 		dto := saved.ToStudioResumeVersion(fallback)
 		b, _ := json.Marshal(dto)
 		broker.Publish("resume.generated", string(b))
+		if wasPublicDefault || saved.IsPublicDefault {
+			schedulePublish("resume.default_updated")
+		}
 		resp := map[string]any{
 			"version":   dto,
 			"usedAgent": usedAgent,
@@ -1078,6 +1109,9 @@ func NewHandler(cfg Config) http.Handler {
 		dto := saved.ToStudioPost()
 		b, _ := json.Marshal(dto)
 		broker.Publish("post.updated", string(b))
+		if saved.Published {
+			schedulePublish("post.published")
+		}
 		writeJSON(w, http.StatusCreated, map[string]any{"post": dto})
 	}))
 
@@ -1151,6 +1185,7 @@ func NewHandler(cfg Config) http.Handler {
 		if graduating {
 			existing.SourceFilePath = ""
 		} else if !existing.Published && linkedFile != "" {
+			syncMu.Lock()
 			var extra map[string]any
 			if rawPrev, rErr := os.ReadFile(linkedFile); rErr == nil {
 				if _, parsedExtra, pErr := content.ParsePostMarkdown(string(rawPrev), linkedFile, nowISO); pErr == nil {
@@ -1158,6 +1193,7 @@ func NewHandler(cfg Config) http.Handler {
 				}
 			}
 			_, _ = content.WritePostAtomically(linkedFile, *existing, extra)
+			syncMu.Unlock()
 		}
 
 		saved, err := cfg.Repo.UpsertPost(r.Context(), *existing)
@@ -1166,13 +1202,19 @@ func NewHandler(cfg Config) http.Handler {
 			return
 		}
 		if graduating {
-			if mErr := content.MoveOrDeleteDraftFile(linkedFile, cfg.ObsidianArchiveDir); mErr != nil {
+			syncMu.Lock()
+			mErr := content.MoveOrDeleteDraftFile(linkedFile, cfg.ObsidianArchiveDir)
+			syncMu.Unlock()
+			if mErr != nil {
 				log.Printf("graduate obsidian draft %s warning: %v", linkedFile, mErr)
 			}
 		}
 		dto := saved.ToStudioPost()
 		b, _ := json.Marshal(dto)
 		broker.Publish("post.updated", string(b))
+		if wasPublished || saved.Published {
+			schedulePublish("post.updated")
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"post": dto})
 	}))
 
@@ -1192,11 +1234,17 @@ func NewHandler(cfg Config) http.Handler {
 			return
 		}
 		if !existing.Published && strings.TrimSpace(existing.SourceFilePath) != "" {
-			if mErr := content.MoveOrDeleteDraftFile(existing.SourceFilePath, ""); mErr != nil {
+			syncMu.Lock()
+			mErr := content.MoveOrDeleteDraftFile(existing.SourceFilePath, "")
+			syncMu.Unlock()
+			if mErr != nil {
 				log.Printf("remove deleted obsidian draft %s warning: %v", existing.SourceFilePath, mErr)
 			}
 		}
 		broker.Publish("post.deleted", existing.ID)
+		if existing.Published {
+			schedulePublish("post.deleted")
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": existing.ID})
 	}))
 
@@ -1233,7 +1281,7 @@ func NewHandler(cfg Config) http.Handler {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		docsCount, _, err := content.SyncObsidianDocsFolder(r.Context(), cfg.ObsidianDocsDir, cfg.Repo, "")
+		docsRes, _, err := content.SyncObsidianDocsFolderWithResult(r.Context(), cfg.ObsidianDocsDir, cfg.Repo, "")
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
@@ -1246,7 +1294,8 @@ func NewHandler(cfg Config) http.Handler {
 		out := map[string]any{
 			"drafts":            draftsRes,
 			"media":             mediaRes,
-			"docsSynced":        docsCount,
+			"docs":              docsRes,
+			"docsSynced":        docsRes.Total,
 			"attachmentsSynced": attCount,
 		}
 		b, _ := json.Marshal(out)
@@ -1256,6 +1305,13 @@ func NewHandler(cfg Config) http.Handler {
 		}
 		if mediaRes.Synced > 0 || mediaRes.Deleted > 0 || mediaRes.PostersLoaded > 0 {
 			broker.Publish("media.updated", "{}")
+		}
+		if docsRes.Synced > 0 || docsRes.Deleted > 0 {
+			broker.Publish("doc.updated", "{}")
+		}
+		if mediaRes.Synced > 0 || mediaRes.Deleted > 0 || mediaRes.PostersLoaded > 0 ||
+			docsRes.Synced > 0 || docsRes.Deleted > 0 || attCount > 0 {
+			schedulePublish("obsidian.synced")
 		}
 		writeJSON(w, http.StatusOK, out)
 	}))
@@ -1352,6 +1408,7 @@ func NewHandler(cfg Config) http.Handler {
 		}
 		b, _ := json.Marshal(saved)
 		broker.Publish("media.updated", string(b))
+		schedulePublish("media.updated")
 		writeJSON(w, http.StatusOK, map[string]any{"media": saved})
 	}))
 
@@ -1381,6 +1438,7 @@ func NewHandler(cfg Config) http.Handler {
 		}
 		b, _ := json.Marshal(saved)
 		broker.Publish("media.updated", string(b))
+		schedulePublish("media.poster_refreshed")
 		writeJSON(w, http.StatusOK, map[string]any{"media": saved})
 	}))
 
@@ -1461,6 +1519,9 @@ func NewHandler(cfg Config) http.Handler {
 		dto := saved.ToStudioReference()
 		b, _ := json.Marshal(dto)
 		broker.Publish("reference.saved", string(b))
+		if saved.Visibility == "public" {
+			schedulePublish("reference.published")
+		}
 		writeJSON(w, http.StatusCreated, map[string]any{"reference": dto})
 	}))
 
@@ -1485,6 +1546,7 @@ func NewHandler(cfg Config) http.Handler {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
 			return
 		}
+		prevVis := existing.Visibility
 		if patch.Title != nil && strings.TrimSpace(*patch.Title) != "" {
 			existing.Title = strings.TrimSpace(*patch.Title)
 		}
@@ -1509,6 +1571,9 @@ func NewHandler(cfg Config) http.Handler {
 		dto := saved.ToStudioReference()
 		b, _ := json.Marshal(dto)
 		broker.Publish("reference.saved", string(b))
+		if prevVis == "public" || saved.Visibility == "public" {
+			schedulePublish("reference.updated")
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"reference": dto})
 	}))
 
@@ -1562,6 +1627,7 @@ func NewHandler(cfg Config) http.Handler {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "event not found"})
 			return
 		}
+		wasPublic := existing.Public
 		var patch struct {
 			Public     *bool    `json:"public"`
 			Title      *string  `json:"title"`
@@ -1608,16 +1674,23 @@ func NewHandler(cfg Config) http.Handler {
 		if saved.Public {
 			livePublished = publishLivePublicEvent(r.Context(), cfg.PublishConfig.AppSync, saved)
 		}
+		if wasPublic || saved.Public {
+			schedulePublish("event.updated")
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"event": saved, "livePublished": livePublished})
 	}))
 
 	mux.HandleFunc("DELETE /api/events/{id}", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
+		existing, _ := cfg.Repo.GetEvent(r.Context(), id)
 		if err := cfg.Repo.DeleteEvent(r.Context(), id); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
 		broker.Publish("event.deleted", id)
+		if existing != nil && existing.Public {
+			schedulePublish("event.deleted")
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 	}))
 
@@ -1636,6 +1709,7 @@ func NewHandler(cfg Config) http.Handler {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
+		schedulePublish("event.promoted_thought")
 		writeJSON(w, http.StatusOK, map[string]any{
 			"post":  post.ToStudioPost(),
 			"event": updatedEvt,
@@ -1676,6 +1750,9 @@ func NewHandler(cfg Config) http.Handler {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": rErr.Error()})
 				return
 			}
+			if summary.Promoted > 0 || summary.Demoted > 0 || summary.Deleted > 0 || summary.ThoughtsPromoted > 0 {
+				schedulePublish("event_rules.reapplied")
+			}
 			resp["reapply"] = summary
 			resp["events"] = summary.Events
 			resp["rules"] = summary.Rules
@@ -1689,6 +1766,9 @@ func NewHandler(cfg Config) http.Handler {
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
+		}
+		if summary.Promoted > 0 || summary.Demoted > 0 || summary.Deleted > 0 || summary.ThoughtsPromoted > 0 {
+			schedulePublish("event_rules.reapplied")
 		}
 		writeJSON(w, http.StatusOK, summary)
 	}))
@@ -1786,6 +1866,9 @@ func NewHandler(cfg Config) http.Handler {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": rErr.Error()})
 				return
 			}
+			if summary.Promoted > 0 || summary.Demoted > 0 || summary.Deleted > 0 || summary.ThoughtsPromoted > 0 {
+				schedulePublish("event_rules.reapplied")
+			}
 			resp["reapply"] = summary
 			resp["events"] = summary.Events
 			resp["rules"] = summary.Rules
@@ -1806,6 +1889,9 @@ func NewHandler(cfg Config) http.Handler {
 			if rErr != nil {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": rErr.Error()})
 				return
+			}
+			if summary.Promoted > 0 || summary.Demoted > 0 || summary.Deleted > 0 || summary.ThoughtsPromoted > 0 {
+				schedulePublish("event_rules.reapplied")
 			}
 			resp["reapply"] = summary
 			resp["events"] = summary.Events
@@ -1914,7 +2000,30 @@ func NewHandler(cfg Config) http.Handler {
 		}
 	}))
 
+	mux.HandleFunc("GET /api/publish/status", requireAuth(func(w http.ResponseWriter, _ *http.Request) {
+		if cfg.AutoPublisher != nil {
+			writeJSON(w, http.StatusOK, cfg.AutoPublisher.Status())
+			return
+		}
+		writeJSON(w, http.StatusOK, publish.AutoPublishStatus{
+			Enabled: false,
+			State:   "idle",
+		})
+	}))
+
 	mux.HandleFunc("POST /api/publish", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if cfg.AutoPublisher != nil {
+			outcome, err := cfg.AutoPublisher.PublishNow(r.Context(), "studio.manual")
+			if err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+				return
+			}
+			if cfg.OnPublish != nil {
+				cfg.OnPublish(r.Context())
+			}
+			writeJSON(w, http.StatusOK, outcome)
+			return
+		}
 		pubCfg := cfg.PublishConfig
 		pubCfg.Repo = cfg.Repo
 		if pubCfg.FleetEmitter == nil {

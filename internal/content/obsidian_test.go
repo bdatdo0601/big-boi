@@ -220,3 +220,67 @@ func TestObsidianDraftLifecycleDeleteAndArchive(t *testing.T) {
 		t.Fatalf("expected safe no-op on missing dir, got %+v err=%v", resMissing, err)
 	}
 }
+
+func TestSyncObsidianDocsFolderIncrementalAndDelete(t *testing.T) {
+	ctx := context.Background()
+	tmpDir := t.TempDir()
+	docsDir := filepath.Join(tmpDir, "docs")
+	if err := os.MkdirAll(docsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+
+	docA := filepath.Join(docsDir, "guide.md")
+	docB := filepath.Join(docsDir, "notes.md")
+	if err := os.WriteFile(docA, []byte("---\ntitle: Guide\n---\nSee [[notes]]."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(docB, []byte("---\ntitle: Notes\n---\nInitial notes."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res1, graph1, err := SyncObsidianDocsFolderWithResult(ctx, docsDir, repo, "2026-12-10T12:00:00Z")
+	if err != nil || res1.Synced != 2 || res1.Skipped != 0 || res1.Deleted != 0 || res1.Total != 2 || len(graph1.Edges) != 1 {
+		t.Fatalf("initial SyncObsidianDocsFolderWithResult: res=%+v graph=%+v err=%v", res1, graph1, err)
+	}
+
+	// Re-sync unchanged docs should skip both.
+	res2, _, err := SyncObsidianDocsFolderWithResult(ctx, docsDir, repo, "2026-12-10T12:01:00Z")
+	if err != nil || res2.Synced != 0 || res2.Skipped != 2 || res2.Deleted != 0 || res2.Total != 2 {
+		t.Fatalf("idempotent SyncObsidianDocsFolderWithResult: res=%+v err=%v", res2, err)
+	}
+
+	// Update notes.md and remove guide.md.
+	if err := os.WriteFile(docB, []byte("---\ntitle: Notes\n---\nUpdated notes."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(docA); err != nil {
+		t.Fatal(err)
+	}
+
+	res3, _, err := SyncObsidianDocsFolderWithResult(ctx, docsDir, repo, "2026-12-10T12:02:00Z")
+	if err != nil || res3.Synced != 1 || res3.Skipped != 0 || res3.Deleted != 1 || res3.Total != 1 {
+		t.Fatalf("updated/deleted SyncObsidianDocsFolderWithResult: res=%+v err=%v", res3, err)
+	}
+
+	docs, err := repo.ListDocs(ctx)
+	if err != nil || len(docs) != 1 || docs[0].ID != "notes" {
+		t.Fatalf("expected only notes doc remaining, got %+v err=%v", docs, err)
+	}
+
+	// Missing directory must not delete existing docs.
+	resMissing, _, err := SyncObsidianDocsFolderWithResult(ctx, filepath.Join(tmpDir, "missing-docs"), repo, "2026-12-10T12:03:00Z")
+	if err != nil || resMissing.Synced != 0 || resMissing.Deleted != 0 {
+		t.Fatalf("expected safe no-op on missing dir, got %+v err=%v", resMissing, err)
+	}
+	docsAfterMissing, err := repo.ListDocs(ctx)
+	if err != nil || len(docsAfterMissing) != 1 {
+		t.Fatalf("expected docs preserved on missing dir, got %+v err=%v", docsAfterMissing, err)
+	}
+}

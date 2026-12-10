@@ -29,6 +29,7 @@ type Deps struct {
 	MediaDir         string
 	MediaStore       media.ObjectStore
 	PublishConfig    publish.Config
+	AutoPublisher    *publish.AutoPublisher
 	FleetEmitter     publish.FleetEventEmitter
 	TypstRunner      resume.TypstRunner
 	HTTPClient       *http.Client
@@ -414,6 +415,10 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 		if id == "" {
 			id = "post-" + randHex(6)
 		}
+		var wasPublished bool
+		if existing, gErr := deps.Repo.GetPost(ctx, id); gErr == nil && existing != nil {
+			wasPublished = existing.Published
+		}
 		slug := content.Slugify(in.Slug)
 		if in.Slug == "" {
 			slug = content.Slugify(in.Title)
@@ -449,6 +454,9 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 			return errJSON(err), true
 		}
 		emitStudio(deps, "post.updated", saved.ToStudioPost())
+		if wasPublished || saved.Published {
+			scheduleAutoPublish(deps, "mcp.post_updated")
+		}
 		return prettyJSON(saved), false
 
 	case "bigboi_delete_post":
@@ -474,6 +482,9 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 			}
 		}
 		emitStudio(deps, "post.deleted", map[string]any{"id": existing.ID})
+		if existing.Published {
+			scheduleAutoPublish(deps, "mcp.post_deleted")
+		}
 		return prettyJSON(map[string]any{"deleted": true, "id": existing.ID}), false
 
 	case "bigboi_delete_artifact":
@@ -499,6 +510,9 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 			}
 		}
 		emitStudio(deps, "artifact.updated", map[string]any{"id": existing.ID, "deleted": true})
+		if existing.Visibility == "public" {
+			scheduleAutoPublish(deps, "mcp.artifact_deleted")
+		}
 		return prettyJSON(map[string]any{"deleted": true, "id": existing.ID}), false
 
 	case "bigboi_list_references":
@@ -561,6 +575,9 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 			return errJSON(err), true
 		}
 		emitStudio(deps, "reference.saved", ref.ToStudioReference())
+		if ref.Visibility == "public" {
+			scheduleAutoPublish(deps, "mcp.reference_published")
+		}
 		return prettyJSON(ref), false
 
 	case "bigboi_get_portfolio":
@@ -596,6 +613,7 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 				return errJSON(err), true
 			}
 			emitStudio(deps, "portfolio.updated", map[string]string{"contentHash": hash})
+			scheduleAutoPublish(deps, "mcp.portfolio_updated")
 			return prettyJSON(map[string]any{"updated": true, "contentHash": hash}), false
 		}
 		if in.AppendEvidence != nil {
@@ -642,6 +660,10 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 		if rv.ID == "" {
 			rv.ID = "rv-" + randHex(6)
 		}
+		var wasPublicDefault bool
+		if existing, gErr := deps.Repo.GetResumeVariant(ctx, rv.ID); gErr == nil && existing != nil {
+			wasPublicDefault = existing.IsPublicDefault
+		}
 		if rv.Slug == "" {
 			rv.Slug = content.Slugify(rv.Name)
 		}
@@ -652,6 +674,9 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 		saved, err := deps.Repo.UpsertResumeVariant(ctx, rv)
 		if err != nil {
 			return errJSON(err), true
+		}
+		if wasPublicDefault || saved.IsPublicDefault {
+			scheduleAutoPublish(deps, "mcp.resume_updated")
 		}
 		return prettyJSON(saved), false
 
@@ -767,6 +792,9 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 			return errJSON(err), true
 		}
 		emitStudio(deps, "resume.generated", saved.ToStudioResumeVersion(compiled.FittedResume))
+		if saved.IsPublicDefault {
+			scheduleAutoPublish(deps, "mcp.resume_rendered")
+		}
 		return prettyJSON(map[string]any{
 			"id":        saved.ID,
 			"slug":      saved.Slug,
@@ -783,6 +811,13 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 		_ = json.Unmarshal(rawArgs, &in)
 		if !in.ConfirmPublic {
 			return `{"published":false,"reason":"Explicit confirmPublic: true is required before publishing publicly."}`, false
+		}
+		if deps.AutoPublisher != nil {
+			outcome, err := deps.AutoPublisher.PublishNow(ctx, "mcp.publish")
+			if err != nil {
+				return errJSON(err), true
+			}
+			return prettyJSON(outcome), false
 		}
 		pubCfg := deps.PublishConfig
 		pubCfg.Repo = deps.Repo
@@ -822,10 +857,14 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 		}
 		id := strings.TrimSpace(in.ID)
 		if strings.ToLower(strings.TrimSpace(in.Action)) == "delete" {
+			existing, _ := deps.Repo.GetEvent(ctx, id)
 			if err := deps.Repo.DeleteEvent(ctx, id); err != nil {
 				return errJSON(err), true
 			}
 			emitStudio(deps, "event.deleted", map[string]string{"id": id})
+			if existing != nil && existing.Public {
+				scheduleAutoPublish(deps, "mcp.event_deleted")
+			}
 			return prettyJSON(map[string]any{"deleted": true, "id": id}), false
 		}
 		existing, err := deps.Repo.GetEvent(ctx, id)
@@ -835,6 +874,7 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 		if existing == nil {
 			return `{"error":"event not found"}`, true
 		}
+		wasPublic := existing.Public
 		switch strings.ToLower(strings.TrimSpace(in.Action)) {
 		case "promote":
 			existing.Public = true
@@ -868,6 +908,9 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 			return errJSON(err), true
 		}
 		emitStudio(deps, "event.projected", saved)
+		if wasPublic || saved.Public {
+			scheduleAutoPublish(deps, "mcp.event_curated")
+		}
 		livePublished := false
 		if saved.Public && deps.PublishConfig.AppSync != nil {
 			if pe := model.ToPublicEvent(saved); pe != nil {
@@ -999,6 +1042,12 @@ func emitStudio(deps Deps, eventType string, payload any) {
 	}
 	b, _ := json.Marshal(payload)
 	deps.OnStudioEvent(eventType, string(b))
+}
+
+func scheduleAutoPublish(deps Deps, reason string) {
+	if deps.AutoPublisher != nil {
+		deps.AutoPublisher.Schedule(reason)
+	}
 }
 
 func randHex(nBytes int) string {

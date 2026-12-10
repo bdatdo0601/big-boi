@@ -463,14 +463,46 @@ func SyncObsidianPostsFolder(ctx context.Context, postsDir string, repo *store.R
 	return res.Synced, err
 }
 
+// DocSyncResult summarizes one Obsidian docs folder sync pass.
+type DocSyncResult struct {
+	Synced  int `json:"synced"`
+	Deleted int `json:"deleted"`
+	Skipped int `json:"skipped"`
+	Total   int `json:"total"`
+}
+
 // SyncObsidianDocsFolder syncs Obsidian docs and builds wikilink graph targets.
 func SyncObsidianDocsFolder(ctx context.Context, docsDir string, repo *store.Repository, generatedAt string) (int, model.DocGraph, error) {
+	res, graph, err := SyncObsidianDocsFolderWithResult(ctx, docsDir, repo, generatedAt)
+	return res.Total, graph, err
+}
+
+// SyncObsidianDocsFolderWithResult syncs Obsidian docs incrementally, prunes removed docs, and builds wikilink graph targets.
+func SyncObsidianDocsFolderWithResult(ctx context.Context, docsDir string, repo *store.Repository, generatedAt string) (DocSyncResult, model.DocGraph, error) {
+	var res DocSyncResult
 	if generatedAt == "" {
 		generatedAt = time.Now().UTC().Format(time.RFC3339)
 	}
-	files, err := CollectMarkdownFiles(docsDir)
+	cleanDir := strings.TrimSpace(docsDir)
+	if cleanDir == "" {
+		return res, model.DocGraph{}, nil
+	}
+	info, statErr := os.Stat(cleanDir)
+	if statErr != nil || !info.IsDir() {
+		return res, model.DocGraph{}, nil
+	}
+	files, err := CollectMarkdownFiles(cleanDir)
 	if err != nil {
-		return 0, model.DocGraph{}, err
+		return res, model.DocGraph{}, err
+	}
+
+	existingDocs, err := repo.ListDocs(ctx)
+	if err != nil {
+		return res, model.DocGraph{}, err
+	}
+	existingByID := make(map[string]model.Doc, len(existingDocs))
+	for _, d := range existingDocs {
+		existingByID[d.ID] = d
 	}
 
 	type staged struct {
@@ -481,7 +513,7 @@ func SyncObsidianDocsFolder(ctx context.Context, docsDir string, repo *store.Rep
 	slugToID := make(map[string]string, len(files)*2)
 
 	for _, fullPath := range files {
-		relPath, err := filepath.Rel(docsDir, fullPath)
+		relPath, err := filepath.Rel(cleanDir, fullPath)
 		if err != nil {
 			relPath = filepath.Base(fullPath)
 		}
@@ -492,11 +524,11 @@ func SyncObsidianDocsFolder(ctx context.Context, docsDir string, repo *store.Rep
 		}
 		raw, err := os.ReadFile(fullPath)
 		if err != nil {
-			return 0, model.DocGraph{}, err
+			return res, model.DocGraph{}, err
 		}
 		fm, body, err := ParseFrontmatter(string(raw))
 		if err != nil {
-			return 0, model.DocGraph{}, err
+			return res, model.DocGraph{}, err
 		}
 		baseName := strings.TrimSuffix(filepath.Base(fullPath), filepath.Ext(fullPath))
 		title := stringField(fm, "title", baseName)
@@ -540,6 +572,7 @@ func SyncObsidianDocsFolder(ctx context.Context, docsDir string, repo *store.Rep
 	}
 
 	docs := make([]model.Doc, 0, len(items))
+	seenIDs := make(map[string]bool, len(items))
 	for _, item := range items {
 		targets := make([]string, 0, len(item.linkSlugs))
 		seenTarget := make(map[string]bool)
@@ -550,13 +583,42 @@ func SyncObsidianDocsFolder(ctx context.Context, docsDir string, repo *store.Rep
 			}
 		}
 		item.doc.Links = targets
+		seenIDs[item.doc.ID] = true
+
+		if prev, ok := existingByID[item.doc.ID]; ok &&
+			prev.ContentHash == item.doc.ContentHash &&
+			prev.Title == item.doc.Title &&
+			prev.Slug == item.doc.Slug &&
+			prev.Category == item.doc.Category &&
+			prev.Published == item.doc.Published &&
+			prev.SourceFilePath == item.doc.SourceFilePath &&
+			slices.Equal(prev.Tags, item.doc.Tags) &&
+			slices.Equal(prev.Links, item.doc.Links) {
+			res.Skipped++
+			docs = append(docs, prev)
+			continue
+		}
+
 		saved, err := repo.UpsertDoc(ctx, item.doc)
 		if err != nil {
-			return 0, model.DocGraph{}, err
+			return res, model.DocGraph{}, err
 		}
+		res.Synced++
 		docs = append(docs, saved)
 	}
-	return len(docs), BuildDocGraph(docs, generatedAt), nil
+
+	for id, prev := range existingByID {
+		if seenIDs[id] || strings.TrimSpace(prev.SourceFilePath) == "" {
+			continue
+		}
+		if dErr := repo.DeleteDoc(ctx, id); dErr != nil && !errors.Is(dErr, store.ErrNotFound) {
+			return res, model.DocGraph{}, dErr
+		}
+		res.Deleted++
+	}
+
+	res.Total = len(docs)
+	return res, BuildDocGraph(docs, generatedAt), nil
 }
 
 // BuildDocGraph builds nodes and edges from a slice of Docs.

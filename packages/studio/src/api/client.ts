@@ -9,6 +9,7 @@ import {
   ObsidianSyncResultSchema,
   PostDocumentSchema,
   PublicEventSchema,
+  PublishStatusSchema,
   CuratedEventSchema,
   EventRuleSchema,
   EventRulesReapplySummarySchema,
@@ -21,6 +22,7 @@ import {
   type EventRulesReapplySummary,
   type MediaReview,
   type ObsidianSyncResult,
+  type PublishStatus,
   ReferenceSchema,
   ResumeVersionSchema,
   type Artifact,
@@ -688,6 +690,10 @@ export async function reapplyEventRules(): Promise<EventRulesReapplySummary> {
   return fetchJson("/api/event-rules/reapply", EventRulesReapplySummarySchema, {
     method: "POST",
   });
+}
+
+export async function getPublishStatus(): Promise<PublishStatus> {
+  return fetchJson("/api/publish/status", PublishStatusSchema);
 }
 
 export async function publishSiteNow(): Promise<PublishResult> {

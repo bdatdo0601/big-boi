@@ -16,6 +16,7 @@ import { z } from "zod";
 import {
   getAuthStatus,
   getPortfolio,
+  getPublishStatus,
   listArtifacts,
   listCuratedEvents,
   listEventRules,
@@ -27,16 +28,18 @@ import {
   publishSiteNow,
   type AuthMeResponse,
 } from "./api/client.js";
-import type {
-  Artifact,
-  CuratedEvent,
-  EventRule,
-  MasterPortfolio,
-  MediaReview,
-  PostDocument,
-  PublicEvent,
-  Reference,
-  ResumeVersion,
+import {
+  PublishStatusSchema,
+  type Artifact,
+  type CuratedEvent,
+  type EventRule,
+  type MasterPortfolio,
+  type MediaReview,
+  type PostDocument,
+  type PublicEvent,
+  type PublishStatus,
+  type Reference,
+  type ResumeVersion,
 } from "./api/schema.js";
 import { AssistantPanel, type StudioEmbedContext } from "./components/AssistantPanel.js";
 import { BlogEditorView } from "./components/BlogEditorView.js";
@@ -59,6 +62,15 @@ const EmbedContextEventSchema = z.object({
     entity_id: z.string().optional(),
     summary: z.string().optional(),
   }),
+});
+
+const SitePublishedEventSchema = z.object({
+  uploadedFiles: z.number().optional(),
+  invalidated: z.boolean().optional(),
+});
+
+const PublishFailedEventSchema = z.object({
+  error: z.string().min(1),
 });
 
 function isAllowedEmbedParentOrigin(origin: string): boolean {
@@ -91,8 +103,10 @@ export function App() {
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [sseConnected, setSseConnected] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [publishStatus, setPublishStatus] = useState<PublishStatus | null>(null);
   const [statusBanner, setStatusBanner] = useState<string>("");
   const [statusError, setStatusError] = useState<string>("");
+  const manualPublishingRef = useRef<boolean>(false);
 
   const [externalEmbedContext, setExternalEmbedContext] = useState<StudioEmbedContext>({
     plugin: "big-boi",
@@ -193,6 +207,7 @@ export function App() {
 
       if (status !== null) {
         void refreshAll();
+        void getPublishStatus().then(setPublishStatus);
       }
     });
   }, [refreshAll]);
@@ -223,13 +238,59 @@ export function App() {
     source.addEventListener("ready", () => setSseConnected(true));
     source.addEventListener("post.updated", () => void refreshAll());
     source.addEventListener("post.deleted", () => void refreshAll());
+    source.addEventListener("doc.updated", () => void refreshAll());
     source.addEventListener("media.updated", () => void refreshAll());
     source.addEventListener("obsidian.synced", () => void refreshAll());
     source.addEventListener("artifact.updated", () => void refreshAll());
     source.addEventListener("reference.saved", () => void refreshAll());
     source.addEventListener("portfolio.updated", () => void refreshAll());
     source.addEventListener("resume.generated", () => void refreshAll());
-    source.addEventListener("site.published", () => void refreshAll());
+    source.addEventListener("publish.status", (event) => {
+      try {
+        const parsed = PublishStatusSchema.safeParse(JSON.parse(event.data));
+
+        if (parsed.success) {
+          setPublishStatus(parsed.data);
+
+          if (parsed.data.state === "error" && parsed.data.lastError !== undefined) {
+            setStatusError(parsed.data.lastError);
+          } else if (parsed.data.state !== "error") {
+            setStatusError("");
+          }
+        }
+      } catch (err) {
+        console.debug("Ignored malformed publish.status SSE payload", err);
+      }
+    });
+    source.addEventListener("publish.failed", (event) => {
+      try {
+        const parsed = PublishFailedEventSchema.safeParse(JSON.parse(event.data));
+
+        if (parsed.success) {
+          setStatusError(parsed.data.error);
+        }
+      } catch (err) {
+        console.debug("Ignored malformed publish.failed SSE payload", err);
+      }
+    });
+    source.addEventListener("site.published", (event) => {
+      void refreshAll();
+      void getPublishStatus().then(setPublishStatus);
+
+      if (!manualPublishingRef.current) {
+        try {
+          const parsed = SitePublishedEventSchema.safeParse(JSON.parse(event.data));
+
+          if (parsed.success && (parsed.data.uploadedFiles ?? 0) > 0) {
+            setStatusBanner(
+              `Auto-published ${String(parsed.data.uploadedFiles)} files${parsed.data.invalidated === true ? " (CloudFront invalidated)" : ""}.`,
+            );
+          }
+        } catch (err) {
+          console.debug("Ignored malformed site.published SSE payload", err);
+        }
+      }
+    });
     source.addEventListener("event.projected", handleEventsSse);
     source.addEventListener("event.deleted", handleEventsSse);
     source.onerror = () => setSseConnected(false);
@@ -364,6 +425,7 @@ export function App() {
   ]);
 
   async function handlePublish() {
+    manualPublishingRef.current = true;
     setPublishing(true);
     setStatusBanner("");
     setStatusError("");
@@ -374,9 +436,11 @@ export function App() {
         `Published ${String(outcome.bundle.exportedPosts)} posts, ${String(outcome.bundle.exportedDocs)} docs, ${String(outcome.bundle.exportedReferences)} refs (${String(outcome.uploadedFiles)} files${outcome.invalidated ? ", CloudFront invalidated" : ""}).`,
       );
       await refreshAll();
+      setPublishStatus(await getPublishStatus());
     } catch (error) {
       setStatusError(error instanceof Error ? error.message : String(error));
     } finally {
+      manualPublishingRef.current = false;
       setPublishing(false);
     }
   }
@@ -466,6 +530,25 @@ export function App() {
             >
               {sseConnected ? "Live SSE" : "Connecting"}
             </span>
+            {publishStatus !== null && publishStatus.enabled && (
+              <span
+                className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                  publishStatus.state === "error"
+                    ? "border-destructive bg-popover text-destructive"
+                    : publishStatus.state === "scheduled" || publishStatus.state === "publishing"
+                      ? "border-primary bg-popover text-primary"
+                      : "border-border bg-popover text-muted-foreground"
+                }`}
+              >
+                {publishStatus.state === "scheduled"
+                  ? "Auto-publish queued"
+                  : publishStatus.state === "publishing"
+                    ? "Auto-publishing..."
+                    : publishStatus.state === "error"
+                      ? "Auto-publish failed"
+                      : "Auto-publish on"}
+              </span>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -479,12 +562,16 @@ export function App() {
             </button>
             <button
               type="button"
-              disabled={publishing}
+              disabled={publishing || publishStatus?.state === "publishing"}
               onClick={() => void handlePublish()}
               className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
             >
               <Rocket className="h-3.5 w-3.5" />
-              {publishing ? "Publishing..." : "Publish Public Site"}
+              {publishing || publishStatus?.state === "publishing"
+                ? "Publishing..."
+                : publishStatus?.state === "scheduled"
+                  ? "Publish Now"
+                  : "Publish Public Site"}
             </button>
           </div>
         </div>

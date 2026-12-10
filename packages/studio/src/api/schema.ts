@@ -492,3 +492,18 @@ export const ObsidianSyncResultSchema = z.object({
 });
 
 export type ObsidianSyncResult = z.infer<typeof ObsidianSyncResultSchema>;
+
+export const PublishStatusSchema = z.object({
+  enabled: z.boolean(),
+  state: z.enum(["idle", "scheduled", "publishing", "error"]),
+  debounceMs: z.number(),
+  scheduledAt: z.string().optional(),
+  pendingReasons: z.array(z.string()).optional(),
+  lastPublishedAt: z.string().optional(),
+  lastTrigger: z.string().optional(),
+  lastUploadedFiles: z.number().default(0),
+  lastInvalidated: z.boolean().default(false),
+  lastError: z.string().optional(),
+});
+
+export type PublishStatus = z.infer<typeof PublishStatusSchema>;

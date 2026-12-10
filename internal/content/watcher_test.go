@@ -1,0 +1,206 @@
+package content
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestVaultWatcherDebouncesAndRoutesChanges(t *testing.T) {
+	tmpDir := t.TempDir()
+	draftsDir := filepath.Join(tmpDir, "drafts")
+	mediaDir := filepath.Join(tmpDir, "media")
+	docsDir := filepath.Join(tmpDir, "docs")
+	for _, dir := range []string{draftsDir, mediaDir, docsDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var (
+		mu      sync.Mutex
+		batches []VaultChangeSet
+	)
+	gotBatchCh := make(chan VaultChangeSet, 10)
+
+	w, err := NewVaultWatcher(VaultWatcherConfig{
+		DraftsDir:        draftsDir,
+		MediaDir:         mediaDir,
+		DocsDir:          docsDir,
+		Debounce:         60 * time.Millisecond,
+		FallbackInterval: -1,
+		OnSync: func(_ context.Context, changes VaultChangeSet) {
+			mu.Lock()
+			batches = append(batches, changes)
+			mu.Unlock()
+			gotBatchCh <- changes
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewVaultWatcher: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- w.Run(ctx)
+	}()
+
+	// Rapid edits in draftsDir should coalesce into a single Drafts=true sync.
+	draftFile := filepath.Join(draftsDir, "note.md")
+	if err := os.WriteFile(draftFile, []byte("# Draft 1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(15 * time.Millisecond)
+	if err := os.WriteFile(draftFile, []byte("# Draft 2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case b := <-gotBatchCh:
+		if !b.Drafts || b.Media || b.Docs {
+			t.Fatalf("expected only Drafts=true, got %+v", b)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for drafts sync batch")
+	}
+
+	// Hidden and temporary files must be ignored.
+	if err := os.MkdirAll(filepath.Join(draftsDir, ".obsidian"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(draftsDir, ".obsidian", "workspace.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(draftsDir, "note.md.1234.tmp"), []byte("tmp"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(draftsDir, ".DS_Store"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case b := <-gotBatchCh:
+		t.Fatalf("expected hidden/temp files to be ignored, got %+v", b)
+	case <-time.After(180 * time.Millisecond):
+	}
+
+	// Creating a new subdirectory inside mediaDir and writing a markdown review must trigger Media=true.
+	subMediaDir := filepath.Join(mediaDir, "Movies")
+	if err := os.MkdirAll(subMediaDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(30 * time.Millisecond)
+	if err := os.WriteFile(filepath.Join(subMediaDir, "Dune.md"), []byte("---\ntags: [Movie]\n---\nGreat."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var sawMedia bool
+	deadline := time.After(2 * time.Second)
+	for !sawMedia {
+		select {
+		case b := <-gotBatchCh:
+			if b.Media {
+				sawMedia = true
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for Media=true sync after creating subdir")
+		}
+	}
+
+	// Removing a doc triggers Docs=true.
+	docFile := filepath.Join(docsDir, "guide.md")
+	if err := os.WriteFile(docFile, []byte("# Guide"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case b := <-gotBatchCh:
+		if !b.Docs {
+			t.Fatalf("expected Docs=true on doc create, got %+v", b)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for Docs=true create")
+	}
+	if err := os.Remove(docFile); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case b := <-gotBatchCh:
+		if !b.Docs {
+			t.Fatalf("expected Docs=true on doc delete, got %+v", b)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for Docs=true delete")
+	}
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+
+	mu.Lock()
+	count := len(batches)
+	mu.Unlock()
+	if count == 0 {
+		t.Fatal("expected at least one recorded batch")
+	}
+}
+
+func TestVaultWatcherDetectsMissingRootCreation(t *testing.T) {
+	tmpDir := t.TempDir()
+	missingDocsDir := filepath.Join(tmpDir, "vault", "Docs")
+
+	gotBatchCh := make(chan VaultChangeSet, 10)
+	w, err := NewVaultWatcher(VaultWatcherConfig{
+		DocsDir:          missingDocsDir,
+		Debounce:         50 * time.Millisecond,
+		FallbackInterval: -1,
+		OnSync: func(_ context.Context, changes VaultChangeSet) {
+			gotBatchCh <- changes
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewVaultWatcher: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- w.Run(ctx)
+	}()
+
+	// Create parent dir, wait briefly so ancestor watch registers it, then create target dir and file.
+	if err := os.MkdirAll(filepath.Dir(missingDocsDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(40 * time.Millisecond)
+	if err := os.MkdirAll(missingDocsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(40 * time.Millisecond)
+	if err := os.WriteFile(filepath.Join(missingDocsDir, "intro.md"), []byte("# Intro"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var sawDocs bool
+	deadline := time.After(2 * time.Second)
+	for !sawDocs {
+		select {
+		case b := <-gotBatchCh:
+			if b.Docs {
+				sawDocs = true
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for Docs=true after creating missing root")
+		}
+	}
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+}

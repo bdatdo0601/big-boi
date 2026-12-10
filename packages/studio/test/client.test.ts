@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { artifactFileUrl, deriveImageTitle, resolvePostBadge } from "../src/api/client.js";
-import { MediaReviewSchema, type PostDocument } from "../src/api/schema.js";
+import { MediaReviewSchema, PublishStatusSchema, type PostDocument } from "../src/api/schema.js";
 import { RULE_PRESETS } from "../src/lib/eventRules.js";
 
 function makePost(overrides: {
@@ -82,5 +82,35 @@ describe("Studio client helpers", () => {
     const bskyPreset = RULE_PRESETS.find((p) => p.id === "preset-bluesky");
 
     expect(bskyPreset?.promoteToThought).toBe(true);
+  });
+
+  it("parses live auto-publish status payloads", () => {
+    const parsed = PublishStatusSchema.parse({
+      enabled: true,
+      state: "scheduled",
+      debounceMs: 10000,
+      scheduledAt: "2026-12-10T15:00:10Z",
+      pendingReasons: ["post.updated"],
+      lastUploadedFiles: 3,
+      lastInvalidated: true,
+    });
+
+    expect(parsed.enabled).toBe(true);
+    expect(parsed.state).toBe("scheduled");
+    expect(parsed.pendingReasons).toEqual(["post.updated"]);
+    expect(parsed.lastUploadedFiles).toBe(3);
+    expect(parsed.lastInvalidated).toBe(true);
+
+    const errored = PublishStatusSchema.parse({
+      enabled: true,
+      state: "error",
+      debounceMs: 10000,
+      lastError: "s3 sync failed",
+    });
+
+    expect(errored.state).toBe("error");
+    expect(errored.lastError).toBe("s3 sync failed");
+    expect(errored.lastUploadedFiles).toBe(0);
+    expect(errored.lastInvalidated).toBe(false);
   });
 });

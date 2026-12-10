@@ -242,6 +242,11 @@ func (r *Repository) UpsertDoc(ctx context.Context, d model.Doc) (model.Doc, err
 	return decodeRecord[model.Doc](rec)
 }
 
+// DeleteDoc removes one doc record by ID.
+func (r *Repository) DeleteDoc(ctx context.Context, id string) error {
+	return r.store.Delete(ctx, CollectionDocs, id)
+}
+
 // ListResumeVariants returns all resume variants sorted newest-first.
 func (r *Repository) ListResumeVariants(ctx context.Context) ([]model.ResumeVariant, error) {
 	recs, err := listAllRecords(ctx, r.store, CollectionResumeVariants, nil)

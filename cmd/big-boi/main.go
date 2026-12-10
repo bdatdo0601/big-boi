@@ -246,6 +246,38 @@ func runServe(args []string) error {
 		MediaStore:     mediaStore,
 	}
 
+	autoPublishEnabled := envBoolDefault("BIGBOI_AUTO_PUBLISH", true)
+	autoPublishDebounce := envDurationDefault("BIGBOI_AUTO_PUBLISH_DEBOUNCE", 10*time.Second)
+	autoPublishMaxWait := envDurationDefault("BIGBOI_AUTO_PUBLISH_MAX_WAIT", 30*time.Second)
+	watchDebounce := envDurationDefault("BIGBOI_OBSIDIAN_WATCH_DEBOUNCE", 750*time.Millisecond)
+	fallbackSyncInterval := envDurationDefault("BIGBOI_OBSIDIAN_SYNC_INTERVAL", 5*time.Minute)
+
+	autoPub := publish.NewAutoPublisher(publish.AutoPublishConfig{
+		BaseConfig: pubCfg,
+		Enabled:    autoPublishEnabled,
+		Debounce:   autoPublishDebounce,
+		MaxWait:    autoPublishMaxWait,
+		OnStateChange: func(status publish.AutoPublishStatus) {
+			b, _ := json.Marshal(status)
+			sseBroker.Publish("publish.status", string(b))
+		},
+		OnPublished: func(_ context.Context, outcome publish.Outcome, trigger string) {
+			log.Printf("publish completed: trigger=%s uploaded=%d deleted=%d invalidated=%t duration=%dms",
+				trigger, outcome.Sync.UploadedFiles, outcome.Sync.DeletedFiles, outcome.Invalidated, outcome.Build.DurationMs)
+			b, _ := json.Marshal(outcome)
+			sseBroker.Publish("site.published", string(b))
+		},
+		OnError: func(err error, trigger string) {
+			log.Printf("publish error (trigger=%s): %v", trigger, err)
+			b, _ := json.Marshal(map[string]string{"error": err.Error(), "trigger": trigger})
+			sseBroker.Publish("publish.failed", string(b))
+		},
+	})
+	autoPub.Start(ctx)
+	defer autoPub.Stop()
+	log.Printf("auto-publish config: enabled=%t debounce=%s maxWait=%s watchDebounce=%s fallbackSync=%s",
+		autoPublishEnabled, autoPublishDebounce, autoPublishMaxWait, watchDebounce, fallbackSyncInterval)
+
 	if *local {
 		if _, err := render.NewBuilder(repo).Build(ctx, render.BuildOptions{
 			OutDir:      outDir,
@@ -302,6 +334,7 @@ func runServe(args []string) error {
 		BlueskyHandle:      os.Getenv("BIGBOI_BLUESKY_HANDLE"),
 		BlueskyBaseURL:     os.Getenv("BIGBOI_BLUESKY_BASE_URL"),
 		PublishConfig:      pubCfg,
+		AutoPublisher:      autoPub,
 		FleetEmitter:       fleetEmitter,
 		TypstRunner:        typstRunner,
 		FleetAssistant:     assistantClient,
@@ -312,7 +345,7 @@ func runServe(args []string) error {
 	if !*local && os.Getenv("BIGBOI_DISABLE_SQS_WORKER") != "true" {
 		if queueURL := os.Getenv("BIGBOI_INGEST_QUEUE_URL"); queueURL != "" {
 			backupBucket := envOrDefault("BIGBOI_BACKUP_BUCKET", "big-private-backup-prod")
-			startSQSWorker(ctx, repo, mediaDir, awsRegion, queueURL, backupBucket, fleetEmitter)
+			startSQSWorker(ctx, repo, mediaDir, awsRegion, queueURL, backupBucket, fleetEmitter, autoPub.Schedule)
 		}
 	}
 
@@ -323,16 +356,72 @@ func runServe(args []string) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			runObsidianSyncPass(ctx, obsidianSyncMu, draftsDir, mediaVaultDir, docsDir, repo, mediaStore, posterFetcher, sseBroker, true)
-			ticker := time.NewTicker(30 * time.Second)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
-					runObsidianSyncPass(ctx, obsidianSyncMu, draftsDir, mediaVaultDir, docsDir, repo, mediaStore, posterFetcher, sseBroker, false)
+			runObsidianSyncPass(
+				ctx,
+				obsidianSyncMu,
+				draftsDir,
+				mediaVaultDir,
+				docsDir,
+				repo,
+				mediaStore,
+				posterFetcher,
+				sseBroker,
+				content.VaultChangeSet{Drafts: true, Media: true, Docs: true, Full: true},
+				true,
+				autoPub.Schedule,
+			)
+			watcher, wErr := content.NewVaultWatcher(content.VaultWatcherConfig{
+				DraftsDir:        draftsDir,
+				MediaDir:         mediaVaultDir,
+				DocsDir:          docsDir,
+				Debounce:         watchDebounce,
+				FallbackInterval: fallbackSyncInterval,
+				Logf:             log.Printf,
+				OnSync: func(syncCtx context.Context, changes content.VaultChangeSet) {
+					runObsidianSyncPass(
+						syncCtx,
+						obsidianSyncMu,
+						draftsDir,
+						mediaVaultDir,
+						docsDir,
+						repo,
+						mediaStore,
+						posterFetcher,
+						sseBroker,
+						changes,
+						false,
+						autoPub.Schedule,
+					)
+				},
+			})
+			if wErr != nil {
+				log.Printf("obsidian vault watcher init warning (falling back to 30s polling): %v", wErr)
+				ticker := time.NewTicker(30 * time.Second)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case <-ticker.C:
+						runObsidianSyncPass(
+							ctx,
+							obsidianSyncMu,
+							draftsDir,
+							mediaVaultDir,
+							docsDir,
+							repo,
+							mediaStore,
+							posterFetcher,
+							sseBroker,
+							content.VaultChangeSet{Drafts: true, Media: true, Docs: true, Full: true},
+							false,
+							autoPub.Schedule,
+						)
+					}
 				}
+			}
+			if runErr := watcher.Run(ctx); runErr != nil && ctx.Err() == nil {
+				log.Printf("obsidian vault watcher stopped with error: %v", runErr)
 			}
 		}()
 	}
@@ -384,6 +473,7 @@ func runServe(args []string) error {
 		_ = publicSrv.Shutdown(shutdownCtx)
 	}
 	wg.Wait()
+	autoPub.Stop()
 	return nil
 }
 
@@ -429,6 +519,7 @@ func startSQSWorker(
 	repo *store.Repository,
 	mediaDir, region, queueURL, backupBucket string,
 	emitter publish.FleetEventEmitter,
+	onPublicChange func(reason string),
 ) {
 	sqsClient, err := ingest.NewAWSSQSClient(ctx, region)
 	if err != nil {
@@ -448,13 +539,14 @@ func startSQSWorker(
 			default:
 			}
 			res, pErr := ingest.ProcessBatch(ctx, ingest.WorkerDeps{
-				SQS:          sqsClient,
-				Downloader:   s3Down,
-				Repo:         repo,
-				MediaDir:     mediaDir,
-				BackupBucket: backupBucket,
-				QueueURL:     queueURL,
-				FleetEmitter: emitter,
+				SQS:            sqsClient,
+				Downloader:     s3Down,
+				Repo:           repo,
+				MediaDir:       mediaDir,
+				BackupBucket:   backupBucket,
+				QueueURL:       queueURL,
+				FleetEmitter:   emitter,
+				OnPublicChange: onPublicChange,
 			})
 			if pErr != nil && ctx.Err() == nil {
 				log.Printf("sqs poll error: %v", pErr)
@@ -668,6 +760,30 @@ func envOrDefault(key, fallback string) string {
 	return fallback
 }
 
+func envBoolDefault(key string, fallback bool) bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	switch v {
+	case "true", "1", "yes":
+		return true
+	case "false", "0", "no":
+		return false
+	default:
+		return fallback
+	}
+}
+
+func envDurationDefault(key string, fallback time.Duration) time.Duration {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return fallback
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		return fallback
+	}
+	return d
+}
+
 func firstNonEmptyEnv(keys ...string) string {
 	for _, k := range keys {
 		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
@@ -715,7 +831,9 @@ func runObsidianSyncPass(
 	mediaStore media.ObjectStore,
 	posterFetcher content.PosterFetcher,
 	broker *server.SSEBroker,
+	changes content.VaultChangeSet,
 	retryNotFound bool,
+	onPublicChange func(reason string),
 ) {
 	if draftsDir == "" && mediaVaultDir == "" && docsDir == "" {
 		return
@@ -723,37 +841,59 @@ func runObsidianSyncPass(
 	mu.Lock()
 	defer mu.Unlock()
 
-	if draftsRes, err := content.SyncObsidianDraftsFolder(ctx, draftsDir, repo); err != nil {
-		log.Printf("obsidian drafts sync warning: %v", err)
-	} else if (draftsRes.Synced > 0 || draftsRes.Deleted > 0) && broker != nil {
-		broker.Publish("post.updated", "{}")
+	publicChanged := false
+
+	if (changes.Full || changes.Drafts) && draftsDir != "" {
+		if draftsRes, err := content.SyncObsidianDraftsFolder(ctx, draftsDir, repo); err != nil {
+			log.Printf("obsidian drafts sync warning: %v", err)
+		} else if (draftsRes.Synced > 0 || draftsRes.Deleted > 0) && broker != nil {
+			broker.Publish("post.updated", "{}")
+		}
 	}
 
-	if mediaRes, err := content.SyncObsidianMediaFolderWithOptions(
-		ctx,
-		mediaVaultDir,
-		repo,
-		mediaStore,
-		posterFetcher,
-		content.MediaSyncOptions{RetryNotFound: retryNotFound},
-	); err != nil {
-		log.Printf("obsidian media sync warning: %v", err)
-	} else {
-		if mediaRes.Synced > 0 || mediaRes.Deleted > 0 || mediaRes.PostersLoaded > 0 {
+	if (changes.Full || changes.Media) && mediaVaultDir != "" {
+		if mediaRes, err := content.SyncObsidianMediaFolderWithOptions(
+			ctx,
+			mediaVaultDir,
+			repo,
+			mediaStore,
+			posterFetcher,
+			content.MediaSyncOptions{RetryNotFound: retryNotFound},
+		); err != nil {
+			log.Printf("obsidian media sync warning: %v", err)
+		} else if mediaRes.Synced > 0 || mediaRes.Deleted > 0 || mediaRes.PostersLoaded > 0 {
 			log.Printf("obsidian media sync: synced=%d posters=%d deleted=%d skipped=%d retryNotFound=%t",
 				mediaRes.Synced, mediaRes.PostersLoaded, mediaRes.Deleted, mediaRes.Skipped, retryNotFound)
 			if broker != nil {
 				broker.Publish("media.updated", "{}")
 			}
+			publicChanged = true
 		}
 	}
 
-	if _, _, err := content.SyncObsidianDocsFolder(ctx, docsDir, repo, ""); err != nil {
-		log.Printf("obsidian docs sync warning: %v", err)
+	if (changes.Full || changes.Docs) && docsDir != "" {
+		if docsRes, _, err := content.SyncObsidianDocsFolderWithResult(ctx, docsDir, repo, ""); err != nil {
+			log.Printf("obsidian docs sync warning: %v", err)
+		} else if docsRes.Synced > 0 || docsRes.Deleted > 0 {
+			log.Printf("obsidian docs sync: synced=%d deleted=%d skipped=%d total=%d",
+				docsRes.Synced, docsRes.Deleted, docsRes.Skipped, docsRes.Total)
+			if broker != nil {
+				broker.Publish("doc.updated", "{}")
+			}
+			publicChanged = true
+		}
 	}
-	if syncedAtt, aErr := content.SyncObsidianAttachments(ctx, draftsDir, docsDir, repo, mediaStore); aErr != nil {
-		log.Printf("obsidian attachments sync warning: %v", aErr)
-	} else if syncedAtt > 0 {
-		log.Printf("synced %d obsidian attachments", syncedAtt)
+
+	if (changes.Full || changes.Drafts || changes.Docs) && (draftsDir != "" || docsDir != "") {
+		if syncedAtt, aErr := content.SyncObsidianAttachments(ctx, draftsDir, docsDir, repo, mediaStore); aErr != nil {
+			log.Printf("obsidian attachments sync warning: %v", aErr)
+		} else if syncedAtt > 0 {
+			log.Printf("synced %d obsidian attachments", syncedAtt)
+			publicChanged = true
+		}
+	}
+
+	if publicChanged && onPublicChange != nil {
+		onPublicChange("obsidian.vault_changed")
 	}
 }

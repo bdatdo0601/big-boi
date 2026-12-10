@@ -129,15 +129,16 @@ type ingestEnvelope struct {
 
 // WorkerDeps configures ProcessBatch.
 type WorkerDeps struct {
-	SQS          SQSClient
-	Downloader   S3ObjectDownloader
-	Repo         *store.Repository
-	MediaDir     string
-	BackupBucket string
-	QueueURL     string
-	FleetEmitter publish.FleetEventEmitter
-	HTTPClient   *http.Client
-	Now          func() time.Time
+	SQS            SQSClient
+	Downloader     S3ObjectDownloader
+	Repo           *store.Repository
+	MediaDir       string
+	BackupBucket   string
+	QueueURL       string
+	FleetEmitter   publish.FleetEventEmitter
+	OnPublicChange func(reason string)
+	HTTPClient     *http.Client
+	Now            func() time.Time
 }
 
 // BatchResult reports how many SQS messages succeeded or failed.
@@ -250,6 +251,9 @@ func processOne(ctx context.Context, deps WorkerDeps, msg PolledMessage, nowFn f
 	})
 	if err != nil {
 		return fmt.Errorf("upsert shared reference: %w", err)
+	}
+	if ref.Visibility == "public" && deps.OnPublicChange != nil {
+		deps.OnPublicChange("mobile_share.public")
 	}
 	if deps.FleetEmitter != nil {
 		_ = deps.FleetEmitter.Emit(ctx, publish.FleetEventEnvelope{

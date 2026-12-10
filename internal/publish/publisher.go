@@ -150,6 +150,11 @@ func PublishSite(ctx context.Context, cfg Config) (Outcome, error) {
 		return Outcome{}, err
 	}
 
+	hasChanges := buildReport.RenderedFiles > 0 || buildReport.RemovedFiles > 0
+	if cfg.S3Sync != nil && cfg.SiteBucket != "" && cfg.SiteBucket != "UNCONFIGURED" {
+		hasChanges = syncRes.UploadedFiles > 0 || syncRes.DeletedFiles > 0
+	}
+
 	var (
 		invalidated bool
 		cfErr       error
@@ -166,7 +171,7 @@ func PublishSite(ctx context.Context, cfg Config) (Outcome, error) {
 			invalidated = true
 		}()
 	}
-	if cfg.AppSync != nil && len(evts) > 0 {
+	if hasChanges && cfg.AppSync != nil && len(evts) > 0 {
 		if pe := model.ToPublicEvent(evts[0]); pe != nil {
 			postWG.Add(1)
 			go func() {
@@ -178,7 +183,7 @@ func PublishSite(ctx context.Context, cfg Config) (Outcome, error) {
 			}()
 		}
 	}
-	if cfg.FleetEmitter != nil {
+	if hasChanges && cfg.FleetEmitter != nil {
 		postWG.Add(1)
 		go func() {
 			defer postWG.Done()
