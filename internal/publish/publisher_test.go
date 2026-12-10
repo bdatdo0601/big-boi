@@ -19,6 +19,7 @@ import (
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/bdatdo0601/big-boi/internal/media"
 	"github.com/bdatdo0601/big-boi/internal/model"
+	"github.com/bdatdo0601/big-boi/internal/render"
 	"github.com/bdatdo0601/big-boi/internal/store"
 )
 
@@ -275,5 +276,67 @@ func TestPublishSitePromotesPrivateReferencedArtifacts(t *testing.T) {
 	}
 	if strings.Contains(string(postHTML), artKey) || !strings.Contains(string(postHTML), "/assets/"+sha+".png") {
 		t.Fatalf("expected promoted asset URL in rendered HTML, got:\n%s", string(postHTML))
+	}
+}
+
+func TestPublishSiteSkipsInvalidationWhenBuildVersionChangesWithoutOutputDiff(t *testing.T) {
+	origBuildVersion := render.BuildVersion
+	t.Cleanup(func() {
+		render.BuildVersion = origBuildVersion
+	})
+
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	if err := store.SeedLocalStoreIfEmpty(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+
+	fake := &fakeS3API{objects: map[string][]byte{}}
+	cf := &fakeCF{}
+	emitter := &fakeFleetEmitter{}
+	outDir := filepath.Join(t.TempDir(), "site")
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+
+	render.BuildVersion = "release-1"
+	outcome1, err := PublishSite(ctx, Config{
+		Repo:           repo,
+		OutDir:         outDir,
+		CacheDir:       cacheDir,
+		SiteBucket:     "test-bucket",
+		DistributionID: "DIST123",
+		S3Sync:         &AWSS3SyncClient{Client: fake},
+		CloudFront:     cf,
+		FleetEmitter:   emitter,
+		Now:            time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("PublishSite #1: %v", err)
+	}
+	if outcome1.UploadedFiles == 0 || !outcome1.Invalidated || len(cf.paths) != 1 || len(emitter.events) != 1 {
+		t.Fatalf("unexpected PublishSite #1 outcome: %+v cf=%+v emitted=%d", outcome1, cf.paths, len(emitter.events))
+	}
+
+	render.BuildVersion = "release-2"
+	outcome2, err := PublishSite(ctx, Config{
+		Repo:           repo,
+		OutDir:         outDir,
+		CacheDir:       cacheDir,
+		SiteBucket:     "test-bucket",
+		DistributionID: "DIST123",
+		S3Sync:         &AWSS3SyncClient{Client: fake},
+		CloudFront:     cf,
+		FleetEmitter:   emitter,
+		Now:            time.Date(2026, 12, 10, 12, 5, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("PublishSite #2: %v", err)
+	}
+	if outcome2.Build.RenderedFiles == 0 || outcome2.UploadedFiles != 0 || outcome2.Invalidated || len(cf.paths) != 1 || len(emitter.events) != 1 {
+		t.Fatalf("expected re-render without upload or invalidation on PublishSite #2, got %+v cf=%+v emitted=%d", outcome2, cf.paths, len(emitter.events))
 	}
 }

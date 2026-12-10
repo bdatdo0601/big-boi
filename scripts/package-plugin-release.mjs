@@ -170,10 +170,12 @@ async function main() {
   await runCmd("go", ["tool", "templ", "generate"], repoRoot);
 
   // 3. Cross-compile single Go binary (zero Node runtime required on lighthouse).
+  const sanitizedVersion = version.trim().replace(/\s+/g, "-");
+  const ldflags = `-s -w -X github.com/bdatdo0601/big-boi/internal/render.BuildVersion=${sanitizedVersion}`;
   const binaryOut = path.join(runtimeDir, "big-boi");
   await runCmd(
     "go",
-    ["build", "-trimpath", "-ldflags=-s -w", "-o", binaryOut, "./cmd/big-boi"],
+    ["build", "-trimpath", `-ldflags=${ldflags}`, "-o", binaryOut, "./cmd/big-boi"],
     repoRoot,
     {
       CGO_ENABLED: "0",

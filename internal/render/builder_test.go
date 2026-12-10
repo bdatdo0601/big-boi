@@ -551,3 +551,63 @@ func TestBuilderEmitsHallOfMediaPageAndData(t *testing.T) {
 		t.Fatalf("unexpected data/media.json: err=%v body=%s", err, string(mediaJSON))
 	}
 }
+
+func TestBuilderInvalidatesCacheOnBuildVersionChange(t *testing.T) {
+	origBuildVersion := BuildVersion
+	t.Cleanup(func() {
+		BuildVersion = origBuildVersion
+	})
+
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	if err := store.SeedLocalStoreIfEmpty(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+
+	outDir := filepath.Join(t.TempDir(), "site")
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+	builder := NewBuilder(repo)
+
+	BuildVersion = "release-1"
+	rep1, err := builder.Build(ctx, BuildOptions{
+		OutDir:   outDir,
+		CacheDir: cacheDir,
+		Now:      time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("Build #1: %v", err)
+	}
+	if rep1.RenderedFiles == 0 {
+		t.Fatalf("expected RenderedFiles > 0 on initial build, got %+v", rep1)
+	}
+
+	rep2, err := builder.Build(ctx, BuildOptions{
+		OutDir:   outDir,
+		CacheDir: cacheDir,
+		Now:      time.Date(2026, 12, 10, 12, 1, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("Build #2: %v", err)
+	}
+	if rep2.RenderedFiles != 0 {
+		t.Fatalf("expected RenderedFiles == 0 with same BuildVersion, got %+v", rep2)
+	}
+
+	BuildVersion = "release-2"
+	rep3, err := builder.Build(ctx, BuildOptions{
+		OutDir:   outDir,
+		CacheDir: cacheDir,
+		Now:      time.Date(2026, 12, 10, 12, 2, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("Build #3: %v", err)
+	}
+	if rep3.RenderedFiles == 0 {
+		t.Fatalf("expected RenderedFiles > 0 after BuildVersion change, got %+v", rep3)
+	}
+}

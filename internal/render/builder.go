@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -27,6 +28,37 @@ import (
 )
 
 const templateEpochVersion = "v2.go.5"
+
+// BuildVersion is optionally stamped at build time via -ldflags
+// "-X github.com/bdatdo0601/big-boi/internal/render.BuildVersion=<tag>".
+var BuildVersion = ""
+
+func effectiveTemplateEpoch() string {
+	if v := strings.TrimSpace(BuildVersion); v != "" {
+		return templateEpochVersion + "+" + v
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		var rev, modified string
+		for _, s := range bi.Settings {
+			switch s.Key {
+			case "vcs.revision":
+				rev = s.Value
+			case "vcs.modified":
+				modified = s.Value
+			}
+		}
+		if rev != "" {
+			if len(rev) > 12 {
+				rev = rev[:12]
+			}
+			if modified == "true" {
+				rev += "-dirty"
+			}
+			return templateEpochVersion + "+" + rev
+		}
+	}
+	return templateEpochVersion
+}
 
 // BuildOptions configures one incremental SSG build run.
 type BuildOptions struct {
@@ -122,9 +154,10 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 		return BuildReport{}, err
 	}
 
+	epoch := effectiveTemplateEpoch()
 	prevManifest := loadBuildManifest(filepath.Join(cacheDir, "manifest.json"))
 	nextManifest := buildManifest{
-		Version: templateEpochVersion,
+		Version: epoch,
 		Hashes:  make(map[string]string),
 	}
 
@@ -335,9 +368,9 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 		}
 	}
 	if !hasResumePDF && opts.TypstRunner != nil && resumeDoc.Header.Name != "" {
-		resumeInputHash := sha256HexBytes([]byte(templateEpochVersion + "|" + resume.HashDocument(resumeDoc)))
+		resumeInputHash := sha256HexBytes([]byte(epoch + "|" + resume.HashDocument(resumeDoc)))
 		resumePDFPath := filepath.Join(outDir, "resume.pdf")
-		if prevManifest.Version == templateEpochVersion &&
+		if prevManifest.Version == epoch &&
 			prevManifest.Hashes["resume.pdf:input"] == resumeInputHash &&
 			prevManifest.Hashes["resume.pdf"] != "" {
 			if _, statErr := os.Stat(resumePDFPath); statErr == nil {
@@ -400,9 +433,9 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 	}
 
 	renderTemplRoute := func(relPath string, hashParts any, comp templ.Component) error {
-		hashInput := templateEpochVersion + "|" + mustJSON(hashParts)
+		hashInput := epoch + "|" + mustJSON(hashParts)
 		sum := sha256HexBytes([]byte(hashInput))
-		if prevManifest.Version == templateEpochVersion && prevManifest.Hashes[relPath] == sum {
+		if prevManifest.Version == epoch && prevManifest.Hashes[relPath] == sum {
 			if _, statErr := os.Stat(filepath.Join(outDir, filepath.FromSlash(relPath))); statErr == nil {
 				nextManifest.Hashes[relPath] = sum
 				report.TotalRoutes++
