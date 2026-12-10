@@ -5,7 +5,9 @@ import { escapeHtml, queryAllHtml, queryHtml } from "./dom.js";
 const PublicEventSchema = z.object({
   id: z.string(),
   type: z.string(),
+  displayLabel: z.string().optional(),
   source: z.string(),
+  displaySource: z.string().optional(),
   title: z.string(),
   summary: z.string().optional(),
   url: z.string().optional(),
@@ -39,18 +41,43 @@ export function buildAppSyncSubprotocolHeader(httpDns: string, apiKey: string): 
   return `header-${encoded}`;
 }
 
+const eventDateFormatter = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
+function formatEventTimestamp(iso: string): string {
+  const parsed = new Date(iso);
+
+  if (!Number.isNaN(parsed.getTime())) {
+    return eventDateFormatter.format(parsed);
+  }
+
+  return iso.slice(0, 16).replace("T", " ");
+}
+
 function renderEventCardHtml(evt: PublicEventItem): string {
   const titleHtml =
     evt.url !== undefined && evt.url.length > 0
       ? `<a href="${escapeHtml(evt.url)}" target="_blank" rel="noreferrer" class="underline hover:text-primary">${escapeHtml(evt.title)}</a>`
       : escapeHtml(evt.title);
 
-  const summaryHtml =
-    evt.summary !== undefined && evt.summary.length > 0
-      ? `<p class="mt-1 break-words text-sm text-input [overflow-wrap:anywhere]">${escapeHtml(evt.summary)}</p>`
-      : "";
+  const rawSummary = evt.summary?.trim() ?? "";
 
-  return `<article data-event-id="${escapeHtml(evt.id)}" data-event-type="${escapeHtml(evt.type)}" class="min-w-0 overflow-hidden rounded-lg border border-border bg-card p-4 shadow-sm"><div class="flex items-center justify-between gap-2 text-xs text-muted-foreground"><span class="min-w-0 truncate font-bold text-primary">${escapeHtml(evt.type)} · ${escapeHtml(evt.source)}</span><time class="shrink-0" datetime="${escapeHtml(evt.timestamp)}">${escapeHtml(evt.timestamp.slice(0, 16).replace("T", " "))}</time></div><h3 class="mt-1 break-words text-base font-semibold text-input [overflow-wrap:anywhere]">${titleHtml}</h3>${summaryHtml}</article>`;
+  const showSummary =
+    rawSummary.length > 0 && rawSummary.toLowerCase() !== evt.title.trim().toLowerCase();
+
+  const summaryHtml = showSummary
+    ? `<p class="mt-1 break-words text-sm text-input [overflow-wrap:anywhere]">${escapeHtml(rawSummary)}</p>`
+    : "";
+
+  const label = evt.displayLabel ?? evt.type;
+  const source = evt.displaySource ?? evt.source;
+
+  return `<article data-event-id="${escapeHtml(evt.id)}" data-event-type="${escapeHtml(evt.type)}" class="min-w-0 overflow-hidden rounded-lg border border-border bg-card p-4 shadow-sm"><div class="flex items-center justify-between gap-2 text-xs text-muted-foreground"><span class="min-w-0 truncate font-bold text-primary">${escapeHtml(label)} · ${escapeHtml(source)}</span><time class="shrink-0" datetime="${escapeHtml(evt.timestamp)}">${escapeHtml(formatEventTimestamp(evt.timestamp))}</time></div><h3 class="mt-1 break-words text-base font-semibold text-input [overflow-wrap:anywhere]">${titleHtml}</h3>${summaryHtml}</article>`;
 }
 
 export function initEventsIsland(): void {
@@ -75,6 +102,16 @@ export function initEventsIsland(): void {
 
     if (id !== undefined) {
       seenIds.add(id);
+    }
+
+    const timeEl = el.querySelector("time[datetime]");
+
+    if (timeEl !== null) {
+      const iso = timeEl.getAttribute("datetime");
+
+      if (iso !== null && iso.length > 0) {
+        timeEl.textContent = formatEventTimestamp(iso);
+      }
     }
   }
 

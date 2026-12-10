@@ -129,6 +129,25 @@ func FormatReadableDate(iso string) string {
 	return t.UTC().Format("2-Jan-2006")
 }
 
+// FormatEventDate formats ISO timestamps into human-friendly dates for public streams.
+func FormatEventDate(iso string) string {
+	trimmed := strings.TrimSpace(iso)
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+		if t, err := time.Parse(layout, trimmed); err == nil {
+			return t.UTC().Format("Jan 2, 2006 · 15:04 UTC")
+		}
+	}
+	if len(trimmed) >= 10 {
+		return trimmed[:10]
+	}
+	return trimmed
+}
+
+// EventTypeLabel maps an internal event type into a friendly public pill label.
+func EventTypeLabel(evtType string) string {
+	return model.EventTypeDisplayLabel(evtType)
+}
+
 // ExtractThumbnailURL finds the first markdown image URL in body.
 func ExtractThumbnailURL(body string) string {
 	m := mdImgRe.FindStringSubmatch(body)

@@ -236,12 +236,16 @@ func toFleetPullItem(post bskyPostView, fallbackHandle string, ts time.Time) Fle
 	if extID == "" {
 		extID = strings.TrimSpace(post.CID)
 	}
+	summary := ""
+	if text != title {
+		summary = text
+	}
 	return FleetPullItem{
 		ExternalID: extID,
 		EventType:  "bluesky.post",
 		Source:     "bluesky",
 		Title:      title,
-		Summary:    text,
+		Summary:    summary,
 		Body:       text,
 		URL:        postURL,
 		Actor:      authorHandle,

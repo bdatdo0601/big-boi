@@ -474,13 +474,15 @@ export function App() {
           />
         )}
         {activeTab === "references" && (
-          <ReferencesEventsView references={references} events={events} onRefresh={refreshAll} />
+          <ReferencesEventsView references={references} onRefresh={refreshAll} />
         )}
         {activeTab === "events" && (
           <EventCuratorView
             events={curatedEvents}
+            publicEvents={events}
             rules={eventRules}
             onEventsChange={applyCuratedEventsUpdate}
+            onPublicEventsChange={setEvents}
             onRulesChange={setEventRules}
             onRefreshEvents={refreshEventsOnly}
             onLocalEventMutation={markLocalEventMutation}

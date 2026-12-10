@@ -306,7 +306,9 @@ export type Reference = z.infer<typeof ReferenceSchema>;
 export const PublicEventSchema = z.object({
   id: z.string().min(1),
   type: z.string().min(1),
+  displayLabel: z.string().optional(),
   source: z.string().min(1),
+  displaySource: z.string().optional(),
   title: z.string().min(1),
   summary: z.string().optional(),
   url: z.string().optional(),
@@ -380,6 +382,7 @@ export const EventRulesReapplySummarySchema = z.object({
   unchanged: z.number(),
   events: z.array(CuratedEventSchema).optional(),
   rules: z.array(EventRuleSchema).optional(),
+  publicEvents: z.array(PublicEventSchema).optional(),
 });
 
 export type EventRulesReapplySummary = z.infer<typeof EventRulesReapplySummarySchema>;
