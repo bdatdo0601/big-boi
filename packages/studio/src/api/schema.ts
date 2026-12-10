@@ -315,6 +315,11 @@ export const PublicEventSchema = z.object({
   displaySource: z.string().optional(),
   title: z.string().min(1),
   summary: z.string().optional(),
+  bullets: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? undefined),
+  count: z.number().optional(),
   url: z.string().optional(),
   tags: z.array(z.string()).default([]),
   timestamp: z.string().min(1),
@@ -334,6 +339,8 @@ export const CuratedEventSchema = z.object({
   id: z.string().min(1),
   kind: z.string().min(1),
   rawType: z.string().optional(),
+  displayLabel: z.string().optional(),
+  displaySource: z.string().optional(),
   source: z.string().min(1),
   repo: z.string().optional(),
   repoPrivate: z.boolean().optional(),
@@ -341,6 +348,11 @@ export const CuratedEventSchema = z.object({
   subject: z.string().optional(),
   title: z.string().min(1),
   summary: z.string().optional(),
+  bullets: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? undefined),
+  count: z.number().optional(),
   url: z.string().optional(),
   tags: z
     .array(z.string())
@@ -393,6 +405,157 @@ export const EventRulesReapplySummarySchema = z.object({
 });
 
 export type EventRulesReapplySummary = z.infer<typeof EventRulesReapplySummarySchema>;
+
+export const BlueskyPullStatusSchema = z.object({
+  name: z.string(),
+  kind: z.string().optional(),
+  interval_minutes: z.number().optional(),
+  last_sync_at: z.string().optional(),
+  last_item_count: z.number().optional(),
+  cursor: z.string().optional(),
+  last_error: z.string().optional(),
+});
+
+export type BlueskyPullStatus = z.infer<typeof BlueskyPullStatusSchema>;
+
+export const BlueskyDiagnosticsSchema = z.object({
+  handle: z.string().default(""),
+  handleSource: z.string().default(""),
+  fleetAvailable: z.boolean().default(false),
+  pullStatus: BlueskyPullStatusSchema.optional(),
+  fleetError: z.string().optional(),
+});
+
+export type BlueskyDiagnostics = z.infer<typeof BlueskyDiagnosticsSchema>;
+
+export const BlueskyPullResultSchema = z.object({
+  handle: z.string().default(""),
+  handleSource: z.string().default(""),
+  directCount: z.number().optional(),
+  directError: z.string().optional(),
+  sampleTitles: z.array(z.string()).optional(),
+  fleetTriggered: z.boolean().default(false),
+  fleetError: z.string().optional(),
+});
+
+export type BlueskyPullResult = z.infer<typeof BlueskyPullResultSchema>;
+
+export const FleetStreamRuleSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  enabled: z.boolean().optional().default(true),
+  priority: z.number().optional().default(0),
+  action: z.enum(["allow", "mute"]),
+  expr: z.string(),
+  allow_private: z.boolean().optional().default(false),
+  public_kind: z.string().optional(),
+  label: z.string().optional(),
+  source: z.string().optional(),
+  title: z.string().optional(),
+  summary: z.string().optional(),
+  aggregate: z.boolean().optional().default(false),
+  group_by: z.string().optional(),
+  tags: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? undefined),
+});
+
+export type FleetStreamRule = z.infer<typeof FleetStreamRuleSchema>;
+
+export const FleetStreamMuteSchema = z.object({
+  id: z.string(),
+  name: z.string().optional(),
+  expr: z.string(),
+  until: z.string().optional(),
+  reason: z.string().optional(),
+  created_at: z.string().optional(),
+});
+
+export type FleetStreamMute = z.infer<typeof FleetStreamMuteSchema>;
+
+export const FleetStreamAggregateSchema = z.object({
+  window_seconds: z.number().default(300),
+  max_bullets: z.number().optional().default(5),
+});
+
+export const FleetStreamConfigSchema = z.object({
+  exclude_private: z.boolean().optional().default(true),
+  sources: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? undefined),
+  rules: z.array(FleetStreamRuleSchema).default([]),
+  mutes: z
+    .array(FleetStreamMuteSchema)
+    .nullish()
+    .transform((val) => val ?? []),
+  aggregate: FleetStreamAggregateSchema.optional(),
+});
+
+export type FleetStreamConfig = z.infer<typeof FleetStreamConfigSchema>;
+
+export const FleetStreamObservedCategorySchema = z.object({
+  source: z.string(),
+  type: z.string(),
+  count: z.number(),
+  latest_at: z.string().optional(),
+});
+
+export type FleetStreamObservedCategory = z.infer<typeof FleetStreamObservedCategorySchema>;
+
+export const FleetStreamItemSchema = z.object({
+  id: z.string(),
+  kind: z.string(),
+  rawType: z.string().optional(),
+  displayLabel: z.string().optional(),
+  displaySource: z.string().optional(),
+  source: z.string(),
+  repo: z.string().optional(),
+  title: z.string(),
+  summary: z.string().optional(),
+  bullets: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? undefined),
+  url: z.string().optional(),
+  ruleId: z.string().optional(),
+  count: z.number().optional(),
+  timestamp: z.string(),
+});
+
+export type FleetStreamItem = z.infer<typeof FleetStreamItemSchema>;
+
+export const FleetStreamPreviewSchema = z.object({
+  evaluated: z.number(),
+  projected: z.number(),
+  items: z.array(FleetStreamItemSchema).default([]),
+});
+
+export type FleetStreamPreview = z.infer<typeof FleetStreamPreviewSchema>;
+
+export const FleetStreamReplaySchema = z.object({
+  evaluated: z.number(),
+  projected: z.number(),
+  upserted: z.number(),
+  deleted: z.number(),
+  items: z.array(FleetStreamItemSchema).default([]),
+});
+
+export type FleetStreamReplay = z.infer<typeof FleetStreamReplaySchema>;
+
+export const FleetStreamResponseSchema = z.object({
+  available: z.boolean(),
+  reason: z.string().optional(),
+  plugin: z.string().optional(),
+  config: FleetStreamConfigSchema.optional(),
+  has_override: z.boolean().optional(),
+  observed_categories: z.array(FleetStreamObservedCategorySchema).optional(),
+  items: z.array(FleetStreamItemSchema).optional(),
+  replay: FleetStreamReplaySchema.optional(),
+});
+
+export type FleetStreamResponse = z.infer<typeof FleetStreamResponseSchema>;
 
 export const MediaStatusSchema = z.enum(["queued", "started", "consumed"]);
 

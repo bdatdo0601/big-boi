@@ -424,20 +424,24 @@ type PublicReference struct {
 
 // Event is stored in the "events" collection.
 type Event struct {
-	ID           string   `json:"id"`
-	Kind         string   `json:"kind"`
-	RawType      string   `json:"rawType,omitempty"`
-	Source       string   `json:"source"`
-	Repo         string   `json:"repo,omitempty"`
-	RepoPrivate  bool     `json:"repoPrivate,omitempty"`
-	Actor        string   `json:"actor,omitempty"`
-	Subject      string   `json:"subject,omitempty"`
-	Title        string   `json:"title"`
-	Summary      string   `json:"summary,omitempty"`
-	URL          string   `json:"url,omitempty"`
-	Tags         []string `json:"tags,omitempty"`
-	Public       bool     `json:"public"`
-	RuleAction   string   `json:"ruleAction,omitempty"`
+	ID             string   `json:"id"`
+	Kind           string   `json:"kind"`
+	RawType        string   `json:"rawType,omitempty"`
+	DisplayLabel   string   `json:"displayLabel,omitempty"`
+	DisplaySource  string   `json:"displaySource,omitempty"`
+	Source         string   `json:"source"`
+	Repo           string   `json:"repo,omitempty"`
+	RepoPrivate    bool     `json:"repoPrivate,omitempty"`
+	Actor          string   `json:"actor,omitempty"`
+	Subject        string   `json:"subject,omitempty"`
+	Title          string   `json:"title"`
+	Summary        string   `json:"summary,omitempty"`
+	Bullets        []string `json:"bullets,omitempty"`
+	Count          int      `json:"count,omitempty"`
+	URL            string   `json:"url,omitempty"`
+	Tags           []string `json:"tags,omitempty"`
+	Public         bool     `json:"public"`
+	RuleAction     string   `json:"ruleAction,omitempty"`
 	RuleID         string   `json:"ruleId,omitempty"`
 	FleetEventID   int64    `json:"fleetEventId,omitempty"`
 	PromotedPostID string   `json:"promotedPostId,omitempty"`
@@ -486,6 +490,8 @@ type PublicEvent struct {
 	DisplaySource string   `json:"displaySource,omitempty"`
 	Title         string   `json:"title"`
 	Summary       string   `json:"summary,omitempty"`
+	Bullets       []string `json:"bullets,omitempty"`
+	Count         int      `json:"count,omitempty"`
 	URL           string   `json:"url,omitempty"`
 	Tags          []string `json:"tags"`
 	Timestamp     string   `json:"timestamp"`

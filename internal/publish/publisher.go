@@ -41,6 +41,71 @@ type CloudFrontInvalidator interface {
 	Invalidate(ctx context.Context, distributionID string, paths []string) error
 }
 
+// LiveObjectPutter uploads single small public feed JSON objects directly to S3.
+type LiveObjectPutter interface {
+	PutObject(ctx context.Context, bucketName, key, contentType, cacheControl string, data []byte) error
+}
+
+// SyncLivePublicEvents rebuilds paginated data/events/page-N.json feeds and uploads them to S3 with short cache TTLs.
+func SyncLivePublicEvents(ctx context.Context, repo *store.Repository, putter LiveObjectPutter, bucketName string, now time.Time) error {
+	if repo == nil || putter == nil || strings.TrimSpace(bucketName) == "" || bucketName == "UNCONFIGURED" {
+		return nil
+	}
+	evts, err := repo.ListEvents(ctx, true)
+	if err != nil {
+		return err
+	}
+	publicEvents := make([]model.PublicEvent, 0, len(evts))
+	for _, ev := range evts {
+		if pe := model.ToPublicEvent(ev); pe != nil {
+			publicEvents = append(publicEvents, *pe)
+		}
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	nowISO := now.UTC().Format(time.RFC3339)
+
+	const eventPageSize = 50
+	totalPages := (len(publicEvents) + eventPageSize - 1) / eventPageSize
+	if totalPages == 0 {
+		totalPages = 1
+	}
+	const cacheControl = "public, max-age=0, s-maxage=5, must-revalidate"
+	for page := range totalPages {
+		start := page * eventPageSize
+		end := min(start+eventPageSize, len(publicEvents))
+		var slice []model.PublicEvent
+		if start < end {
+			slice = publicEvents[start:end]
+		} else {
+			slice = []model.PublicEvent{}
+		}
+		hasMore := end < len(publicEvents)
+		pf := model.PublicEventFeed{
+			GeneratedAt: nowISO,
+			Events:      slice,
+			TotalCount:  len(publicEvents),
+			Page:        page,
+			PageSize:    eventPageSize,
+			HasMore:     hasMore,
+		}
+		if hasMore {
+			pf.NextPageURL = fmt.Sprintf("/data/events/page-%d.json", page+1)
+		}
+		raw, mErr := json.MarshalIndent(pf, "", "  ")
+		if mErr != nil {
+			return mErr
+		}
+		raw = append(raw, '\n')
+		key := fmt.Sprintf("data/events/page-%d.json", page)
+		if pErr := putter.PutObject(ctx, bucketName, key, "application/json; charset=utf-8", cacheControl, raw); pErr != nil {
+			return fmt.Errorf("put live events feed %s: %w", key, pErr)
+		}
+	}
+	return nil
+}
+
 // AppSyncPublisher pushes live events to AWS AppSync Events HTTP API.
 type AppSyncPublisher interface {
 	Publish(ctx context.Context, channel string, payload any) error
@@ -322,11 +387,6 @@ type EventEvaluation struct {
 	Event            *model.Event `json:"event,omitempty"`
 }
 
-var allowedPublicRepos = map[string]bool{
-	"bdatdo0601/big-boi": true,
-	"bdatdo0601/fleet":   true,
-}
-
 // ProjectFleetEvent sanitizes a Fleet bus event for the public event feed, or returns nil when private.
 func ProjectFleetEvent(raw RawFleetBusEvent) *model.Event {
 	eval := EvaluateFleetEvent(raw, nil)
@@ -490,19 +550,9 @@ func (c *CompiledRuleSet) Evaluate(raw RawFleetBusEvent) EventEvaluation {
 	}
 }
 
-func defaultRuleAction(raw RawFleetBusEvent, evType, repo string, repoPrivate bool) string {
+func defaultRuleAction(raw RawFleetBusEvent, evType, _ string, _ bool) string {
 	if isNoisyBusEvent(raw, evType) {
 		return model.EventRuleActionIgnore
-	}
-	_, isAllowlistedType := mapDefaultPublicKind(raw, evType)
-	if strings.HasPrefix(evType, "github.") {
-		if isAllowlistedType && !repoPrivate && allowedPublicRepos[strings.ToLower(repo)] {
-			return model.EventRuleActionAutoPublic
-		}
-		return model.EventRuleActionPrivateReview
-	}
-	if isAllowlistedType && raw.EffectiveVisibility() == "public" {
-		return model.EventRuleActionAutoPublic
 	}
 	return model.EventRuleActionPrivateReview
 }

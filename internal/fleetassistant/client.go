@@ -382,6 +382,60 @@ func isRunActive(res *MessagesResponse, topicID string) bool {
 	return res.ActiveRun != nil || len(res.ActiveRuns) > 0
 }
 
+// ProxyJSON forwards an authenticated JSON HTTP request to Fleet and returns the raw status and body.
+func (c *Client) ProxyJSON(ctx context.Context, method, reqPath string, body []byte) (int, []byte, error) {
+	var bodyReader io.Reader
+	hasBody := len(body) > 0
+	if hasBody {
+		bodyReader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+reqPath, bodyReader)
+	if err != nil {
+		return 0, nil, err
+	}
+	c.applyHeaders(req, hasBody)
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if err != nil {
+		return resp.StatusCode, nil, err
+	}
+	return resp.StatusCode, respBytes, nil
+}
+
+// AssistantStatus fetches Fleet's GET /v1/assistant/status diagnostic snapshot.
+func (c *Client) AssistantStatus(ctx context.Context) (map[string]any, error) {
+	var out map[string]any
+	if err := c.doJSON(ctx, http.MethodGet, "/v1/assistant/status", nil, &out); err != nil {
+		return nil, err
+	}
+	if out == nil {
+		out = map[string]any{}
+	}
+	return out, nil
+}
+
+// TriggerPullSource triggers a named assistant pull source immediately on Fleet.
+func (c *Client) TriggerPullSource(ctx context.Context, name string) (map[string]any, error) {
+	clean := strings.TrimSpace(name)
+	if clean == "" {
+		return nil, errors.New("pull source name is required")
+	}
+	var out map[string]any
+	reqPath := "/v1/assistant/pull-sources/" + url.PathEscape(clean) + "/trigger"
+	if err := c.doJSON(ctx, http.MethodPost, reqPath, map[string]any{}, &out); err != nil {
+		return nil, err
+	}
+	if out == nil {
+		out = map[string]any{}
+	}
+	return out, nil
+}
+
 // ProxyStream forwards Fleet's /v1/assistant/stream SSE endpoint to an HTTP response writer.
 func (c *Client) ProxyStream(ctx context.Context, w http.ResponseWriter, r *http.Request) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/v1/assistant/stream", nil)

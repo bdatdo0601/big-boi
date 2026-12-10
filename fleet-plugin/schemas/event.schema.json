@@ -9,6 +9,8 @@
     "id": { "type": "string", "minLength": 1 },
     "kind": { "type": "string", "minLength": 1 },
     "rawType": { "type": "string" },
+    "displayLabel": { "type": "string" },
+    "displaySource": { "type": "string" },
     "source": { "type": "string", "minLength": 1 },
     "repo": { "type": "string" },
     "repoPrivate": { "type": "boolean" },
@@ -16,6 +18,11 @@
     "subject": { "type": "string" },
     "title": { "type": "string", "minLength": 1 },
     "summary": { "type": "string" },
+    "bullets": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "count": { "type": "integer" },
     "url": { "type": "string" },
     "tags": {
       "type": "array",

@@ -2,6 +2,8 @@ package templates
 
 import (
 	"fmt"
+	"strings"
+
 	"github.com/bdatdo0601/big-boi/internal/model"
 )
 
@@ -78,7 +80,12 @@ templ EventsPage(feed model.PublicEventFeed, cfg SiteConfig) {
 							class="min-w-0 overflow-hidden rounded-lg border border-border bg-card p-4 shadow-sm"
 						>
 							<div class="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-								<span class="min-w-0 truncate font-bold text-primary">{ evt.EffectiveDisplayLabel() } · { evt.EffectiveDisplaySource() }</span>
+								<span class="flex min-w-0 items-center gap-1.5 truncate font-bold text-primary">
+									<span class="truncate">{ evt.EffectiveDisplayLabel() } · { evt.EffectiveDisplaySource() }</span>
+									if evt.Count > 1 {
+										<span class="shrink-0 rounded bg-popover px-1.5 py-0.5 text-[10px] font-semibold text-primary">×{ fmt.Sprintf("%d", evt.Count) }</span>
+									}
+								</span>
 								<time class="shrink-0" datetime={ evt.Timestamp }>{ FormatEventDate(evt.Timestamp) }</time>
 							</div>
 							<h3 class="mt-1 break-words text-base font-semibold text-input [overflow-wrap:anywhere]">
@@ -88,8 +95,15 @@ templ EventsPage(feed model.PublicEventFeed, cfg SiteConfig) {
 									<span>{ evt.Title }</span>
 								}
 							</h3>
-							if evt.Summary != "" {
+							if evt.Summary != "" && !strings.EqualFold(strings.TrimSpace(evt.Summary), strings.TrimSpace(evt.Title)) {
 								<p class="mt-1 break-words text-sm text-input [overflow-wrap:anywhere]">{ evt.Summary }</p>
+							}
+							if len(evt.Bullets) > 0 {
+								<ul class="mt-2 list-disc space-y-1 pl-4 text-xs text-muted-foreground">
+									for _, bullet := range evt.Bullets {
+										<li class="break-words [overflow-wrap:anywhere]">{ bullet }</li>
+									}
+								</ul>
 							}
 						</article>
 					}

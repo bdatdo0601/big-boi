@@ -7,8 +7,8 @@ import (
 )
 
 func TestEvaluateFleetEventNestedPayloadAndPrivateGuardrail(t *testing.T) {
-	// Nested Fleet events.Event shape for allowlisted public release.
-	eval := EvaluateFleetEvent(RawFleetBusEvent{
+	// Strict opt-in: unmatched event defaults to private_review when no explicit rule matches.
+	releaseRaw := RawFleetBusEvent{
 		ID:        42,
 		Type:      "github.release.published",
 		Source:    "github",
@@ -23,7 +23,23 @@ func TestEvaluateFleetEventNestedPayloadAndPrivateGuardrail(t *testing.T) {
 			"url":          "https://github.com/bdatdo0601/fleet/releases/tag/v2.0.0",
 			"visibility":   "public",
 		},
-	}, nil)
+	}
+	defaultEval := EvaluateFleetEvent(releaseRaw, nil)
+	if defaultEval.Action != model.EventRuleActionPrivateReview || defaultEval.Event == nil || defaultEval.Event.Public {
+		t.Fatalf("expected strict opt-in private_review with nil rules, got %+v", defaultEval)
+	}
+
+	eval := EvaluateFleetEvent(releaseRaw, []model.EventRule{
+		{
+			ID:          "r-rel",
+			Name:        "Auto Releases",
+			Enabled:     true,
+			MatchMode:   model.EventRuleMatchModeRegex,
+			TypePattern: `^github\.release\.published$`,
+			Action:      model.EventRuleActionAutoPublic,
+			Priority:    60,
+		},
+	})
 
 	if eval.Action != model.EventRuleActionAutoPublic || eval.Event == nil || !eval.Event.Public {
 		t.Fatalf("expected auto_public release event, got %+v", eval)
@@ -239,9 +255,23 @@ func TestReevaluatePreservesPublishedGitHubRelease(t *testing.T) {
 		Public:      true,
 		Timestamp:   "2026-12-10T10:00:00Z",
 	}
-	evalAllow := ReevaluateEvent(allowlisted, nil)
-	if evalAllow.Action != model.EventRuleActionAutoPublic || evalAllow.Event == nil || !evalAllow.Event.Public {
-		t.Fatalf("expected stored published release for allowlisted repo to remain auto_public, got %+v", evalAllow)
+	evalDefault := ReevaluateEvent(allowlisted, nil)
+	if evalDefault.Action != model.EventRuleActionPrivateReview || evalDefault.Event == nil {
+		t.Fatalf("expected stored published release without matching rule to stay private_review (not ignored), got %+v", evalDefault)
+	}
+
+	relRule := []model.EventRule{{
+		ID:          "r-rel",
+		Name:        "Releases",
+		Enabled:     true,
+		MatchMode:   model.EventRuleMatchModeRegex,
+		TypePattern: `^github\.release(\.published)?$`,
+		Action:      model.EventRuleActionAutoPublic,
+		Priority:    60,
+	}}
+	evalRule := ReevaluateEvent(allowlisted, relRule)
+	if evalRule.Action != model.EventRuleActionAutoPublic || evalRule.Event == nil || !evalRule.Event.Public {
+		t.Fatalf("expected stored published release matching explicit rule to remain auto_public, got %+v", evalRule)
 	}
 
 	otherRepo := allowlisted

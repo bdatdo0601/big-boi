@@ -259,6 +259,27 @@ func (c *AWSS3SyncClient) SyncDirectory(ctx context.Context, localDir, bucketNam
 	return res, nil
 }
 
+// PutObject uploads one live JSON or asset payload directly to S3 with explicit Content-Type and Cache-Control.
+func (c *AWSS3SyncClient) PutObject(ctx context.Context, bucketName, key, contentType, cacheControl string, data []byte) error {
+	if c == nil || c.Client == nil || strings.TrimSpace(bucketName) == "" || bucketName == "UNCONFIGURED" {
+		return nil
+	}
+	if strings.TrimSpace(contentType) == "" {
+		contentType = inferContentType(key)
+	}
+	if strings.TrimSpace(cacheControl) == "" {
+		cacheControl = inferCacheControl(key)
+	}
+	_, err := c.Client.PutObject(ctx, &s3.PutObjectInput{
+		Bucket:       aws.String(bucketName),
+		Key:          aws.String(key),
+		Body:         bytes.NewReader(data),
+		ContentType:  aws.String(contentType),
+		CacheControl: aws.String(cacheControl),
+	})
+	return err
+}
+
 func (c *AWSS3SyncClient) loadPreviousManagedKeys(ctx context.Context, bucket string) map[string]bool {
 	out, err := c.Client.GetObject(ctx, &s3.GetObjectInput{
 		Bucket: aws.String(bucket),

@@ -188,10 +188,9 @@ func TestPublishSiteEndToEnd(t *testing.T) {
 
 func TestProjectFleetEventAllowlist(t *testing.T) {
 	if got := ProjectFleetEvent(RawFleetBusEvent{ID: 1, Type: "github.pr.merged", Repo: "other/private", Title: "secret"}); got != nil {
-		t.Fatalf("expected non-allowlisted repo to be rejected, got %+v", got)
+		t.Fatalf("expected unconfigured PR event to stay private under strict opt-in, got %+v", got)
 	}
-	got := ProjectFleetEvent(RawFleetBusEvent{ID: 2, Type: "github.pr.merged", Repo: "bdatdo0601/big-boi", Title: "Cutover PR"})
-	if got == nil || !got.Public || got.Kind != "github.pr.merged" {
-		t.Fatalf("expected allowlisted repo event to project, got %+v", got)
+	if got := ProjectFleetEvent(RawFleetBusEvent{ID: 2, Type: "github.pr.merged", Repo: "bdatdo0601/big-boi", Title: "Cutover PR"}); got != nil {
+		t.Fatalf("expected unmatched PR event without explicit rule to stay private under strict opt-in, got %+v", got)
 	}
 }

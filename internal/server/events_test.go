@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/bdatdo0601/big-boi/internal/auth"
+	"github.com/bdatdo0601/big-boi/internal/fleetassistant"
 	"github.com/bdatdo0601/big-boi/internal/ingest"
 	"github.com/bdatdo0601/big-boi/internal/model"
 	"github.com/bdatdo0601/big-boi/internal/publish"
@@ -179,12 +181,13 @@ func TestEventPipelineRoutesRulesAppSyncAndBlueskyPull(t *testing.T) {
 		t.Fatalf("expected canonical events envelope and type field in JSON, got %s", recBsky.Body.String())
 	}
 
-	// 6. Delete event and rule.
+	// 6. Delete public event (emits AppSync public.event.removed) and delete rule.
 	recDelEv := httptest.NewRecorder()
 	h.ServeHTTP(recDelEv, httptest.NewRequest(http.MethodDelete, "/api/events/"+privID, nil))
 	if recDelEv.Code != http.StatusOK {
 		t.Fatalf("DELETE /api/events failed: %d", recDelEv.Code)
 	}
+	appSyncSpy.waitCount(t, 3)
 	recDelRule := httptest.NewRecorder()
 	h.ServeHTTP(recDelRule, httptest.NewRequest(http.MethodDelete, "/api/event-rules/rule-bsky", nil))
 	if recDelRule.Code != http.StatusOK {
@@ -331,5 +334,235 @@ func TestEventPipelineRoutesRulesAppSyncAndBlueskyPull(t *testing.T) {
 	}
 	if !foundThought {
 		t.Fatalf("expected auto-promoted published bluesky thought in posts, got %+v", posts)
+	}
+}
+
+type spyLiveS3Sync struct {
+	mu      sync.Mutex
+	objects map[string][]byte
+	notified chan struct{}
+}
+
+func (s *spyLiveS3Sync) SyncDirectory(_ context.Context, _, _ string) (publish.SiteSyncResult, error) {
+	return publish.SiteSyncResult{}, nil
+}
+
+func (s *spyLiveS3Sync) PutObject(_ context.Context, _, key, _, _ string, data []byte) error {
+	s.mu.Lock()
+	if s.objects == nil {
+		s.objects = make(map[string][]byte)
+	}
+	cp := append([]byte(nil), data...)
+	s.objects[key] = cp
+	s.mu.Unlock()
+	if s.notified != nil {
+		select {
+		case s.notified <- struct{}{}:
+		default:
+		}
+	}
+	return nil
+}
+
+func (s *spyLiveS3Sync) waitKey(t *testing.T, key string) []byte {
+	t.Helper()
+	deadline := time.NewTimer(3 * time.Second)
+	defer deadline.Stop()
+	for {
+		s.mu.Lock()
+		val, ok := s.objects[key]
+		s.mu.Unlock()
+		if ok {
+			return val
+		}
+		select {
+		case <-s.notified:
+		case <-deadline.C:
+			t.Fatalf("timed out waiting for S3 PutObject key %q", key)
+		}
+	}
+}
+
+func TestStreamWebhookLiveS3SyncProxyAndBlueskyDiagnostics(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+
+	bskySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"feed": [{
+				"post": {
+					"uri": "at://did:plc:abc/app.bsky.feed.post/3kdiag1",
+					"cid": "ciddiag1",
+					"indexedAt": "2026-12-10T12:00:00Z",
+					"author": {"handle": "diag.bsky.social"},
+					"record": {"text": "Diagnostic Bluesky post", "createdAt": "2026-12-10T12:00:00Z"}
+				}
+			}]
+		}`))
+	}))
+	defer bskySrv.Close()
+
+	// 1. Offline / local mode fallback when FleetAssistant is nil.
+	offlineHandler := NewHandler(Config{
+		Repo: repo,
+		Auth: auth.Config{
+			SessionSecret: "test-secret",
+			DevBypassAuth: true,
+		},
+	})
+	recOffline := httptest.NewRecorder()
+	offlineHandler.ServeHTTP(recOffline, httptest.NewRequest(http.MethodGet, "/api/event-stream", nil))
+	if recOffline.Code != http.StatusOK || !strings.Contains(recOffline.Body.String(), `"available":false`) {
+		t.Fatalf("expected offline available:false response, got %d %s", recOffline.Code, recOffline.Body.String())
+	}
+
+	// 2. Connected Fleet mock + Live S3 PutObject + AppSync spy.
+	var fleetCalls []string
+	var fleetMu sync.Mutex
+	fleetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fleetMu.Lock()
+		fleetCalls = append(fleetCalls, r.Method+" "+r.URL.RequestURI())
+		fleetMu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/plugins/big-boi/event-stream":
+			_, _ = w.Write([]byte(`{"plugin":"big-boi","config":{"exclude_private":true,"rules":[]},"has_override":false,"items":[]}`))
+		case r.Method == http.MethodPut && r.URL.Path == "/v1/plugins/big-boi/event-stream":
+			_, _ = w.Write([]byte(`{"plugin":"big-boi","has_override":true}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/plugins/big-boi/event-stream/preview":
+			_, _ = w.Write([]byte(`{"evaluated":12,"projected":2,"items":[]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/assistant/status":
+			_, _ = w.Write([]byte(`{"inbox":{"enabled":true,"pull_statuses":[{"name":"bluesky","kind":"plugin_pull","interval_minutes":5,"last_item_count":1,"cursor":"cur-1"}]}}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/assistant/pull-sources/bluesky/trigger":
+			_, _ = w.Write([]byte(`{"ok":true,"fetched":1,"ingested":1}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"not found"}`))
+		}
+	}))
+	defer fleetSrv.Close()
+
+	appSyncSpy := &spyAppSyncPublisher{notified: make(chan struct{}, 16)}
+	s3Spy := &spyLiveS3Sync{notified: make(chan struct{}, 16)}
+	h := NewHandler(Config{
+		Repo: repo,
+		Auth: auth.Config{
+			SessionSecret: "test-secret",
+			DevBypassAuth: true,
+		},
+		BlueskyHandle:  "diag.bsky.social",
+		BlueskyBaseURL: bskySrv.URL,
+		FleetAssistant: fleetassistant.NewClient(fleetSrv.URL, "adm-token"),
+		PublishConfig: publish.Config{
+			SiteBucket: "test-public-bucket",
+			S3Sync:     s3Spy,
+			AppSync:    appSyncSpy,
+		},
+	})
+
+	// Upsert Fleet StreamWebhookPayload with display metadata, bullets, and count.
+	upsertBody := `{
+		"op": "upsert",
+		"plugin": "big-boi",
+		"stream_item": {
+			"id": "stream-digest-1",
+			"kind": "code",
+			"rawType": "github.pr.merged",
+			"displayLabel": "Shipped Digest",
+			"displaySource": "GitHub",
+			"source": "github",
+			"repo": "bdatdo0601/big-boi",
+			"title": "Merged 2 PRs in big-boi",
+			"summary": "Live stream + expr filter",
+			"bullets": ["Add expr engine", "Add AppSync delete push"],
+			"count": 2,
+			"url": "https://github.com/bdatdo0601/big-boi/pulls",
+			"ruleId": "public-github-pr-merged",
+			"fleetEventId": 9001,
+			"timestamp": "2026-12-10T12:10:00Z"
+		}
+	}`
+	recUpsert := httptest.NewRecorder()
+	h.ServeHTTP(recUpsert, httptest.NewRequest(http.MethodPost, "/internal/fleet-events", strings.NewReader(upsertBody)))
+	if recUpsert.Code != http.StatusOK || !strings.Contains(recUpsert.Body.String(), `"livePublished":true`) {
+		t.Fatalf("stream upsert failed: %d %s", recUpsert.Code, recUpsert.Body.String())
+	}
+	appSyncSpy.waitCount(t, 1)
+
+	stored, err := repo.GetEvent(ctx, "stream-digest-1")
+	if err != nil || stored == nil || stored.DisplayLabel != "Shipped Digest" || len(stored.Bullets) != 2 || stored.Count != 2 {
+		t.Fatalf("unexpected stored stream event: %+v err=%v", stored, err)
+	}
+
+	page0 := s3Spy.waitKey(t, "data/events/page-0.json")
+	if !bytes.Contains(page0, []byte(`"Shipped Digest"`)) || !bytes.Contains(page0, []byte(`"Add AppSync delete push"`)) {
+		t.Fatalf("expected live S3 page-0.json to include formatted digest event, got %s", string(page0))
+	}
+
+	// Demote via PATCH /api/events/{id} -> emits public.event.removed.
+	recDemote := httptest.NewRecorder()
+	h.ServeHTTP(recDemote, httptest.NewRequest(http.MethodPatch, "/api/events/stream-digest-1", strings.NewReader(`{"public":false}`)))
+	if recDemote.Code != http.StatusOK {
+		t.Fatalf("demote PATCH failed: %d %s", recDemote.Code, recDemote.Body.String())
+	}
+	appSyncSpy.waitCount(t, 2)
+
+	// Re-promote and delete via StreamWebhookPayload op="delete" -> emits public.event and then public.event.removed.
+	recReup := httptest.NewRecorder()
+	h.ServeHTTP(recReup, httptest.NewRequest(http.MethodPost, "/internal/fleet-events", strings.NewReader(upsertBody)))
+	if recReup.Code != http.StatusOK {
+		t.Fatalf("re-upsert failed: %d", recReup.Code)
+	}
+	appSyncSpy.waitCount(t, 3)
+
+	recDel := httptest.NewRecorder()
+	h.ServeHTTP(recDel, httptest.NewRequest(http.MethodPost, "/internal/fleet-events", strings.NewReader(`{"op":"delete","plugin":"big-boi","item_id":"stream-digest-1"}`)))
+	if recDel.Code != http.StatusOK || !strings.Contains(recDel.Body.String(), `"deleted":true`) {
+		t.Fatalf("stream delete failed: %d %s", recDel.Code, recDel.Body.String())
+	}
+	appSyncSpy.waitCount(t, 4)
+	lastPayload, _ := json.Marshal(appSyncSpy.events[3])
+	if !strings.Contains(string(lastPayload), `"kind":"public.event.removed"`) || !strings.Contains(string(lastPayload), `"id":"stream-digest-1"`) {
+		t.Fatalf("expected AppSync public.event.removed payload, got %s", string(lastPayload))
+	}
+
+	// Proxy routes: GET /api/event-stream, PUT /api/event-stream?replay=true, POST /api/event-stream/preview.
+	recStreamGet := httptest.NewRecorder()
+	h.ServeHTTP(recStreamGet, httptest.NewRequest(http.MethodGet, "/api/event-stream", nil))
+	if recStreamGet.Code != http.StatusOK || !strings.Contains(recStreamGet.Body.String(), `"available":true`) {
+		t.Fatalf("GET /api/event-stream failed: %d %s", recStreamGet.Code, recStreamGet.Body.String())
+	}
+	recStreamPut := httptest.NewRecorder()
+	h.ServeHTTP(recStreamPut, httptest.NewRequest(http.MethodPut, "/api/event-stream?replay=true", strings.NewReader(`{"rules":[]}`)))
+	if recStreamPut.Code != http.StatusOK || !strings.Contains(recStreamPut.Body.String(), `"has_override":true`) {
+		t.Fatalf("PUT /api/event-stream failed: %d %s", recStreamPut.Code, recStreamPut.Body.String())
+	}
+	recStreamPreview := httptest.NewRecorder()
+	h.ServeHTTP(recStreamPreview, httptest.NewRequest(http.MethodPost, "/api/event-stream/preview", strings.NewReader(`{"rules":[]}`)))
+	if recStreamPreview.Code != http.StatusOK || !strings.Contains(recStreamPreview.Body.String(), `"evaluated":12`) {
+		t.Fatalf("POST /api/event-stream/preview failed: %d %s", recStreamPreview.Code, recStreamPreview.Body.String())
+	}
+
+	// Bluesky status and manual trigger endpoints.
+	recBskyStatus := httptest.NewRecorder()
+	h.ServeHTTP(recBskyStatus, httptest.NewRequest(http.MethodGet, "/api/events/bluesky/status", nil))
+	if recBskyStatus.Code != http.StatusOK ||
+		!strings.Contains(recBskyStatus.Body.String(), `"handle":"diag.bsky.social"`) ||
+		!strings.Contains(recBskyStatus.Body.String(), `"cursor":"cur-1"`) {
+		t.Fatalf("GET /api/events/bluesky/status failed: %d %s", recBskyStatus.Code, recBskyStatus.Body.String())
+	}
+
+	recBskyPull := httptest.NewRecorder()
+	h.ServeHTTP(recBskyPull, httptest.NewRequest(http.MethodPost, "/api/events/bluesky/pull", nil))
+	if recBskyPull.Code != http.StatusOK ||
+		!strings.Contains(recBskyPull.Body.String(), `"directCount":1`) ||
+		!strings.Contains(recBskyPull.Body.String(), `"fleetTriggered":true`) {
+		t.Fatalf("POST /api/events/bluesky/pull failed: %d %s", recBskyPull.Code, recBskyPull.Body.String())
 	}
 }
