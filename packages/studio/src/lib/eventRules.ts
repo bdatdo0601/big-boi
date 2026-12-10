@@ -96,6 +96,48 @@ export function escapeRegexLiteral(raw: string): string {
   return raw.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+export function buildTypeRuleId(eventType: string): string {
+  const slug = eventType
+    .trim()
+    .toLowerCase()
+    .replaceAll(/[^a-z0-9._-]+/g, "-")
+    .replaceAll(/^-+|-+$/g, "");
+
+  return `rule-type-${slug || "default"}`;
+}
+
+export function findExactTypeRule(
+  rules: readonly EventRule[],
+  eventType: string,
+): EventRule | null {
+  const targetId = buildTypeRuleId(eventType);
+  const exactRegex = `^${escapeRegexLiteral(eventType)}$`.toLowerCase();
+  const exactLiteral = eventType.trim().toLowerCase();
+
+  for (const rule of rules) {
+    if (rule.id === targetId) {
+      return rule;
+    }
+
+    const hasOtherFilters =
+      Boolean(rule.source?.trim()) ||
+      Boolean(rule.repo?.trim()) ||
+      Boolean(rule.titlePattern?.trim());
+
+    if (hasOtherFilters) {
+      continue;
+    }
+
+    const pat = (rule.typePattern ?? "").trim().toLowerCase();
+
+    if (pat === exactRegex || pat === exactLiteral) {
+      return rule;
+    }
+  }
+
+  return null;
+}
+
 function parseFieldMatcher(
   pattern: string,
   forceRegex: boolean,

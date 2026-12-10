@@ -29,7 +29,9 @@ import {
   type EventRulesReapplySummary,
 } from "../api/schema.js";
 import {
+  buildTypeRuleId,
   escapeRegexLiteral,
+  findExactTypeRule,
   groupEventsByType,
   matchesRuleDraft,
   RULE_PRESETS,
@@ -43,8 +45,14 @@ export interface EventCuratorViewProps {
   readonly rules: readonly EventRule[];
   readonly onEventsChange: (events: CuratedEvent[]) => void;
   readonly onRulesChange: (rules: EventRule[]) => void;
-  readonly onRefreshAll: () => Promise<void>;
+  readonly onRefreshEvents: () => Promise<void>;
+  readonly onLocalEventMutation: () => void;
   readonly onToast: (message: string) => void;
+}
+
+interface InlineStateFields {
+  readonly events?: readonly CuratedEvent[] | undefined;
+  readonly rules?: readonly EventRule[] | undefined;
 }
 
 interface RuleFormState {
@@ -136,7 +144,16 @@ function collectRuleBadges(rule: EventRule): string[] {
 }
 
 export function EventCuratorView(props: EventCuratorViewProps): React.ReactElement {
-  const { events, rules, onRulesChange, onRefreshAll, onToast } = props;
+  const {
+    events,
+    rules,
+    onEventsChange,
+    onRulesChange,
+    onRefreshEvents,
+    onLocalEventMutation,
+    onToast,
+  } = props;
+
   const [busyId, setBusyId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [reapplying, setReapplying] = useState(false);
@@ -243,11 +260,22 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
     });
   }
 
+  async function applyInlineOrRefresh(res: InlineStateFields): Promise<void> {
+    if (res.events !== undefined && res.rules !== undefined) {
+      onEventsChange([...res.events]);
+      onRulesChange([...res.rules]);
+
+      return;
+    }
+
+    await onRefreshEvents();
+  }
+
   async function handleRefresh(): Promise<void> {
     setRefreshing(true);
 
     try {
-      await onRefreshAll();
+      await onRefreshEvents();
     } finally {
       setRefreshing(false);
     }
@@ -255,11 +283,13 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
 
   async function handleReapplyAll(): Promise<void> {
     setReapplying(true);
+    onLocalEventMutation();
 
     try {
       const summary = await reapplyEventRules();
 
-      await onRefreshAll();
+      onLocalEventMutation();
+      await applyInlineOrRefresh(summary);
       onToast(formatReapplyMessage("Re-applied filter rules", summary));
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Failed to re-apply filter rules.");
@@ -314,10 +344,13 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
       };
 
       if (editingRuleId !== null) {
+        onLocalEventMutation();
         const res = await updateEventRule(editingRuleId, payload, ruleForm.applyOnSave);
 
+        onLocalEventMutation();
+
         if (res.reapply !== undefined) {
-          await onRefreshAll();
+          await applyInlineOrRefresh(res);
           onToast(formatReapplyMessage(`Updated "${res.rule.name}"`, res.reapply));
         } else {
           const next: EventRule[] = [];
@@ -332,10 +365,13 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
 
         setEditingRuleId(null);
       } else {
+        onLocalEventMutation();
         const res = await createEventRule(payload, ruleForm.applyOnSave);
 
+        onLocalEventMutation();
+
         if (res.reapply !== undefined) {
-          await onRefreshAll();
+          await applyInlineOrRefresh(res);
           onToast(formatReapplyMessage(`Saved "${res.rule.name}"`, res.reapply));
         } else {
           onRulesChange([res.rule, ...rules]);
@@ -353,23 +389,43 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
 
   async function handleQuickTypeRule(eventType: string, action: EventRuleAction): Promise<void> {
     setBusyId(`type:${eventType}`);
+    onLocalEventMutation();
 
     try {
       const verb = action === "auto_public" ? "Auto-publish" : "Ignore";
+      const existing = findExactTypeRule(rules, eventType);
+      const priority = action === "ignore" ? 80 : 60;
+      const typePattern = `^${escapeRegexLiteral(eventType)}$`;
 
-      const res = await createEventRule(
-        {
-          name: `${verb} ${eventType}`,
-          enabled: true,
-          priority: action === "ignore" ? 80 : 60,
-          matchMode: "regex",
-          typePattern: `^${escapeRegexLiteral(eventType)}$`,
-          action,
-        },
-        true,
-      );
+      const res =
+        existing !== null
+          ? await updateEventRule(
+              existing.id,
+              {
+                name: `${verb} ${eventType}`,
+                enabled: true,
+                priority,
+                matchMode: "regex",
+                typePattern,
+                action,
+              },
+              true,
+            )
+          : await createEventRule(
+              {
+                id: buildTypeRuleId(eventType),
+                name: `${verb} ${eventType}`,
+                enabled: true,
+                priority,
+                matchMode: "regex",
+                typePattern,
+                action,
+              },
+              true,
+            );
 
-      await onRefreshAll();
+      onLocalEventMutation();
+      await applyInlineOrRefresh(res);
 
       if (res.reapply !== undefined) {
         onToast(formatReapplyMessage(`Saved rule for ${eventType}`, res.reapply));
@@ -385,11 +441,13 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
 
   async function handleToggleRuleEnabled(rule: EventRule): Promise<void> {
     setBusyId(rule.id);
+    onLocalEventMutation();
 
     try {
       const res = await updateEventRule(rule.id, { enabled: !rule.enabled }, true);
 
-      await onRefreshAll();
+      onLocalEventMutation();
+      await applyInlineOrRefresh(res);
 
       if (res.reapply !== undefined) {
         onToast(
@@ -408,16 +466,19 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
 
   async function handleDeleteRule(rule: EventRule): Promise<void> {
     setBusyId(rule.id);
+    onLocalEventMutation();
 
     try {
       const res = await deleteEventRule(rule.id, true);
+
+      onLocalEventMutation();
 
       if (editingRuleId === rule.id) {
         setEditingRuleId(null);
         setRuleForm(INITIAL_RULE_FORM);
       }
 
-      await onRefreshAll();
+      await applyInlineOrRefresh(res);
 
       if (res.reapply !== undefined) {
         onToast(formatReapplyMessage(`Deleted "${rule.name}"`, res.reapply));

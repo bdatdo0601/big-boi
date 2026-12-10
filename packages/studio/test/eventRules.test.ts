@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import type { CuratedEvent, EventRule } from "../src/api/schema.js";
 import {
+  buildTypeRuleId,
   escapeRegexLiteral,
+  findExactTypeRule,
   groupEventsByType,
   matchesRuleDraft,
   validateRulePatterns,
@@ -118,5 +120,36 @@ describe("Studio eventRules helpers", () => {
     expect(groups[0]?.matchingRules[0]?.name).toBe("Auto Merged PRs");
     expect(groups[1]?.eventType).toBe("bluesky.post");
     expect(escapeRegexLiteral("github.pr.merged")).toBe("github\\.pr\\.merged");
+  });
+
+  it("resolves deterministic quick-type rule IDs and finds existing exact-type rules", () => {
+    const id = buildTypeRuleId("github.pr.merged");
+
+    expect(id).toBe("rule-type-github.pr.merged");
+
+    const rules: readonly EventRule[] = [
+      {
+        id: "rule-repo-specific",
+        name: "Repo PRs",
+        enabled: true,
+        matchMode: "regex",
+        typePattern: "^github\\.pr\\.merged$",
+        repo: "bdatdo0601/fleet",
+        action: "auto_public",
+        tags: [],
+      },
+      {
+        id: "rule-exact-pr",
+        name: "Auto PRs",
+        enabled: true,
+        matchMode: "regex",
+        typePattern: "^github\\.pr\\.merged$",
+        action: "auto_public",
+        tags: [],
+      },
+    ];
+
+    expect(findExactTypeRule(rules, "github.pr.merged")?.id).toBe("rule-exact-pr");
+    expect(findExactTypeRule(rules, "github.push")).toBeNull();
   });
 });

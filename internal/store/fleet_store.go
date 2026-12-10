@@ -13,16 +13,22 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
+const fleetTokenCacheTTL = 30 * time.Second
+
 // FleetStore persists documents via Fleet's /v1/plugins/{name}/store HTTP API.
 type FleetStore struct {
-	baseURL    string
-	pluginName string
-	adminToken string
-	tokenFile  string
-	httpClient *http.Client
+	baseURL       string
+	pluginName    string
+	adminToken    string
+	tokenFile     string
+	httpClient    *http.Client
+	tokenMu       sync.RWMutex
+	cachedToken   string
+	tokenLoadedAt time.Time
 }
 
 // NewFleetStore creates a Fleet Plugin Store client.
@@ -41,12 +47,20 @@ func NewFleetStore(fleetAPIURL, pluginName, adminToken string) *FleetStore {
 			tokenFile = filepath.Join(home, ".fleet", "admin.token")
 		}
 	}
+	transport := &http.Transport{
+		MaxIdleConns:        32,
+		MaxIdleConnsPerHost: 16,
+		IdleConnTimeout:     90 * time.Second,
+	}
 	return &FleetStore{
 		baseURL:    base,
 		pluginName: name,
 		adminToken: strings.TrimSpace(adminToken),
 		tokenFile:  tokenFile,
-		httpClient: &http.Client{Timeout: 15 * time.Second},
+		httpClient: &http.Client{
+			Timeout:   15 * time.Second,
+			Transport: transport,
+		},
 	}
 }
 
@@ -57,11 +71,27 @@ func (f *FleetStore) resolveAdminToken() string {
 	if env := strings.TrimSpace(os.Getenv("FLEET_ADMIN_TOKEN")); env != "" {
 		return env
 	}
-	if f.tokenFile != "" {
-		if raw, err := os.ReadFile(f.tokenFile); err == nil {
-			if tok := strings.TrimSpace(string(raw)); tok != "" {
-				return tok
-			}
+	if f.tokenFile == "" {
+		return ""
+	}
+	f.tokenMu.RLock()
+	if f.cachedToken != "" && time.Since(f.tokenLoadedAt) < fleetTokenCacheTTL {
+		tok := f.cachedToken
+		f.tokenMu.RUnlock()
+		return tok
+	}
+	f.tokenMu.RUnlock()
+
+	f.tokenMu.Lock()
+	defer f.tokenMu.Unlock()
+	if f.cachedToken != "" && time.Since(f.tokenLoadedAt) < fleetTokenCacheTTL {
+		return f.cachedToken
+	}
+	if raw, err := os.ReadFile(f.tokenFile); err == nil {
+		if tok := strings.TrimSpace(string(raw)); tok != "" {
+			f.cachedToken = tok
+			f.tokenLoadedAt = time.Now()
+			return tok
 		}
 	}
 	return ""

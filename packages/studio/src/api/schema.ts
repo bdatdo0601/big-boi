@@ -324,16 +324,6 @@ export const EventRuleMatchModeSchema = z.enum(["glob", "regex"]);
 
 export type EventRuleMatchMode = z.infer<typeof EventRuleMatchModeSchema>;
 
-export const EventRulesReapplySummarySchema = z.object({
-  evaluated: z.number(),
-  promoted: z.number(),
-  demoted: z.number(),
-  deleted: z.number(),
-  unchanged: z.number(),
-});
-
-export type EventRulesReapplySummary = z.infer<typeof EventRulesReapplySummarySchema>;
-
 export const CuratedEventSchema = z.object({
   id: z.string().min(1),
   kind: z.string().min(1),
@@ -381,3 +371,15 @@ export const EventRuleSchema = z.object({
 });
 
 export type EventRule = z.infer<typeof EventRuleSchema>;
+
+export const EventRulesReapplySummarySchema = z.object({
+  evaluated: z.number(),
+  promoted: z.number(),
+  demoted: z.number(),
+  deleted: z.number(),
+  unchanged: z.number(),
+  events: z.array(CuratedEventSchema).optional(),
+  rules: z.array(EventRuleSchema).optional(),
+});
+
+export type EventRulesReapplySummary = z.infer<typeof EventRulesReapplySummarySchema>;

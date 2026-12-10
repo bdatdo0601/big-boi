@@ -9,7 +9,7 @@ import {
   Rocket,
   ScrollText,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   getAuthStatus,
@@ -64,6 +64,47 @@ export function App() {
   const [events, setEvents] = useState<PublicEvent[]>([]);
   const [curatedEvents, setCuratedEvents] = useState<CuratedEvent[]>([]);
   const [eventRules, setEventRules] = useState<EventRule[]>([]);
+  const suppressEventsSseUntilRef = useRef<number>(0);
+
+  const applyCuratedEventsUpdate = useCallback((nextCurated: CuratedEvent[]) => {
+    setCuratedEvents(nextCurated);
+    const nextPreview: PublicEvent[] = [];
+
+    for (const ev of nextCurated) {
+      if (!ev.public) {
+        continue;
+      }
+
+      nextPreview.push({
+        id: ev.id,
+        type: ev.kind,
+        source: ev.source,
+        title: ev.title,
+        summary: ev.summary,
+        url: ev.url,
+        tags: ev.tags,
+        timestamp: ev.timestamp,
+      });
+    }
+
+    setEvents(nextPreview);
+  }, []);
+
+  const markLocalEventMutation = useCallback(() => {
+    suppressEventsSseUntilRef.current = Date.now() + 1500;
+  }, []);
+
+  const refreshEventsOnly = useCallback(async () => {
+    const [nextEvents, nextCuratedEvents, nextEventRules] = await Promise.all([
+      listPublicEventsPreview(),
+      listCuratedEvents(),
+      listEventRules(),
+    ]);
+
+    setEvents(nextEvents);
+    setCuratedEvents(nextCuratedEvents);
+    setEventRules(nextEventRules);
+  }, []);
 
   const refreshAll = useCallback(async () => {
     const [
@@ -112,6 +153,23 @@ export function App() {
       return;
     }
 
+    let sseEventsTimer: ReturnType<typeof setTimeout> | null = null;
+
+    function handleEventsSse(): void {
+      if (Date.now() < suppressEventsSseUntilRef.current) {
+        return;
+      }
+
+      if (sseEventsTimer !== null) {
+        clearTimeout(sseEventsTimer);
+      }
+
+      sseEventsTimer = setTimeout(() => {
+        sseEventsTimer = null;
+        void refreshEventsOnly();
+      }, 250);
+    }
+
     const source = new EventSource("/api/sse");
     source.addEventListener("ready", () => setSseConnected(true));
     source.addEventListener("post.updated", () => void refreshAll());
@@ -120,12 +178,18 @@ export function App() {
     source.addEventListener("portfolio.updated", () => void refreshAll());
     source.addEventListener("resume.generated", () => void refreshAll());
     source.addEventListener("site.published", () => void refreshAll());
-    source.addEventListener("event.projected", () => void refreshAll());
-    source.addEventListener("event.deleted", () => void refreshAll());
+    source.addEventListener("event.projected", handleEventsSse);
+    source.addEventListener("event.deleted", handleEventsSse);
     source.onerror = () => setSseConnected(false);
 
-    return () => source.close();
-  }, [auth, refreshAll]);
+    return () => {
+      if (sseEventsTimer !== null) {
+        clearTimeout(sseEventsTimer);
+      }
+
+      source.close();
+    };
+  }, [auth, refreshAll, refreshEventsOnly]);
 
   const embedContext = useMemo<StudioEmbedContext>(() => {
     const origin =
@@ -416,9 +480,10 @@ export function App() {
           <EventCuratorView
             events={curatedEvents}
             rules={eventRules}
-            onEventsChange={setCuratedEvents}
+            onEventsChange={applyCuratedEventsUpdate}
             onRulesChange={setEventRules}
-            onRefreshAll={refreshAll}
+            onRefreshEvents={refreshEventsOnly}
+            onLocalEventMutation={markLocalEventMutation}
             onToast={(message) => setStatusBanner(message)}
           />
         )}
