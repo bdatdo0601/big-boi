@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Play, Plus, RefreshCw, RotateCcw, Save, Trash2, VolumeX } from "lucide-react";
+import { Pencil, Play, Plus, RefreshCw, RotateCcw, Save, Trash2, VolumeX, X } from "lucide-react";
 
 import {
   getFleetEventStream,
@@ -15,10 +15,16 @@ import type {
   FleetStreamRule,
 } from "../api/schema.js";
 
+const PROMOTE_THOUGHT_TAG = "promote:thought";
+
 export interface FleetStreamPanelProps {
   readonly onRefreshEvents: () => Promise<void>;
   readonly onToast: (message: string) => void;
+  readonly onAvailabilityChange?: ((available: boolean) => void) | undefined;
+  readonly className?: string | undefined;
 }
+
+type StreamSubTab = "rules" | "mutes";
 
 interface DraftStreamRule {
   readonly name: string;
@@ -31,7 +37,90 @@ interface DraftStreamRule {
   readonly aggregate: boolean;
   readonly groupBy: string;
   readonly allowPrivate: boolean;
+  readonly promoteToThought: boolean;
+  readonly extraTags: readonly string[] | undefined;
 }
+
+interface StreamPreset {
+  readonly id: string;
+  readonly label: string;
+  readonly draft: DraftStreamRule;
+}
+
+const STREAM_PRESETS: readonly StreamPreset[] = [
+  {
+    id: "pr-merged",
+    label: "Merged PRs",
+    draft: {
+      name: "Merged Pull Requests",
+      action: "allow",
+      expr: "type in ['github.pr.merged', 'github.pull_request.merged'] && !repo_private",
+      label: "Merged PR",
+      source: "GitHub",
+      publicKind: "code",
+      priority: "100",
+      aggregate: false,
+      groupBy: "",
+      allowPrivate: false,
+      promoteToThought: false,
+      extraTags: undefined,
+    },
+  },
+  {
+    id: "releases",
+    label: "Releases",
+    draft: {
+      name: "GitHub Releases",
+      action: "allow",
+      expr: "type in ['github.release', 'github.release.published'] && !repo_private",
+      label: "Release",
+      source: "GitHub",
+      publicKind: "release",
+      priority: "95",
+      aggregate: false,
+      groupBy: "",
+      allowPrivate: false,
+      promoteToThought: false,
+      extraTags: undefined,
+    },
+  },
+  {
+    id: "bluesky-thought",
+    label: "Bluesky → Thought",
+    draft: {
+      name: "Bluesky Posts",
+      action: "allow",
+      expr: "type == 'bluesky.post'",
+      label: "Post",
+      source: "Bluesky",
+      publicKind: "post",
+      priority: "90",
+      aggregate: false,
+      groupBy: "",
+      allowPrivate: false,
+      promoteToThought: true,
+      extraTags: undefined,
+    },
+  },
+  {
+    id: "blog-posts",
+    label: "Blog Posts",
+    draft: {
+      name: "Published Posts",
+      action: "allow",
+      expr: "type == 'bigboi.post.published'",
+      label: "Published",
+      source: "Blog",
+      publicKind: "post",
+      priority: "85",
+      aggregate: false,
+      groupBy: "",
+      allowPrivate: false,
+      promoteToThought: false,
+      extraTags: undefined,
+    },
+  },
+];
 
 const INITIAL_DRAFT_RULE: DraftStreamRule = {
   name: "",
@@ -44,6 +133,8 @@ const INITIAL_DRAFT_RULE: DraftStreamRule = {
   aggregate: false,
   groupBy: "",
   allowPrivate: false,
+  promoteToThought: false,
+  extraTags: undefined,
 };
 
 interface DraftMute {
@@ -64,14 +155,62 @@ function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}`;
 }
 
+function hasPromoteThoughtTag(tags: readonly string[] | undefined): boolean {
+  if (tags === undefined) {
+    return false;
+  }
+
+  for (const tag of tags) {
+    if (tag.trim().toLowerCase() === PROMOTE_THOUGHT_TAG) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function stripPromoteThoughtTag(tags: readonly string[] | undefined): string[] {
+  const out: string[] = [];
+
+  if (tags === undefined) {
+    return out;
+  }
+
+  for (const tag of tags) {
+    const trimmed = tag.trim();
+
+    if (trimmed.length > 0 && trimmed.toLowerCase() !== PROMOTE_THOUGHT_TAG) {
+      out.push(trimmed);
+    }
+  }
+
+  return out;
+}
+
+function mergeRuleTags(
+  baseTags: readonly string[] | undefined,
+  promoteToThought: boolean,
+): string[] | undefined {
+  const nextTags = stripPromoteThoughtTag(baseTags);
+
+  if (promoteToThought) {
+    nextTags.push(PROMOTE_THOUGHT_TAG);
+  }
+
+  return nextTags.length > 0 ? nextTags : undefined;
+}
+
 export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactElement | null {
-  const { onRefreshEvents, onToast } = props;
+  const { onRefreshEvents, onToast, onAvailabilityChange, className } = props;
 
   const [streamData, setStreamData] = useState<FleetStreamResponse | null>(null);
   const [draftConfig, setDraftConfig] = useState<FleetStreamConfig | null>(null);
   const [preview, setPreview] = useState<FleetStreamPreview | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [subTab, setSubTab] = useState<StreamSubTab>("rules");
+  const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
   const [draftRule, setDraftRule] = useState<DraftStreamRule>(INITIAL_DRAFT_RULE);
   const [draftMute, setDraftMute] = useState<DraftMute>(INITIAL_DRAFT_MUTE);
 
@@ -81,16 +220,19 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
     try {
       const res = await getFleetEventStream();
       setStreamData(res);
+      onAvailabilityChange?.(res.available);
 
       if (res.available && res.config !== undefined) {
         setDraftConfig(res.config);
+        setDirty(false);
       }
     } catch (err) {
+      onAvailabilityChange?.(false);
       onToast(err instanceof Error ? err.message : "Failed to load Fleet expr stream.");
     } finally {
       setLoading(false);
     }
-  }, [onToast]);
+  }, [onAvailabilityChange, onToast]);
 
   useEffect(() => {
     void loadStream();
@@ -131,6 +273,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
         setDraftConfig(res.config);
       }
 
+      setDirty(false);
       setPreview(null);
       await onRefreshEvents();
 
@@ -161,6 +304,9 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
         setDraftConfig(res.config);
       }
 
+      setDirty(false);
+      setEditingRuleId(null);
+      setDraftRule(INITIAL_DRAFT_RULE);
       setPreview(null);
       await onRefreshEvents();
       onToast("Reset Fleet stream override back to manifest defaults.");
@@ -171,7 +317,31 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
     }
   }
 
-  function addDraftRule(e: React.FormEvent): void {
+  function startEditRule(rule: FleetStreamRule): void {
+    setSubTab("rules");
+    setEditingRuleId(rule.id);
+    setDraftRule({
+      name: rule.name,
+      action: rule.action,
+      expr: rule.expr,
+      label: rule.label ?? "",
+      source: rule.source ?? "",
+      publicKind: rule.public_kind ?? "",
+      priority: String(rule.priority),
+      aggregate: rule.aggregate,
+      groupBy: rule.group_by ?? "",
+      allowPrivate: rule.allow_private,
+      promoteToThought: hasPromoteThoughtTag(rule.tags),
+      extraTags: stripPromoteThoughtTag(rule.tags),
+    });
+  }
+
+  function cancelEditRule(): void {
+    setEditingRuleId(null);
+    setDraftRule(INITIAL_DRAFT_RULE);
+  }
+
+  function saveDraftRule(e: React.FormEvent): void {
     e.preventDefault();
 
     if (draftConfig === null) {
@@ -189,6 +359,41 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
 
     const parsedPriority = Number.parseInt(draftRule.priority, 10);
 
+    const ruleTags = mergeRuleTags(draftRule.extraTags, draftRule.promoteToThought);
+
+    if (editingRuleId !== null) {
+      const nextRules: FleetStreamRule[] = [];
+
+      for (const existing of draftConfig.rules) {
+        if (existing.id === editingRuleId) {
+          nextRules.push({
+            id: existing.id,
+            name: cleanName,
+            enabled: existing.enabled,
+            priority: Number.isFinite(parsedPriority) ? parsedPriority : 50,
+            action: draftRule.action,
+            expr: cleanExpr,
+            allow_private: draftRule.allowPrivate,
+            public_kind: draftRule.publicKind.trim() || undefined,
+            label: draftRule.label.trim() || undefined,
+            source: draftRule.source.trim() || undefined,
+            aggregate: draftRule.aggregate,
+            group_by: draftRule.groupBy.trim() || undefined,
+            tags: ruleTags,
+          });
+        } else {
+          nextRules.push(existing);
+        }
+      }
+
+      setDraftConfig({ ...draftConfig, rules: nextRules });
+      setEditingRuleId(null);
+      setDraftRule(INITIAL_DRAFT_RULE);
+      setDirty(true);
+
+      return;
+    }
+
     const nextRule: FleetStreamRule = {
       id: makeId("rule"),
       name: cleanName,
@@ -202,7 +407,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
       source: draftRule.source.trim() || undefined,
       aggregate: draftRule.aggregate,
       group_by: draftRule.groupBy.trim() || undefined,
-      tags: undefined,
+      tags: ruleTags,
     };
 
     setDraftConfig({
@@ -210,6 +415,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
       rules: [nextRule, ...draftConfig.rules],
     });
     setDraftRule(INITIAL_DRAFT_RULE);
+    setDirty(true);
   }
 
   function toggleRuleEnabled(id: string): void {
@@ -228,6 +434,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
     }
 
     setDraftConfig({ ...draftConfig, rules: nextRules });
+    setDirty(true);
   }
 
   function removeRule(id: string): void {
@@ -243,7 +450,13 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
       }
     }
 
+    if (editingRuleId === id) {
+      setEditingRuleId(null);
+      setDraftRule(INITIAL_DRAFT_RULE);
+    }
+
     setDraftConfig({ ...draftConfig, rules: nextRules });
+    setDirty(true);
   }
 
   function addDraftMute(e: React.FormEvent): void {
@@ -276,6 +489,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
       mutes: [nextMute, ...currentMutes],
     });
     setDraftMute(INITIAL_DRAFT_MUTE);
+    setDirty(true);
   }
 
   function removeMute(id: string): void {
@@ -292,12 +506,15 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
     }
 
     setDraftConfig({ ...draftConfig, mutes: nextMutes });
+    setDirty(true);
   }
 
   if (loading) {
     return (
-      <div className="rounded-lg border border-border bg-card p-3 text-xs text-muted-foreground">
-        Loading Fleet `expr` stream configuration...
+      <div
+        className={`rounded-lg border border-border bg-card p-3 text-xs text-muted-foreground ${className ?? ""}`}
+      >
+        Loading Fleet <code>expr</code> stream configuration...
       </div>
     );
   }
@@ -325,7 +542,9 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
   const mutes = draftConfig.mutes ?? [];
 
   return (
-    <section className="space-y-3 rounded-lg border border-border bg-card p-4 shadow-md">
+    <section
+      className={`min-w-0 space-y-3 overflow-hidden rounded-lg border border-border bg-card p-4 shadow-md ${className ?? ""}`}
+    >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -333,9 +552,14 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
             <span className="rounded border border-border bg-popover px-1.5 py-0.5 text-[10px] font-semibold text-input">
               {streamData.has_override ? "Override Active" : "Manifest Defaults"}
             </span>
+            {dirty && (
+              <span className="rounded border border-primary/60 bg-popover px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                Unsaved changes
+              </span>
+            )}
           </div>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Filter, mute, coalesce bursts, and format public fields on Fleet before delivery.
+            Filter, mute, coalesce bursts, format labels, and auto-promote Thoughts on Fleet.
           </p>
         </div>
 
@@ -372,6 +596,52 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
         </div>
       </div>
 
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex items-center gap-1 rounded border border-border bg-popover/60 p-0.5 text-[11px]">
+          <button
+            type="button"
+            onClick={() => setSubTab("rules")}
+            className={`rounded px-2.5 py-1 font-semibold ${
+              subTab === "rules"
+                ? "bg-muted text-primary"
+                : "text-muted-foreground hover:text-primary"
+            }`}
+          >
+            Rules ({String(draftConfig.rules.length)})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab("mutes")}
+            className={`inline-flex items-center gap-1 rounded px-2.5 py-1 font-semibold ${
+              subTab === "mutes"
+                ? "bg-muted text-primary"
+                : "text-muted-foreground hover:text-primary"
+            }`}
+          >
+            <VolumeX className="h-3 w-3" />
+            Mutes ({String(mutes.length)})
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1">
+          <span className="text-[11px] font-semibold text-muted-foreground">Presets:</span>
+          {STREAM_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => {
+                setSubTab("rules");
+                setEditingRuleId(null);
+                setDraftRule(preset.draft);
+              }}
+              className="rounded border border-border bg-popover px-2 py-0.5 text-[11px] font-medium text-popover-foreground hover:border-primary hover:text-primary"
+            >
+              + {preset.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {categories.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
           <span className="font-semibold text-muted-foreground">Observed Fleet Bus:</span>
@@ -379,13 +649,14 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
             <button
               key={`${cat.source}:${cat.type}`}
               type="button"
-              onClick={() =>
+              onClick={() => {
+                setSubTab("rules");
                 setDraftRule({
                   ...draftRule,
                   name: draftRule.name || `${cat.source} ${cat.type}`,
                   expr: `type == '${cat.type}' && !repo_private`,
-                })
-              }
+                });
+              }}
               className="rounded border border-border bg-popover px-2 py-0.5 font-mono text-[10px] text-popover-foreground hover:border-primary hover:text-primary"
             >
               {cat.type} ({String(cat.count)})
@@ -394,13 +665,25 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-        <div className="space-y-2 rounded border border-border bg-popover/40 p-3 text-xs">
-          <p className="font-semibold text-input">
-            Stream Rules ({String(draftConfig.rules.length)})
-          </p>
+      {subTab === "rules" ? (
+        <div className="space-y-3 text-xs">
+          <form onSubmit={saveDraftRule} className="space-y-2 rounded border border-border p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-input">
+                {editingRuleId !== null ? "Edit Stream Rule" : "New Stream Rule"}
+              </span>
+              {editingRuleId !== null && (
+                <button
+                  type="button"
+                  onClick={cancelEditRule}
+                  className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-0.5 text-[11px] text-popover-foreground hover:border-primary"
+                >
+                  <X className="h-3 w-3" />
+                  Cancel Edit
+                </button>
+              )}
+            </div>
 
-          <form onSubmit={addDraftRule} className="space-y-2 rounded border border-border p-2">
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               <input
                 type="text"
@@ -431,6 +714,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
                 className="rounded border border-border bg-popover px-2 py-1 text-xs text-popover-foreground"
               />
             </div>
+
             <input
               type="text"
               placeholder="expr filter (e.g. type == 'github.pr.merged' && !repo_private)"
@@ -438,6 +722,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
               onChange={(e) => setDraftRule({ ...draftRule, expr: e.target.value })}
               className="w-full rounded border border-border bg-popover px-2 py-1 font-mono text-[11px] text-popover-foreground"
             />
+
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               <input
                 type="text"
@@ -468,8 +753,9 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
                 className="rounded border border-border bg-popover px-2 py-1 font-mono text-[11px] text-popover-foreground"
               />
             </div>
+
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
                 <label className="inline-flex items-center gap-1">
                   <input
                     type="checkbox"
@@ -486,65 +772,96 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
                   />
                   Allow private
                 </label>
+                <label className="inline-flex items-center gap-1">
+                  <input
+                    type="checkbox"
+                    checked={draftRule.promoteToThought}
+                    onChange={(e) =>
+                      setDraftRule({ ...draftRule, promoteToThought: e.target.checked })
+                    }
+                  />
+                  Auto-promote to Thought
+                </label>
               </div>
               <button
                 type="submit"
-                className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-1 text-[11px] font-semibold text-popover-foreground hover:border-primary"
+                className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2.5 py-1 text-[11px] font-semibold text-popover-foreground hover:border-primary"
               >
                 <Plus className="h-3 w-3" />
-                Add Rule
+                {editingRuleId !== null ? "Update Rule" : "Add Rule"}
               </button>
             </div>
           </form>
 
-          <div className="max-h-56 space-y-1.5 overflow-y-auto">
-            {draftConfig.rules.map((r) => (
-              <div
-                key={r.id}
-                className="flex items-start justify-between gap-2 rounded border border-border bg-background/60 p-2"
-              >
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <div className="flex flex-wrap items-center gap-1.5">
+          <div className="max-h-72 space-y-1.5 overflow-y-auto">
+            {draftConfig.rules.map((r) => {
+              const promotesThought = hasPromoteThoughtTag(r.tags);
+
+              return (
+                <div
+                  key={r.id}
+                  className="flex items-start justify-between gap-2 rounded border border-border bg-background/60 p-2.5"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => toggleRuleEnabled(r.id)}
+                        className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+                          r.enabled
+                            ? "border-success text-success"
+                            : "border-border text-muted-foreground"
+                        }`}
+                      >
+                        {r.enabled ? r.action : "paused"}
+                      </button>
+                      <span className="truncate font-semibold text-input">{r.name}</span>
+                      {r.label && (
+                        <span className="rounded bg-popover px-1 py-0.5 text-[10px] text-muted-foreground">
+                          {r.label}
+                        </span>
+                      )}
+                      {r.aggregate && (
+                        <span className="rounded bg-popover px-1 py-0.5 text-[10px] text-primary">
+                          digest
+                        </span>
+                      )}
+                      {promotesThought && (
+                        <span className="rounded border border-primary/50 bg-popover px-1 py-0.5 text-[10px] text-primary">
+                          → Thought
+                        </span>
+                      )}
+                    </div>
+                    <p className="break-all font-mono text-[10px] text-muted-foreground">
+                      {r.expr}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
                     <button
                       type="button"
-                      onClick={() => toggleRuleEnabled(r.id)}
-                      className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
-                        r.enabled
-                          ? "border-success text-success"
-                          : "border-border text-muted-foreground"
-                      }`}
+                      aria-label={`Edit ${r.name}`}
+                      onClick={() => startEditRule(r)}
+                      className="rounded border border-border bg-popover p-1 text-popover-foreground hover:border-primary"
                     >
-                      {r.enabled ? r.action : "paused"}
+                      <Pencil className="h-3 w-3" />
                     </button>
-                    <span className="truncate font-semibold text-input">{r.name}</span>
-                    {r.aggregate && (
-                      <span className="rounded bg-popover px-1 py-0.5 text-[10px] text-primary">
-                        digest
-                      </span>
-                    )}
+                    <button
+                      type="button"
+                      aria-label={`Remove ${r.name}`}
+                      onClick={() => removeRule(r.id)}
+                      className="rounded border border-border bg-popover p-1 text-destructive hover:border-destructive"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
                   </div>
-                  <p className="break-all font-mono text-[10px] text-muted-foreground">{r.expr}</p>
                 </div>
-                <button
-                  type="button"
-                  aria-label={`Remove ${r.name}`}
-                  onClick={() => removeRule(r.id)}
-                  className="shrink-0 rounded border border-border bg-popover p-1 text-destructive hover:border-destructive"
-                >
-                  <Trash2 className="h-3 w-3" />
-                </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
-
-        <div className="space-y-2 rounded border border-border bg-popover/40 p-3 text-xs">
-          <div className="flex items-center gap-1.5">
-            <VolumeX className="h-3.5 w-3.5 text-primary" />
-            <p className="font-semibold text-input">Mutes ({String(mutes.length)})</p>
-          </div>
-
-          <form onSubmit={addDraftMute} className="space-y-2 rounded border border-border p-2">
+      ) : (
+        <div className="space-y-3 text-xs">
+          <form onSubmit={addDraftMute} className="space-y-2 rounded border border-border p-3">
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <input
                 type="text"
@@ -586,7 +903,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
             </div>
           </form>
 
-          <div className="max-h-36 space-y-1.5 overflow-y-auto">
+          <div className="max-h-60 space-y-1.5 overflow-y-auto">
             {mutes.length === 0 ? (
               <p className="text-[11px] text-muted-foreground">No stream mutes configured.</p>
             ) : (
@@ -616,27 +933,27 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
               ))
             )}
           </div>
-
-          {preview !== null && (
-            <div className="space-y-1.5 rounded border border-primary/40 bg-background/80 p-2">
-              <p className="text-[11px] font-semibold text-primary">
-                Preview: {String(preview.projected)} projected from {String(preview.evaluated)} bus
-                events
-              </p>
-              <div className="max-h-32 space-y-1 overflow-y-auto">
-                {preview.items.slice(0, 5).map((item) => (
-                  <div key={item.id} className="truncate text-[11px] text-input">
-                    <span className="font-semibold text-primary">
-                      {item.displayLabel ?? item.kind}:
-                    </span>{" "}
-                    {item.title}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
         </div>
-      </div>
+      )}
+
+      {preview !== null && (
+        <div className="space-y-1.5 rounded border border-primary/40 bg-background/80 p-2.5 text-xs">
+          <p className="text-[11px] font-semibold text-primary">
+            Preview: {String(preview.projected)} projected from {String(preview.evaluated)} bus
+            events
+          </p>
+          <div className="max-h-32 space-y-1 overflow-y-auto">
+            {preview.items.slice(0, 5).map((item) => (
+              <div key={item.id} className="truncate text-[11px] text-input">
+                <span className="font-semibold text-primary">
+                  {item.displayLabel ?? item.kind}:
+                </span>{" "}
+                {item.title}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </section>
   );
 }

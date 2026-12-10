@@ -2664,6 +2664,8 @@ func (s *liveEventsSyncer) Schedule() {
 	})
 }
 
+const promoteThoughtStreamTag = "promote:thought"
+
 type fleetStreamWebhookItem struct {
 	ID            string   `json:"id"`
 	Kind          string   `json:"kind"`
@@ -2749,6 +2751,19 @@ func handleStreamWebhookEnvelope(
 	rawType := cmp.Or(strings.TrimSpace(si.RawType), kind)
 	src := cmp.Or(strings.TrimSpace(si.Repo), strings.TrimSpace(si.Source), "fleet")
 
+	shouldPromoteThought := false
+	var cleanTags []string
+	for _, t := range si.Tags {
+		trimmedTag := strings.TrimSpace(t)
+		if strings.EqualFold(trimmedTag, promoteThoughtStreamTag) {
+			shouldPromoteThought = true
+			continue
+		}
+		if trimmedTag != "" {
+			cleanTags = append(cleanTags, trimmedTag)
+		}
+	}
+
 	evt := model.Event{
 		ID:             itemID,
 		Kind:           kind,
@@ -2765,7 +2780,7 @@ func handleStreamWebhookEnvelope(
 		Bullets:        si.Bullets,
 		Count:          si.Count,
 		URL:            strings.TrimSpace(si.URL),
-		Tags:           si.Tags,
+		Tags:           cleanTags,
 		Public:         true,
 		RuleAction:     model.EventRuleActionAutoPublic,
 		RuleID:         strings.TrimSpace(si.RuleID),
@@ -2774,25 +2789,25 @@ func handleStreamWebhookEnvelope(
 		Timestamp:      ts,
 	}
 
-	rules, rErr := cfg.Repo.ListEventRules(r.Context())
-	shouldPromoteThought := false
-	if rErr == nil && len(rules) > 0 {
-		repoPrivate := evt.RepoPrivate
-		eval := publish.EvaluateFleetEvent(publish.RawFleetBusEvent{
-			ID:          si.FleetEventID,
-			Type:        rawType,
-			Source:      si.Source,
-			Actor:       si.Actor,
-			Subject:     si.Subject,
-			Title:       si.Title,
-			Summary:     si.Summary,
-			URL:         si.URL,
-			Repo:        si.Repo,
-			RepoPrivate: &repoPrivate,
-			Tags:        si.Tags,
-			Timestamp:   ts,
-		}, rules)
-		shouldPromoteThought = eval.PromoteToThought
+	if !shouldPromoteThought {
+		if rules, rErr := cfg.Repo.ListEventRules(r.Context()); rErr == nil && len(rules) > 0 {
+			repoPrivate := evt.RepoPrivate
+			eval := publish.EvaluateFleetEvent(publish.RawFleetBusEvent{
+				ID:          si.FleetEventID,
+				Type:        rawType,
+				Source:      si.Source,
+				Actor:       si.Actor,
+				Subject:     si.Subject,
+				Title:       si.Title,
+				Summary:     si.Summary,
+				URL:         si.URL,
+				Repo:        si.Repo,
+				RepoPrivate: &repoPrivate,
+				Tags:        cleanTags,
+				Timestamp:   ts,
+			}, rules)
+			shouldPromoteThought = eval.PromoteToThought
+		}
 	}
 
 	saved, err := cfg.Repo.UpsertEvent(r.Context(), evt)

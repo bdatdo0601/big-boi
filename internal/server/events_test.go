@@ -566,3 +566,74 @@ func TestStreamWebhookLiveS3SyncProxyAndBlueskyDiagnostics(t *testing.T) {
 		t.Fatalf("POST /api/events/bluesky/pull failed: %d %s", recBskyPull.Code, recBskyPull.Body.String())
 	}
 }
+
+func TestStreamWebhookPromoteThoughtTag(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+
+	h := NewHandler(Config{
+		Repo: repo,
+		Auth: auth.Config{
+			SessionSecret: "test-secret",
+			DevBypassAuth: true,
+		},
+	})
+
+	payload := `{
+		"op": "upsert",
+		"plugin": "big-boi",
+		"stream_item": {
+			"id": "stream-bsky-thought-1",
+			"kind": "post",
+			"rawType": "bluesky.post",
+			"displayLabel": "Post",
+			"displaySource": "Bluesky",
+			"source": "bluesky",
+			"title": "Short note from Bluesky",
+			"summary": "Short note from Bluesky with full detail",
+			"url": "https://bsky.app/profile/diag.bsky.social/post/3ktag",
+			"tags": ["bluesky", "promote:thought"],
+			"ruleId": "public-bluesky-post",
+			"fleetEventId": 9002,
+			"timestamp": "2026-12-10T12:20:00Z"
+		}
+	}`
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/internal/fleet-events", strings.NewReader(payload)))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"promotedPostId":"post-evt-`) {
+		t.Fatalf("expected auto-promoted thought from promote:thought tag, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	ev, err := repo.GetEvent(ctx, "stream-bsky-thought-1")
+	if err != nil || ev == nil {
+		t.Fatalf("expected stored stream event, got %+v err=%v", ev, err)
+	}
+	for _, tag := range ev.Tags {
+		if tag == promoteThoughtStreamTag {
+			t.Fatalf("internal control tag %q leaked into stored event tags: %+v", promoteThoughtStreamTag, ev.Tags)
+		}
+	}
+	if len(ev.Tags) != 1 || ev.Tags[0] != "bluesky" {
+		t.Fatalf("expected remaining public tag [bluesky], got %+v", ev.Tags)
+	}
+
+	posts, err := repo.ListPosts(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, p := range posts {
+		if p.Kind == "thought" && p.Source == "bluesky" && p.Published && strings.Contains(p.Body, "full detail") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected published bluesky thought post, got %+v", posts)
+	}
+}
