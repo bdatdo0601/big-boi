@@ -1,7 +1,9 @@
 import { execFile } from "node:child_process";
 import * as fs from "node:fs/promises";
+import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
+import { z } from "zod";
 import { CloudFrontClient, CreateInvalidationCommand } from "@aws-sdk/client-cloudfront";
 import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { DeleteMessageCommand, ReceiveMessageCommand, SQSClient } from "@aws-sdk/client-sqs";
@@ -88,13 +90,58 @@ async function pathExists(targetPath: string): Promise<boolean> {
   }
 }
 
+const ExecErrorStderrSchema = z.object({
+  stderr: z.union([z.string(), z.instanceof(Buffer)]).optional(),
+});
+
+function buildChildPathEnv(basePath: string | undefined): string {
+  const extraDirs = [
+    path.dirname(process.execPath),
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    path.join(os.homedir(), ".local", "share", "pnpm"),
+  ];
+
+  const existing = (basePath ?? "").split(path.delimiter).filter((p) => p.length > 0);
+  const merged = new Set<string>([...extraDirs, ...existing]);
+
+  return Array.from(merged).join(path.delimiter);
+}
+
+async function runPnpmCommand(
+  args: readonly string[],
+  env: NodeJS.ProcessEnv,
+  label: string,
+): Promise<void> {
+  try {
+    await execFileAsync("pnpm", [...args], {
+      env,
+      maxBuffer: 16 * 1024 * 1024,
+    });
+  } catch (error) {
+    const parsed = ExecErrorStderrSchema.safeParse(error);
+
+    const rawStderr =
+      parsed.success && parsed.data.stderr !== undefined ? String(parsed.data.stderr).trim() : "";
+
+    const baseMsg = error instanceof Error ? error.message : String(error);
+    const snippet = rawStderr.length > 0 ? `: ${rawStderr.slice(-600)}` : "";
+
+    throw new Error(`${label} failed (${baseMsg})${snippet}`, { cause: error });
+  }
+}
+
 export function createAstroSiteBuilder(
   webPackageDir: string,
   extraEnv?: Readonly<Record<string, string | undefined>>,
 ): SiteBuilder {
   return {
     async build(bundleDir: string): Promise<string> {
-      const childEnv: NodeJS.ProcessEnv = { ...process.env, BIGBOI_BUNDLE_DIR: bundleDir };
+      const childEnv: NodeJS.ProcessEnv = {
+        ...process.env,
+        BIGBOI_BUNDLE_DIR: bundleDir,
+        PATH: buildChildPathEnv(process.env["PATH"]),
+      };
 
       if (extraEnv !== undefined) {
         for (const [k, v] of Object.entries(extraEnv)) {
@@ -113,20 +160,33 @@ export function createAstroSiteBuilder(
           ? candidateRoot
           : webPackageDir;
 
-        await execFileAsync(
-          "pnpm",
-          ["--dir", installRoot, "install", "--filter", "@big-boi/web...", "--frozen-lockfile"],
-          {
-            env: childEnv,
-            maxBuffer: 16 * 1024 * 1024,
-          },
-        );
+        try {
+          await runPnpmCommand(
+            ["--dir", installRoot, "install", "--filter", "@big-boi/web...", "--frozen-lockfile"],
+            childEnv,
+            "pnpm web install (--frozen-lockfile)",
+          );
+        } catch (frozenError) {
+          console.warn(
+            "Frozen-lockfile web install failed; retrying with --no-frozen-lockfile",
+            frozenError,
+          );
+          await runPnpmCommand(
+            [
+              "--dir",
+              installRoot,
+              "install",
+              "--filter",
+              "@big-boi/web...",
+              "--no-frozen-lockfile",
+            ],
+            childEnv,
+            "pnpm web install (--no-frozen-lockfile)",
+          );
+        }
       }
 
-      await execFileAsync("pnpm", ["--dir", webPackageDir, "build"], {
-        env: childEnv,
-        maxBuffer: 16 * 1024 * 1024,
-      });
+      await runPnpmCommand(["--dir", webPackageDir, "build"], childEnv, "pnpm web build");
 
       return path.join(webPackageDir, "dist");
     },

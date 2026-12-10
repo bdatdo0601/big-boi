@@ -1,3 +1,6 @@
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
 import {
   FleetPluginEventEnvelopeSchema,
   PublicEventSchema,
@@ -136,20 +139,62 @@ export function projectFleetEventsToPublic(
   return { projected, lastCursor: maxId };
 }
 
+async function resolveFleetAdminToken(explicitToken?: string): Promise<string | undefined> {
+  const provided = explicitToken?.trim() ?? process.env["FLEET_ADMIN_TOKEN"]?.trim();
+
+  if (provided !== undefined && provided.length > 0) {
+    return provided;
+  }
+
+  const tokenFile =
+    process.env["FLEET_ADMIN_TOKEN_FILE"]?.trim() ||
+    path.join(process.env["HOME"] ?? os.homedir(), ".fleet", "admin.token");
+
+  try {
+    const raw = (await fs.readFile(tokenFile, "utf8")).trim();
+
+    return raw.length > 0 ? raw : undefined;
+  } catch (error) {
+    console.debug(`Fleet admin token not read at ${tokenFile}`, error);
+
+    return undefined;
+  }
+}
+
 export function createHttpFleetEventEmitter(
   fleetApiUrl: string,
   fetchFn: typeof fetch = fetch,
+  adminToken?: string,
 ): FleetEventEmitter {
   const normalizedUrl = fleetApiUrl.replace(/\/+$/, "");
 
   return {
     async emit(envelope: FleetPluginEventEnvelope): Promise<void> {
       const validated = FleetPluginEventEnvelopeSchema.parse(envelope);
+      const token = await resolveFleetAdminToken(adminToken);
 
-      const response = await fetchFn(`${normalizedUrl}/api/events`, {
+      const headers =
+        token !== undefined
+          ? {
+              "content-type": "application/json",
+              "X-Fleet-Admin-Token": token,
+            }
+          : {
+              "content-type": "application/json",
+            };
+
+      const response = await fetchFn(`${normalizedUrl}/v1/events`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(validated),
+        headers,
+        body: JSON.stringify({
+          type: validated.type,
+          source: validated.source,
+          subject: validated.subject,
+          severity: validated.severity,
+          title: validated.title,
+          dedupe_key: validated.dedupeKey,
+          payload: validated.payload,
+        }),
       });
 
       if (!response.ok) {

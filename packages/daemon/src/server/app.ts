@@ -136,15 +136,14 @@ const MIME_BY_EXTENSION = new Map<string, string>([
   [".ico", "image/x-icon"],
 ]);
 
+const DATBDO_ORIGIN_RE = /^https:\/\/([a-z0-9-]+\.)?datbdo\.com$/i;
+
 function applyMeshCorsHeaders(c: Context, originHeader: string | undefined): void {
-  const allowedOrigin =
-    originHeader === "https://datbdo.com" ||
-    originHeader === "https://reference.datbdo.com" ||
-    originHeader === "https://docs.datbdo.com" ||
-    originHeader === "https://blogs.datbdo.com" ||
-    originHeader === "http://localhost:4321"
-      ? originHeader
-      : "https://datbdo.com";
+  const isAllowedOrigin =
+    originHeader !== undefined &&
+    (originHeader === "http://localhost:4321" || DATBDO_ORIGIN_RE.test(originHeader));
+
+  const allowedOrigin = isAllowedOrigin ? originHeader : "https://datbdo.com";
 
   c.header("Access-Control-Allow-Origin", allowedOrigin);
   c.header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
@@ -675,15 +674,22 @@ export function createBigBoiDaemonApp(config: DaemonAppConfig): Hono {
   });
 
   app.post("/api/publish", async (c) => {
-    const outcome = await publishPublicSite({
-      ...config.publishDefaults,
-      repo: config.repo,
-      fleetEmitter: config.fleetEmitter,
-    });
+    try {
+      const outcome = await publishPublicSite({
+        ...config.publishDefaults,
+        repo: config.repo,
+        fleetEmitter: config.fleetEmitter,
+      });
 
-    sseBroker.publish("site.published", JSON.stringify(outcome));
+      sseBroker.publish("site.published", JSON.stringify(outcome));
 
-    return c.json(outcome);
+      return c.json(outcome);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error("Publish public site failed", error);
+
+      return c.json({ error: message }, 500);
+    }
   });
 
   if (config.studioDistDir !== undefined) {

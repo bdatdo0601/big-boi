@@ -144,7 +144,8 @@
   },
   "edge": {
     "subdomain": "bigboi",
-    "exposure": "mesh_only"
+    "exposure": "mesh_only",
+    "frame_ancestors": ["https://datbdo.com", "https://*.datbdo.com"]
   },
   "mcp": {
     "url": "http://127.0.0.1:7810/mcp",

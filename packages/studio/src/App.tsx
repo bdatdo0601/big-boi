@@ -44,6 +44,7 @@ export function App() {
   const [sseConnected, setSseConnected] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [statusBanner, setStatusBanner] = useState<string>("");
+  const [statusError, setStatusError] = useState<string>("");
 
   const [posts, setPosts] = useState<PostDocument[]>([]);
   const [portfolio, setPortfolio] = useState<MasterPortfolio | null>(null);
@@ -101,13 +102,17 @@ export function App() {
 
   async function handlePublish() {
     setPublishing(true);
+    setStatusBanner("");
+    setStatusError("");
 
     try {
       const outcome = await publishSiteNow();
       setStatusBanner(
-        `Published ${String(outcome.bundle.exportedPosts)} posts, ${String(outcome.bundle.exportedDocs)} docs, ${String(outcome.bundle.exportedReferences)} refs.`,
+        `Published ${String(outcome.bundle.exportedPosts)} posts, ${String(outcome.bundle.exportedDocs)} docs, ${String(outcome.bundle.exportedReferences)} refs (${String(outcome.uploadedFiles)} files${outcome.invalidated ? ", CloudFront invalidated" : ""}).`,
       );
       await refreshAll();
+    } catch (error) {
+      setStatusError(error instanceof Error ? error.message : String(error));
     } finally {
       setPublishing(false);
     }
@@ -237,6 +242,11 @@ export function App() {
         {statusBanner.length > 0 && (
           <div className="break-words rounded border border-emerald-700 bg-emerald-950/60 px-3 py-2 text-xs text-emerald-200 [overflow-wrap:anywhere]">
             {statusBanner}
+          </div>
+        )}
+        {statusError.length > 0 && (
+          <div className="break-words rounded border border-rose-700 bg-rose-950/60 px-3 py-2 text-xs text-rose-200 [overflow-wrap:anywhere]">
+            {statusError}
           </div>
         )}
 

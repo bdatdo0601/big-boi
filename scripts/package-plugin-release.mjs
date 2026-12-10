@@ -113,7 +113,12 @@ async function main() {
   const webWs = path.join(runtimeDir, "web-workspace");
   await fs.mkdir(path.join(webWs, "packages"), { recursive: true });
 
-  for (const rootFile of ["package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml"]) {
+  for (const rootFile of [
+    "package.json",
+    "pnpm-workspace.yaml",
+    "pnpm-lock.yaml",
+    "tsconfig.base.json",
+  ]) {
     await fs.copyFile(path.join(repoRoot, rootFile), path.join(webWs, rootFile));
   }
 

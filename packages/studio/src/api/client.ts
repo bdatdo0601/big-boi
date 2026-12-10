@@ -75,6 +75,10 @@ export function resolvePostBadge(post: PostDocument): PostBadge {
   return { label: "Draft", tone: "slate" };
 }
 
+const ApiErrorBodySchema = z.object({
+  error: z.string().optional(),
+});
+
 async function fetchJson<T>(url: string, schema: z.ZodType<T>, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
     credentials: "include",
@@ -82,7 +86,19 @@ async function fetchJson<T>(url: string, schema: z.ZodType<T>, init?: RequestIni
   });
 
   if (!response.ok) {
-    throw new Error(`Request ${url} failed (${String(response.status)})`);
+    let detail = "";
+
+    try {
+      const parsedErr = ApiErrorBodySchema.safeParse(await response.json());
+
+      if (parsedErr.success && parsedErr.data.error !== undefined) {
+        detail = `: ${parsedErr.data.error}`;
+      }
+    } catch {
+      detail = "";
+    }
+
+    throw new Error(`Request ${url} failed (${String(response.status)})${detail}`);
   }
 
   return schema.parse(await response.json());

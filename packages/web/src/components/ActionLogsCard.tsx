@@ -32,15 +32,15 @@ function AnimatedEventRow(props: AnimatedEventRowProps) {
   return (
     <animated.div
       style={springStyle}
-      className="flex items-center gap-3 rounded-lg border border-input/40 bg-muted px-4 py-3 text-left text-input shadow-sm"
+      className="flex min-w-0 items-center gap-3 overflow-hidden rounded-lg border border-input/40 bg-muted px-4 py-3 text-left text-input shadow-sm"
     >
       <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-border bg-popover text-primary">
         <Terminal className="h-4 w-4" />
       </div>
 
       <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2 text-sm font-medium">
-          <span className="rounded bg-popover px-1.5 py-0.5 text-xs font-bold text-primary">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm font-medium">
+          <span className="shrink-0 rounded bg-popover px-1.5 py-0.5 text-xs font-bold text-primary">
             {props.evt.source}
           </span>
           {props.evt.url !== undefined ? (
@@ -48,13 +48,13 @@ function AnimatedEventRow(props: AnimatedEventRowProps) {
               href={props.evt.url}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 font-bold text-input underline hover:text-primary"
+              className="inline-flex min-w-0 max-w-full items-center gap-1 font-bold text-input underline hover:text-primary"
             >
               <span className="truncate">{props.evt.title}</span>
               <ExternalLink className="h-3 w-3 shrink-0" />
             </a>
           ) : (
-            <span className="truncate font-semibold">{props.evt.title}</span>
+            <span className="block truncate font-semibold">{props.evt.title}</span>
           )}
         </div>
         <p className="mt-0.5 text-xs italic text-muted-foreground">

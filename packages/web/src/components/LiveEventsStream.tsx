@@ -187,12 +187,17 @@ export function LiveEventsStream(props: LiveEventsStreamProps) {
 
       <div className="space-y-2">
         {filtered.map((evt) => (
-          <article key={evt.id} className="rounded-lg border border-border bg-card p-4 shadow-sm">
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span className="font-bold text-primary">{evt.type}</span>
-              <time dateTime={evt.timestamp}>{evt.timestamp.slice(0, 16).replace("T", " ")}</time>
+          <article
+            key={evt.id}
+            className="min-w-0 overflow-hidden rounded-lg border border-border bg-card p-4 shadow-sm"
+          >
+            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span className="min-w-0 truncate font-bold text-primary">{evt.type}</span>
+              <time className="shrink-0" dateTime={evt.timestamp}>
+                {evt.timestamp.slice(0, 16).replace("T", " ")}
+              </time>
             </div>
-            <h3 className="mt-1 text-base font-semibold text-input">
+            <h3 className="mt-1 break-words text-base font-semibold text-input [overflow-wrap:anywhere]">
               {evt.url !== undefined ? (
                 <a
                   href={evt.url}
@@ -206,7 +211,11 @@ export function LiveEventsStream(props: LiveEventsStreamProps) {
                 evt.title
               )}
             </h3>
-            {evt.summary !== undefined && <p className="mt-1 text-sm text-input">{evt.summary}</p>}
+            {evt.summary !== undefined && (
+              <p className="mt-1 break-words text-sm text-input [overflow-wrap:anywhere]">
+                {evt.summary}
+              </p>
+            )}
           </article>
         ))}
       </div>

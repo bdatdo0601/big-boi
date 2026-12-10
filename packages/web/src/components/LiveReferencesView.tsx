@@ -356,7 +356,7 @@ export function LiveReferencesView(props: LiveReferencesViewProps) {
           setDragOverTarget(null);
         }}
         title={ref.description ?? ref.note ?? ref.url ?? ref.title}
-        className={`inline-flex max-w-full items-center gap-2 rounded-2xl bg-secondary px-3 py-2 text-left text-secondary-foreground shadow-lg transition-all ${
+        className={`inline-flex min-w-0 max-w-full items-center gap-2 overflow-hidden rounded-2xl bg-secondary px-3 py-2 text-left text-secondary-foreground shadow-lg transition-all ${
           isDragged ? "opacity-45 ring-2 ring-primary" : "opacity-100"
         }`}
       >
@@ -436,7 +436,7 @@ export function LiveReferencesView(props: LiveReferencesViewProps) {
           setDragOverTarget((prev) => (prev === `tag:${node.rawTag}` ? null : prev));
         }}
         onDrop={(e) => handleDropOnTag(node.rawTag, e)}
-        className={`rounded-lg py-1 transition-colors ${
+        className={`min-w-0 max-w-full rounded-lg py-1 transition-colors ${
           depth > 0 ? "border-l-2 pl-4" : ""
         } ${isOver ? "border-primary bg-popover/40 ring-1 ring-primary" : "border-border"}`}
       >
@@ -448,13 +448,13 @@ export function LiveReferencesView(props: LiveReferencesViewProps) {
         </div>
 
         {node.references.length > 0 && (
-          <div className="mb-4 flex flex-wrap gap-2.5">
+          <div className="mb-4 flex min-w-0 max-w-full flex-wrap gap-2.5">
             {node.references.map((ref) => renderReferencePill(ref, node.rawTag, false))}
           </div>
         )}
 
         {node.children.length > 0 && (
-          <div className="mt-2 flex flex-wrap items-start gap-6">
+          <div className="mt-2 flex min-w-0 max-w-full flex-wrap items-start gap-6">
             {node.children.map((child) => renderTreeNode(child, depth + 1))}
           </div>
         )}
@@ -546,7 +546,7 @@ export function LiveReferencesView(props: LiveReferencesViewProps) {
       )}
 
       {activeTab === "tags" && treeView ? (
-        <div className="space-y-8 rounded-lg bg-card p-6 shadow-xl">
+        <div className="min-w-0 space-y-8 overflow-hidden rounded-lg bg-card p-6 shadow-xl">
           {treeData.tagless.length > 0 && (
             <div
               onDragOver={(e) => {
@@ -555,7 +555,7 @@ export function LiveReferencesView(props: LiveReferencesViewProps) {
               }}
               onDragLeave={() => setDragOverTarget((prev) => (prev === "tagless" ? null : prev))}
               onDrop={(e) => handleDropOnTag("", e)}
-              className={`rounded-lg border-l-2 border-border pl-4 ${
+              className={`min-w-0 max-w-full rounded-lg border-l-2 border-border pl-4 ${
                 dragOverTarget === "tagless" ? "bg-popover/40 ring-1 ring-primary" : ""
               }`}
             >
@@ -567,18 +567,18 @@ export function LiveReferencesView(props: LiveReferencesViewProps) {
                   ({String(treeData.tagless.length)})
                 </span>
               </div>
-              <div className="flex flex-wrap gap-2.5">
+              <div className="flex min-w-0 max-w-full flex-wrap gap-2.5">
                 {treeData.tagless.map((ref) => renderReferencePill(ref, "", false))}
               </div>
             </div>
           )}
 
-          <div className="flex flex-wrap items-start gap-8">
+          <div className="flex min-w-0 max-w-full flex-wrap items-start gap-8">
             {treeData.nodes.map((node) => renderTreeNode(node, 0))}
           </div>
         </div>
       ) : (
-        <div className="flex flex-wrap items-start gap-3 rounded-lg bg-card p-6 shadow-xl">
+        <div className="flex min-w-0 flex-wrap items-start gap-3 overflow-hidden rounded-lg bg-card p-6 shadow-xl">
           {(activeTab === "recent" ? sortedRecent : filtered).map((ref) =>
             renderReferencePill(ref, "flat", true),
           )}

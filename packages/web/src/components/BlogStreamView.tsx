@@ -127,7 +127,7 @@ function BlogMasonryCard(props: { readonly post: PublicPost }) {
 
   if (igShortcode !== undefined) {
     return (
-      <article className="rounded-xl bg-popover p-4 text-left shadow-2xl transition-transform hover:-translate-y-0.5">
+      <article className="min-w-0 overflow-hidden rounded-xl bg-popover p-4 text-left shadow-2xl transition-transform hover:-translate-y-0.5">
         <div className="mb-3 overflow-hidden rounded-lg border border-border bg-white shadow-sm">
           <iframe
             src={`https://www.instagram.com/p/${igShortcode}/embed/captioned/`}
@@ -157,7 +157,7 @@ function BlogMasonryCard(props: { readonly post: PublicPost }) {
 
   if (post.frontmatter.source === "x") {
     return (
-      <article className="rounded-xl bg-popover p-5 text-left shadow-2xl transition-transform hover:-translate-y-0.5">
+      <article className="min-w-0 overflow-hidden rounded-xl bg-popover p-5 text-left shadow-2xl transition-transform hover:-translate-y-0.5">
         <a
           href={post.frontmatter.externalUrl ?? internalHref}
           target={post.frontmatter.externalUrl !== undefined ? "_blank" : undefined}
@@ -165,10 +165,12 @@ function BlogMasonryCard(props: { readonly post: PublicPost }) {
           className="block space-y-3"
         >
           <div className="space-y-1.5">
-            <h4 className="text-xl font-bold text-muted-foreground">{post.frontmatter.title}</h4>
+            <h4 className="break-words text-xl font-bold text-muted-foreground [overflow-wrap:anywhere]">
+              {post.frontmatter.title}
+            </h4>
             <time className="block text-sm text-muted-foreground">{formattedDate}</time>
           </div>
-          <blockquote className="my-2 whitespace-pre-wrap border-l-4 border-primary pl-3 text-sm italic text-input">
+          <blockquote className="my-2 break-words whitespace-pre-wrap border-l-4 border-primary pl-3 text-sm italic text-input [overflow-wrap:anywhere]">
             {post.bodyMdx.trim().length > 0 ? post.bodyMdx : post.frontmatter.summary}
           </blockquote>
           <h5 className="text-base font-bold text-success">Go to Twitter</h5>
@@ -185,7 +187,7 @@ function BlogMasonryCard(props: { readonly post: PublicPost }) {
   const isExternal = targetHref !== internalHref;
 
   return (
-    <article className="rounded-xl bg-popover p-5 text-left shadow-2xl transition-transform hover:-translate-y-0.5">
+    <article className="min-w-0 overflow-hidden rounded-xl bg-popover p-5 text-left shadow-2xl transition-transform hover:-translate-y-0.5">
       <a
         href={targetHref}
         target={isExternal ? "_blank" : undefined}
@@ -193,7 +195,9 @@ function BlogMasonryCard(props: { readonly post: PublicPost }) {
         className="block space-y-4"
       >
         <div className="space-y-1.5">
-          <h4 className="text-xl font-bold text-muted-foreground">{post.frontmatter.title}</h4>
+          <h4 className="break-words text-xl font-bold text-muted-foreground [overflow-wrap:anywhere]">
+            {post.frontmatter.title}
+          </h4>
           <time className="block text-sm text-muted-foreground">{formattedDate}</time>
         </div>
 
@@ -206,7 +210,7 @@ function BlogMasonryCard(props: { readonly post: PublicPost }) {
           />
         )}
 
-        <blockquote className="my-2 border-l-4 border-primary pl-3 text-sm italic text-input">
+        <blockquote className="my-2 break-words border-l-4 border-primary pl-3 text-sm italic text-input [overflow-wrap:anywhere]">
           {post.frontmatter.summary !== undefined &&
           post.frontmatter.summary !== post.frontmatter.title
             ? post.frontmatter.summary

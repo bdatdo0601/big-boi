@@ -315,37 +315,45 @@ export async function publishPublicSite(deps: PublishSiteDeps): Promise<PublishS
   }
 
   if (deps.appSync !== undefined) {
-    const latestEvent = deps.repo.listPublicEvents(1)[0];
+    try {
+      const latestEvent = deps.repo.listPublicEvents(1)[0];
 
-    if (latestEvent !== undefined) {
-      const msg = AppSyncPublicMessageSchema.parse({
-        kind: "public.event",
-        event: latestEvent,
-      });
+      if (latestEvent !== undefined) {
+        const msg = AppSyncPublicMessageSchema.parse({
+          kind: "public.event",
+          event: latestEvent,
+        });
 
-      await deps.appSync.publish("/public/events", msg);
+        await deps.appSync.publish("/public/events", msg);
+      }
+    } catch (error) {
+      console.warn("AppSync publish notification failed (continuing)", error);
     }
   }
 
   deps.repo.markPostsPublished(nowIso);
 
   if (deps.fleetEmitter !== undefined) {
-    await deps.fleetEmitter.emit({
-      type: "bigboi.public.published",
-      source: "plugin:big-boi",
-      subject: "public-site",
-      severity: "info",
-      title: "Published Big Boi public site",
-      dedupeKey: `publish:${nowIso}`,
-      timestamp: nowIso,
-      payload: {
-        exportedPosts: bundle.exportedPosts,
-        exportedDocs: bundle.exportedDocs,
-        exportedReferences: bundle.exportedReferences,
-        exportedEvents: bundle.exportedEvents,
-        uploadedFiles,
-      },
-    });
+    try {
+      await deps.fleetEmitter.emit({
+        type: "bigboi.public.published",
+        source: "plugin:big-boi",
+        subject: "public-site",
+        severity: "info",
+        title: "Published Big Boi public site",
+        dedupeKey: `publish:${nowIso}`,
+        timestamp: nowIso,
+        payload: {
+          exportedPosts: bundle.exportedPosts,
+          exportedDocs: bundle.exportedDocs,
+          exportedReferences: bundle.exportedReferences,
+          exportedEvents: bundle.exportedEvents,
+          uploadedFiles,
+        },
+      });
+    } catch (error) {
+      console.warn("Fleet event emission failed (continuing)", error);
+    }
   }
 
   return { bundle, uploadedFiles, invalidated };
