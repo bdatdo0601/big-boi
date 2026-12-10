@@ -314,7 +314,7 @@
         {
           "id": "mute-bot-actors",
           "name": "Bot Activity",
-          "expr": "actor matches '(?i)\\[bot\\]|^dependabot|^renovate'",
+          "expr": "actor matches `(?i)\\[bot\\]|^dependabot|^renovate`",
           "reason": "Ignore automated dependency and CI bots"
         }
       ],
