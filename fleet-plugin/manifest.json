@@ -197,7 +197,7 @@
   },
   "events": {
     "emits_prefix": "bigboi.",
-    "subscribes": ["bigboi.*", "github.*", "rss.*", "bluesky.*"],
+    "subscribes": ["*"],
     "webhook": "http://127.0.0.1:7810/internal/fleet-events",
     "pull_sources": [
       {
