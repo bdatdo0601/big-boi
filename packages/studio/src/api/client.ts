@@ -15,6 +15,7 @@ import {
   CuratedEventSchema,
   EventRuleSchema,
   EventRulesReapplySummarySchema,
+  ExprValidationResultSchema,
   FleetStreamPreviewSchema,
   FleetStreamReplaySchema,
   FleetStreamResponseSchema,
@@ -27,6 +28,7 @@ import {
   type EventRuleAction,
   type EventRuleMatchMode,
   type EventRulesReapplySummary,
+  type ExprValidationResult,
   type FleetStreamConfig,
   type FleetStreamPreview,
   type FleetStreamReplay,
@@ -669,6 +671,17 @@ export async function replayFleetEventStream(): Promise<FleetStreamReplay> {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({}),
+  });
+}
+
+export async function validateStreamExpr(
+  expr: string,
+  until?: string,
+): Promise<ExprValidationResult> {
+  return fetchJson("/api/event-stream/validate", ExprValidationResultSchema, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ expr, until: until ?? "" }),
   });
 }
 

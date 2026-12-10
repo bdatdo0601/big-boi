@@ -6,6 +6,7 @@ import {
   previewFleetEventStream,
   resetFleetEventStream,
   saveFleetEventStream,
+  validateStreamExpr,
 } from "../api/client.js";
 import type {
   FleetStreamConfig,
@@ -244,6 +245,35 @@ function findRuleById(rules: readonly FleetStreamRule[], id: string): FleetStrea
   return undefined;
 }
 
+type ExprCheckStatus = "idle" | "checking" | "valid" | "invalid";
+
+interface ExprCheckState {
+  readonly status: ExprCheckStatus;
+  readonly error?: string | undefined;
+  readonly hint?: string | undefined;
+}
+
+const EXPR_FIELDS_HELPER =
+  "Fields: type, source, repo, repo_private, actor, title, summary, tags · Use backticks `...` for regexes";
+
+function renderExprFeedback(check: ExprCheckState): React.ReactElement {
+  return (
+    <div className="space-y-0.5 text-[11px]">
+      {check.status === "checking" && <p className="text-muted-foreground">Validating expr...</p>}
+      {check.status === "valid" && <p className="text-success">Valid expr</p>}
+      {check.status === "invalid" && (
+        <div className="space-y-0.5 text-destructive">
+          <p className="break-words font-mono text-[10px]">{check.error}</p>
+          {check.hint !== undefined && check.hint.length > 0 && (
+            <p className="text-[11px]">{check.hint}</p>
+          )}
+        </div>
+      )}
+      <p className="text-[10px] text-muted-foreground">{EXPR_FIELDS_HELPER}</p>
+    </div>
+  );
+}
+
 export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactElement {
   const { onRefreshEvents, onToast, className } = props;
 
@@ -257,6 +287,85 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
   const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
   const [draftRule, setDraftRule] = useState<DraftStreamRule>(INITIAL_DRAFT_RULE);
   const [draftMute, setDraftMute] = useState<DraftMute>(INITIAL_DRAFT_MUTE);
+  const [ruleExprCheck, setRuleExprCheck] = useState<ExprCheckState>({ status: "idle" });
+  const [muteExprCheck, setMuteExprCheck] = useState<ExprCheckState>({ status: "idle" });
+
+  useEffect(() => {
+    const trimmed = draftRule.expr.trim();
+
+    if (trimmed.length === 0) {
+      setRuleExprCheck({ status: "idle" });
+
+      return;
+    }
+
+    let cancelled = false;
+    setRuleExprCheck({ status: "checking" });
+
+    const timer = window.setTimeout(() => {
+      void validateStreamExpr(trimmed)
+        .then((res) => {
+          if (cancelled) {
+            return;
+          }
+
+          if (res.valid) {
+            setRuleExprCheck({ status: "valid" });
+          } else {
+            setRuleExprCheck({ status: "invalid", error: res.error, hint: res.hint });
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setRuleExprCheck({ status: "idle" });
+          }
+        });
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [draftRule.expr]);
+
+  useEffect(() => {
+    const trimmedExpr = draftMute.expr.trim();
+    const trimmedUntil = draftMute.until.trim();
+
+    if (trimmedExpr.length === 0) {
+      setMuteExprCheck({ status: "idle" });
+
+      return;
+    }
+
+    let cancelled = false;
+    setMuteExprCheck({ status: "checking" });
+
+    const timer = window.setTimeout(() => {
+      void validateStreamExpr(trimmedExpr, trimmedUntil)
+        .then((res) => {
+          if (cancelled) {
+            return;
+          }
+
+          if (res.valid) {
+            setMuteExprCheck({ status: "valid" });
+          } else {
+            setMuteExprCheck({ status: "invalid", error: res.error, hint: res.hint });
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setMuteExprCheck({ status: "idle" });
+          }
+        });
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [draftMute.expr, draftMute.until]);
 
   const loadStream = useCallback(async () => {
     setLoading(true);
@@ -466,7 +575,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
     setDraftRule(INITIAL_DRAFT_RULE);
   }
 
-  function saveDraftRule(e: React.FormEvent): void {
+  async function saveDraftRule(e: React.FormEvent): Promise<void> {
     e.preventDefault();
 
     if (draftConfig === null) {
@@ -478,6 +587,23 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
 
     if (cleanName.length === 0 || cleanExpr.length === 0) {
       onToast("Rule name and expr filter are required.");
+
+      return;
+    }
+
+    try {
+      const check = await validateStreamExpr(cleanExpr);
+
+      if (!check.valid) {
+        setRuleExprCheck({ status: "invalid", error: check.error, hint: check.hint });
+        onToast(check.error ?? "Invalid expr expression.");
+
+        return;
+      }
+
+      setRuleExprCheck({ status: "valid" });
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Failed to validate expr expression.");
 
       return;
     }
@@ -583,7 +709,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
     setDirty(true);
   }
 
-  function addDraftMute(e: React.FormEvent): void {
+  async function addDraftMute(e: React.FormEvent): Promise<void> {
     e.preventDefault();
 
     if (draftConfig === null) {
@@ -591,9 +717,27 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
     }
 
     const cleanExpr = draftMute.expr.trim();
+    const cleanUntil = draftMute.until.trim();
 
     if (cleanExpr.length === 0) {
       onToast("Mute expr expression is required.");
+
+      return;
+    }
+
+    try {
+      const check = await validateStreamExpr(cleanExpr, cleanUntil);
+
+      if (!check.valid) {
+        setMuteExprCheck({ status: "invalid", error: check.error, hint: check.hint });
+        onToast(check.error ?? "Invalid mute expr expression.");
+
+        return;
+      }
+
+      setMuteExprCheck({ status: "valid" });
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Failed to validate mute expr expression.");
 
       return;
     }
@@ -602,7 +746,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
       id: makeId("mute"),
       name: draftMute.name.trim() || undefined,
       expr: cleanExpr,
-      until: draftMute.until.trim() || undefined,
+      until: cleanUntil || undefined,
       reason: draftMute.reason.trim() || undefined,
     };
 
@@ -834,7 +978,10 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
 
         {subTab === "mutes" ? (
           <div className="space-y-3 text-xs">
-            <form onSubmit={addDraftMute} className="space-y-2 rounded border border-border p-3">
+            <form
+              onSubmit={(e) => void addDraftMute(e)}
+              className="space-y-2 rounded border border-border p-3"
+            >
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <input
                   type="text"
@@ -858,6 +1005,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
                 onChange={(e) => setDraftMute({ ...draftMute, expr: e.target.value })}
                 className="w-full rounded border border-border bg-popover px-2 py-1 font-mono text-[11px] text-popover-foreground"
               />
+              {renderExprFeedback(muteExprCheck)}
               <div className="flex items-center gap-2">
                 <input
                   type="text"
@@ -868,7 +1016,12 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
                 />
                 <button
                   type="submit"
-                  className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-popover px-2 py-1 text-[11px] font-semibold text-popover-foreground hover:border-primary"
+                  disabled={
+                    busy ||
+                    muteExprCheck.status === "invalid" ||
+                    muteExprCheck.status === "checking"
+                  }
+                  className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-popover px-2 py-1 text-[11px] font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
                 >
                   <Plus className="h-3 w-3" />
                   Add Mute
@@ -932,7 +1085,10 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
               </div>
             )}
 
-            <form onSubmit={saveDraftRule} className="space-y-2 rounded border border-border p-3">
+            <form
+              onSubmit={(e) => void saveDraftRule(e)}
+              className="space-y-2 rounded border border-border p-3"
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-semibold text-input">
                   {editingRuleId !== null ? "Edit expr Rule" : "New Custom expr Rule"}
@@ -987,6 +1143,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
                 onChange={(e) => setDraftRule({ ...draftRule, expr: e.target.value })}
                 className="w-full rounded border border-border bg-popover px-2 py-1 font-mono text-[11px] text-popover-foreground"
               />
+              {renderExprFeedback(ruleExprCheck)}
 
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 <input
@@ -1052,7 +1209,12 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
                 </div>
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2.5 py-1 text-[11px] font-semibold text-popover-foreground hover:border-primary"
+                  disabled={
+                    busy ||
+                    ruleExprCheck.status === "invalid" ||
+                    ruleExprCheck.status === "checking"
+                  }
+                  className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2.5 py-1 text-[11px] font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
                 >
                   <Plus className="h-3 w-3" />
                   {editingRuleId !== null ? "Update Rule" : "Add Rule"}

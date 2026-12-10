@@ -2942,6 +2942,38 @@ func registerFleetEventStreamAndBlueskyRoutes(
 	mux.HandleFunc("POST /api/event-stream/replay", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		proxyStream(w, r, http.MethodPost, "/v1/plugins/big-boi/event-stream/replay", false)
 	}))
+	mux.HandleFunc("POST /api/event-stream/validate", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Expr  string `json:"expr"`
+			Until string `json:"until"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+			return
+		}
+		if err := ValidateStreamExpr(req.Expr); err != nil {
+			resp := map[string]any{
+				"valid": false,
+				"error": err.Error(),
+			}
+			if hint := streamExprValidationHint(err); hint != "" {
+				resp["hint"] = hint
+			}
+			writeJSON(w, http.StatusOK, resp)
+			return
+		}
+		if cleanUntil := strings.TrimSpace(req.Until); cleanUntil != "" {
+			if _, err := time.Parse(time.RFC3339, cleanUntil); err != nil {
+				writeJSON(w, http.StatusOK, map[string]any{
+					"valid": false,
+					"error": fmt.Sprintf("invalid until timestamp: %v", err),
+					"hint":  "Use RFC3339 format such as 2026-12-31T23:59:59Z.",
+				})
+				return
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"valid": true})
+	}))
 
 	mux.HandleFunc("GET /api/events/bluesky/status", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		handle, source := resolveBlueskyHandle(r.Context(), cfg, "")
