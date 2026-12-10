@@ -6,7 +6,7 @@ import (
 )
 
 templ DocGraphCard(graph model.DocGraph) {
-	<div class="rounded-lg border border-border bg-card p-4 shadow-md">
+	<div class="rounded-[12px] border border-border-subtle bg-card p-4 shadow-card">
 		<div class="mb-2 flex items-center justify-between text-xs text-muted-foreground">
 			<span>Knowledge Graph ({ fmt.Sprintf("%d", len(graph.Nodes)) } notes)</span>
 			<span>Click any node to open</span>
@@ -56,10 +56,10 @@ templ DocsIndexPage(docs []model.Doc, graph model.DocGraph, cfg SiteConfig) {
 				for _, doc := range docs {
 					<a
 						href={ templ.SafeURL("/docs/" + doc.Slug) }
-						class="rounded-lg border border-border bg-card p-4 shadow-md transition-colors hover:border-primary"
+						class="rounded-[12px] border border-border-subtle bg-card p-4 shadow-card transition-colors hover:border-primary"
 					>
 						<span class="text-xs font-bold uppercase tracking-wider text-primary">{ doc.Category }</span>
-						<h2 class="mt-1 text-lg font-bold text-input">{ doc.Title }</h2>
+						<h2 class="mt-1 text-lg font-bold text-foreground">{ doc.Title }</h2>
 					</a>
 				}
 			</section>
@@ -82,7 +82,7 @@ templ DocDetailPage(rd RenderedDoc, graph model.DocGraph, cfg SiteConfig) {
 				</a>
 				<span>Section: { rd.Doc.Category }</span>
 			</div>
-			<article class="space-y-4 rounded-lg border border-border bg-card p-6 shadow-xl">
+			<article class="space-y-4 rounded-[12px] border border-border-subtle bg-card p-6 shadow-card">
 				<h1 class="fn-heading text-3xl font-bold text-foreground">{ rd.Doc.Title }</h1>
 				<div class="prose-content">
 					@templ.Raw(rd.HTML)

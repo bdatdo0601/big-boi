@@ -230,7 +230,7 @@ function renderTreeNodeHtml(node: TreeNode, depth: number): string {
       ? `<div class="mt-2 flex min-w-0 max-w-full flex-wrap items-start gap-6">${children.join("")}</div>`
       : "";
 
-  return `<div data-drop-tag="${escapeHtml(node.rawTag)}" class="min-w-0 max-w-full rounded-lg py-1 transition-colors ${borderCls}"><div class="mb-2 flex items-center gap-2"><span class="rounded-lg bg-popover px-2.5 py-1 text-sm font-bold text-input shadow-sm">${escapeHtml(node.name)}</span><span class="text-xs text-muted-foreground">(${String(node.references.length)})</span></div>${refsBlock}${kidsBlock}</div>`;
+  return `<div data-drop-tag="${escapeHtml(node.rawTag)}" class="min-w-0 max-w-full rounded-lg py-1 transition-colors ${borderCls}"><div class="mb-2 flex items-center gap-2"><span class="rounded-lg bg-popover px-2.5 py-1 text-sm font-bold text-foreground shadow-sm">${escapeHtml(node.name)}</span><span class="text-xs text-muted-foreground">(${String(node.references.length)})</span></div>${refsBlock}${kidsBlock}</div>`;
 }
 
 export function initReferencesIsland(): void {
@@ -322,7 +322,7 @@ export function initReferencesIsland(): void {
         }
 
         blocks.push(
-          `<div data-drop-tag="" class="min-w-0 max-w-full rounded-lg border-l-2 border-border pl-4"><div class="mb-2 flex items-center gap-2"><span class="rounded-lg bg-popover px-2.5 py-1 text-sm font-bold text-input shadow-sm">Tagless</span><span class="text-xs text-muted-foreground">(${String(tree.tagless.length)})</span></div><div class="flex min-w-0 max-w-full flex-wrap gap-2.5">${pills.join("")}</div></div>`,
+          `<div data-drop-tag="" class="min-w-0 max-w-full rounded-lg border-l-2 border-border pl-4"><div class="mb-2 flex items-center gap-2"><span class="rounded-lg bg-popover px-2.5 py-1 text-sm font-bold text-foreground shadow-sm">Tagless</span><span class="text-xs text-muted-foreground">(${String(tree.tagless.length)})</span></div><div class="flex min-w-0 max-w-full flex-wrap gap-2.5">${pills.join("")}</div></div>`,
         );
       }
 

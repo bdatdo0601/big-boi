@@ -168,8 +168,8 @@ export function AssistantPanel(props: AssistantPanelProps) {
 
   const containerClass =
     props.embedded === true
-      ? "flex h-screen w-full flex-col bg-background text-input"
-      : "fixed inset-y-0 right-0 z-40 flex w-full max-w-lg flex-col border-l border-border bg-background text-input shadow-2xl sm:w-[32rem]";
+      ? "flex h-screen w-full flex-col bg-background text-foreground"
+      : "fixed inset-y-0 right-0 z-40 flex w-full max-w-lg flex-col border-l border-border bg-background text-foreground shadow-2xl sm:w-[32rem]";
 
   return (
     <aside className={containerClass}>
@@ -216,9 +216,9 @@ export function AssistantPanel(props: AssistantPanelProps) {
 
       <div className="flex items-center justify-between gap-2 border-b border-border bg-popover/60 px-4 py-1.5 text-[11px] text-muted-foreground">
         <span className="truncate" title={props.embedContext.title}>
-          View: <strong className="text-input">{props.embedContext.title}</strong>
+          View: <strong className="text-foreground">{props.embedContext.title}</strong>
         </span>
-        <label className="flex shrink-0 items-center gap-1 text-input">
+        <label className="flex shrink-0 items-center gap-1 text-foreground">
           <input
             type="checkbox"
             checked={includeContext}
@@ -228,11 +228,7 @@ export function AssistantPanel(props: AssistantPanelProps) {
         </label>
       </div>
 
-      {errorMsg.length > 0 && (
-        <div className="border-b border-destructive bg-destructive/10 px-4 py-2 text-xs text-destructive">
-          {errorMsg}
-        </div>
-      )}
+      {errorMsg.length > 0 && <div className="alert alert-danger mx-4 mt-2">{errorMsg}</div>}
 
       <div className="flex-1 space-y-3 overflow-y-auto p-4">
         {loading && messages.length === 0 && (
@@ -249,7 +245,7 @@ export function AssistantPanel(props: AssistantPanelProps) {
             className={`rounded-lg border px-3 py-2 text-xs ${
               msg.role === "user"
                 ? "ml-6 border-primary/40 bg-popover text-popover-foreground"
-                : "mr-4 border-border bg-card text-input"
+                : "mr-4 border-border bg-card text-foreground"
             }`}
           >
             <div className="mb-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
@@ -273,7 +269,7 @@ export function AssistantPanel(props: AssistantPanelProps) {
             <button
               type="button"
               onClick={() => void handleCancel()}
-              className="inline-flex items-center gap-1 rounded border border-border px-2 py-0.5 text-[11px] font-semibold text-destructive hover:bg-destructive/10"
+              className="btn btn-sm btn-danger"
             >
               <Square className="h-3 w-3" />
               Stop

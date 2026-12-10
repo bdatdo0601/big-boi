@@ -26,9 +26,9 @@ const STATUS_LABELS: Record<MediaStatus, string> = {
 };
 
 const STATUS_BADGE_CLASSES: Record<MediaStatus, string> = {
-  consumed: "border-success bg-popover text-success",
-  started: "border-primary bg-popover text-primary",
-  queued: "border-border bg-popover text-muted-foreground",
+  consumed: "badge badge-ok",
+  started: "badge badge-info",
+  queued: "badge badge-neutral",
 };
 
 function resolvePosterSrc(item: MediaReview): string | null {
@@ -405,7 +405,7 @@ export function MediaView(props: MediaViewProps) {
                     ) : (
                       <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-primary/20 via-popover to-secondary/20 p-3 text-center">
                         <Film className="mb-2 h-6 w-6 text-primary/70" />
-                        <span className="line-clamp-3 text-xs font-semibold text-input">
+                        <span className="line-clamp-3 text-xs font-semibold text-foreground">
                           {item.title}
                         </span>
                       </div>
@@ -422,7 +422,9 @@ export function MediaView(props: MediaViewProps) {
                     )}
                   </div>
                   <div className="space-y-1 p-2">
-                    <p className="line-clamp-2 text-xs font-semibold text-input">{item.title}</p>
+                    <p className="line-clamp-2 text-xs font-semibold text-foreground">
+                      {item.title}
+                    </p>
                     <p className="truncate text-[10px] text-muted-foreground">
                       {item.mediaType}
                       {item.genres.length > 0 ? ` · ${item.genres.slice(0, 2).join(", ")}` : ""}
@@ -537,7 +539,7 @@ export function MediaView(props: MediaViewProps) {
               </label>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 text-xs text-input">
+            <div className="flex flex-wrap items-center gap-3 text-xs text-foreground">
               <label className="inline-flex items-center gap-1.5">
                 <input
                   type="checkbox"

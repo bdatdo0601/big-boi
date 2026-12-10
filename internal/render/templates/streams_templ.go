@@ -49,7 +49,7 @@ func ChangelogsPage(entries []model.ChangelogEntry, cfg SiteConfig) templ.Compon
 				return templ_7745c5c3_Err
 			}
 			for _, entry := range entries {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "<article class=\"rounded-lg border border-border bg-card p-5 shadow-md\"><div class=\"flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground\"><span class=\"font-bold text-primary\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "<article class=\"rounded-[12px] border border-border-subtle bg-card p-5 shadow-card\"><div class=\"flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground\"><span class=\"font-bold text-primary\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -88,27 +88,27 @@ func ChangelogsPage(entries []model.ChangelogEntry, cfg SiteConfig) templ.Compon
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "</span></div><h2 class=\"mt-1 text-xl font-bold text-input\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "</span></div><h2 class=\"mt-1 text-xl font-bold text-foreground\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var6 string
 				templ_7745c5c3_Var6, templ_7745c5c3_Err = templ.JoinStringErrs(entry.Title)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/streams.templ`, Line: 28, Col: 65}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/streams.templ`, Line: 28, Col: 70}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var6))
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "</h2><p class=\"mt-2 whitespace-pre-wrap text-sm text-input\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "</h2><p class=\"mt-2 whitespace-pre-wrap text-sm text-foreground\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var7 string
 				templ_7745c5c3_Var7, templ_7745c5c3_Err = templ.JoinStringErrs(entry.BodyMarkdown)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/streams.templ`, Line: 29, Col: 81}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/streams.templ`, Line: 29, Col: 86}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var7))
 				if templ_7745c5c3_Err != nil {
@@ -167,7 +167,7 @@ func ReferencesPage(refs []model.PublicReference, cfg SiteConfig) templ.Componen
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "<div class=\"space-y-6\"><header class=\"flex flex-wrap items-center justify-between gap-3\"><div><h1 class=\"fn-heading text-4xl font-bold text-foreground\">Curated References</h1><p class=\"text-base text-muted-foreground\">Public bookmarks, articles, and tools updated live via AppSync Events.</p></div><a href=\"/share-target\" class=\"inline-flex items-center gap-1.5 rounded-xl bg-secondary px-4 py-2 text-sm font-semibold text-secondary-foreground shadow-lg transition-colors hover:bg-primary hover:text-primary-foreground\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "<div class=\"space-y-6\"><header class=\"flex flex-wrap items-center justify-between gap-3\"><div><h1 class=\"fn-heading text-4xl font-bold text-foreground\">Curated References</h1><p class=\"text-base text-muted-foreground\">Public bookmarks, articles, and tools updated live via AppSync Events.</p></div><a href=\"/share-target\" class=\"btn btn-sm\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -183,7 +183,7 @@ func ReferencesPage(refs []model.PublicReference, cfg SiteConfig) templ.Componen
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 11, "<div class=\"overflow-hidden rounded-2xl border border-border/70 bg-card shadow-xl\"><div class=\"space-y-3 border-b border-border/60 bg-popover/55 px-4 py-3 sm:px-5\"><div class=\"flex flex-wrap items-center justify-between gap-3\"><div class=\"flex flex-wrap items-center gap-5 sm:gap-7\"><button type=\"button\" data-ref-tab=\"tags\" class=\"cursor-pointer border-b-2 border-primary pb-1.5 text-sm font-black text-primary\">Tag Based</button> <button type=\"button\" data-ref-tab=\"recent\" class=\"cursor-pointer pb-1.5 text-sm font-black text-muted-foreground transition-colors hover:text-primary\">Recently Updated</button> <button type=\"button\" data-ref-tab=\"all\" class=\"cursor-pointer pb-1.5 text-sm font-black text-muted-foreground transition-colors hover:text-primary\">All (")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 11, "<div class=\"overflow-hidden rounded-[12px] border border-border-subtle bg-card shadow-card\"><div class=\"space-y-3 border-b border-border/60 bg-popover/55 px-4 py-3 sm:px-5\"><div class=\"flex flex-wrap items-center justify-between gap-3\"><div class=\"flex flex-wrap items-center gap-5 sm:gap-7\"><button type=\"button\" data-ref-tab=\"tags\" class=\"cursor-pointer border-b-2 border-primary pb-1.5 text-sm font-black text-primary\">Tag Based</button> <button type=\"button\" data-ref-tab=\"recent\" class=\"cursor-pointer pb-1.5 text-sm font-black text-muted-foreground transition-colors hover:text-primary\">Recently Updated</button> <button type=\"button\" data-ref-tab=\"all\" class=\"cursor-pointer pb-1.5 text-sm font-black text-muted-foreground transition-colors hover:text-primary\">All (")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -196,7 +196,7 @@ func ReferencesPage(refs []model.PublicReference, cfg SiteConfig) templ.Componen
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 12, ")</button></div><button type=\"button\" data-toggle-tree aria-pressed=\"true\" class=\"inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-secondary px-3 py-1.5 text-xs font-semibold text-secondary-foreground shadow-sm transition-colors hover:bg-primary hover:text-primary-foreground\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 12, ")</button></div><button type=\"button\" data-toggle-tree aria-pressed=\"true\" class=\"btn btn-sm\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -212,7 +212,7 @@ func ReferencesPage(refs []model.PublicReference, cfg SiteConfig) templ.Componen
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "</span> <input data-ref-search type=\"search\" placeholder=\"Search references, notes, or tags...\" class=\"w-full rounded-lg border border-border/80 bg-background/80 py-1.5 pl-9 pr-3 text-sm text-input placeholder:text-muted-foreground focus:border-primary focus:outline-none\"></div><select data-ref-tag aria-label=\"Filter by tag\" class=\"rounded-lg border border-border/80 bg-background/80 px-3 py-1.5 text-sm text-input focus:border-primary focus:outline-none\"><option value=\"all\">All tags</option> ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "</span> <input data-ref-search type=\"search\" placeholder=\"Search references, notes, or tags...\" class=\"w-full rounded-lg border border-border/80 bg-background/80 py-1.5 pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none\"></div><select data-ref-tag aria-label=\"Filter by tag\" class=\"rounded-lg border border-border/80 bg-background/80 px-3 py-1.5 text-sm text-foreground focus:border-primary focus:outline-none\"><option value=\"all\">All tags</option> ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

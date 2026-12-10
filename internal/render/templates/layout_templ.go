@@ -261,7 +261,7 @@ func SiteHeader(currentPath string, cfg SiteConfig) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 28, "</div></div></header><!-- Slide-out navigation drawer --><div id=\"site-nav-drawer\" class=\"no-print fixed inset-0 z-50 hidden bg-black/50\"><aside class=\"flex h-full w-[300px] flex-col justify-between overflow-y-auto border-r border-border bg-popover px-4 pb-5 pt-4 text-input shadow-2xl\"><div class=\"space-y-4\"><div class=\"flex items-center justify-between border-b border-border/60 pb-3\"><a href=\"/\" class=\"fn-brand text-2xl font-bold text-foreground\">Dat Do</a> <button type=\"button\" data-close-drawer aria-label=\"Close navigation menu\" class=\"cursor-pointer rounded-lg p-1.5 text-input hover:bg-muted/40\"><svg class=\"h-5 w-5\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><line x1=\"18\" y1=\"6\" x2=\"6\" y2=\"18\"></line> <line x1=\"6\" y1=\"6\" x2=\"18\" y2=\"18\"></line></svg></button></div><div class=\"space-y-1 border-b border-popover-foreground/30 pb-4\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 28, "</div></div></header><!-- Slide-out navigation drawer --><div id=\"site-nav-drawer\" class=\"no-print fixed inset-0 z-50 hidden bg-black/50\"><aside class=\"flex h-full w-[300px] flex-col justify-between overflow-y-auto border-r border-border bg-popover px-4 pb-5 pt-4 text-foreground shadow-2xl\"><div class=\"space-y-4\"><div class=\"flex items-center justify-between border-b border-border/60 pb-3\"><a href=\"/\" class=\"fn-brand text-2xl font-bold text-foreground\">Dat Do</a> <button type=\"button\" data-close-drawer aria-label=\"Close navigation menu\" class=\"cursor-pointer rounded-lg p-1.5 text-foreground hover:bg-muted/40\"><svg class=\"h-5 w-5\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><line x1=\"18\" y1=\"6\" x2=\"6\" y2=\"18\"></line> <line x1=\"6\" y1=\"6\" x2=\"18\" y2=\"18\"></line></svg></button></div><div class=\"space-y-1 border-b border-popover-foreground/30 pb-4\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -292,7 +292,7 @@ func SiteHeader(currentPath string, cfg SiteConfig) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 31, "\" data-nav-variant=\"drawer\" class=\"block rounded-lg px-3 py-2 text-base font-medium text-input transition-colors hover:bg-muted/50\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 31, "\" data-nav-variant=\"drawer\" class=\"block rounded-lg px-3 py-2 text-base font-medium text-foreground transition-colors hover:bg-muted/50\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -341,7 +341,7 @@ func SiteHeader(currentPath string, cfg SiteConfig) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 36, "\" data-nav-variant=\"drawer\" class=\"block rounded-lg px-3 py-2 text-base font-medium text-input transition-colors hover:bg-muted/50\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 36, "\" data-nav-variant=\"drawer\" class=\"block rounded-lg px-3 py-2 text-base font-medium text-foreground transition-colors hover:bg-muted/50\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -359,7 +359,7 @@ func SiteHeader(currentPath string, cfg SiteConfig) templ.Component {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 38, "</div></div><div class=\"space-y-4 pt-4\"><div class=\"space-y-3 border-y border-popover-foreground/30 px-2 py-4\"><button type=\"button\" data-toggle-dark class=\"flex w-full cursor-pointer items-center justify-between text-sm font-medium text-input\"><span class=\"inline-flex items-center gap-2\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 38, "</div></div><div class=\"space-y-4 pt-4\"><div class=\"space-y-3 border-y border-popover-foreground/30 px-2 py-4\"><button type=\"button\" data-toggle-dark class=\"flex w-full cursor-pointer items-center justify-between text-sm font-medium text-foreground\"><span class=\"inline-flex items-center gap-2\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -367,7 +367,7 @@ func SiteHeader(currentPath string, cfg SiteConfig) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 39, "<span>Dark Mode</span></span> <span data-dark-badge class=\"rounded-full border border-border bg-card px-2.5 py-0.5 text-xs font-bold text-input\">OFF</span></button> <button type=\"button\" data-toggle-anim class=\"flex w-full cursor-pointer items-center justify-between text-sm font-medium text-input\"><span class=\"inline-flex items-center gap-2\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 39, "<span>Dark Mode</span></span> <span data-dark-badge class=\"rounded-full border border-border bg-card px-2.5 py-0.5 text-xs font-bold text-foreground\">OFF</span></button> <button type=\"button\" data-toggle-anim class=\"flex w-full cursor-pointer items-center justify-between text-sm font-medium text-foreground\"><span class=\"inline-flex items-center gap-2\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -375,7 +375,7 @@ func SiteHeader(currentPath string, cfg SiteConfig) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 40, "<span>Animation</span></span> <span data-anim-badge class=\"rounded-full bg-primary px-2.5 py-0.5 text-xs font-bold text-primary-foreground\">ON</span></button></div><div class=\"flex items-center justify-between gap-2 px-2 text-sm text-input\"><a href=\"/changelogs\" class=\"hover:text-primary\"><span class=\"font-bold italic\">v2.0.0</span> - Big Boi</a> <a href=\"/rss.xml\" data-no-swup class=\"inline-flex items-center gap-1 rounded-lg bg-secondary px-2.5 py-1 text-xs font-semibold text-secondary-foreground shadow-sm transition-colors hover:bg-primary hover:text-primary-foreground\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 40, "<span>Animation</span></span> <span data-anim-badge class=\"rounded-full bg-primary px-2.5 py-0.5 text-xs font-bold text-primary-foreground\">ON</span></button></div><div class=\"flex items-center justify-between gap-2 px-2 text-sm text-foreground\"><a href=\"/changelogs\" class=\"hover:text-primary\"><span class=\"font-bold italic\">v2.0.0</span> - Big Boi</a> <a href=\"/rss.xml\" data-no-swup class=\"inline-flex items-center gap-1 rounded-lg bg-secondary px-2.5 py-1 text-xs font-semibold text-secondary-foreground shadow-sm transition-colors hover:bg-primary hover:text-primary-foreground\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

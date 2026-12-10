@@ -333,7 +333,7 @@ function buildSectionElement(
   titleWrap.className = "flex flex-wrap items-baseline gap-2";
 
   const heading = document.createElement("h2");
-  heading.className = "text-lg font-bold text-input sm:text-xl";
+  heading.className = "text-lg font-bold text-foreground sm:text-xl";
   heading.textContent = title;
   titleWrap.appendChild(heading);
 
@@ -643,7 +643,7 @@ export function initMediaIsland(): void {
         badges.push(
           buildMetaBadge(
             statusLabel,
-            "rounded-full border border-border bg-background px-2 py-0.5 text-[10px] text-input",
+            "rounded-full border border-border bg-background px-2 py-0.5 text-[10px] text-foreground",
           ),
         );
       }
@@ -674,7 +674,7 @@ export function initMediaIsland(): void {
             genreBadges.push(
               buildMetaBadge(
                 genre,
-                "rounded-md border border-border/60 bg-background/70 px-1.5 py-0.5 text-[10px] font-semibold text-input",
+                "rounded-md border border-border/60 bg-background/70 px-1.5 py-0.5 text-[10px] font-semibold text-foreground",
               ),
             );
           }
@@ -969,7 +969,7 @@ export function initMediaIsland(): void {
           const meta = ORDERED_GRADE_TIERS.find((t) => t.tier === tier);
           const tierClass = meta?.cssClass ?? "media-grade-unrated";
           candidate.className = selected
-            ? `cursor-pointer rounded-full border-2 border-input px-2.5 py-0.5 text-[11px] font-extrabold shadow-sm ${tierClass}`
+            ? `cursor-pointer rounded-full border-2 border-foreground px-2.5 py-0.5 text-[11px] font-extrabold shadow-sm ${tierClass}`
             : `cursor-pointer rounded-full border border-transparent px-2.5 py-0.5 text-[11px] font-bold opacity-80 transition hover:opacity-100 ${tierClass}`;
         }
       }

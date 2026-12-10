@@ -1327,7 +1327,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
           className={`flex flex-col items-start gap-0.5 rounded-md border px-2.5 py-2 text-left text-xs transition ${
             stageTab === "to_fleet"
               ? "border-primary bg-muted/80 text-primary"
-              : "border-border bg-background/50 text-muted-foreground hover:border-primary/60 hover:text-input"
+              : "border-border bg-background/50 text-muted-foreground hover:border-primary/60 hover:text-foreground"
           }`}
         >
           <span className="flex items-center gap-1 font-bold">
@@ -1345,7 +1345,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
           className={`flex flex-col items-start gap-0.5 rounded-md border px-2.5 py-2 text-left text-xs transition ${
             stageTab === "from_fleet"
               ? "border-primary bg-muted/80 text-primary"
-              : "border-border bg-background/50 text-muted-foreground hover:border-primary/60 hover:text-input"
+              : "border-border bg-background/50 text-muted-foreground hover:border-primary/60 hover:text-foreground"
           }`}
         >
           <span className="flex items-center gap-1 font-bold">
@@ -1361,7 +1361,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
           className={`flex flex-col items-start gap-0.5 rounded-md border px-2.5 py-2 text-left text-xs transition ${
             stageTab === "public_rules"
               ? "border-primary bg-muted/80 text-primary"
-              : "border-border bg-background/50 text-muted-foreground hover:border-primary/60 hover:text-input"
+              : "border-border bg-background/50 text-muted-foreground hover:border-primary/60 hover:text-foreground"
           }`}
         >
           <span className="flex items-center gap-1 font-bold">
@@ -1379,7 +1379,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
           className={`flex flex-col items-start gap-0.5 rounded-md border px-2.5 py-2 text-left text-xs transition ${
             stageTab === "muted"
               ? "border-primary bg-muted/80 text-primary"
-              : "border-border bg-background/50 text-muted-foreground hover:border-primary/60 hover:text-input"
+              : "border-border bg-background/50 text-muted-foreground hover:border-primary/60 hover:text-foreground"
           }`}
         >
           <span className="flex items-center gap-1 font-bold">
@@ -1396,7 +1396,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
       {stageTab === "to_fleet" && (
         <div className="space-y-3 rounded-md border border-border bg-background/50 p-3 text-xs">
           <div>
-            <h3 className="font-bold text-input">Big Boi &rarr; Fleet Outbound Events</h3>
+            <h3 className="font-bold text-foreground">Big Boi &rarr; Fleet Outbound Events</h3>
             <p className="text-[11px] text-muted-foreground">
               Choose which <code className="font-mono">bigboi.*</code> mutations emit to the Fleet
               event bus. Applies immediately and persists across restarts.
@@ -1420,7 +1420,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
                   >
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-semibold text-input">{spec.label}</span>
+                        <span className="font-semibold text-foreground">{spec.label}</span>
                         <code className="rounded bg-popover px-1.5 py-0.5 font-mono text-[10px] text-primary">
                           {spec.type}
                         </code>
@@ -1462,7 +1462,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
         <div className="space-y-3 rounded-md border border-border bg-background/50 p-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="font-bold text-input">Fleet &rarr; Big Boi Event Types</h3>
+              <h3 className="font-bold text-foreground">Fleet &rarr; Big Boi Event Types</h3>
               <p className="text-[11px] text-muted-foreground">
                 Grouped by category (includes <code className="font-mono">bigboi.*</code> and types
                 with zero events yet). Click any type to filter the right-hand stream.
@@ -1488,7 +1488,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
               value={typeSearch}
               onChange={(e) => setTypeSearch(e.target.value)}
               placeholder="Filter event types, categories, or labels (e.g. github.pr, bluesky, bigboi)..."
-              className="w-full rounded border border-border bg-background py-1.5 pl-8 pr-7 text-xs text-input"
+              className="w-full rounded border border-border bg-background py-1.5 pl-8 pr-7 text-xs text-foreground"
             />
             {typeSearch.length > 0 && (
               <button
@@ -1553,7 +1553,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
                         >
                           <div className="min-w-0 flex-1 space-y-0.5">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="font-semibold text-input">{item.label}</span>
+                              <span className="font-semibold text-foreground">{item.label}</span>
                               <button
                                 type="button"
                                 title="Filter right-hand event stream to this type"
@@ -1576,12 +1576,8 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
                           <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                             {fleetAvailable && (
                               <span
-                                className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
-                                  isMuted
-                                    ? "border-destructive/50 text-destructive"
-                                    : isPublic
-                                      ? "border-success/60 text-success"
-                                      : "border-border text-muted-foreground"
+                                className={`badge ${
+                                  isMuted ? "badge-danger" : isPublic ? "badge-ok" : "badge-neutral"
                                 }`}
                               >
                                 {isMuted ? "Muted" : isPublic ? "Public" : "Private"}
@@ -1623,7 +1619,9 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
       {stageTab === "public_rules" &&
         (!fleetAvailable ? (
           <div className="space-y-2 rounded-md border border-dashed border-border bg-background/40 p-4 text-xs">
-            <p className="font-semibold text-input">Fleet API unavailable (local/offline mode)</p>
+            <p className="font-semibold text-foreground">
+              Fleet API unavailable (local/offline mode)
+            </p>
             <p className="text-muted-foreground">
               {streamData?.reason ?? "Configure Fleet Assistant connection to edit public rules."}
             </p>
@@ -1634,7 +1632,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
         ) : (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-background/60 px-3 py-2 text-xs">
-              <label className="flex cursor-pointer items-center gap-2 font-semibold text-input">
+              <label className="flex cursor-pointer items-center gap-2 font-semibold text-foreground">
                 <input
                   type="checkbox"
                   checked={draftConfig.exclude_private}
@@ -1688,7 +1686,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
                   <select
                     value={selectedPickerType}
                     onChange={(e) => handleSelectTypePreset(e.target.value)}
-                    className="w-full rounded border border-border bg-background px-2 py-1 text-xs text-input"
+                    className="w-full rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
                   >
                     <option value="">-- Choose an event type preset (optional) --</option>
                     {groupedSections.map((section) => (
@@ -1710,14 +1708,14 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
                     value={draftRule.name}
                     onChange={(e) => setDraftRule({ ...draftRule, name: e.target.value })}
                     placeholder="Rule Name (e.g. Merged Pull Requests)"
-                    className="rounded border border-border bg-background px-2 py-1 text-xs text-input"
+                    className="rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
                   />
                   <input
                     type="number"
                     value={draftRule.priority}
                     onChange={(e) => setDraftRule({ ...draftRule, priority: e.target.value })}
                     placeholder="Priority (default 90)"
-                    className="rounded border border-border bg-background px-2 py-1 text-xs text-input"
+                    className="rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
                   />
                 </div>
 
@@ -1728,7 +1726,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
                     value={draftRule.expr}
                     onChange={(e) => setDraftRule({ ...draftRule, expr: e.target.value })}
                     placeholder="expr filter (e.g. type == 'github.pr.merged' && !repo_private)"
-                    className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-xs text-input"
+                    className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-xs text-foreground"
                   />
                   {renderExprFeedback(ruleExprCheck)}
                 </div>
@@ -1739,19 +1737,19 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
                     value={draftRule.label}
                     onChange={(e) => setDraftRule({ ...draftRule, label: e.target.value })}
                     placeholder="Display Label (e.g. Merged PR)"
-                    className="rounded border border-border bg-background px-2 py-1 text-xs text-input"
+                    className="rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
                   />
                   <input
                     type="text"
                     value={draftRule.source}
                     onChange={(e) => setDraftRule({ ...draftRule, source: e.target.value })}
                     placeholder="Display Source (e.g. GitHub)"
-                    className="rounded border border-border bg-background px-2 py-1 text-xs text-input"
+                    className="rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
                   />
                   <select
                     value={draftRule.publicKind}
                     onChange={(e) => setDraftRule({ ...draftRule, publicKind: e.target.value })}
-                    className="rounded border border-border bg-background px-2 py-1 text-xs text-input"
+                    className="rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
                   >
                     {PUBLIC_KINDS.map((kind) => (
                       <option key={kind} value={kind}>
@@ -1761,7 +1759,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
                   </select>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-4 text-[11px] text-input">
+                <div className="flex flex-wrap items-center gap-4 text-[11px] text-foreground">
                   <label className="flex items-center gap-1.5">
                     <input
                       type="checkbox"
@@ -1777,7 +1775,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
                       value={draftRule.groupBy}
                       onChange={(e) => setDraftRule({ ...draftRule, groupBy: e.target.value })}
                       placeholder="group_by (e.g. repo)"
-                      className="rounded border border-border bg-background px-2 py-0.5 font-mono text-[11px] text-input"
+                      className="rounded border border-border bg-background px-2 py-0.5 font-mono text-[11px] text-foreground"
                     />
                   )}
 
@@ -1841,7 +1839,9 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
                             checked={rule.enabled}
                             onChange={() => toggleRuleEnabled(rule.id)}
                           />
-                          <span className="truncate font-semibold text-input">{rule.name}</span>
+                          <span className="truncate font-semibold text-foreground">
+                            {rule.name}
+                          </span>
                           {(rule.label || rule.source) && (
                             <span className="rounded bg-popover px-1.5 py-0.5 text-[10px] font-semibold text-primary">
                               {rule.label ?? rule.public_kind ?? "Item"} &middot;{" "}
@@ -1860,9 +1860,9 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
                             type="button"
                             onClick={() => toggleRuleAutoThought(rule.id)}
                             title="Automatically promote matched events as published Thoughts"
-                            className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-semibold ${
+                            className={`inline-flex items-center gap-1 rounded-[8px] border px-2 py-0.5 text-[10px] font-semibold ${
                               autoThought
-                                ? "border-primary bg-primary/15 text-primary"
+                                ? "border-accent/28 bg-accent-soft text-accent-text"
                                 : "border-border bg-popover text-muted-foreground hover:border-primary"
                             }`}
                           >
@@ -1909,7 +1909,9 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
       {stageTab === "muted" &&
         (!fleetAvailable ? (
           <div className="space-y-2 rounded-md border border-dashed border-border bg-background/40 p-4 text-xs">
-            <p className="font-semibold text-input">Fleet API unavailable (local/offline mode)</p>
+            <p className="font-semibold text-foreground">
+              Fleet API unavailable (local/offline mode)
+            </p>
             <p className="text-muted-foreground">
               {streamData?.reason ?? "Configure Fleet Assistant connection to manage stream mutes."}
             </p>
@@ -1917,7 +1919,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
         ) : (
           <div className="space-y-3 rounded-md border border-border bg-background/50 p-3 text-xs">
             <div>
-              <h3 className="font-bold text-input">Muted Senders &amp; Noisy Patterns</h3>
+              <h3 className="font-bold text-foreground">Muted Senders &amp; Noisy Patterns</h3>
               <p className="text-[11px] text-muted-foreground">
                 Mutes override all allow rules so matching events never appear on datbdo.com.
               </p>
@@ -1959,14 +1961,14 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
                   value={draftMute.name}
                   onChange={(e) => setDraftMute({ ...draftMute, name: e.target.value })}
                   placeholder="Label / reason (e.g. Mute bots & dependabot)"
-                  className="rounded border border-border bg-background px-2 py-1 text-xs text-input"
+                  className="rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
                 />
                 <input
                   type="text"
                   value={draftMute.until}
                   onChange={(e) => setDraftMute({ ...draftMute, until: e.target.value })}
                   placeholder="Optional until (RFC3339, e.g. 2026-12-31T23:59:59Z)"
-                  className="rounded border border-border bg-background px-2 py-1 text-xs text-input"
+                  className="rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
                 />
               </div>
 
@@ -1977,7 +1979,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
                   value={draftMute.expr}
                   onChange={(e) => setDraftMute({ ...draftMute, expr: e.target.value })}
                   placeholder="expr (e.g. actor matches `(?i)\\[bot\\]` || type == 'github.push')"
-                  className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-xs text-input"
+                  className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-xs text-foreground"
                 />
                 {renderExprFeedback(muteExprCheck)}
               </div>
@@ -2002,7 +2004,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
                     className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-card/70 px-2.5 py-1.5"
                   >
                     <div className="min-w-0 flex-1 space-y-0.5">
-                      <span className="font-semibold text-input">
+                      <span className="font-semibold text-foreground">
                         {mute.name ?? mute.reason ?? mute.id}
                       </span>
                       <p className="break-all font-mono text-[10px] text-primary">{mute.expr}</p>
@@ -2027,7 +2029,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
                     className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-card/70 px-2.5 py-1.5"
                   >
                     <div className="min-w-0 flex-1 space-y-0.5">
-                      <span className="font-semibold text-input">{rule.name} (rule)</span>
+                      <span className="font-semibold text-foreground">{rule.name} (rule)</span>
                       <p className="break-all font-mono text-[10px] text-primary">{rule.expr}</p>
                     </div>
                     <button
@@ -2120,7 +2122,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
                       key={item.id}
                       className="flex flex-wrap items-center justify-between gap-2 rounded border border-border/70 bg-card/70 px-2.5 py-1.5 text-[11px]"
                     >
-                      <span className="min-w-0 truncate font-semibold text-input">
+                      <span className="min-w-0 truncate font-semibold text-foreground">
                         {item.title}
                       </span>
                       <span className="shrink-0 font-mono text-[10px] text-primary">

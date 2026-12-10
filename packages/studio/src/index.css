@@ -44,6 +44,13 @@
     --info-text: #1d4ed8;
     --info-bg: rgba(37, 99, 235, 0.12);
 
+    --neutral-bg: #e3dcd0;
+    --neutral-text: #425a63;
+
+    --shadow-sm: 0 1px 2px rgba(23, 42, 49, 0.07), 0 4px 12px rgba(23, 42, 49, 0.06);
+    --shadow-btn: 0 1px 2px rgba(23, 42, 49, 0.07);
+    --focus-ring: 0 0 0 3px var(--accent-soft);
+
     /* Legacy Tailwind/shadcn mappings */
     --background: var(--bg);
     --foreground: var(--text);
@@ -109,6 +116,13 @@
     --info-text: #8ab8ff;
     --info-bg: rgba(92, 155, 255, 0.16);
 
+    --neutral-bg: #1e2e3a;
+    --neutral-text: #b8cbd0;
+
+    --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.24), 0 8px 20px rgba(0, 0, 0, 0.16);
+    --shadow-btn: 0 1px 2px rgba(0, 0, 0, 0.24);
+    --focus-ring: 0 0 0 3px var(--accent-soft);
+
     /* Legacy Tailwind/shadcn mappings */
     --background: var(--bg);
     --foreground: var(--text);
@@ -172,6 +186,10 @@
   --color-info-foreground: var(--info-fg);
   --color-info-bg: var(--info-bg);
   --color-info-text: var(--info-text);
+  --color-neutral-bg: var(--neutral-bg);
+  --color-neutral-text: var(--neutral-text);
+  --shadow-card: var(--shadow-sm);
+  --shadow-btn: var(--shadow-btn);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
@@ -221,4 +239,120 @@
 
 .fn-heading[data-fn-args]::after {
   content: "(" attr(data-fn-args) ")";
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-[8px] border bg-surface px-[13px] py-[7px] text-[13px] font-medium whitespace-nowrap text-foreground shadow-btn transition-[background-color,border-color,box-shadow,transform] duration-150 cursor-pointer;
+    border-color: color-mix(in srgb, var(--border-strong) 72%, transparent);
+  }
+
+  .btn:disabled {
+    @apply cursor-not-allowed opacity-55 shadow-none;
+  }
+
+  .btn:hover:not(:disabled) {
+    @apply bg-surface-alt;
+    border-color: color-mix(in srgb, var(--accent) 42%, var(--border-strong));
+  }
+
+  .btn:active:not(:disabled) {
+    @apply translate-y-[0.5px];
+  }
+
+  .btn-sm {
+    @apply px-2.5 py-[5px] text-xs;
+  }
+
+  .btn-primary {
+    background: linear-gradient(180deg, color-mix(in srgb, #fff 6%, var(--accent)), var(--accent));
+    border-color: var(--accent);
+    color: var(--accent-fg);
+    font-weight: 600;
+  }
+
+  .btn-primary:hover:not(:disabled) {
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, #fff 4%, var(--accent-hover)),
+      var(--accent-hover)
+    );
+    border-color: var(--accent-hover);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .btn-danger {
+    background: linear-gradient(180deg, color-mix(in srgb, #fff 10%, var(--danger)), var(--danger));
+    border-color: var(--danger);
+    color: var(--danger-fg);
+    font-weight: 600;
+  }
+
+  .btn-danger:hover:not(:disabled) {
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, #fff 6%, var(--danger-hover)),
+      var(--danger-hover)
+    );
+    border-color: var(--danger-hover);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .btn-ghost {
+    @apply border-transparent bg-transparent shadow-none;
+  }
+
+  .btn-ghost:hover:not(:disabled) {
+    @apply border-transparent bg-surface-alt;
+  }
+
+  .badge {
+    @apply inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] leading-[1.4] font-semibold whitespace-nowrap;
+    border-color: color-mix(in srgb, currentColor 22%, transparent);
+  }
+
+  .badge-ok {
+    @apply bg-ok-bg text-ok-text;
+  }
+
+  .badge-warn {
+    @apply bg-warn-bg text-warn-text;
+  }
+
+  .badge-danger {
+    @apply bg-danger-bg text-danger-text;
+  }
+
+  .badge-info {
+    @apply bg-info-bg text-info-text;
+  }
+
+  .badge-neutral {
+    @apply bg-neutral-bg text-neutral-text;
+  }
+
+  .alert {
+    @apply flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-[10px] border px-3.5 py-2.5 text-xs [overflow-wrap:anywhere];
+    border-color: color-mix(in srgb, currentColor 24%, transparent);
+  }
+
+  .alert-ok {
+    @apply bg-ok-bg text-ok-text;
+  }
+
+  .alert-warn {
+    @apply bg-warn-bg text-warn-text;
+  }
+
+  .alert-danger {
+    @apply bg-danger-bg text-danger-text;
+  }
+
+  .alert-info {
+    @apply bg-info-bg text-info-text;
+  }
+
+  .ui-card {
+    @apply rounded-[12px] border border-border-subtle bg-card shadow-card;
+  }
 }

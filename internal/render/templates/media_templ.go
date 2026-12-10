@@ -43,7 +43,7 @@ func MediaPage(items []RenderedMediaReview, cfg SiteConfig) templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<div class=\"space-y-6\" data-media-view><header class=\"fn-headings space-y-2\"><h1 class=\"text-3xl font-bold text-primary sm:text-5xl\">Hall of Media</h1><p class=\"text-lg text-success\">Shows, films, anime, books, and games I have watched, played, started, or queued.</p></header><div class=\"overflow-hidden rounded-2xl border border-border/60 bg-card/55 shadow-lg\"><div class=\"space-y-3 border-b border-border/60 bg-popover/60 p-3.5 sm:p-4\"><div class=\"flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-3\"><div class=\"flex flex-wrap gap-4 sm:gap-6\"><button type=\"button\" data-media-status=\"all\" class=\"cursor-pointer border-b-2 border-primary pb-1.5 text-sm font-bold text-primary\">All (")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<div class=\"space-y-6\" data-media-view><header class=\"space-y-2\"><h1 class=\"fn-heading text-3xl font-bold text-foreground sm:text-5xl\">Hall of Media</h1><p class=\"text-base text-muted-foreground sm:text-lg\">Shows, films, anime, books, and games I have watched, played, started, or queued.</p></header><div class=\"overflow-hidden rounded-[12px] border border-border-subtle bg-card/75 shadow-card\"><div class=\"space-y-3 border-b border-border/60 bg-popover/60 p-3.5 sm:p-4\"><div class=\"flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-3\"><div class=\"flex flex-wrap gap-4 sm:gap-6\"><button type=\"button\" data-media-status=\"all\" class=\"cursor-pointer border-b-2 border-primary pb-1.5 text-sm font-bold text-primary\">All (")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -103,7 +103,7 @@ func MediaPage(items []RenderedMediaReview, cfg SiteConfig) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "</span> <input type=\"search\" data-media-search placeholder=\"Search titles, genres, grades, notes...\" class=\"w-full rounded-lg border border-border/80 bg-background/80 py-1.5 pl-9 pr-3 text-sm text-input placeholder:text-muted-foreground focus:border-primary focus:outline-none\"></div></div><div class=\"flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between\"><div class=\"flex flex-wrap items-center gap-1.5\"><button type=\"button\" data-media-type-pill=\"all\" class=\"cursor-pointer rounded-full bg-primary px-2.5 py-1 text-xs font-bold text-primary-foreground shadow-sm\">All Categories</button> ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "</span> <input type=\"search\" data-media-search placeholder=\"Search titles, genres, grades, notes...\" class=\"w-full rounded-lg border border-border/80 bg-background/80 py-1.5 pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none\"></div></div><div class=\"flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between\"><div class=\"flex flex-wrap items-center gap-1.5\"><button type=\"button\" data-media-type-pill=\"all\" class=\"cursor-pointer rounded-full bg-primary px-2.5 py-1 text-xs font-bold text-primary-foreground shadow-sm\">All Categories</button> ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -121,7 +121,7 @@ func MediaPage(items []RenderedMediaReview, cfg SiteConfig) templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 8, "\" class=\"cursor-pointer rounded-full bg-background/80 px-2.5 py-1 text-xs font-semibold text-input transition-colors hover:bg-primary hover:text-primary-foreground\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 8, "\" class=\"cursor-pointer rounded-full bg-background/80 px-2.5 py-1 text-xs font-semibold text-foreground transition-colors hover:bg-primary hover:text-primary-foreground\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -276,7 +276,7 @@ func MediaPage(items []RenderedMediaReview, cfg SiteConfig) templ.Component {
 					}
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 22, "</div><select data-media-genre aria-label=\"Filter by genre\" class=\"rounded-lg border border-border/80 bg-background/80 px-2.5 py-1 text-xs font-semibold text-input\"><option value=\"all\">All Genres</option> ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 22, "</div><select data-media-genre aria-label=\"Filter by genre\" class=\"rounded-lg border border-border/80 bg-background/80 px-2.5 py-1 text-xs font-semibold text-foreground\"><option value=\"all\">All Genres</option> ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -312,7 +312,7 @@ func MediaPage(items []RenderedMediaReview, cfg SiteConfig) templ.Component {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 26, "</select><div class=\"inline-flex rounded-lg border border-border/80 bg-background/80 p-0.5 text-[11px] font-bold\"><button type=\"button\" data-media-group=\"grade\" class=\"cursor-pointer rounded-md bg-primary px-2.5 py-1 text-primary-foreground\">By Grade</button> <button type=\"button\" data-media-group=\"type\" class=\"cursor-pointer rounded-md px-2.5 py-1 text-input transition-colors hover:text-primary\">By Category</button> <button type=\"button\" data-media-group=\"none\" class=\"cursor-pointer rounded-md px-2.5 py-1 text-input transition-colors hover:text-primary\">All Masonry</button></div></div></div><p data-media-count class=\"text-xs font-medium text-muted-foreground\">Showing ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 26, "</select><div class=\"inline-flex rounded-lg border border-border/80 bg-background/80 p-0.5 text-[11px] font-bold\"><button type=\"button\" data-media-group=\"grade\" class=\"cursor-pointer rounded-md bg-primary px-2.5 py-1 text-primary-foreground\">By Grade</button> <button type=\"button\" data-media-group=\"type\" class=\"cursor-pointer rounded-md px-2.5 py-1 text-foreground transition-colors hover:text-primary\">By Category</button> <button type=\"button\" data-media-group=\"none\" class=\"cursor-pointer rounded-md px-2.5 py-1 text-foreground transition-colors hover:text-primary\">All Masonry</button></div></div></div><p data-media-count class=\"text-xs font-medium text-muted-foreground\">Showing ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -430,14 +430,14 @@ func MediaPage(items []RenderedMediaReview, cfg SiteConfig) templ.Component {
 							return templ_7745c5c3_Err
 						}
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 38, "</span><div class=\"flex flex-wrap items-baseline gap-2\"><h2 class=\"text-lg font-bold text-input sm:text-xl\">")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 38, "</span><div class=\"flex flex-wrap items-baseline gap-2\"><h2 class=\"text-lg font-bold text-foreground sm:text-xl\">")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 					var templ_7745c5c3_Var25 string
 					templ_7745c5c3_Var25, templ_7745c5c3_Err = templ.JoinStringErrs(sec.Info.Label)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/media.templ`, Line: 126, Col: 79}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/media.templ`, Line: 126, Col: 84}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var25))
 					if templ_7745c5c3_Err != nil {
@@ -489,7 +489,7 @@ func MediaPage(items []RenderedMediaReview, cfg SiteConfig) templ.Component {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 44, "</div></div><div id=\"media-thought-bubble\" data-media-thought-bubble data-placement=\"top\" role=\"tooltip\" class=\"media-thought-bubble fixed z-40 hidden w-80 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-primary/50 bg-popover p-3.5 text-left text-popover-foreground shadow-2xl\"><div class=\"flex items-start justify-between gap-2 border-b border-border/60 pb-2\"><div class=\"min-w-0\"><p data-media-bubble-title class=\"truncate text-xs font-bold text-input\"></p><p data-media-bubble-meta class=\"truncate text-[10px] font-semibold text-muted-foreground\"></p></div><span class=\"shrink-0 rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-bold text-primary\">Thoughts</span></div><div data-media-bubble-body class=\"prose-content-compact mt-2 text-xs leading-relaxed text-input\"></div><div data-media-bubble-footer class=\"mt-2.5 hidden border-t border-border/60 pt-2\"><button type=\"button\" data-media-bubble-expand class=\"inline-flex cursor-pointer items-center gap-1 text-[11px] font-bold text-primary hover:underline\">Read full thoughts →</button></div></div><div id=\"media-thought-modal\" data-media-thought-modal role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"media-thought-modal-title\" class=\"fixed inset-0 z-50 hidden items-center justify-center bg-black/75 p-4 backdrop-blur-xs\"><div class=\"flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-2xl\"><div class=\"flex items-start gap-3.5 border-b border-border/70 bg-card/60 p-4 sm:p-5\"><img data-media-modal-poster src=\"\" alt=\"\" class=\"hidden h-24 w-16 shrink-0 rounded-lg border border-border/70 object-cover shadow-md\"><div class=\"min-w-0 flex-1 space-y-1.5\"><div data-media-modal-meta class=\"flex flex-wrap items-center gap-1.5 text-[11px] font-bold\"></div><h2 id=\"media-thought-modal-title\" data-media-modal-title class=\"text-lg font-bold leading-snug text-input sm:text-xl\"></h2><div data-media-modal-genres class=\"flex flex-wrap gap-1\"></div></div><button type=\"button\" data-media-modal-close aria-label=\"Close thoughts dialog\" class=\"inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border bg-popover text-base font-bold text-input transition-colors hover:border-primary hover:text-primary\">×</button></div><div class=\"overflow-y-auto p-4 sm:p-5\"><div data-media-modal-body class=\"prose-content text-sm leading-relaxed text-input\"></div></div></div></div></div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 44, "</div></div><div id=\"media-thought-bubble\" data-media-thought-bubble data-placement=\"top\" role=\"tooltip\" class=\"media-thought-bubble fixed z-40 hidden w-80 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-primary/50 bg-popover p-3.5 text-left text-popover-foreground shadow-2xl\"><div class=\"flex items-start justify-between gap-2 border-b border-border/60 pb-2\"><div class=\"min-w-0\"><p data-media-bubble-title class=\"truncate text-xs font-bold text-foreground\"></p><p data-media-bubble-meta class=\"truncate text-[10px] font-semibold text-muted-foreground\"></p></div><span class=\"shrink-0 rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-bold text-primary\">Thoughts</span></div><div data-media-bubble-body class=\"prose-content-compact mt-2 text-xs leading-relaxed text-foreground\"></div><div data-media-bubble-footer class=\"mt-2.5 hidden border-t border-border/60 pt-2\"><button type=\"button\" data-media-bubble-expand class=\"inline-flex cursor-pointer items-center gap-1 text-[11px] font-bold text-primary hover:underline\">Read full thoughts →</button></div></div><div id=\"media-thought-modal\" data-media-thought-modal role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"media-thought-modal-title\" class=\"fixed inset-0 z-50 hidden items-center justify-center bg-black/75 p-4 backdrop-blur-xs\"><div class=\"flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-2xl\"><div class=\"flex items-start gap-3.5 border-b border-border/70 bg-card/60 p-4 sm:p-5\"><img data-media-modal-poster src=\"\" alt=\"\" class=\"hidden h-24 w-16 shrink-0 rounded-lg border border-border/70 object-cover shadow-md\"><div class=\"min-w-0 flex-1 space-y-1.5\"><div data-media-modal-meta class=\"flex flex-wrap items-center gap-1.5 text-[11px] font-bold\"></div><h2 id=\"media-thought-modal-title\" data-media-modal-title class=\"text-lg font-bold leading-snug text-foreground sm:text-xl\"></h2><div data-media-modal-genres class=\"flex flex-wrap gap-1\"></div></div><button type=\"button\" data-media-modal-close aria-label=\"Close thoughts dialog\" class=\"inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border bg-popover text-base font-bold text-foreground transition-colors hover:border-primary hover:text-primary\">×</button></div><div class=\"overflow-y-auto p-4 sm:p-5\"><div data-media-modal-body class=\"prose-content text-sm leading-relaxed text-foreground\"></div></div></div></div></div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -846,14 +846,14 @@ func mediaReviewCard(item RenderedMediaReview, grade MediaGradeInfo) templ.Compo
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 69, "</span><p class=\"mt-2.5 text-sm font-bold text-input\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 69, "</span><p class=\"mt-2.5 text-sm font-bold text-foreground\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var51 string
 			templ_7745c5c3_Var51, templ_7745c5c3_Err = templ.JoinStringErrs(item.Review.Title)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/media.templ`, Line: 257, Col: 71}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/media.templ`, Line: 257, Col: 76}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var51))
 			if templ_7745c5c3_Err != nil {
@@ -864,7 +864,7 @@ func mediaReviewCard(item RenderedMediaReview, grade MediaGradeInfo) templ.Compo
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 71, "<div class=\"pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/70 via-black/20 to-transparent\"></div><span class=\"absolute left-2 top-2 rounded-full border border-border/80 bg-background/90 px-2 py-0.5 text-[10px] font-bold text-input shadow-sm backdrop-blur-xs\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 71, "<div class=\"pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/70 via-black/20 to-transparent\"></div><span class=\"absolute left-2 top-2 rounded-full border border-border/80 bg-background/90 px-2 py-0.5 text-[10px] font-bold text-foreground shadow-sm backdrop-blur-xs\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -999,14 +999,14 @@ func mediaReviewCard(item RenderedMediaReview, grade MediaGradeInfo) templ.Compo
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 84, "</div><div class=\"space-y-2 p-2 sm:p-2.5\"><h3 class=\"break-words text-sm font-bold leading-snug text-input [overflow-wrap:anywhere]\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 84, "</div><div class=\"space-y-2 p-2 sm:p-2.5\"><h3 class=\"break-words text-sm font-bold leading-snug text-foreground [overflow-wrap:anywhere]\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var59 string
 		templ_7745c5c3_Var59, templ_7745c5c3_Err = templ.JoinStringErrs(item.Review.Title)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/media.templ`, Line: 287, Col: 113}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/media.templ`, Line: 287, Col: 118}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var59))
 		if templ_7745c5c3_Err != nil {
@@ -1202,7 +1202,7 @@ func mediaReviewCard(item RenderedMediaReview, grade MediaGradeInfo) templ.Compo
 				return templ_7745c5c3_Err
 			}
 			for _, genre := range item.Review.Genres {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 106, "<span class=\"rounded-md border border-border/60 bg-background/60 px-1.5 py-0.5 text-[10px] font-semibold text-input\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 106, "<span class=\"rounded-md border border-border/60 bg-background/60 px-1.5 py-0.5 text-[10px] font-semibold text-foreground\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -1239,7 +1239,7 @@ func mediaReviewCard(item RenderedMediaReview, grade MediaGradeInfo) templ.Compo
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 110, "\" class=\"group flex w-full cursor-pointer items-center gap-1.5 rounded-lg border border-border/70 bg-background/70 px-2 py-1 text-left text-[11px] text-input/90 transition-colors hover:border-primary/70 hover:bg-background\"><span class=\"shrink-0 text-primary\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 110, "\" class=\"group flex w-full cursor-pointer items-center gap-1.5 rounded-lg border border-border/70 bg-background/70 px-2 py-1 text-left text-[11px] text-foreground/90 transition-colors hover:border-primary/70 hover:bg-background\"><span class=\"shrink-0 text-primary\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1292,7 +1292,7 @@ func mediaReviewCard(item RenderedMediaReview, grade MediaGradeInfo) templ.Compo
 }
 
 func mediaCardClass(grade MediaGradeInfo) string {
-	base := "min-w-0 w-full overflow-hidden rounded-xl border border-border/70 bg-popover text-left shadow-lg transition-transform duration-200 hover:-translate-y-0.5"
+	base := "min-w-0 w-full overflow-hidden rounded-[12px] border border-border-subtle bg-card text-left shadow-card transition-transform duration-200 hover:-translate-y-0.5"
 	if grade.Tier != "unrated" {
 		return base + " border-t-2 " + grade.CSSClass + "-border"
 	}

@@ -130,7 +130,7 @@ templ BlogsPage(posts []RenderedPost, cfg SiteConfig) {
 				<h1 class="fn-heading text-3xl font-bold text-foreground sm:text-5xl">Dat Do Blogs &amp; Thoughts</h1>
 				<p class="text-base text-muted-foreground sm:text-lg">Aggregation of my thoughts from various sources</p>
 			</header>
-			<div data-blogs-stream class="overflow-hidden rounded-2xl border border-border/60 bg-card/55 shadow-lg">
+			<div data-blogs-stream class="overflow-hidden rounded-[12px] border border-border-subtle bg-card/75 shadow-card">
 				<div class="border-b border-border/60 bg-popover/60 px-4 py-3 sm:px-5">
 					<div class="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
 						<div class="flex flex-wrap gap-4 sm:gap-6">
@@ -152,7 +152,7 @@ templ BlogsPage(posts []RenderedPost, cfg SiteConfig) {
 								type="search"
 								data-blogs-search
 								placeholder="Search articles & thoughts..."
-								class="w-full rounded-lg border border-border/80 bg-background/80 py-1.5 pl-9 pr-3 text-sm text-input placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+								class="w-full rounded-lg border border-border/80 bg-background/80 py-1.5 pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
 							/>
 						</div>
 					</div>
@@ -199,11 +199,11 @@ templ BlogsPage(posts []RenderedPost, cfg SiteConfig) {
 										if rp.ThumbnailURL != "" && len(rp.MediaURLs) == 0 {
 											<img src={ rp.ThumbnailURL } alt={ rp.Post.Title } loading="lazy" class="max-h-60 w-full rounded-lg border border-border object-cover"/>
 										}
-										<a href={ templ.SafeURL(cardHref(rp)) } class="block break-words text-lg font-bold leading-snug text-input transition-colors hover:text-primary sm:text-xl [overflow-wrap:anywhere]">
+										<a href={ templ.SafeURL(cardHref(rp)) } class="block break-words text-lg font-bold leading-snug text-foreground transition-colors hover:text-primary sm:text-xl [overflow-wrap:anywhere]">
 											{ rp.Post.Title }
 										</a>
 										if excerpt := cardExcerpt(rp); excerpt != "" {
-											<p class="my-1.5 break-words text-sm leading-relaxed text-input/90 [overflow-wrap:anywhere]">
+											<p class="my-1.5 break-words text-sm leading-relaxed text-foreground/90 [overflow-wrap:anywhere]">
 												{ excerpt }
 											</p>
 										}
@@ -229,17 +229,17 @@ templ BlogsPage(posts []RenderedPost, cfg SiteConfig) {
 												<time class="font-medium">{ rp.FormattedDate }</time>
 											</div>
 										}
-										<h4 class="break-words text-lg font-bold leading-snug text-input sm:text-xl [overflow-wrap:anywhere]">{ rp.Post.Title }</h4>
+										<h4 class="break-words text-lg font-bold leading-snug text-foreground sm:text-xl [overflow-wrap:anywhere]">{ rp.Post.Title }</h4>
 										if rp.ThumbnailURL != "" && len(rp.MediaURLs) == 0 && !(rp.IGShortcode != "" && rp.Post.EmbedStatus != "deactivated") {
 											<img src={ rp.ThumbnailURL } alt={ rp.Post.Title } loading="lazy" class="max-h-60 w-full rounded-lg border border-border object-cover"/>
 										}
 										if excerpt := cardExcerpt(rp); excerpt != "" {
 											if socialPlatform(rp.Post.Source) != "" {
-												<p class="my-1.5 break-words text-sm leading-relaxed text-input/90 [overflow-wrap:anywhere]">
+												<p class="my-1.5 break-words text-sm leading-relaxed text-foreground/90 [overflow-wrap:anywhere]">
 													{ excerpt }
 												</p>
 											} else {
-												<blockquote class="my-2 break-words border-l-4 border-primary pl-3 text-sm italic text-input/90 [overflow-wrap:anywhere]">
+												<blockquote class="my-2 break-words border-l-4 border-primary pl-3 text-sm italic text-foreground/90 [overflow-wrap:anywhere]">
 													{ excerpt }
 												</blockquote>
 											}
@@ -269,12 +269,12 @@ templ BlogsPage(posts []RenderedPost, cfg SiteConfig) {
 												<time class="font-medium">{ rp.FormattedDate }</time>
 											</div>
 										}
-										<h4 class="break-words text-lg font-bold leading-snug text-input sm:text-xl [overflow-wrap:anywhere]">{ rp.Post.Title }</h4>
+										<h4 class="break-words text-lg font-bold leading-snug text-foreground sm:text-xl [overflow-wrap:anywhere]">{ rp.Post.Title }</h4>
 										if rp.ThumbnailURL != "" && len(rp.MediaURLs) == 0 && !(rp.IGShortcode != "" && rp.Post.EmbedStatus != "deactivated") {
 											<img src={ rp.ThumbnailURL } alt={ rp.Post.Title } loading="lazy" class="max-h-60 w-full rounded-lg border border-border object-cover"/>
 										}
 										if excerpt := cardExcerpt(rp); excerpt != "" {
-											<blockquote class="my-2 break-words border-l-4 border-primary pl-3 text-sm italic text-input/90 [overflow-wrap:anywhere]">
+											<blockquote class="my-2 break-words border-l-4 border-primary pl-3 text-sm italic text-foreground/90 [overflow-wrap:anywhere]">
 												{ excerpt }
 											</blockquote>
 										}
@@ -323,7 +323,7 @@ templ BlogPostPage(rp RenderedPost, cfg SiteConfig) {
 						type="button"
 						data-share-copy
 						data-share-url={ rp.CanonicalURL }
-						class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-input transition-colors hover:bg-muted/60 hover:text-primary"
+						class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-foreground transition-colors hover:bg-muted/60 hover:text-primary"
 					>
 						@UIcon("copy", "h-3.5 w-3.5 shrink-0")
 						<span data-share-copy-label>Copy link</span>
@@ -333,7 +333,7 @@ templ BlogPostPage(rp RenderedPost, cfg SiteConfig) {
 						data-share-native
 						data-share-url={ rp.CanonicalURL }
 						data-share-title={ rp.Post.Title }
-						class="hidden cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-input transition-colors hover:bg-muted/60 hover:text-primary"
+						class="hidden cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-foreground transition-colors hover:bg-muted/60 hover:text-primary"
 					>
 						@UIcon("share", "h-3.5 w-3.5 shrink-0")
 						<span>Share</span>
@@ -355,7 +355,7 @@ templ BlogPostPage(rp RenderedPost, cfg SiteConfig) {
 						rel="noreferrer"
 						title="Share on X"
 						aria-label="Share on X"
-						class="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/70 hover:text-input"
+						class="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
 					>
 						@BrandIcon("x", "h-3.5 w-3.5")
 					</a>
@@ -521,7 +521,7 @@ func socialPlatform(source string) string {
 }
 
 func blogCardClass(rp RenderedPost) string {
-	base := "min-w-0 w-full overflow-hidden rounded-xl border border-border/60 bg-popover p-4 text-left shadow-lg transition-transform duration-200 hover:-translate-y-0.5 sm:p-5"
+	base := "min-w-0 w-full overflow-hidden rounded-[12px] border border-border-subtle bg-card p-4 text-left shadow-card transition-transform duration-200 hover:-translate-y-0.5 sm:p-5"
 	switch socialPlatform(rp.Post.Source) {
 	case "bluesky":
 		return base + " social-card-bluesky"
@@ -535,7 +535,7 @@ func blogCardClass(rp RenderedPost) string {
 }
 
 func blogDetailHeaderClass(rp RenderedPost) string {
-	base := "space-y-4 rounded-2xl border border-border/70 bg-popover/90 p-5 shadow-lg sm:p-8"
+	base := "space-y-4 rounded-[12px] border border-border-subtle bg-card p-5 shadow-card sm:p-8"
 	switch socialPlatform(rp.Post.Source) {
 	case "bluesky":
 		return base + " social-detail-bluesky"
@@ -557,7 +557,7 @@ func sourceBadgeClass(source string) string {
 	case "x":
 		return "social-badge-x"
 	default:
-		return "border-border/70 bg-background/70 text-input"
+		return "border-border/70 bg-background/70 text-foreground"
 	}
 }
 

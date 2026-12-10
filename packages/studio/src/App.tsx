@@ -42,6 +42,7 @@ import {
 } from "./api/schema.js";
 import { AssistantPanel, type StudioEmbedContext } from "./components/AssistantPanel.js";
 import { BlogEditorView } from "./components/BlogEditorView.js";
+import { AlertBanner, Badge, tabBtnCls } from "./components/ui.js";
 import { EventCuratorView } from "./components/EventCuratorView.js";
 import { GalleryView } from "./components/GalleryView.js";
 import { MediaView } from "./components/MediaView.js";
@@ -496,7 +497,7 @@ export function App() {
               href="/auth/login"
               target="_blank"
               rel="noreferrer"
-              className="rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90"
+              className="btn btn-sm btn-primary"
             >
               Sign in with Pocket ID
             </a>
@@ -504,7 +505,7 @@ export function App() {
               href="https://fleet.datbdo.com"
               target="_blank"
               rel="noreferrer"
-              className="rounded-lg border border-border bg-popover px-3 py-1.5 text-xs font-semibold text-popover-foreground hover:border-primary"
+              className="btn btn-sm"
             >
               Open Fleet
             </a>
@@ -520,10 +521,7 @@ export function App() {
         <p className="text-sm text-muted-foreground">
           Authenticate with your Passkey via Pocket ID on the Fleet mesh.
         </p>
-        <a
-          href="/auth/login"
-          className="rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90"
-        >
+        <a href="/auth/login" className="btn btn-primary">
           Sign in with Pocket ID
         </a>
       </main>
@@ -545,29 +543,23 @@ export function App() {
   }
 
   return (
-    <div className="min-h-screen overflow-x-hidden bg-background text-input">
+    <div className="min-h-screen overflow-x-hidden bg-background text-foreground">
       <header className="border-b border-border bg-muted/95 px-4 py-3 shadow-sm">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <span className="fn-brand text-base font-bold text-foreground">Big Boi Studio</span>
-            <span
-              className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
-                sseConnected
-                  ? "border-success bg-popover text-input"
-                  : "border-border bg-popover text-muted-foreground"
-              }`}
-            >
+            <Badge variant={sseConnected ? "ok" : "neutral"}>
               {sseConnected ? "Live SSE" : "Connecting"}
-            </span>
+            </Badge>
             {publishStatus !== null && publishStatus.enabled && (
-              <span
-                className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+              <Badge
+                variant={
                   publishStatus.state === "error"
-                    ? "border-destructive bg-popover text-destructive"
+                    ? "danger"
                     : publishStatus.state === "scheduled" || publishStatus.state === "publishing"
-                      ? "border-primary bg-popover text-primary"
-                      : "border-border bg-popover text-muted-foreground"
-                }`}
+                      ? "warn"
+                      : "neutral"
+                }
               >
                 {publishStatus.state === "scheduled"
                   ? "Auto-publish queued"
@@ -576,7 +568,7 @@ export function App() {
                     : publishStatus.state === "error"
                       ? "Auto-publish failed"
                       : "Auto-publish on"}
-              </span>
+              </Badge>
             )}
           </div>
 
@@ -584,16 +576,16 @@ export function App() {
             <button
               type="button"
               onClick={() => setAssistantOpen((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-popover px-3 py-1.5 text-xs font-semibold text-popover-foreground hover:border-primary"
+              className="btn btn-sm"
             >
-              <MessageSquare className="h-3.5 w-3.5 text-primary" />
+              <MessageSquare className="h-3.5 w-3.5 text-accent-text" />
               Fleet Assistant
             </button>
             <button
               type="button"
               disabled={publishing || publishStatus?.state === "publishing"}
               onClick={() => void handlePublish()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+              className="btn btn-sm btn-primary"
             >
               <Rocket className="h-3.5 w-3.5" />
               {publishing || publishStatus?.state === "publishing"
@@ -607,15 +599,11 @@ export function App() {
       </header>
 
       <nav className="border-b border-border bg-popover/70 px-4">
-        <div className="mx-auto flex max-w-7xl gap-2 overflow-x-auto py-2">
+        <div className="mx-auto flex max-w-7xl gap-1.5 overflow-x-auto py-2">
           <button
             type="button"
             onClick={() => setActiveTab("posts")}
-            className={`inline-flex shrink-0 items-center gap-1.5 rounded px-3 py-1.5 text-xs font-semibold ${
-              activeTab === "posts"
-                ? "bg-muted text-primary"
-                : "text-muted-foreground hover:text-primary"
-            }`}
+            className={tabBtnCls(activeTab === "posts")}
           >
             <FileText className="h-3.5 w-3.5" />
             Posts &amp; Thoughts
@@ -623,28 +611,16 @@ export function App() {
           <button
             type="button"
             onClick={() => setActiveTab("media")}
-            className={`inline-flex shrink-0 items-center gap-1.5 rounded px-3 py-1.5 text-xs font-semibold ${
-              activeTab === "media"
-                ? "bg-muted text-primary"
-                : "text-muted-foreground hover:text-primary"
-            }`}
+            className={tabBtnCls(activeTab === "media")}
           >
             <Film className="h-3.5 w-3.5" />
             Hall of Media
-            {mediaReviews.length > 0 && (
-              <span className="rounded-full border border-border bg-popover px-1.5 py-0.5 text-[10px] font-semibold text-primary">
-                {String(mediaReviews.length)}
-              </span>
-            )}
+            {mediaReviews.length > 0 && <Badge variant="info">{String(mediaReviews.length)}</Badge>}
           </button>
           <button
             type="button"
             onClick={() => setActiveTab("gallery")}
-            className={`inline-flex shrink-0 items-center gap-1.5 rounded px-3 py-1.5 text-xs font-semibold ${
-              activeTab === "gallery"
-                ? "bg-muted text-primary"
-                : "text-muted-foreground hover:text-primary"
-            }`}
+            className={tabBtnCls(activeTab === "gallery")}
           >
             <Images className="h-3.5 w-3.5" />
             Gallery &amp; Images
@@ -652,11 +628,7 @@ export function App() {
           <button
             type="button"
             onClick={() => setActiveTab("portfolio")}
-            className={`inline-flex shrink-0 items-center gap-1.5 rounded px-3 py-1.5 text-xs font-semibold ${
-              activeTab === "portfolio"
-                ? "bg-muted text-primary"
-                : "text-muted-foreground hover:text-primary"
-            }`}
+            className={tabBtnCls(activeTab === "portfolio")}
           >
             <Briefcase className="h-3.5 w-3.5" />
             Portfolio &amp; Artifacts
@@ -664,11 +636,7 @@ export function App() {
           <button
             type="button"
             onClick={() => setActiveTab("resumes")}
-            className={`inline-flex shrink-0 items-center gap-1.5 rounded px-3 py-1.5 text-xs font-semibold ${
-              activeTab === "resumes"
-                ? "bg-muted text-primary"
-                : "text-muted-foreground hover:text-primary"
-            }`}
+            className={tabBtnCls(activeTab === "resumes")}
           >
             <ScrollText className="h-3.5 w-3.5" />
             US Letter Resume Studio
@@ -676,11 +644,7 @@ export function App() {
           <button
             type="button"
             onClick={() => setActiveTab("references")}
-            className={`inline-flex shrink-0 items-center gap-1.5 rounded px-3 py-1.5 text-xs font-semibold ${
-              activeTab === "references"
-                ? "bg-muted text-primary"
-                : "text-muted-foreground hover:text-primary"
-            }`}
+            className={tabBtnCls(activeTab === "references")}
           >
             <Bookmark className="h-3.5 w-3.5" />
             References
@@ -688,34 +652,18 @@ export function App() {
           <button
             type="button"
             onClick={() => setActiveTab("events")}
-            className={`inline-flex shrink-0 items-center gap-1.5 rounded px-3 py-1.5 text-xs font-semibold ${
-              activeTab === "events"
-                ? "bg-muted text-primary"
-                : "text-muted-foreground hover:text-primary"
-            }`}
+            className={tabBtnCls(activeTab === "events")}
           >
             <Activity className="h-3.5 w-3.5" />
             Public Stream
-            {events.length > 0 && (
-              <span className="rounded-full border border-border bg-popover px-1.5 py-0.5 text-[10px] font-semibold text-primary">
-                {String(events.length)}
-              </span>
-            )}
+            {events.length > 0 && <Badge variant="info">{String(events.length)}</Badge>}
           </button>
         </div>
       </nav>
 
       <main className="mx-auto max-w-7xl space-y-4 p-4">
-        {statusBanner.length > 0 && (
-          <div className="break-words rounded border border-success bg-card px-3 py-2 text-xs text-input [overflow-wrap:anywhere]">
-            {statusBanner}
-          </div>
-        )}
-        {statusError.length > 0 && (
-          <div className="break-words rounded border border-destructive bg-card px-3 py-2 text-xs text-destructive [overflow-wrap:anywhere]">
-            {statusError}
-          </div>
-        )}
+        {statusBanner.length > 0 && <AlertBanner variant="ok">{statusBanner}</AlertBanner>}
+        {statusError.length > 0 && <AlertBanner variant="danger">{statusError}</AlertBanner>}
 
         {activeTab === "posts" && (
           <BlogEditorView

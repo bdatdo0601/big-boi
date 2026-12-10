@@ -430,7 +430,7 @@ export function GalleryView(props: GalleryViewProps) {
           }`}
         >
           <ImagePlus className="mb-2 h-7 w-7 text-primary" />
-          <p className="text-xs font-semibold text-input">
+          <p className="text-xs font-semibold text-foreground">
             Drag &amp; drop images here, or choose files from your device
           </p>
           <p className="mt-1 text-[11px] text-muted-foreground">
@@ -442,7 +442,7 @@ export function GalleryView(props: GalleryViewProps) {
             accept="image/*"
             multiple
             onChange={(e) => addFilesToQueue(e.target.files)}
-            className="mt-3 text-xs text-input file:mr-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-secondary file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-secondary-foreground hover:file:opacity-90"
+            className="mt-3 text-xs text-foreground file:mr-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-secondary file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-secondary-foreground hover:file:opacity-90"
           />
         </div>
 
@@ -467,7 +467,7 @@ export function GalleryView(props: GalleryViewProps) {
                   >
                     <X className="h-3 w-3" />
                   </button>
-                  <p className="truncate px-2 py-1 text-[10px] text-input">{item.file.name}</p>
+                  <p className="truncate px-2 py-1 text-[10px] text-foreground">{item.file.name}</p>
                 </div>
               ))}
             </div>
@@ -540,16 +540,8 @@ export function GalleryView(props: GalleryViewProps) {
           </div>
         )}
 
-        {statusMessage.length > 0 && (
-          <p className="mt-3 break-words rounded border border-success bg-popover px-3 py-2 text-xs text-input [overflow-wrap:anywhere]">
-            {statusMessage}
-          </p>
-        )}
-        {errorMessage.length > 0 && (
-          <p className="mt-3 break-words rounded border border-destructive bg-popover px-3 py-2 text-xs text-destructive [overflow-wrap:anywhere]">
-            {errorMessage}
-          </p>
-        )}
+        {statusMessage.length > 0 && <div className="alert alert-ok mt-3">{statusMessage}</div>}
+        {errorMessage.length > 0 && <div className="alert alert-danger mt-3">{errorMessage}</div>}
       </section>
 
       <section className="space-y-3 rounded-lg border border-border bg-card p-4 shadow-md">
@@ -671,7 +663,7 @@ export function GalleryView(props: GalleryViewProps) {
                       </div>
                     ) : (
                       <div className="min-w-0 space-y-1">
-                        <p className="break-words font-semibold text-input [overflow-wrap:anywhere]">
+                        <p className="break-words font-semibold text-foreground [overflow-wrap:anywhere]">
                           {art.title}
                         </p>
                         {art.caption !== undefined && art.caption.length > 0 && (
@@ -696,9 +688,9 @@ export function GalleryView(props: GalleryViewProps) {
                           onClick={() => {
                             void handleToggleGallery(art);
                           }}
-                          className={`rounded px-2 py-1 text-[11px] font-semibold ${
+                          className={`rounded-[8px] px-2 py-1 text-[11px] font-semibold ${
                             art.gallery === true
-                              ? "bg-primary/20 text-primary"
+                              ? "bg-accent-soft text-accent-text"
                               : "border border-border bg-popover text-popover-foreground hover:border-primary"
                           }`}
                         >
@@ -796,7 +788,9 @@ export function GalleryView(props: GalleryViewProps) {
         >
           <div className="relative flex max-h-[90vh] max-w-4xl flex-col gap-3 rounded-xl border border-border bg-card p-4 shadow-2xl">
             <div className="flex items-center justify-between gap-4 text-xs text-muted-foreground">
-              <span className="truncate font-semibold text-input">{previewArtifact.title}</span>
+              <span className="truncate font-semibold text-foreground">
+                {previewArtifact.title}
+              </span>
               <button
                 type="button"
                 aria-label="Close preview"
@@ -812,7 +806,7 @@ export function GalleryView(props: GalleryViewProps) {
               className="max-h-[75vh] w-auto rounded-lg object-contain"
             />
             {previewArtifact.caption !== undefined && previewArtifact.caption.length > 0 && (
-              <p className="text-center text-xs text-input">{previewArtifact.caption}</p>
+              <p className="text-center text-xs text-foreground">{previewArtifact.caption}</p>
             )}
           </div>
         </div>
