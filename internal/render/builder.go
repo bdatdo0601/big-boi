@@ -26,7 +26,7 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/store"
 )
 
-const templateEpochVersion = "v2.go.3"
+const templateEpochVersion = "v2.go.4"
 
 // BuildOptions configures one incremental SSG build run.
 type BuildOptions struct {
@@ -417,64 +417,80 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 		return recordWrite(relPath, buf.Bytes(), hashInput)
 	}
 
+	siteCSSRel, siteCSSBytes, err := fingerprintedAsset(AssetsFS, "assets/site.css", "site", ".css")
+	if err != nil {
+		return BuildReport{}, fmt.Errorf("read embedded site.css: %w", err)
+	}
+	appJSRel, appJSBytes, err := fingerprintedAsset(AssetsFS, "assets/app.js", "app", ".js")
+	if err != nil {
+		return BuildReport{}, fmt.Errorf("read embedded app.js: %w", err)
+	}
+	siteCfg := opts.Config
+	if siteCfg.SiteCSSPath == "" {
+		siteCfg.SiteCSSPath = "/" + siteCSSRel
+	}
+	if siteCfg.AppJSPath == "" {
+		siteCfg.AppJSPath = "/" + appJSRel
+	}
+
 	// HTML routes (directory index paths matching CloudFront router.js).
-	if err := renderTemplRoute("index.html", []any{publicPortfolio, firstFeed, galleryPhotos, opts.Config},
-		templates.HomePage(publicPortfolio, firstFeed, galleryPhotos, opts.Config)); err != nil {
+	if err := renderTemplRoute("index.html", []any{publicPortfolio, firstFeed, galleryPhotos, siteCfg},
+		templates.HomePage(publicPortfolio, firstFeed, galleryPhotos, siteCfg)); err != nil {
 		return report, err
 	}
-	if err := renderTemplRoute("blogs/index.html", []any{posts, publicAssetURLs, opts.Config},
-		templates.BlogsPage(renderedPosts, opts.Config)); err != nil {
+	if err := renderTemplRoute("blogs/index.html", []any{posts, publicAssetURLs, siteCfg},
+		templates.BlogsPage(renderedPosts, siteCfg)); err != nil {
 		return report, err
 	}
 	for _, rp := range renderedPosts {
 		rel := "blogs/" + rp.Post.Slug + "/index.html"
-		if err := renderTemplRoute(rel, []any{rp.Post, publicAssetURLs, opts.Config}, templates.BlogPostPage(rp, opts.Config)); err != nil {
+		if err := renderTemplRoute(rel, []any{rp.Post, publicAssetURLs, siteCfg}, templates.BlogPostPage(rp, siteCfg)); err != nil {
 			return report, err
 		}
 	}
-	if err := renderTemplRoute("docs/index.html", []any{docs, graph, opts.Config},
-		templates.DocsIndexPage(docs, graph, opts.Config)); err != nil {
+	if err := renderTemplRoute("docs/index.html", []any{docs, graph, siteCfg},
+		templates.DocsIndexPage(docs, graph, siteCfg)); err != nil {
 		return report, err
 	}
 	for _, rd := range renderedDocs {
 		rel := "docs/" + rd.Doc.Slug + "/index.html"
-		if err := renderTemplRoute(rel, []any{rd.Doc, publicAssetURLs, graph, opts.Config}, templates.DocDetailPage(rd, graph, opts.Config)); err != nil {
+		if err := renderTemplRoute(rel, []any{rd.Doc, publicAssetURLs, graph, siteCfg}, templates.DocDetailPage(rd, graph, siteCfg)); err != nil {
 			return report, err
 		}
 	}
-	if err := renderTemplRoute("changelogs/index.html", []any{changelogs, opts.Config},
-		templates.ChangelogsPage(changelogs, opts.Config)); err != nil {
+	if err := renderTemplRoute("changelogs/index.html", []any{changelogs, siteCfg},
+		templates.ChangelogsPage(changelogs, siteCfg)); err != nil {
 		return report, err
 	}
-	if err := renderTemplRoute("events/index.html", []any{firstFeed, opts.Config},
-		templates.EventsPage(firstFeed, opts.Config)); err != nil {
+	if err := renderTemplRoute("events/index.html", []any{firstFeed, siteCfg},
+		templates.EventsPage(firstFeed, siteCfg)); err != nil {
 		return report, err
 	}
-	if err := renderTemplRoute("reference/index.html", []any{publicRefs, opts.Config},
-		templates.ReferencesPage(publicRefs, opts.Config)); err != nil {
+	if err := renderTemplRoute("reference/index.html", []any{publicRefs, siteCfg},
+		templates.ReferencesPage(publicRefs, siteCfg)); err != nil {
 		return report, err
 	}
-	if err := renderTemplRoute("hall-of-media/index.html", []any{publicMedia, opts.Config},
-		templates.MediaPage(renderedMedia, opts.Config)); err != nil {
+	if err := renderTemplRoute("hall-of-media/index.html", []any{publicMedia, siteCfg},
+		templates.MediaPage(renderedMedia, siteCfg)); err != nil {
 		return report, err
 	}
-	if err := renderTemplRoute("portfolio/index.html", []any{publicPortfolio, opts.Config},
-		templates.PortfolioPage(publicPortfolio, opts.Config)); err != nil {
+	if err := renderTemplRoute("portfolio/index.html", []any{publicPortfolio, siteCfg},
+		templates.PortfolioPage(publicPortfolio, siteCfg)); err != nil {
 		return report, err
 	}
-	if err := renderTemplRoute("resume/index.html", []any{resumePortfolio, hasResumePDF, opts.Config},
-		templates.ResumePage(resumePortfolio, hasResumePDF, opts.Config)); err != nil {
+	if err := renderTemplRoute("resume/index.html", []any{resumePortfolio, hasResumePDF, siteCfg},
+		templates.ResumePage(resumePortfolio, hasResumePDF, siteCfg)); err != nil {
 		return report, err
 	}
-	if err := renderTemplRoute("faq/index.html", []any{publicPortfolio.FAQ, opts.Config},
-		templates.FAQPage(templates.GroupFaqs(publicPortfolio.FAQ), opts.Config)); err != nil {
+	if err := renderTemplRoute("faq/index.html", []any{publicPortfolio.FAQ, siteCfg},
+		templates.FAQPage(templates.GroupFaqs(publicPortfolio.FAQ), siteCfg)); err != nil {
 		return report, err
 	}
-	if err := renderTemplRoute("share-target/index.html", opts.Config,
-		templates.ShareTargetPage(opts.Config)); err != nil {
+	if err := renderTemplRoute("share-target/index.html", siteCfg,
+		templates.ShareTargetPage(siteCfg)); err != nil {
 		return report, err
 	}
-	if err := renderTemplRoute("404.html", opts.Config, templates.NotFoundPage(opts.Config)); err != nil {
+	if err := renderTemplRoute("404.html", siteCfg, templates.NotFoundPage(siteCfg)); err != nil {
 		return report, err
 	}
 
@@ -539,6 +555,12 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 	if err := copyEmbeddedFS(AssetsFS, "assets", "assets", outDir, prevManifest, &nextManifest, &report); err != nil {
 		return report, err
 	}
+	if err := recordWrite(siteCSSRel, siteCSSBytes, sha256HexBytes(siteCSSBytes)); err != nil {
+		return report, err
+	}
+	if err := recordWrite(appJSRel, appJSBytes, sha256HexBytes(appJSBytes)); err != nil {
+		return report, err
+	}
 
 	// Public local-only disk artifacts -> assets/<basename>.
 	// S3-backed media artifacts carry a /media/... URL served directly by CloudFront.
@@ -572,6 +594,16 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 	}
 	report.DurationMs = time.Since(started).Milliseconds()
 	return report, nil
+}
+
+func fingerprintedAsset(fsys fs.FS, srcPath, prefix, ext string) (string, []byte, error) {
+	raw, err := fs.ReadFile(fsys, srcPath)
+	if err != nil {
+		return "", nil, err
+	}
+	sum := sha256HexBytes(raw)
+	rel := fmt.Sprintf("assets/%s.%s%s", prefix, sum[:12], ext)
+	return rel, raw, nil
 }
 
 func copyEmbeddedFS(

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -164,5 +165,37 @@ func TestBuildHallOfMediaAndHomeGalleryScrollPolish(t *testing.T) {
 	}
 	if strings.Contains(homeHTML, "touch-action: none") {
 		t.Fatalf("home index.html must not block vertical scroll with touch-action: none")
+	}
+
+	blogsBytes, err := os.ReadFile(filepath.Join(outDir, "blogs", "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	blogsHTML := string(blogsBytes)
+	for _, want := range []string{
+		`<html lang="en" class="overflow-x-clip">`,
+		"grid-cols-1",
+		"md:grid-cols-2",
+		"xl:grid-cols-3",
+	} {
+		if !strings.Contains(blogsHTML, want) {
+			t.Fatalf("blogs/index.html missing %q", want)
+		}
+	}
+
+	cssMatch := regexp.MustCompile(`/assets/site\.[0-9a-f]{12}\.css`).FindString(blogsHTML)
+	if cssMatch == "" {
+		t.Fatalf("blogs/index.html missing fingerprinted site.css reference")
+	}
+	if _, err := os.Stat(filepath.Join(outDir, filepath.FromSlash(strings.TrimPrefix(cssMatch, "/")))); err != nil {
+		t.Fatalf("missing fingerprinted css file %s: %v", cssMatch, err)
+	}
+
+	jsMatch := regexp.MustCompile(`/assets/app\.[0-9a-f]{12}\.js`).FindString(blogsHTML)
+	if jsMatch == "" {
+		t.Fatalf("blogs/index.html missing fingerprinted app.js reference")
+	}
+	if _, err := os.Stat(filepath.Join(outDir, filepath.FromSlash(strings.TrimPrefix(jsMatch, "/")))); err != nil {
+		t.Fatalf("missing fingerprinted js file %s: %v", jsMatch, err)
 	}
 }

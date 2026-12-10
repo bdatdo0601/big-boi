@@ -36,6 +36,8 @@ type SiteConfig struct {
 	PingURL            string
 	StudioURL          string
 	FleetURL           string
+	SiteCSSPath        string
+	AppJSPath          string
 }
 
 // NavItem represents a header/drawer navigation entry.
@@ -601,4 +603,18 @@ func FormatSourceLabel(source string) string {
 	default:
 		return "Blog"
 	}
+}
+
+func siteCSSHref(cfg SiteConfig) string {
+	if cfg.SiteCSSPath != "" {
+		return cfg.SiteCSSPath
+	}
+	return "/assets/site.css"
+}
+
+func appJSSrc(cfg SiteConfig) string {
+	if cfg.AppJSPath != "" {
+		return cfg.AppJSPath
+	}
+	return "/assets/app.js"
 }

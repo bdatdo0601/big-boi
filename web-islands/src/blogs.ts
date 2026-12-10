@@ -1,15 +1,36 @@
-import { currentViewportWidth, queryAllHtml, queryHtml } from "./dom.js";
+import { currentViewportWidth, mediaQueryMatches, queryAllHtml, queryHtml } from "./dom.js";
+
+export const BLOGS_TWO_COL_MIN_WIDTH = 768;
+export const BLOGS_THREE_COL_MIN_WIDTH = 1280;
 
 export function masonryColsForWidth(width: number): number {
-  if (width < 768) {
+  if (width < BLOGS_TWO_COL_MIN_WIDTH) {
     return 1;
   }
 
-  if (width < 1180) {
+  if (width < BLOGS_THREE_COL_MIN_WIDTH) {
     return 2;
   }
 
   return 3;
+}
+
+export function resolveBlogsColumnCount(
+  viewportWidth: number,
+  matchesMd: boolean | undefined,
+  matchesXl: boolean | undefined,
+): number {
+  const widthCols = masonryColsForWidth(viewportWidth);
+
+  if (matchesMd === false) {
+    return 1;
+  }
+
+  if (matchesXl === false) {
+    return Math.min(widthCols, 2);
+  }
+
+  return widthCols;
 }
 
 export function clampCarouselIndex(index: number, count: number): number {
@@ -258,22 +279,34 @@ export function initBlogsIsland(): void {
       }
     }
 
-    const colCount = masonryColsForWidth(currentViewportWidth());
+    const colCount = resolveBlogsColumnCount(
+      currentViewportWidth(),
+      mediaQueryMatches("(min-width: 768px)"),
+      mediaQueryMatches("(min-width: 1280px)"),
+    );
+
     lastColCount = colCount;
 
     if (colCount === 1) {
       grid.className = "flex w-full flex-col gap-4";
-      grid.replaceChildren(...visible);
+
+      const alreadyFlat =
+        grid.children.length === visible.length &&
+        visible.every((card, index) => grid.children[index] === card);
+
+      if (!alreadyFlat) {
+        grid.replaceChildren(...visible);
+      }
 
       return;
     }
 
-    grid.className = "flex w-full items-start gap-4 sm:gap-6";
+    grid.className = "flex w-full flex-col items-stretch gap-4 md:flex-row md:items-start sm:gap-6";
     const cols: HTMLElement[] = [];
 
     for (let i = 0; i < colCount; i += 1) {
       const col = document.createElement("div");
-      col.className = "flex min-w-0 flex-1 flex-col gap-4 sm:gap-6";
+      col.className = "flex min-w-0 w-full flex-1 flex-col gap-4 sm:gap-6";
       cols.push(col);
     }
 
@@ -312,21 +345,36 @@ export function initBlogsIsland(): void {
     });
   }
 
+  const mdQuery = window.matchMedia?.("(min-width: 768px)");
+  const xlQuery = window.matchMedia?.("(min-width: 1280px)");
+
   const onViewportChange = (): void => {
     if (!root.isConnected) {
       window.removeEventListener("resize", onViewportChange);
       window.removeEventListener("orientationchange", onViewportChange);
+      window.visualViewport?.removeEventListener("resize", onViewportChange);
+      mdQuery?.removeEventListener("change", onViewportChange);
+      xlQuery?.removeEventListener("change", onViewportChange);
 
       return;
     }
 
-    if (masonryColsForWidth(currentViewportWidth()) !== lastColCount) {
+    const nextCols = resolveBlogsColumnCount(
+      currentViewportWidth(),
+      mediaQueryMatches("(min-width: 768px)"),
+      mediaQueryMatches("(min-width: 1280px)"),
+    );
+
+    if (nextCols !== lastColCount) {
       applyFilterAndLayout();
     }
   };
 
   window.addEventListener("resize", onViewportChange);
   window.addEventListener("orientationchange", onViewportChange);
+  window.visualViewport?.addEventListener("resize", onViewportChange);
+  mdQuery?.addEventListener("change", onViewportChange);
+  xlQuery?.addEventListener("change", onViewportChange);
 
   applyFilterAndLayout();
 }

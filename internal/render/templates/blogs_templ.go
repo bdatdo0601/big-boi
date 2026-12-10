@@ -176,7 +176,7 @@ func MediaCarousel(rp RenderedPost, variant string) templ.Component {
 				return templ_7745c5c3_Err
 			}
 		} else if len(rp.MediaURLs) > 1 {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 13, "<div data-carousel class=\"ig-carousel overflow-hidden rounded-lg border border-border bg-background/40\"><div class=\"relative\"><div data-carousel-track tabindex=\"0\" role=\"region\" aria-label=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 13, "<div data-carousel class=\"ig-carousel w-full max-w-full min-w-0 overflow-hidden rounded-lg border border-border bg-background/40\"><div class=\"relative\"><div data-carousel-track tabindex=\"0\" role=\"region\" aria-label=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -189,7 +189,7 @@ func MediaCarousel(rp RenderedPost, variant string) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "\" class=\"ig-carousel-track flex overflow-x-auto\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "\" class=\"ig-carousel-track flex w-full min-w-0 overflow-x-auto\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

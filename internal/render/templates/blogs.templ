@@ -29,14 +29,14 @@ templ MediaCarousel(rp RenderedPost, variant string) {
 			}
 		</div>
 	} else if len(rp.MediaURLs) > 1 {
-		<div data-carousel class="ig-carousel overflow-hidden rounded-lg border border-border bg-background/40">
+		<div data-carousel class="ig-carousel w-full max-w-full min-w-0 overflow-hidden rounded-lg border border-border bg-background/40">
 			<div class="relative">
 				<div
 					data-carousel-track
 					tabindex="0"
 					role="region"
 					aria-label={ rp.Post.Title + " media carousel" }
-					class="ig-carousel-track flex overflow-x-auto"
+					class="ig-carousel-track flex w-full min-w-0 overflow-x-auto"
 				>
 					for idx, mediaURL := range rp.MediaURLs {
 						<div data-carousel-slide class="ig-carousel-slide flex w-full shrink-0 items-center justify-center bg-black/5 dark:bg-black/30">

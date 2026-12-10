@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { clampCarouselIndex, masonryColsForWidth } from "../src/blogs.js";
-import { resolveViewportWidth } from "../src/dom.js";
+import { clampCarouselIndex, masonryColsForWidth, resolveBlogsColumnCount } from "../src/blogs.js";
+import { resolveViewportWidth, scaledVisualViewportWidth } from "../src/dom.js";
 import { buildAppSyncSubprotocolHeader } from "../src/events.js";
 import { matchesMediaFilter, mediaMasonryColsForWidth } from "../src/media.js";
 import { buildReferenceTree } from "../src/references.js";
@@ -81,7 +81,19 @@ describe("web-islands utilities", () => {
 
     expect(masonryColsForWidth(375)).toBe(1);
     expect(masonryColsForWidth(900)).toBe(2);
+    expect(masonryColsForWidth(1200)).toBe(2);
     expect(masonryColsForWidth(1280)).toBe(3);
+
+    expect(resolveBlogsColumnCount(1280, false, false)).toBe(1);
+    expect(resolveBlogsColumnCount(390, true, true)).toBe(1);
+    expect(resolveBlogsColumnCount(900, true, false)).toBe(2);
+    expect(resolveBlogsColumnCount(1280, true, true)).toBe(3);
+
+    expect(scaledVisualViewportWidth(390, 1)).toBe(390);
+    expect(scaledVisualViewportWidth(1180, 0.3305)).toBe(390);
+    expect(scaledVisualViewportWidth(195, 2)).toBe(390);
+    expect(scaledVisualViewportWidth(undefined, 1)).toBeUndefined();
+    expect(scaledVisualViewportWidth(0, 1)).toBeUndefined();
 
     expect(resolveViewportWidth(1200, 390, 390)).toBe(390);
     expect(resolveViewportWidth(390, 390, undefined)).toBe(390);

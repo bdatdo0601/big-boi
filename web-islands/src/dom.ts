@@ -71,11 +71,30 @@ export function resolveViewportWidth(
   return width;
 }
 
+export function scaledVisualViewportWidth(
+  visualWidth: number | undefined,
+  visualScale: number | undefined,
+): number | undefined {
+  if (visualWidth === undefined || visualWidth <= 0) {
+    return undefined;
+  }
+
+  if (visualScale !== undefined && visualScale > 0) {
+    return Math.round(visualWidth * visualScale);
+  }
+
+  return Math.round(visualWidth);
+}
+
 export function currentViewportWidth(): number {
   const vv = window.visualViewport;
-  const visualWidth = vv !== null && vv.scale <= 1.01 ? vv.width : undefined;
+  const visualWidth = vv === null ? undefined : scaledVisualViewportWidth(vv.width, vv.scale);
 
   return resolveViewportWidth(window.innerWidth, document.documentElement.clientWidth, visualWidth);
+}
+
+export function mediaQueryMatches(query: string): boolean | undefined {
+  return window.matchMedia?.(query)?.matches;
 }
 
 export function escapeHtml(text: string): string {

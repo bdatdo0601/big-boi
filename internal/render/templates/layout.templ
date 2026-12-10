@@ -2,7 +2,7 @@ package templates
 
 templ Layout(meta PageMeta, cfg SiteConfig) {
 	<!doctype html>
-	<html lang="en">
+	<html lang="en" class="overflow-x-clip">
 		<head>
 			<meta charset="UTF-8"/>
 			<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
@@ -19,7 +19,7 @@ templ Layout(meta PageMeta, cfg SiteConfig) {
 			/>
 			<link rel="manifest" href="/manifest.json"/>
 			<link rel="alternate" type="application/rss+xml" title="Big Boi RSS" href="/rss.xml"/>
-			<link rel="stylesheet" href="/assets/site.css"/>
+			<link rel="stylesheet" href={ siteCSSHref(cfg) }/>
 			<script>
 				(function () {
 					try {
@@ -48,7 +48,7 @@ templ Layout(meta PageMeta, cfg SiteConfig) {
 				{ children... }
 			</main>
 			@FleetAssistantDrawer(cfg)
-			<script type="module" src="/assets/app.js"></script>
+			<script type="module" src={ appJSSrc(cfg) }></script>
 			<script>
 				if ("serviceWorker" in navigator) {
 					navigator.serviceWorker.register("/sw.js").catch(function () {});
