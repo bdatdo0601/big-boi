@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import { artifactFileUrl, deriveImageTitle, resolvePostBadge } from "../src/api/client.js";
-import { MediaReviewSchema, PublishStatusSchema, type PostDocument } from "../src/api/schema.js";
+import {
+  FleetStreamConfigSchema,
+  FleetStreamPreviewSchema,
+  FleetStreamReplaySchema,
+  FleetStreamResponseSchema,
+  MediaReviewSchema,
+  PublishStatusSchema,
+  type PostDocument,
+} from "../src/api/schema.js";
 import { RULE_PRESETS } from "../src/lib/eventRules.js";
 
 function makePost(overrides: {
@@ -112,5 +120,45 @@ describe("Studio client helpers", () => {
     expect(errored.lastError).toBe("s3 sync failed");
     expect(errored.lastUploadedFiles).toBe(0);
     expect(errored.lastInvalidated).toBe(false);
+  });
+
+  it("accepts null array fields from Go nil slices in Fleet stream responses", () => {
+    const preview = FleetStreamPreviewSchema.parse({
+      evaluated: 5,
+      projected: 0,
+      items: null,
+    });
+
+    expect(preview.items).toEqual([]);
+
+    const replay = FleetStreamReplaySchema.parse({
+      evaluated: 5,
+      projected: 0,
+      upserted: 0,
+      deleted: 1,
+      items: null,
+    });
+
+    expect(replay.items).toEqual([]);
+
+    const cfg = FleetStreamConfigSchema.parse({
+      rules: null,
+      mutes: null,
+      sources: null,
+    });
+
+    expect(cfg.rules).toEqual([]);
+    expect(cfg.mutes).toEqual([]);
+
+    const resp = FleetStreamResponseSchema.parse({
+      available: true,
+      config: { rules: null, mutes: null },
+      observed_categories: null,
+      items: null,
+    });
+
+    expect(resp.available).toBe(true);
+    expect(resp.observed_categories).toBeUndefined();
+    expect(resp.items).toBeUndefined();
   });
 });

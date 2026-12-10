@@ -690,15 +690,11 @@ export function App() {
             selectedId={selectedPostId}
             onSelectId={setSelectedPostId}
             onRefresh={refreshAll}
-            onToast={(message) => setStatusBanner(message)}
+            onToast={setStatusBanner}
           />
         )}
         {activeTab === "media" && (
-          <MediaView
-            media={mediaReviews}
-            onRefresh={refreshAll}
-            onToast={(message) => setStatusBanner(message)}
-          />
+          <MediaView media={mediaReviews} onRefresh={refreshAll} onToast={setStatusBanner} />
         )}
         {activeTab === "gallery" && <GalleryView artifacts={artifacts} onRefresh={refreshAll} />}
         {activeTab === "portfolio" && (
@@ -723,7 +719,7 @@ export function App() {
             onRefreshEvents={refreshEventsOnly}
             onPostPromoted={refreshAll}
             onLocalEventMutation={markLocalEventMutation}
-            onToast={(message) => setStatusBanner(message)}
+            onToast={setStatusBanner}
           />
         )}
       </main>
