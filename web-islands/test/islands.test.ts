@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { clampCarouselIndex, masonryColsForWidth } from "../src/blogs.js";
 import { buildAppSyncSubprotocolHeader } from "../src/events.js";
 import { matchesMediaFilter } from "../src/media.js";
 import { buildReferenceTree } from "../src/references.js";
@@ -69,5 +70,16 @@ describe("web-islands utilities", () => {
         query: "",
       }),
     ).toBe(false);
+  });
+
+  it("clamps carousel indices and computes responsive masonry columns", () => {
+    expect(clampCarouselIndex(-1, 5)).toBe(0);
+    expect(clampCarouselIndex(2, 5)).toBe(2);
+    expect(clampCarouselIndex(9, 5)).toBe(4);
+    expect(clampCarouselIndex(0, 0)).toBe(0);
+
+    expect(masonryColsForWidth(375)).toBe(1);
+    expect(masonryColsForWidth(900)).toBe(2);
+    expect(masonryColsForWidth(1280)).toBe(3);
   });
 });
