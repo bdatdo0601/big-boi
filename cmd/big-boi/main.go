@@ -187,6 +187,7 @@ func runServe(args []string) error {
 
 	posterFetcher := &content.HTTPPosterFetcher{
 		TMDBAPIKey: os.Getenv("BIGBOI_TMDB_API_KEY"),
+		RAWGAPIKey: os.Getenv("BIGBOI_RAWG_API_KEY"),
 		MediaStore: mediaStore,
 		Repo:       repo,
 	}

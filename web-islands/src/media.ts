@@ -185,6 +185,80 @@ function buildSectionElement(
   return section;
 }
 
+export interface BubbleAnchorRect {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface BubblePlacement {
+  readonly left: number;
+  readonly top: number;
+  readonly placement: "top" | "bottom";
+  readonly arrowX: number;
+}
+
+export function computeBubblePosition(
+  anchor: BubbleAnchorRect,
+  bubbleWidth: number,
+  bubbleHeight: number,
+  viewportWidth: number,
+  viewportHeight: number,
+): BubblePlacement {
+  const margin = 12;
+  const gap = 12;
+  const anchorCenterX = anchor.left + anchor.width / 2;
+  const maxLeft = Math.max(margin, viewportWidth - bubbleWidth - margin);
+  const left = Math.min(Math.max(margin, anchorCenterX - bubbleWidth / 2), maxLeft);
+  const rawArrowX = anchorCenterX - left;
+  const arrowX = Math.min(Math.max(20, rawArrowX), Math.max(20, bubbleWidth - 20));
+
+  const spaceAbove = anchor.top - margin;
+  const spaceBelow = viewportHeight - (anchor.top + anchor.height) - margin;
+  const fitsTop = spaceAbove >= bubbleHeight + gap;
+  const preferBottom = !fitsTop && spaceBelow > spaceAbove;
+
+  if (preferBottom) {
+    const rawTop = anchor.top + anchor.height + gap;
+    const maxTop = Math.max(margin, viewportHeight - bubbleHeight - margin);
+
+    return {
+      left: Math.round(left),
+      top: Math.round(Math.min(rawTop, maxTop)),
+      placement: "bottom",
+      arrowX: Math.round(arrowX),
+    };
+  }
+
+  const rawTop = anchor.top - bubbleHeight - gap;
+
+  return {
+    left: Math.round(left),
+    top: Math.round(Math.max(margin, rawTop)),
+    placement: "top",
+    arrowX: Math.round(arrowX),
+  };
+}
+
+function buildMetaBadge(text: string, className: string): HTMLSpanElement {
+  const span = document.createElement("span");
+  span.className = className;
+  span.textContent = text;
+
+  return span;
+}
+
+function cloneThoughtNodes(card: HTMLElement): Node[] {
+  const source = queryHtml("[data-media-thought-html]", card);
+
+  if (source === null) {
+    return [];
+  }
+
+  return Array.from(source.childNodes, (node) => node.cloneNode(true));
+}
+
 export function initMediaIsland(): void {
   const root = queryHtml("[data-media-view]");
 
@@ -204,6 +278,329 @@ export function initMediaIsland(): void {
   const searchInput = root.querySelector("input[data-media-search]");
   const countEl = queryHtml("[data-media-count]", root);
   const emptyEl = queryHtml("[data-media-empty]", root);
+  const bubbleEl = queryHtml("[data-media-thought-bubble]", root);
+  const bubbleTitleEl = queryHtml("[data-media-bubble-title]", root);
+  const bubbleMetaEl = queryHtml("[data-media-bubble-meta]", root);
+  const bubbleBodyEl = queryHtml("[data-media-bubble-body]", root);
+  const bubbleFooterEl = queryHtml("[data-media-bubble-footer]", root);
+  const bubbleExpandBtn = queryHtml("[data-media-bubble-expand]", root);
+  const modalEl = queryHtml("[data-media-thought-modal]", root);
+  const modalPosterEl = root.querySelector("[data-media-modal-poster]");
+  const modalMetaEl = queryHtml("[data-media-modal-meta]", root);
+  const modalTitleEl = queryHtml("[data-media-modal-title]", root);
+  const modalGenresEl = queryHtml("[data-media-modal-genres]", root);
+  const modalBodyEl = queryHtml("[data-media-modal-body]", root);
+  const modalCloseBtn = queryHtml("[data-media-modal-close]", root);
+
+  let activeBubbleCard: HTMLElement | null = null;
+  let lastTriggerEl: HTMLElement | null = null;
+  let showTimer = 0;
+  let hideTimer = 0;
+
+  const clearTimers = (): void => {
+    window.clearTimeout(showTimer);
+    window.clearTimeout(hideTimer);
+    showTimer = 0;
+    hideTimer = 0;
+  };
+
+  const hideBubble = (): void => {
+    clearTimers();
+    activeBubbleCard = null;
+
+    if (bubbleEl !== null) {
+      bubbleEl.classList.add("hidden");
+    }
+  };
+
+  const positionBubble = (anchorEl: HTMLElement): void => {
+    if (bubbleEl === null) {
+      return;
+    }
+
+    const anchorRect = anchorEl.getBoundingClientRect();
+    const bubbleRect = bubbleEl.getBoundingClientRect();
+
+    const placed = computeBubblePosition(
+      {
+        left: anchorRect.left,
+        top: anchorRect.top,
+        width: anchorRect.width,
+        height: anchorRect.height,
+      },
+      bubbleRect.width > 0 ? bubbleRect.width : 320,
+      bubbleRect.height > 0 ? bubbleRect.height : 140,
+      currentViewportWidth(),
+      window.innerHeight,
+    );
+
+    bubbleEl.style.left = `${String(placed.left)}px`;
+    bubbleEl.style.top = `${String(placed.top)}px`;
+    bubbleEl.style.setProperty("--bubble-arrow-x", `${String(placed.arrowX)}px`);
+    bubbleEl.dataset["placement"] = placed.placement;
+  };
+
+  const showBubbleForCard = (card: HTMLElement, anchorEl: HTMLElement): void => {
+    if (bubbleEl === null || card.dataset["hasThoughts"] !== "true") {
+      return;
+    }
+
+    clearTimers();
+    activeBubbleCard = card;
+
+    if (bubbleTitleEl !== null) {
+      bubbleTitleEl.textContent = card.dataset["title"] ?? "";
+    }
+
+    if (bubbleMetaEl !== null) {
+      const parts: string[] = [];
+      const mediaType = card.dataset["type"] ?? "";
+      const ratingDisplay = card.dataset["ratingDisplay"] ?? "";
+      const statusLabel = card.dataset["statusLabel"] ?? "";
+
+      if (mediaType.length > 0) {
+        parts.push(mediaType);
+      }
+
+      if (ratingDisplay.length > 0) {
+        parts.push(ratingDisplay);
+      } else if (statusLabel.length > 0) {
+        parts.push(statusLabel);
+      }
+
+      bubbleMetaEl.textContent = parts.join(" · ");
+    }
+
+    const isLong = card.dataset["thoughtLong"] === "true";
+
+    if (bubbleBodyEl !== null) {
+      if (isLong) {
+        const excerptP = document.createElement("p");
+        excerptP.textContent = card.dataset["thoughtExcerpt"] ?? "";
+        bubbleBodyEl.replaceChildren(excerptP);
+      } else {
+        bubbleBodyEl.replaceChildren(...cloneThoughtNodes(card));
+      }
+    }
+
+    if (bubbleFooterEl !== null) {
+      bubbleFooterEl.classList.toggle("hidden", !isLong);
+    }
+
+    bubbleEl.classList.remove("hidden");
+    positionBubble(anchorEl);
+  };
+
+  const scheduleShowBubble = (card: HTMLElement, anchorEl: HTMLElement): void => {
+    clearTimers();
+    showTimer = window.setTimeout(() => {
+      showBubbleForCard(card, anchorEl);
+    }, 110);
+  };
+
+  const scheduleHideBubble = (): void => {
+    window.clearTimeout(showTimer);
+    window.clearTimeout(hideTimer);
+    hideTimer = window.setTimeout(() => {
+      hideBubble();
+    }, 180);
+  };
+
+  const closeModal = (): void => {
+    if (modalEl === null || modalEl.classList.contains("hidden")) {
+      return;
+    }
+
+    modalEl.classList.add("hidden");
+    modalEl.classList.remove("flex");
+
+    if (lastTriggerEl !== null && lastTriggerEl.isConnected) {
+      lastTriggerEl.focus();
+    }
+
+    lastTriggerEl = null;
+  };
+
+  const openModalForCard = (card: HTMLElement, triggerEl?: HTMLElement): void => {
+    if (modalEl === null || card.dataset["hasThoughts"] !== "true") {
+      return;
+    }
+
+    hideBubble();
+    lastTriggerEl = triggerEl ?? null;
+
+    if (modalTitleEl !== null) {
+      modalTitleEl.textContent = card.dataset["title"] ?? "";
+    }
+
+    if (modalPosterEl instanceof HTMLImageElement) {
+      const posterUrl = card.dataset["posterUrl"] ?? "";
+
+      if (posterUrl.length > 0) {
+        modalPosterEl.src = posterUrl;
+        modalPosterEl.alt = `${card.dataset["title"] ?? "Media"} poster`;
+        modalPosterEl.classList.remove("hidden");
+      } else {
+        modalPosterEl.src = "";
+        modalPosterEl.alt = "";
+        modalPosterEl.classList.add("hidden");
+      }
+    }
+
+    if (modalMetaEl !== null) {
+      const badges: HTMLSpanElement[] = [];
+      const mediaType = card.dataset["type"] ?? "";
+      const statusLabel = card.dataset["statusLabel"] ?? "";
+      const gradeTier = card.dataset["gradeTier"] ?? "unrated";
+      const ratingDisplay = card.dataset["ratingDisplay"] ?? "";
+      const gradeClass = card.dataset["gradeClass"] ?? "media-grade-unrated";
+      const addedDate = card.dataset["addedDate"] ?? "";
+
+      if (mediaType.length > 0) {
+        badges.push(
+          buildMetaBadge(
+            mediaType,
+            "rounded-md bg-primary/15 px-2 py-0.5 text-[10px] uppercase tracking-wide text-primary",
+          ),
+        );
+      }
+
+      if (statusLabel.length > 0) {
+        badges.push(
+          buildMetaBadge(
+            statusLabel,
+            "rounded-full border border-border bg-background px-2 py-0.5 text-[10px] text-input",
+          ),
+        );
+      }
+
+      if (gradeTier !== "unrated" && ratingDisplay.length > 0) {
+        badges.push(
+          buildMetaBadge(
+            `${gradeTier} · ${ratingDisplay}`,
+            `rounded-full px-2 py-0.5 text-[10px] font-extrabold ${gradeClass}`,
+          ),
+        );
+      }
+
+      if (addedDate.length > 0) {
+        badges.push(buildMetaBadge(addedDate, "text-[10px] font-medium text-muted-foreground"));
+      }
+
+      modalMetaEl.replaceChildren(...badges);
+    }
+
+    if (modalGenresEl !== null) {
+      const rawGenres = card.dataset["genres"] ?? "";
+      const genreBadges: HTMLSpanElement[] = [];
+
+      if (rawGenres.length > 0) {
+        for (const genre of rawGenres.split("|")) {
+          if (genre.length > 0) {
+            genreBadges.push(
+              buildMetaBadge(
+                genre,
+                "rounded-md border border-border/60 bg-background/70 px-1.5 py-0.5 text-[10px] font-semibold text-input",
+              ),
+            );
+          }
+        }
+      }
+
+      modalGenresEl.replaceChildren(...genreBadges);
+    }
+
+    if (modalBodyEl !== null) {
+      modalBodyEl.replaceChildren(...cloneThoughtNodes(card));
+    }
+
+    modalEl.classList.remove("hidden");
+    modalEl.classList.add("flex");
+
+    if (modalCloseBtn !== null) {
+      modalCloseBtn.focus();
+    }
+  };
+
+  for (const card of cards) {
+    if (card.dataset["hasThoughts"] !== "true") {
+      continue;
+    }
+
+    const triggerBtn = queryHtml("[data-media-thought-trigger]", card);
+    const posterBadgeBtn = queryHtml("[data-media-thought-badge]", card);
+
+    const anchorForCard = (): HTMLElement => triggerBtn ?? card;
+
+    card.addEventListener("pointerenter", (e: PointerEvent) => {
+      if (e.pointerType === "touch") {
+        return;
+      }
+
+      scheduleShowBubble(card, anchorForCard());
+    });
+
+    card.addEventListener("pointerleave", (e: PointerEvent) => {
+      if (e.pointerType === "touch") {
+        return;
+      }
+
+      scheduleHideBubble();
+    });
+
+    if (triggerBtn !== null) {
+      triggerBtn.addEventListener("focus", () => {
+        showBubbleForCard(card, triggerBtn);
+      });
+
+      triggerBtn.addEventListener("blur", () => {
+        scheduleHideBubble();
+      });
+
+      triggerBtn.addEventListener("click", (e: MouseEvent) => {
+        e.stopPropagation();
+        openModalForCard(card, triggerBtn);
+      });
+    }
+
+    if (posterBadgeBtn !== null) {
+      posterBadgeBtn.addEventListener("click", (e: MouseEvent) => {
+        e.stopPropagation();
+        openModalForCard(card, posterBadgeBtn);
+      });
+    }
+  }
+
+  if (bubbleEl !== null) {
+    bubbleEl.addEventListener("pointerenter", () => {
+      window.clearTimeout(hideTimer);
+      hideTimer = 0;
+    });
+
+    bubbleEl.addEventListener("pointerleave", () => {
+      scheduleHideBubble();
+    });
+  }
+
+  if (bubbleExpandBtn !== null) {
+    bubbleExpandBtn.addEventListener("click", () => {
+      if (activeBubbleCard !== null) {
+        openModalForCard(activeBubbleCard, bubbleExpandBtn);
+      }
+    });
+  }
+
+  if (modalCloseBtn !== null) {
+    modalCloseBtn.addEventListener("click", closeModal);
+  }
+
+  if (modalEl !== null) {
+    modalEl.addEventListener("click", (e: MouseEvent) => {
+      if (e.target === modalEl) {
+        closeModal();
+      }
+    });
+  }
 
   let activeStatus = "all";
   let activeType = "all";
@@ -214,6 +611,7 @@ export function initMediaIsland(): void {
   let lastColCount = 0;
 
   const applyFilterAndLayout = (): void => {
+    hideBubble();
     const visible: HTMLElement[] = [];
 
     for (const card of cards) {
@@ -439,17 +837,46 @@ export function initMediaIsland(): void {
     if (!root.isConnected) {
       window.removeEventListener("resize", onViewportChange);
       window.removeEventListener("orientationchange", onViewportChange);
+      window.removeEventListener("scroll", onScrollDismiss, true);
+      window.removeEventListener("keydown", onKeyDown);
 
       return;
     }
+
+    hideBubble();
 
     if (mediaMasonryColsForWidth(currentViewportWidth()) !== lastColCount) {
       applyFilterAndLayout();
     }
   };
 
+  const onScrollDismiss = (): void => {
+    if (!root.isConnected) {
+      window.removeEventListener("scroll", onScrollDismiss, true);
+
+      return;
+    }
+
+    hideBubble();
+  };
+
+  const onKeyDown = (e: KeyboardEvent): void => {
+    if (!root.isConnected) {
+      window.removeEventListener("keydown", onKeyDown);
+
+      return;
+    }
+
+    if (e.key === "Escape") {
+      hideBubble();
+      closeModal();
+    }
+  };
+
   window.addEventListener("resize", onViewportChange);
   window.addEventListener("orientationchange", onViewportChange);
+  window.addEventListener("scroll", onScrollDismiss, true);
+  window.addEventListener("keydown", onKeyDown);
 
   applyFilterAndLayout();
 }

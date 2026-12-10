@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bdatdo0601/big-boi/internal/model"
 )
@@ -162,6 +163,81 @@ type MediaGradeInfo struct {
 	Display  string
 	CSSClass string
 	BarWidth string
+}
+
+// MediaThoughtBubbleMaxRunes is the rune threshold above which a media review shows a pop-up prompt.
+const MediaThoughtBubbleMaxRunes = 160
+
+// MediaThoughtInfo summarizes a media entry's thoughts for hover bubbles and long-thought modals.
+type MediaThoughtInfo struct {
+	HasThoughts bool
+	IsLong      bool
+	PlainText   string
+	Excerpt     string
+}
+
+var (
+	mdCodeFenceRe  = regexp.MustCompile("(?s)```.*?```|~~~.*?~~~")
+	mdLinkRe       = regexp.MustCompile(`\[([^\]]+)\]\([^)]*\)`)
+	mdWikiPipeRe   = regexp.MustCompile(`\[\[([^|\]]+)\|([^\]]+)\]\]`)
+	mdWikiPlainRe  = regexp.MustCompile(`\[\[([^\]]+)\]\]`)
+	mdLinePrefixRe = regexp.MustCompile(`(?m)^[ \t]*(?:#{1,6}[ \t]+|>[ \t]*|[-*+][ \t]+|\d+\.[ \t]+)`)
+	mdRichBlockRe  = regexp.MustCompile("(?m)^[ \\t]*(?:#{1,6}[ \\t]+|>[ \\t]+|[-*+][ \\t]+|\\d+\\.[ \\t]+|```|~~~|!\\[)")
+	mdInlineCodeRe = regexp.MustCompile("`([^`]*)`")
+)
+
+// SummarizeMediaThought extracts plain text, a 160-rune excerpt, and whether the note warrants a full pop-up modal.
+func SummarizeMediaThought(rawBody string) MediaThoughtInfo {
+	normalized := strings.ReplaceAll(rawBody, "\r\n", "\n")
+	trimmedRaw := strings.TrimSpace(normalized)
+	if trimmedRaw == "" {
+		return MediaThoughtInfo{}
+	}
+
+	hasRichBlock := mdRichBlockRe.MatchString(trimmedRaw)
+	hasMultiPara := strings.Contains(trimmedRaw, "\n\n")
+	nonEmptyLines := 0
+	for _, line := range strings.Split(trimmedRaw, "\n") {
+		if strings.TrimSpace(line) != "" {
+			nonEmptyLines++
+		}
+	}
+
+	cleaned := mdCodeFenceRe.ReplaceAllString(trimmedRaw, " ")
+	cleaned = mdImgRe.ReplaceAllString(cleaned, " ")
+	cleaned = mdLinkRe.ReplaceAllString(cleaned, "$1")
+	cleaned = mdWikiPipeRe.ReplaceAllString(cleaned, "$2")
+	cleaned = mdWikiPlainRe.ReplaceAllString(cleaned, "$1")
+	cleaned = mdLinePrefixRe.ReplaceAllString(cleaned, "")
+	cleaned = mdInlineCodeRe.ReplaceAllString(cleaned, "$1")
+	cleaned = strings.NewReplacer("**", "", "__", "", "~~", "", "*", "", "_", "").Replace(cleaned)
+	plainText := strings.Join(strings.Fields(cleaned), " ")
+	if plainText == "" {
+		return MediaThoughtInfo{}
+	}
+
+	runeCount := utf8.RuneCountInString(plainText)
+	isLong := runeCount > MediaThoughtBubbleMaxRunes || hasMultiPara || nonEmptyLines >= 3 || hasRichBlock
+
+	excerpt := plainText
+	if runeCount > MediaThoughtBubbleMaxRunes {
+		runes := []rune(plainText)
+		cut := MediaThoughtBubbleMaxRunes
+		for i := cut; i >= MediaThoughtBubbleMaxRunes/2; i-- {
+			if runes[i] == ' ' {
+				cut = i
+				break
+			}
+		}
+		excerpt = strings.TrimRight(string(runes[:cut]), " ,;:-") + "…"
+	}
+
+	return MediaThoughtInfo{
+		HasThoughts: true,
+		IsLong:      isLong,
+		PlainText:   plainText,
+		Excerpt:     excerpt,
+	}
 }
 
 // MediaGradeSection groups media items under one visual grade tier.

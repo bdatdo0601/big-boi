@@ -8,7 +8,7 @@ import (
 templ MediaPage(items []RenderedMediaReview, cfg SiteConfig) {
 	@Layout(PageMeta{
 		Title:       "Hall of Media — Dat Do",
-		Description: "TV series, movies, anime, books, and media reviews tracked from Obsidian.",
+		Description: "TV series, movies, anime, books, games, and media reviews tracked from Obsidian.",
 		CurrentPath: "/hall-of-media",
 		Wide:        true,
 		EmbedJSON:   BuildEmbedJSON("media", "Hall of Media", "/hall-of-media", "", "Tracked media, ratings, and reviews"),
@@ -18,7 +18,7 @@ templ MediaPage(items []RenderedMediaReview, cfg SiteConfig) {
 				<div class="space-y-2">
 					<h1 class="text-3xl font-bold text-primary sm:text-5xl">Hall of Media</h1>
 					<p class="text-lg text-success">
-						Shows, films, books, and series I have watched, started, or queued.
+						Shows, films, anime, books, and games I have watched, played, started, or queued.
 					</p>
 				</div>
 				<div class="flex flex-wrap gap-2 text-xs font-semibold">
@@ -151,11 +151,81 @@ templ MediaPage(items []RenderedMediaReview, cfg SiteConfig) {
 					No media matches your current filters.
 				</p>
 			}
+			<div
+				id="media-thought-bubble"
+				data-media-thought-bubble
+				data-placement="top"
+				role="tooltip"
+				class="media-thought-bubble fixed z-40 hidden w-80 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-primary/50 bg-popover p-3.5 text-left text-popover-foreground shadow-2xl"
+			>
+				<div class="flex items-start justify-between gap-2 border-b border-border/60 pb-2">
+					<div class="min-w-0">
+						<p data-media-bubble-title class="truncate text-xs font-bold text-input"></p>
+						<p data-media-bubble-meta class="truncate text-[10px] font-semibold text-muted-foreground"></p>
+					</div>
+					<span class="shrink-0 rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-bold text-primary">
+						Thoughts
+					</span>
+				</div>
+				<div data-media-bubble-body class="prose-content-compact mt-2 text-xs leading-relaxed text-input"></div>
+				<div data-media-bubble-footer class="mt-2.5 hidden border-t border-border/60 pt-2">
+					<button
+						type="button"
+						data-media-bubble-expand
+						class="inline-flex cursor-pointer items-center gap-1 text-[11px] font-bold text-primary hover:underline"
+					>
+						Read full thoughts →
+					</button>
+				</div>
+			</div>
+			<div
+				id="media-thought-modal"
+				data-media-thought-modal
+				role="dialog"
+				aria-modal="true"
+				aria-labelledby="media-thought-modal-title"
+				class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+			>
+				<div class="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-2xl">
+					<div class="flex items-start gap-3.5 border-b border-border/70 bg-card/60 p-4 sm:p-5">
+						<img
+							data-media-modal-poster
+							src=""
+							alt=""
+							class="hidden h-24 w-16 shrink-0 rounded-lg border border-border/70 object-cover shadow-md"
+						/>
+						<div class="min-w-0 flex-1 space-y-1.5">
+							<div data-media-modal-meta class="flex flex-wrap items-center gap-1.5 text-[11px] font-bold"></div>
+							<h2 id="media-thought-modal-title" data-media-modal-title class="text-lg font-bold leading-snug text-input sm:text-xl"></h2>
+							<div data-media-modal-genres class="flex flex-wrap gap-1"></div>
+						</div>
+						<button
+							type="button"
+							data-media-modal-close
+							aria-label="Close thoughts dialog"
+							class="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border bg-popover text-base font-bold text-input transition-colors hover:border-primary hover:text-primary"
+						>
+							×
+						</button>
+					</div>
+					<div class="overflow-y-auto p-4 sm:p-5">
+						<div data-media-modal-body class="prose-content text-sm leading-relaxed text-input"></div>
+					</div>
+				</div>
+			</div>
 		</div>
 	}
 }
 
+templ mediaThoughtIcon() {
+	<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-3.5 w-3.5" aria-hidden="true">
+		<path fill-rule="evenodd" d="M10 2c-4.418 0-8 2.91-8 6.5 0 1.98 1.09 3.754 2.81 4.946-.187.84-.62 1.808-1.454 2.66a.5.5 0 0 0 .353.854c1.495 0 2.752-.544 3.635-1.08.842.275 1.737.42 2.656.42 4.418 0 8-2.91 8-6.5S14.418 2 10 2Z" clip-rule="evenodd"></path>
+	</svg>
+}
+
 templ mediaReviewCard(item RenderedMediaReview, grade MediaGradeInfo) {
+	{{ thought := SummarizeMediaThought(item.Review.Body) }}
+	{{ hasThoughts := item.HTML != "" && thought.HasThoughts }}
 	<article
 		data-media-card
 		data-status={ item.Review.Status }
@@ -164,6 +234,15 @@ templ mediaReviewCard(item RenderedMediaReview, grade MediaGradeInfo) {
 		data-grade-tier={ grade.Tier }
 		data-grade-score={ fmt.Sprintf("%d", grade.Score100) }
 		data-title={ item.Review.Title }
+		data-has-thoughts={ fmt.Sprintf("%t", hasThoughts) }
+		data-thought-long={ fmt.Sprintf("%t", thought.IsLong) }
+		data-thought-excerpt={ thought.Excerpt }
+		data-poster-url={ item.PosterURL }
+		data-rating-display={ grade.Display }
+		data-grade-label={ grade.Label }
+		data-grade-class={ grade.CSSClass }
+		data-status-label={ MediaStatusLabel(item.Review.Status) }
+		data-added-date={ item.Review.AddedDate }
 		data-search={ strings.ToLower(item.Review.Title + " " + item.Review.MediaType + " " + strings.Join(item.Review.Genres, " ") + " " + strings.Join(item.Review.Tags, " ") + " " + item.Review.Rating + " " + grade.Tier + " " + grade.Label + " " + MediaStatusLabel(item.Review.Status) + " " + item.Review.Body) }
 		class={ mediaCardClass(grade) }
 	>
@@ -196,6 +275,19 @@ templ mediaReviewCard(item RenderedMediaReview, grade MediaGradeInfo) {
 			<span class="absolute bottom-2 left-2 rounded-md bg-black/65 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white backdrop-blur-xs">
 				{ item.Review.MediaType }
 			</span>
+			if hasThoughts {
+				<button
+					type="button"
+					data-media-thought-badge
+					aria-label={ "Read thoughts for " + item.Review.Title }
+					class="absolute bottom-2 right-2 inline-flex cursor-pointer items-center gap-1 rounded-full border border-primary/50 bg-background/90 px-2 py-0.5 text-[10px] font-bold text-primary shadow-md backdrop-blur-xs transition hover:scale-105 hover:bg-primary hover:text-primary-foreground"
+				>
+					@mediaThoughtIcon()
+					if thought.IsLong {
+						<span>Note</span>
+					}
+				</button>
+			}
 		</div>
 		<div class="space-y-2 p-2 sm:p-2.5">
 			<h3 class="break-words text-sm font-bold leading-snug text-input [overflow-wrap:anywhere]">{ item.Review.Title }</h3>
@@ -239,9 +331,27 @@ templ mediaReviewCard(item RenderedMediaReview, grade MediaGradeInfo) {
 					}
 				</div>
 			}
-			if item.HTML != "" {
-				<div class="prose-content-compact max-w-none break-words border-t border-border/50 pt-2 text-xs leading-relaxed text-input/90 [overflow-wrap:anywhere]">
-					@templ.Raw(item.HTML)
+			if hasThoughts {
+				<div class="border-t border-border/50 pt-2">
+					<button
+						type="button"
+						data-media-thought-trigger
+						aria-label={ "View thoughts for " + item.Review.Title }
+						class="group flex w-full cursor-pointer items-center gap-1.5 rounded-lg border border-border/70 bg-background/70 px-2 py-1 text-left text-[11px] text-input/90 transition-colors hover:border-primary/70 hover:bg-background"
+					>
+						<span class="shrink-0 text-primary">
+							@mediaThoughtIcon()
+						</span>
+						<span class="min-w-0 flex-1 truncate">{ thought.Excerpt }</span>
+						if thought.IsLong {
+							<span class="shrink-0 rounded bg-primary/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-primary">
+								More
+							</span>
+						}
+					</button>
+					<div class="hidden" data-media-thought-html>
+						@templ.Raw(item.HTML)
+					</div>
 				</div>
 			}
 		</div>

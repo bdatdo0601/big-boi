@@ -482,6 +482,44 @@ html.is-animating .transition-fade {
   border-top-color: var(--border);
 }
 
+.media-thought-bubble {
+  --bubble-arrow-x: 50%;
+  transition:
+    opacity 0.14s ease,
+    transform 0.14s ease;
+}
+
+.media-thought-bubble::before,
+.media-thought-bubble::after {
+  content: "";
+  position: absolute;
+  left: var(--bubble-arrow-x);
+  width: 12px;
+  height: 12px;
+  transform: translateX(-50%) rotate(45deg);
+  pointer-events: none;
+}
+
+.media-thought-bubble[data-placement="top"]::before {
+  bottom: -7px;
+  background-color: color-mix(in srgb, var(--primary) 50%, transparent);
+}
+
+.media-thought-bubble[data-placement="top"]::after {
+  bottom: -6px;
+  background-color: var(--popover);
+}
+
+.media-thought-bubble[data-placement="bottom"]::before {
+  top: -7px;
+  background-color: color-mix(in srgb, var(--primary) 50%, transparent);
+}
+
+.media-thought-bubble[data-placement="bottom"]::after {
+  top: -6px;
+  background-color: var(--popover);
+}
+
 .card-stack-item {
   transition:
     transform 0.25s cubic-bezier(0.22, 1, 0.36, 1),

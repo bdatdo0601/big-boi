@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -19,7 +20,11 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/store"
 )
 
-const maxPosterBytes = 10 << 20
+const (
+	maxPosterBytes      = 10 << 20
+	posterUserAgent     = "big-boi/2.0 (media-poster-lookup; https://datbdo.com)"
+	defaultSteamBaseURL = "https://store.steampowered.com"
+)
 
 var (
 	trailingYearRe = regexp.MustCompile(`(?i)\s*(?:\(\s*((?:19|20)\d{2})\s*\)|((?:19|20)\d{2}))\s*$`)
@@ -50,6 +55,11 @@ type HTTPPosterFetcher struct {
 	OpenLibraryBaseURL      string
 	OpenLibraryCoverBaseURL string
 	ITunesBaseURL           string
+	SteamBaseURL            string
+	SteamImageBaseURL       string
+	WikipediaBaseURL        string
+	RAWGAPIKey              string
+	RAWGBaseURL             string
 	HTTPClient              *http.Client
 	MediaStore              media.ObjectStore
 	Repo                    *store.Repository
@@ -162,6 +172,109 @@ func stripParenText(title string) string {
 	return strings.Join(strings.Fields(cleaned), " ")
 }
 
+func buildTitleCandidates(title string) []string {
+	clean := strings.TrimSpace(title)
+	if clean == "" {
+		return nil
+	}
+	var out []string
+	seen := make(map[string]bool)
+	add := func(s string) {
+		s = strings.Join(strings.Fields(s), " ")
+		if s == "" || seen[s] {
+			return
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	add(clean)
+	if m := trailingYearRe.FindStringIndex(clean); m != nil {
+		add(clean[:m[0]])
+	}
+	if noParen := stripParenText(clean); noParen != "" && noParen != clean {
+		add(noParen)
+		if m := trailingYearRe.FindStringIndex(noParen); m != nil {
+			add(noParen[:m[0]])
+		}
+	}
+	return out
+}
+
+func normalizeGameTitle(s string) string {
+	s = strings.ReplaceAll(s, "™", " ")
+	s = strings.ReplaceAll(s, "®", " ")
+	s = strings.ToLower(s)
+	var b strings.Builder
+	b.Grow(len(s))
+	lastSpace := false
+	for _, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+			lastSpace = false
+		} else if !lastSpace {
+			b.WriteByte(' ')
+			lastSpace = true
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func scoreGameTitleMatch(query, candidate string) int {
+	nq := normalizeGameTitle(query)
+	nc := normalizeGameTitle(candidate)
+	if nq == "" || nc == "" {
+		return 0
+	}
+	if nq == nc {
+		return 100
+	}
+	if strings.HasPrefix(nc, nq+" ") || strings.HasPrefix(nq, nc+" ") {
+		return 85
+	}
+	if strings.Contains(nc, nq) || strings.Contains(nq, nc) {
+		return 70
+	}
+	qTokens := strings.Fields(nq)
+	cTokens := strings.Fields(nc)
+	if len(qTokens) == 0 || len(cTokens) == 0 {
+		return 0
+	}
+	cSet := make(map[string]bool, len(cTokens))
+	for _, t := range cTokens {
+		cSet[t] = true
+	}
+	matches := 0
+	maxLen := 0
+	for _, t := range qTokens {
+		if cSet[t] {
+			matches++
+			if len(t) > maxLen {
+				maxLen = len(t)
+			}
+		}
+	}
+	if matches == len(qTokens) {
+		return 60
+	}
+	if matches*5 >= len(qTokens)*3 && (matches >= 2 || maxLen >= 4) {
+		return 40
+	}
+	return 0
+}
+
+var steamAddonKeywords = []string{"soundtrack", "ost", "artbook", "playtest", "demo"}
+
+func hasUnrequestedAddonWord(query, candidate string) bool {
+	nq := " " + normalizeGameTitle(query) + " "
+	nc := " " + normalizeGameTitle(candidate) + " "
+	for _, kw := range steamAddonKeywords {
+		if strings.Contains(nc, " "+kw+" ") && !strings.Contains(nq, " "+kw+" ") {
+			return true
+		}
+	}
+	return false
+}
+
 func buildTMDBSearchQueries(title string) []tmdbSearchCandidate {
 	clean := strings.TrimSpace(title)
 	if clean == "" {
@@ -265,6 +378,16 @@ func (f *HTTPPosterFetcher) lookupPosterURL(ctx context.Context, title, mediaTyp
 		}
 	case "movie", "film", "documentary":
 		if u := f.lookupITunes(ctx, title, "movie"); u != "" {
+			return u
+		}
+	case "game", "games", "video-game", "video-games", "videogame", "videogames", "video game", "video games", "gaming":
+		if u := f.lookupSteamGame(ctx, title); u != "" {
+			return u
+		}
+		if u := f.lookupWikipediaGame(ctx, title); u != "" {
+			return u
+		}
+		if u := f.lookupRAWGGame(ctx, title); u != "" {
 			return u
 		}
 	default:
@@ -381,7 +504,7 @@ func (f *HTTPPosterFetcher) lookupAniList(ctx context.Context, title, mediaType 
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "big-boi/2.0 (media-poster-lookup)")
+	req.Header.Set("User-Agent", posterUserAgent)
 	resp, err := f.client().Do(req)
 	if err != nil {
 		return ""
@@ -482,12 +605,232 @@ func (f *HTTPPosterFetcher) lookupITunes(ctx context.Context, title, mediaKind s
 	return strings.Replace(u, "100x100bb", "600x600bb", 1)
 }
 
+func (f *HTTPPosterFetcher) imageURLReachable(ctx context.Context, rawURL string) bool {
+	doCheck := func(method string, extraHeaders map[string]string) (int, string, error) {
+		req, err := http.NewRequestWithContext(ctx, method, rawURL, nil)
+		if err != nil {
+			return 0, "", err
+		}
+		req.Header.Set("User-Agent", posterUserAgent)
+		for k, v := range extraHeaders {
+			req.Header.Set(k, v)
+		}
+		resp, err := f.client().Do(req)
+		if err != nil {
+			return 0, "", err
+		}
+		defer func() { _ = resp.Body.Close() }()
+		ct := strings.ToLower(strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0]))
+		return resp.StatusCode, ct, nil
+	}
+
+	status, ct, err := doCheck(http.MethodHead, nil)
+	if err != nil {
+		return false
+	}
+	if status == http.StatusMethodNotAllowed {
+		status, ct, err = doCheck(http.MethodGet, map[string]string{"Range": "bytes=0-0"})
+		if err != nil {
+			return false
+		}
+	}
+	if status < 200 || status >= 300 {
+		return false
+	}
+	return ct == "" || strings.HasPrefix(ct, "image/")
+}
+
+func (f *HTTPPosterFetcher) lookupSteamGame(ctx context.Context, title string) string {
+	base := strings.TrimRight(nonEmpty(f.SteamBaseURL, defaultSteamBaseURL), "/")
+	imgBase := strings.TrimRight(nonEmpty(f.SteamImageBaseURL, "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps"), "/")
+
+	type steamItem struct {
+		Type      string `json:"type"`
+		Name      string `json:"name"`
+		ID        int    `json:"id"`
+		TinyImage string `json:"tiny_image"`
+	}
+
+	for _, q := range buildTitleCandidates(title) {
+		target := fmt.Sprintf("%s/api/storesearch/?term=%s&l=english&cc=US", base, url.QueryEscape(q))
+		var out struct {
+			Items []steamItem `json:"items"`
+		}
+		if err := f.getJSON(ctx, target, nil, &out); err != nil || len(out.Items) == 0 {
+			continue
+		}
+
+		bestIdx := -1
+		bestScore := 0
+		for i, item := range out.Items {
+			if item.ID <= 0 || (item.Type != "" && item.Type != "app") {
+				continue
+			}
+			if hasUnrequestedAddonWord(q, item.Name) {
+				continue
+			}
+			sc := scoreGameTitleMatch(q, item.Name)
+			if sc <= 0 {
+				continue
+			}
+			if sc > bestScore || (sc == bestScore && bestIdx >= 0 && len(item.Name) < len(out.Items[bestIdx].Name)) {
+				bestScore = sc
+				bestIdx = i
+			}
+		}
+		if bestIdx < 0 {
+			continue
+		}
+
+		chosen := out.Items[bestIdx]
+		appPrefix := fmt.Sprintf("%s/%d", imgBase, chosen.ID)
+		for _, candidateURL := range []string{
+			appPrefix + "/library_600x900_2x.jpg",
+			appPrefix + "/library_600x900.jpg",
+			appPrefix + "/header.jpg",
+		} {
+			if f.imageURLReachable(ctx, candidateURL) {
+				return candidateURL
+			}
+		}
+		if tiny := strings.TrimSpace(chosen.TinyImage); tiny != "" {
+			return tiny
+		}
+	}
+	return ""
+}
+
+func isRasterImageURL(rawURL string) bool {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return false
+	}
+	pathPart := strings.ToLower(strings.Split(trimmed, "?")[0])
+	return !strings.HasSuffix(pathPart, ".svg")
+}
+
+func (f *HTTPPosterFetcher) lookupWikipediaGame(ctx context.Context, title string) string {
+	base := strings.TrimRight(nonEmpty(f.WikipediaBaseURL, "https://en.wikipedia.org"), "/")
+
+	type wikiPage struct {
+		PageID    int    `json:"pageid"`
+		Title     string `json:"title"`
+		Index     int    `json:"index"`
+		Thumbnail *struct {
+			Source string `json:"source"`
+		} `json:"thumbnail"`
+		Original *struct {
+			Source string `json:"source"`
+		} `json:"original"`
+	}
+
+	for _, q := range buildTitleCandidates(title) {
+		target := fmt.Sprintf(
+			"%s/w/api.php?action=query&generator=search&gsrsearch=%s&gsrlimit=5&prop=pageimages&pilicense=any&piprop=original%%7Cthumbnail&pithumbsize=600&format=json",
+			base,
+			url.QueryEscape(q+" video game"),
+		)
+		var out struct {
+			Query *struct {
+				Pages map[string]wikiPage `json:"pages"`
+			} `json:"query"`
+		}
+		if err := f.getJSON(ctx, target, nil, &out); err != nil || out.Query == nil || len(out.Query.Pages) == 0 {
+			continue
+		}
+
+		pages := make([]wikiPage, 0, len(out.Query.Pages))
+		for _, p := range out.Query.Pages {
+			pages = append(pages, p)
+		}
+		sort.Slice(pages, func(i, j int) bool {
+			if pages[i].Index != pages[j].Index {
+				return pages[i].Index < pages[j].Index
+			}
+			return pages[i].PageID < pages[j].PageID
+		})
+
+		bestScore := 0
+		bestURL := ""
+		for _, p := range pages {
+			lowerPageTitle := strings.ToLower(strings.TrimSpace(p.Title))
+			if strings.HasPrefix(lowerPageTitle, "list of ") || strings.Contains(lowerPageTitle, "(disambiguation)") {
+				continue
+			}
+
+			coverURL := ""
+			if p.Original != nil && isRasterImageURL(p.Original.Source) {
+				coverURL = strings.TrimSpace(p.Original.Source)
+			} else if p.Thumbnail != nil && isRasterImageURL(p.Thumbnail.Source) {
+				coverURL = strings.TrimSpace(p.Thumbnail.Source)
+			}
+			if coverURL == "" {
+				continue
+			}
+
+			cleanedTitle := stripParenText(p.Title)
+			if cleanedTitle == "" {
+				cleanedTitle = p.Title
+			}
+			sc := scoreGameTitleMatch(q, cleanedTitle)
+			if sc <= 0 {
+				continue
+			}
+			if sc > bestScore {
+				bestScore = sc
+				bestURL = coverURL
+			}
+		}
+		if bestURL != "" {
+			return bestURL
+		}
+	}
+	return ""
+}
+
+func (f *HTTPPosterFetcher) lookupRAWGGame(ctx context.Context, title string) string {
+	key := strings.TrimSpace(f.RAWGAPIKey)
+	if key == "" {
+		return ""
+	}
+	base := strings.TrimRight(nonEmpty(f.RAWGBaseURL, "https://api.rawg.io/api"), "/")
+	for _, q := range buildTitleCandidates(title) {
+		target := fmt.Sprintf("%s/games?search=%s&page_size=3&key=%s", base, url.QueryEscape(q), url.QueryEscape(key))
+		var out struct {
+			Results []struct {
+				Name            string `json:"name"`
+				BackgroundImage string `json:"background_image"`
+			} `json:"results"`
+		}
+		if err := f.getJSON(ctx, target, nil, &out); err != nil || len(out.Results) == 0 {
+			continue
+		}
+		bestScore := 0
+		bestURL := ""
+		for _, r := range out.Results {
+			imgURL := strings.TrimSpace(r.BackgroundImage)
+			if imgURL == "" {
+				continue
+			}
+			sc := scoreGameTitleMatch(q, r.Name)
+			if sc > 0 && sc > bestScore {
+				bestScore = sc
+				bestURL = imgURL
+			}
+		}
+		if bestURL != "" {
+			return bestURL
+		}
+	}
+	return ""
+}
+
 func (f *HTTPPosterFetcher) getJSON(ctx context.Context, target string, headers map[string]string, dst any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", "big-boi/2.0 (media-poster-lookup)")
+	req.Header.Set("User-Agent", posterUserAgent)
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
@@ -507,7 +850,7 @@ func (f *HTTPPosterFetcher) downloadImage(ctx context.Context, rawURL string) ([
 	if err != nil {
 		return nil, "", "", err
 	}
-	req.Header.Set("User-Agent", "big-boi/2.0 (media-poster-fetch)")
+	req.Header.Set("User-Agent", posterUserAgent)
 	resp, err := f.client().Do(req)
 	if err != nil {
 		return nil, "", "", err

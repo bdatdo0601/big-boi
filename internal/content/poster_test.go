@@ -255,3 +255,134 @@ func TestHTTPPosterFetcherTMDBBearerNormalizationQueriesMultiAndAniList(t *testi
 		t.Fatalf("expected TMDB requests recorded")
 	}
 }
+
+func TestHTTPPosterFetcherGameCoversSteamWikipediaAndRAWG(t *testing.T) {
+	var pngBuf bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 2, 3))
+	img.Set(0, 0, color.RGBA{R: 90, G: 180, B: 140, A: 255})
+	if err := png.Encode(&pngBuf, img); err != nil {
+		t.Fatal(err)
+	}
+	pngBytes := pngBuf.Bytes()
+
+	var (
+		mu          sync.Mutex
+		wikiSawAny  bool
+		userAgents  []string
+		srvURL      string
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		userAgents = append(userAgents, r.Header.Get("User-Agent"))
+		mu.Unlock()
+
+		switch r.URL.Path {
+		case "/steam/api/storesearch/":
+			term := r.URL.Query().Get("term")
+			w.Header().Set("Content-Type", "application/json")
+			switch term {
+			case "Sample Souls":
+				_, _ = w.Write([]byte(`{"items":[{"type":"app","name":"Sample Souls Soundtrack","id":99999},{"type":"app","name":"Sample Souls","id":1001,"tiny_image":"` + srvURL + `/steam-img/1001/tiny.jpg"}]}`))
+			case "Sample Tactics":
+				_, _ = w.Write([]byte(`{"items":[{"type":"app","name":"Sample Tactics","id":1002,"tiny_image":"` + srvURL + `/steam-img/1002/tiny.jpg"}]}`))
+			case "Sample Quest":
+				// Unrelated title must be rejected so Wikipedia fallback runs.
+				_, _ = w.Write([]byte(`{"items":[{"type":"app","name":"Completely Different Racing","id":1003}]}`))
+			default:
+				_, _ = w.Write([]byte(`{"items":[]}`))
+			}
+		case "/steam-img/1001/library_600x900_2x.jpg":
+			w.Header().Set("Content-Type", "image/png")
+			if r.Method != http.MethodHead {
+				_, _ = w.Write(pngBytes)
+			}
+		case "/steam-img/1002/library_600x900_2x.jpg":
+			http.NotFound(w, r)
+		case "/steam-img/1002/library_600x900.jpg":
+			w.Header().Set("Content-Type", "image/png")
+			if r.Method != http.MethodHead {
+				_, _ = w.Write(pngBytes)
+			}
+		case "/wiki/w/api.php":
+			if r.URL.Query().Get("pilicense") == "any" {
+				mu.Lock()
+				wikiSawAny = true
+				mu.Unlock()
+			}
+			gsr := r.URL.Query().Get("gsrsearch")
+			w.Header().Set("Content-Type", "application/json")
+			if gsr == "Sample Quest video game" {
+				_, _ = w.Write([]byte(`{"query":{"pages":{"1":{"pageid":1,"index":1,"title":"List of Sample Quest games","original":{"source":"` + srvURL + `/wiki-img/ignored.png"}},"2":{"pageid":2,"index":2,"title":"Sample Quest (video game)","original":{"source":"` + srvURL + `/wiki-img/logo.svg"},"thumbnail":{"source":"` + srvURL + `/wiki-img/sample-quest-thumb.png"}},"3":{"pageid":3,"index":3,"title":"Sample Quest 2","original":{"source":"` + srvURL + `/wiki-img/other.png"}}}}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"query":{"pages":{}}}`))
+		case "/wiki-img/sample-quest-thumb.png", "/rawg-img/indie-odyssey.png":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(pngBytes)
+		case "/rawg/games":
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Query().Get("search") == "Indie Odyssey" && r.URL.Query().Get("key") == "rawg-test-key" {
+				_, _ = w.Write([]byte(`{"results":[{"name":"Indie Odyssey","background_image":"` + srvURL + `/rawg-img/indie-odyssey.png"}]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"results":[]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	srvURL = srv.URL
+
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	mediaStore := media.NewLocalObjectStore(filepath.Join(t.TempDir(), "media"))
+
+	fetcher := &HTTPPosterFetcher{
+		SteamBaseURL:      srv.URL + "/steam",
+		SteamImageBaseURL: srv.URL + "/steam-img",
+		WikipediaBaseURL:  srv.URL + "/wiki",
+		RAWGAPIKey:        "rawg-test-key",
+		RAWGBaseURL:       srv.URL + "/rawg",
+		MediaStore:        mediaStore,
+		Repo:              repo,
+	}
+
+	// 1. Steam resolves 2:3 box art (skipping soundtrack add-on).
+	resSteam, err := fetcher.FetchPoster(ctx, "media-souls", "Sample Souls", "Game")
+	if err != nil || resSteam.PosterStatus != "found" || resSteam.PosterAssetKey != "asset://media-poster-souls" {
+		t.Fatalf("expected Sample Souls Steam cover, got %+v err=%v", resSteam, err)
+	}
+
+	// 2. Steam falls back from 2x 404 to 600x900.jpg.
+	resSteamFallback, err := fetcher.FetchPoster(ctx, "media-tactics", "Sample Tactics", "Video-Game")
+	if err != nil || resSteamFallback.PosterStatus != "found" || resSteamFallback.PosterAssetKey != "asset://media-poster-tactics" {
+		t.Fatalf("expected Sample Tactics Steam 600x900 cover, got %+v err=%v", resSteamFallback, err)
+	}
+
+	// 3. Steam rejects unrelated match; Wikipedia pilicense=any resolves thumbnail (skipping List of... and .svg original).
+	resWiki, err := fetcher.FetchPoster(ctx, "media-quest", "Sample Quest", "Game")
+	if err != nil || resWiki.PosterStatus != "found" || resWiki.PosterAssetKey != "asset://media-poster-quest" {
+		t.Fatalf("expected Sample Quest Wikipedia cover, got %+v err=%v", resWiki, err)
+	}
+
+	// 4. Optional RAWG fallback when both Steam and Wikipedia miss.
+	resRAWG, err := fetcher.FetchPoster(ctx, "media-indie", "Indie Odyssey", "Game")
+	if err != nil || resRAWG.PosterStatus != "found" || resRAWG.PosterAssetKey != "asset://media-poster-indie" {
+		t.Fatalf("expected Indie Odyssey RAWG cover, got %+v err=%v", resRAWG, err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if !wikiSawAny {
+		t.Fatalf("expected Wikipedia lookup to pass pilicense=any")
+	}
+	if len(userAgents) == 0 {
+		t.Fatalf("expected requests with User-Agent header")
+	}
+}

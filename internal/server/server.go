@@ -146,6 +146,7 @@ func NewHandler(cfg Config) http.Handler {
 	if posterFetcher == nil {
 		posterFetcher = &content.HTTPPosterFetcher{
 			TMDBAPIKey: os.Getenv("BIGBOI_TMDB_API_KEY"),
+			RAWGAPIKey: os.Getenv("BIGBOI_RAWG_API_KEY"),
 			HTTPClient: cfg.HTTPClient,
 			MediaStore: mediaStore,
 			Repo:       cfg.Repo,

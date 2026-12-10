@@ -3,7 +3,11 @@ import { describe, expect, it } from "vitest";
 import { clampCarouselIndex, masonryColsForWidth, resolveBlogsColumnCount } from "../src/blogs.js";
 import { resolveViewportWidth, scaledVisualViewportWidth } from "../src/dom.js";
 import { buildAppSyncSubprotocolHeader } from "../src/events.js";
-import { matchesMediaFilter, mediaMasonryColsForWidth } from "../src/media.js";
+import {
+  computeBubblePosition,
+  matchesMediaFilter,
+  mediaMasonryColsForWidth,
+} from "../src/media.js";
 import { buildReferenceTree } from "../src/references.js";
 
 describe("web-islands utilities", () => {
@@ -143,5 +147,51 @@ describe("web-islands utilities", () => {
         },
       ),
     ).toBe(false);
+
+    const topPlaced = computeBubblePosition(
+      { left: 400, top: 360, width: 160, height: 32 },
+      320,
+      140,
+      1280,
+      800,
+    );
+
+    expect(topPlaced.placement).toBe("top");
+    expect(topPlaced.left).toBe(320);
+    expect(topPlaced.top).toBe(208);
+    expect(topPlaced.arrowX).toBe(160);
+
+    const flippedBottom = computeBubblePosition(
+      { left: 400, top: 40, width: 160, height: 32 },
+      320,
+      140,
+      1280,
+      800,
+    );
+
+    expect(flippedBottom.placement).toBe("bottom");
+    expect(flippedBottom.top).toBe(84);
+
+    const clampedLeft = computeBubblePosition(
+      { left: 4, top: 300, width: 20, height: 24 },
+      320,
+      120,
+      1280,
+      800,
+    );
+
+    expect(clampedLeft.left).toBe(12);
+    expect(clampedLeft.arrowX).toBe(20);
+
+    const clampedRight = computeBubblePosition(
+      { left: 1250, top: 300, width: 24, height: 24 },
+      320,
+      120,
+      1280,
+      800,
+    );
+
+    expect(clampedRight.left).toBe(948);
+    expect(clampedRight.arrowX).toBe(300);
   });
 });

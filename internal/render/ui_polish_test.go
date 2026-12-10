@@ -78,6 +78,7 @@ func TestBuildHallOfMediaAndHomeGalleryScrollPolish(t *testing.T) {
 
 	r96 := 96.0
 	r82 := 82.0
+	longThought := strings.Repeat("Sharp pacing, memorable worldbuilding, and standout music throughout the final act. ", 4)
 	for _, mr := range []model.MediaReview{
 		{
 			ID:          "mr-1",
@@ -88,6 +89,7 @@ func TestBuildHallOfMediaAndHomeGalleryScrollPolish(t *testing.T) {
 			Rating:      "96",
 			RatingValue: &r96,
 			Status:      "consumed",
+			Body:        "Tight sci-fi mystery with a rewarding finale.",
 			UpdatedAt:   "2026-12-10T10:00:00Z",
 		},
 		{
@@ -99,6 +101,7 @@ func TestBuildHallOfMediaAndHomeGalleryScrollPolish(t *testing.T) {
 			Rating:      "82",
 			RatingValue: &r82,
 			Status:      "consumed",
+			Body:        longThought,
 			UpdatedAt:   "2026-12-10T10:00:00Z",
 		},
 		{
@@ -138,6 +141,12 @@ func TestBuildHallOfMediaAndHomeGalleryScrollPolish(t *testing.T) {
 		"media-grade-a",
 		"media-grade-s-bar",
 		"2xl:grid-cols-8",
+		"data-media-thought-bubble",
+		"data-media-thought-modal",
+		"data-media-thought-trigger",
+		"data-media-thought-html",
+		`data-thought-long="false"`,
+		`data-thought-long="true"`,
 	} {
 		if !strings.Contains(mediaHTML, want) {
 			t.Fatalf("hall-of-media/index.html missing %q", want)
@@ -197,5 +206,38 @@ func TestBuildHallOfMediaAndHomeGalleryScrollPolish(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(outDir, filepath.FromSlash(strings.TrimPrefix(jsMatch, "/")))); err != nil {
 		t.Fatalf("missing fingerprinted js file %s: %v", jsMatch, err)
+	}
+}
+
+func TestSummarizeMediaThought(t *testing.T) {
+	empty := templates.SummarizeMediaThought("   \n\n  ")
+	if empty.HasThoughts || empty.IsLong {
+		t.Fatalf("expected empty body to have no thoughts: %+v", empty)
+	}
+
+	short := templates.SummarizeMediaThought("Great combat and **crisp** [[Sample Note|worldbuilding]].")
+	if !short.HasThoughts || short.IsLong {
+		t.Fatalf("expected short thought, got %+v", short)
+	}
+	if short.PlainText != "Great combat and crisp worldbuilding." {
+		t.Fatalf("unexpected PlainText: %q", short.PlainText)
+	}
+
+	multiPara := templates.SummarizeMediaThought("First paragraph.\n\nSecond paragraph.")
+	if !multiPara.HasThoughts || !multiPara.IsLong {
+		t.Fatalf("expected multi-paragraph note to be long: %+v", multiPara)
+	}
+
+	richList := templates.SummarizeMediaThought("- Item one\n- Item two")
+	if !richList.HasThoughts || !richList.IsLong {
+		t.Fatalf("expected markdown list to be long: %+v", richList)
+	}
+
+	overLimit := templates.SummarizeMediaThought(strings.Repeat("word ", 50))
+	if !overLimit.HasThoughts || !overLimit.IsLong {
+		t.Fatalf("expected >160 rune note to be long: %+v", overLimit)
+	}
+	if !strings.HasSuffix(overLimit.Excerpt, "…") {
+		t.Fatalf("expected truncated excerpt with ellipsis, got %q", overLimit.Excerpt)
 	}
 }
