@@ -60,11 +60,17 @@ func NewCLITypstRunner(typstBin string) *CLITypstRunner {
 	return &CLITypstRunner{Bin: bin}
 }
 
-// ResolveTypstBin locates the typst executable across $PATH and standard install paths.
+// ResolveTypstBin locates the typst executable across bundled runtime, $PATH, and standard install paths.
 func ResolveTypstBin(preferred string) string {
 	trimmed := strings.TrimSpace(preferred)
 	if trimmed != "" && trimmed != "typst" {
 		return trimmed
+	}
+	if exe, err := os.Executable(); err == nil && exe != "" {
+		cand := filepath.Join(filepath.Dir(exe), "typst")
+		if info, sErr := os.Stat(cand); sErr == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+			return cand
+		}
 	}
 	if p, err := exec.LookPath("typst"); err == nil {
 		return p

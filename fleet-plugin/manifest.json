@@ -18,7 +18,8 @@
       "POCKET_ID_ISSUER": "https://auth.fleet.datbdo.com",
       "POCKET_ID_REDIRECT_URI": "https://bigboi.fleet.datbdo.com/auth/callback",
       "FLEET_API_URL": "http://127.0.0.1:7443",
-      "FLEET_UI_URL": "https://fleet.datbdo.com"
+      "FLEET_UI_URL": "https://fleet.datbdo.com",
+      "TYPST_BIN": "${PLUGIN_DIR}/runtime/typst"
     }
   },
   "storage": {

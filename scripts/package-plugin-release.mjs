@@ -6,6 +6,28 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 
+const MAX_RUNTIME_BYTES = 128 * 1024 * 1024;
+const TYPST_VERSION = "0.15.1";
+
+const TYPST_TARGETS = {
+  "darwin/arm64": {
+    triple: "aarch64-apple-darwin",
+    sha256: "48f62ed034aa3a7978309579ac6ca00045e2ef0da73114e8af27cfd8e74dc05a",
+  },
+  "darwin/amd64": {
+    triple: "x86_64-apple-darwin",
+    sha256: "7f9fdd9584866245de9a79e0add8f9236fae6f40a8a45e2c4771ccc14db4e0fa",
+  },
+  "linux/arm64": {
+    triple: "aarch64-unknown-linux-musl",
+    sha256: "5aa8d74a3d906e60ea12a66ac2f37f8eef1b14cbad7182a745e393a10c23dcee",
+  },
+  "linux/amd64": {
+    triple: "x86_64-unknown-linux-musl",
+    sha256: "a6d077d0a95eed5a2eba715b2dae06be954f624ccbf85758a03f389ded33118c",
+  },
+};
+
 function readFlag(args, name) {
   const idx = args.indexOf(name);
 
@@ -42,6 +64,65 @@ async function runCmd(cmd, args, cwd, extraEnv) {
     env: { ...process.env, ...extraEnv },
     maxBuffer: 32 * 1024 * 1024,
   });
+}
+
+async function bundleTypstBinary(goos, goarch, outRoot, runtimeDir, repoRoot) {
+  const key = `${goos}/${goarch}`;
+  const spec = TYPST_TARGETS[key];
+
+  if (!spec) {
+    throw new Error(`Unsupported Typst release target: ${key}`);
+  }
+
+  const archiveName = `typst-${spec.triple}.tar.xz`;
+  const url = `https://github.com/typst/typst/releases/download/v${TYPST_VERSION}/${archiveName}`;
+  const res = await fetch(url);
+
+  if (!res.ok) {
+    throw new Error(`Failed to fetch ${url}: HTTP ${res.status}`);
+  }
+
+  const archiveBytes = Buffer.from(await res.arrayBuffer());
+  const actualSha = crypto.createHash("sha256").update(archiveBytes).digest("hex");
+
+  if (actualSha !== spec.sha256) {
+    throw new Error(
+      `SHA-256 mismatch for ${archiveName}: got ${actualSha}, expected ${spec.sha256}`,
+    );
+  }
+
+  const workDir = path.join(outRoot, "typst-tmp");
+  await fs.rm(workDir, { recursive: true, force: true });
+  await fs.mkdir(workDir, { recursive: true });
+
+  const archivePath = path.join(workDir, archiveName);
+  await fs.writeFile(archivePath, archiveBytes);
+
+  const memberPath = `typst-${spec.triple}/typst`;
+  await runCmd("tar", ["-xJf", archivePath, "-C", workDir, memberPath], repoRoot);
+
+  const typstOut = path.join(runtimeDir, "typst");
+  await fs.copyFile(path.join(workDir, memberPath), typstOut);
+  await fs.chmod(typstOut, 0o755);
+  await fs.rm(workDir, { recursive: true, force: true });
+}
+
+async function sumDirBytes(dir) {
+  const entries = await fs.readdir(dir, { withFileTypes: true });
+  let total = 0;
+
+  for (const entry of entries) {
+    const fullPath = path.join(dir, entry.name);
+
+    if (entry.isDirectory()) {
+      total += await sumDirBytes(fullPath);
+    } else if (entry.isFile()) {
+      const stat = await fs.stat(fullPath);
+      total += stat.size;
+    }
+  }
+
+  return total;
 }
 
 async function main() {
@@ -102,6 +183,15 @@ async function main() {
   );
   await fs.chmod(binaryOut, 0o755);
 
+  await bundleTypstBinary(goos, goarch, outRoot, runtimeDir, repoRoot);
+  const runtimeBytes = await sumDirBytes(runtimeDir);
+
+  if (runtimeBytes > MAX_RUNTIME_BYTES) {
+    throw new Error(
+      `Bundled runtime/ size ${runtimeBytes} exceeds ${MAX_RUNTIME_BYTES} byte limit`,
+    );
+  }
+
   // 4. Stamp manifest.json and copy schemas + skills into release stage.
   const manifestRaw = await fs.readFile(
     path.join(repoRoot, "fleet-plugin", "manifest.json"),
@@ -138,7 +228,11 @@ async function main() {
   await fs.writeFile(path.join(outRoot, "SHA256SUMS"), `${sha256}  ${tarName}\n`, "utf8");
 
   console.info(
-    JSON.stringify({ tarName, tarPath, sha256, bytes: tarBytes.length, goos, goarch }, null, 2),
+    JSON.stringify(
+      { tarName, tarPath, sha256, bytes: tarBytes.length, runtimeBytes, goos, goarch },
+      null,
+      2,
+    ),
   );
 }
 
