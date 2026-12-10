@@ -637,3 +637,35 @@ func TestStreamWebhookPromoteThoughtTag(t *testing.T) {
 		t.Fatalf("expected published bluesky thought post, got %+v", posts)
 	}
 }
+
+func TestEventStreamProxyReturnsAvailableFalseOnUpstreamError(t *testing.T) {
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	fleet404 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":"endpoint not found"}`))
+	}))
+	defer fleet404.Close()
+
+	h := NewHandler(Config{
+		Repo: store.NewRepository(st),
+		Auth: auth.Config{
+			SessionSecret: "test-secret",
+			DevBypassAuth: true,
+		},
+		FleetAssistant: fleetassistant.NewClient(fleet404.URL, "adm-token"),
+	})
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/event-stream", nil))
+	if rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Body.String(), `"available":false`) ||
+		!strings.Contains(rec.Body.String(), `"Fleet HTTP 404: endpoint not found"`) {
+		t.Fatalf("expected 200 available:false fallback on upstream 404, got %d %s", rec.Code, rec.Body.String())
+	}
+}
