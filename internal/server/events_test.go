@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/bdatdo0601/big-boi/internal/auth"
 	"github.com/bdatdo0601/big-boi/internal/ingest"
@@ -16,14 +18,43 @@ import (
 )
 
 type spyAppSyncPublisher struct {
+	mu       sync.Mutex
 	channels []string
 	events   []any
+	notified chan struct{}
 }
 
 func (s *spyAppSyncPublisher) Publish(_ context.Context, channel string, event any) error {
+	s.mu.Lock()
 	s.channels = append(s.channels, channel)
 	s.events = append(s.events, event)
+	s.mu.Unlock()
+	if s.notified != nil {
+		select {
+		case s.notified <- struct{}{}:
+		default:
+		}
+	}
 	return nil
+}
+
+func (s *spyAppSyncPublisher) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.channels)
+}
+
+func (s *spyAppSyncPublisher) waitCount(t *testing.T, want int) {
+	t.Helper()
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	for s.count() < want {
+		select {
+		case <-s.notified:
+		case <-deadline.C:
+			t.Fatalf("timed out waiting for AppSync count=%d (got %d)", want, s.count())
+		}
+	}
 }
 
 func TestEventPipelineRoutesRulesAppSyncAndBlueskyPull(t *testing.T) {
@@ -51,7 +82,7 @@ func TestEventPipelineRoutesRulesAppSyncAndBlueskyPull(t *testing.T) {
 	}))
 	defer bskySrv.Close()
 
-	appSyncSpy := &spyAppSyncPublisher{}
+	appSyncSpy := &spyAppSyncPublisher{notified: make(chan struct{}, 16)}
 	h := NewHandler(Config{
 		Repo: repo,
 		Auth: auth.Config{
@@ -110,7 +141,7 @@ func TestEventPipelineRoutesRulesAppSyncAndBlueskyPull(t *testing.T) {
 	if recPriv.Code != http.StatusOK || !strings.Contains(recPriv.Body.String(), `"action":"private_review"`) {
 		t.Fatalf("expected private_review response, got %d %s", recPriv.Code, recPriv.Body.String())
 	}
-	if len(appSyncSpy.channels) != 1 {
+	if appSyncSpy.count() != 1 {
 		t.Fatalf("private_review event must not publish to AppSync")
 	}
 
@@ -130,8 +161,8 @@ func TestEventPipelineRoutesRulesAppSyncAndBlueskyPull(t *testing.T) {
 
 	recPatch := httptest.NewRecorder()
 	h.ServeHTTP(recPatch, httptest.NewRequest(http.MethodPatch, "/api/events/"+privID, strings.NewReader(`{"public":true}`)))
-	if recPatch.Code != http.StatusOK || len(appSyncSpy.channels) != 2 {
-		t.Fatalf("expected promote PATCH to trigger AppSync publish, code=%d channels=%d body=%s", recPatch.Code, len(appSyncSpy.channels), recPatch.Body.String())
+	if recPatch.Code != http.StatusOK || appSyncSpy.count() != 2 {
+		t.Fatalf("expected promote PATCH to trigger AppSync publish, code=%d channels=%d body=%s", recPatch.Code, appSyncSpy.count(), recPatch.Body.String())
 	}
 
 	// 5. Pull Bluesky plugin_pull endpoint.
@@ -233,7 +264,8 @@ func TestEventPipelineRoutesRulesAppSyncAndBlueskyPull(t *testing.T) {
 	if recReapply.Code != http.StatusOK || !strings.Contains(recReapply.Body.String(), `"promoted":1`) {
 		t.Fatalf("expected POST /api/event-rules/reapply to promote PR event, got %d %s", recReapply.Code, recReapply.Body.String())
 	}
-	if len(appSyncSpy.channels) != 3 {
-		t.Fatalf("expected 3rd AppSync publish after reapply promotion, got %d", len(appSyncSpy.channels))
+	if !strings.Contains(recReapply.Body.String(), `"events":[`) || !strings.Contains(recReapply.Body.String(), `"rules":[`) {
+		t.Fatalf("expected inline events and rules in reapply response, got %s", recReapply.Body.String())
 	}
+	appSyncSpy.waitCount(t, 3)
 }

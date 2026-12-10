@@ -328,32 +328,90 @@ func ProjectFleetEvent(raw RawFleetBusEvent) *model.Event {
 
 // EvaluateFleetEvent applies custom EventRules (and built-in defaults) to classify an event as auto_public, private_review, or ignore.
 func EvaluateFleetEvent(raw RawFleetBusEvent, rules []model.EventRule) EventEvaluation {
+	return CompileEventRules(rules).Evaluate(raw)
+}
+
+// CompiledRuleSet holds pre-sorted enabled rules with pre-compiled regex/glob matchers for fast batch evaluation.
+type CompiledRuleSet struct {
+	rules []compiledEventRule
+}
+
+type compiledEventRule struct {
+	rule    model.EventRule
+	matchFn func(raw RawFleetBusEvent, repo string) bool
+}
+
+type compiledFieldMatcher func(val string) bool
+
+// CompileEventRules sorts enabled rules by descending priority and pre-compiles all pattern matchers once.
+func CompileEventRules(rules []model.EventRule) *CompiledRuleSet {
+	enabled := make([]model.EventRule, 0, len(rules))
+	for _, r := range rules {
+		if r.Enabled {
+			enabled = append(enabled, r)
+		}
+	}
+	sort.Slice(enabled, func(i, j int) bool {
+		if enabled[i].Priority != enabled[j].Priority {
+			return enabled[i].Priority > enabled[j].Priority
+		}
+		return enabled[i].ID < enabled[j].ID
+	})
+
+	compiled := make([]compiledEventRule, 0, len(enabled))
+	for _, r := range enabled {
+		forceRegex := strings.EqualFold(strings.TrimSpace(r.MatchMode), model.EventRuleMatchModeRegex)
+		typeMatch := compileFieldMatcher(r.TypePattern, forceRegex, false)
+		hasSource := strings.TrimSpace(r.Source) != ""
+		sourceMatch := compileFieldMatcher(r.Source, forceRegex, false)
+		hasRepo := strings.TrimSpace(r.Repo) != ""
+		repoMatch := compileFieldMatcher(r.Repo, forceRegex, false)
+		hasTitle := strings.TrimSpace(r.TitlePattern) != ""
+		titleMatch := compileFieldMatcher(r.TitlePattern, forceRegex, true)
+
+		compiled = append(compiled, compiledEventRule{
+			rule: r,
+			matchFn: func(raw RawFleetBusEvent, repo string) bool {
+				if !typeMatch(strings.TrimSpace(raw.Type)) {
+					return false
+				}
+				if hasSource && !sourceMatch(strings.TrimSpace(raw.Source)) {
+					return false
+				}
+				if hasRepo && !repoMatch(strings.TrimSpace(repo)) {
+					return false
+				}
+				if hasTitle {
+					text := strings.TrimSpace(raw.Title + "\n" + raw.Summary)
+					if !titleMatch(text) {
+						return false
+					}
+				}
+				return true
+			},
+		})
+	}
+	return &CompiledRuleSet{rules: compiled}
+}
+
+// Evaluate applies the compiled rule set (and built-in defaults) to classify a Fleet bus event.
+func (c *CompiledRuleSet) Evaluate(raw RawFleetBusEvent) EventEvaluation {
 	repo := raw.EffectiveRepo()
 	repoPrivate := raw.EffectiveRepoPrivate()
 	evType := strings.ToLower(strings.TrimSpace(raw.Type))
-
-	sortedRules := make([]model.EventRule, len(rules))
-	copy(sortedRules, rules)
-	sort.Slice(sortedRules, func(i, j int) bool {
-		if sortedRules[i].Priority != sortedRules[j].Priority {
-			return sortedRules[i].Priority > sortedRules[j].Priority
-		}
-		return sortedRules[i].ID < sortedRules[j].ID
-	})
 
 	var (
 		matchedRule *model.EventRule
 		action      string
 	)
-	for i := range sortedRules {
-		r := &sortedRules[i]
-		if !r.Enabled {
-			continue
-		}
-		if ruleMatchesEvent(*r, raw, repo) {
-			matchedRule = r
-			action = r.Action
-			break
+	if c != nil {
+		for i := range c.rules {
+			cr := &c.rules[i]
+			if cr.matchFn(raw, repo) {
+				matchedRule = &cr.rule
+				action = cr.rule.Action
+				break
+			}
 		}
 	}
 
@@ -515,6 +573,11 @@ func ValidateEventRule(rule model.EventRule) error {
 
 // ReevaluateEvent re-evaluates an existing stored event against the current rule set.
 func ReevaluateEvent(evt model.Event, rules []model.EventRule) EventEvaluation {
+	return CompileEventRules(rules).Reevaluate(evt)
+}
+
+// Reevaluate re-evaluates one stored event against the pre-compiled rule set.
+func (c *CompiledRuleSet) Reevaluate(evt model.Event) EventEvaluation {
 	repoPrivate := evt.RepoPrivate
 	raw := RawFleetBusEvent{
 		ID:          evt.FleetEventID,
@@ -530,55 +593,40 @@ func ReevaluateEvent(evt model.Event, rules []model.EventRule) EventEvaluation {
 		Tags:        evt.Tags,
 		Timestamp:   evt.Timestamp,
 	}
-	eval := EvaluateFleetEvent(raw, rules)
+	eval := c.Evaluate(raw)
 	if eval.Event != nil {
 		eval.Event.ID = evt.ID
 	}
 	return eval
 }
 
-func ruleMatchesEvent(rule model.EventRule, raw RawFleetBusEvent, repo string) bool {
-	forceRegex := strings.EqualFold(strings.TrimSpace(rule.MatchMode), model.EventRuleMatchModeRegex)
-	if !matchField(strings.TrimSpace(raw.Type), rule.TypePattern, forceRegex, false) {
-		return false
-	}
-	if strings.TrimSpace(rule.Source) != "" && !matchField(strings.TrimSpace(raw.Source), rule.Source, forceRegex, false) {
-		return false
-	}
-	if strings.TrimSpace(rule.Repo) != "" && !matchField(strings.TrimSpace(repo), rule.Repo, forceRegex, false) {
-		return false
-	}
-	if strings.TrimSpace(rule.TitlePattern) != "" {
-		text := strings.TrimSpace(raw.Title + "\n" + raw.Summary)
-		if !matchField(text, rule.TitlePattern, forceRegex, true) {
-			return false
-		}
-	}
-	return true
-}
-
-func matchField(val, pattern string, forceRegex, substringDefault bool) bool {
+func compileFieldMatcher(pattern string, forceRegex, substringDefault bool) compiledFieldMatcher {
 	trimmed := strings.TrimSpace(pattern)
 	if trimmed == "" || trimmed == "*" {
-		return true
+		return func(string) bool { return true }
 	}
 	if re, isRegex, err := compileRuleRegex(trimmed, forceRegex); err == nil && isRegex {
-		return re.MatchString(val)
+		return re.MatchString
 	} else if err != nil {
-		return false
+		return func(string) bool { return false }
 	}
 	if strings.Contains(trimmed, "*") {
 		globExpr := "(?i)^" + strings.ReplaceAll(regexp.QuoteMeta(trimmed), "\\*", ".*") + "$"
 		re, err := regexp.Compile(globExpr)
 		if err != nil {
-			return false
+			return func(string) bool { return false }
 		}
-		return re.MatchString(val)
+		return re.MatchString
 	}
 	if substringDefault {
-		return strings.Contains(strings.ToLower(val), strings.ToLower(trimmed))
+		lower := strings.ToLower(trimmed)
+		return func(val string) bool {
+			return strings.Contains(strings.ToLower(val), lower)
+		}
 	}
-	return strings.EqualFold(strings.TrimSpace(val), trimmed)
+	return func(val string) bool {
+		return strings.EqualFold(strings.TrimSpace(val), trimmed)
+	}
 }
 
 func compileRuleRegex(pattern string, forceRegex bool) (*regexp.Regexp, bool, error) {

@@ -409,12 +409,16 @@ const EventRulesListSchema = z.object({ rules: z.array(EventRuleSchema) });
 const EventRuleSingleSchema = z.object({
   rule: EventRuleSchema,
   reapply: EventRulesReapplySummarySchema.optional(),
+  events: z.array(CuratedEventSchema).optional(),
+  rules: z.array(EventRuleSchema).optional(),
 });
 
 const DeleteAckSchema = z.object({
   deleted: z.boolean(),
   id: z.string(),
   reapply: EventRulesReapplySummarySchema.optional(),
+  events: z.array(CuratedEventSchema).optional(),
+  rules: z.array(EventRuleSchema).optional(),
 });
 
 export interface PatchEventPayload {
@@ -445,12 +449,16 @@ export interface UpsertEventRulePayload {
 export interface MutateEventRuleResult {
   readonly rule: EventRule;
   readonly reapply?: EventRulesReapplySummary | undefined;
+  readonly events?: readonly CuratedEvent[] | undefined;
+  readonly rules?: readonly EventRule[] | undefined;
 }
 
 export interface DeleteEventRuleResult {
   readonly deleted: boolean;
   readonly id: string;
   readonly reapply?: EventRulesReapplySummary | undefined;
+  readonly events?: readonly CuratedEvent[] | undefined;
+  readonly rules?: readonly EventRule[] | undefined;
 }
 
 export async function listCuratedEvents(publicFilter?: boolean): Promise<CuratedEvent[]> {

@@ -1364,6 +1364,8 @@ func NewHandler(cfg Config) http.Handler {
 				return
 			}
 			resp["reapply"] = summary
+			resp["events"] = summary.Events
+			resp["rules"] = summary.Rules
 		}
 		writeJSON(w, http.StatusCreated, resp)
 	}))
@@ -1467,6 +1469,8 @@ func NewHandler(cfg Config) http.Handler {
 				return
 			}
 			resp["reapply"] = summary
+			resp["events"] = summary.Events
+			resp["rules"] = summary.Rules
 		}
 		writeJSON(w, http.StatusOK, resp)
 	}))
@@ -1485,6 +1489,8 @@ func NewHandler(cfg Config) http.Handler {
 				return
 			}
 			resp["reapply"] = summary
+			resp["events"] = summary.Events
+			resp["rules"] = summary.Rules
 		}
 		writeJSON(w, http.StatusOK, resp)
 	}))
@@ -1680,58 +1686,176 @@ func nonEmpty(v, fallback string) string {
 }
 
 type reapplySummary struct {
-	Evaluated int `json:"evaluated"`
-	Promoted  int `json:"promoted"`
-	Demoted   int `json:"demoted"`
-	Deleted   int `json:"deleted"`
-	Unchanged int `json:"unchanged"`
+	Evaluated int               `json:"evaluated"`
+	Promoted  int               `json:"promoted"`
+	Demoted   int               `json:"demoted"`
+	Deleted   int               `json:"deleted"`
+	Unchanged int               `json:"unchanged"`
+	Events    []model.Event     `json:"events"`
+	Rules     []model.EventRule `json:"rules"`
+}
+
+type eventMutationOp struct {
+	deleteID string
+	upsert   *model.Event
 }
 
 func reapplyEventRules(ctx context.Context, repo *store.Repository, broker *SSEBroker, appSync publish.AppSyncPublisher) (reapplySummary, error) {
-	evts, err := repo.ListEvents(ctx, false)
-	if err != nil {
-		return reapplySummary{}, err
+	var (
+		evts     []model.Event
+		rules    []model.EventRule
+		evtsErr  error
+		rulesErr error
+		fetchWG  sync.WaitGroup
+	)
+	fetchWG.Add(2)
+	go func() {
+		defer fetchWG.Done()
+		evts, evtsErr = repo.ListEvents(ctx, false)
+	}()
+	go func() {
+		defer fetchWG.Done()
+		rules, rulesErr = repo.ListEventRules(ctx)
+	}()
+	fetchWG.Wait()
+	if evtsErr != nil {
+		return reapplySummary{}, evtsErr
 	}
-	rules, err := repo.ListEventRules(ctx)
-	if err != nil {
-		return reapplySummary{}, err
+	if rulesErr != nil {
+		return reapplySummary{}, rulesErr
 	}
-	var summary reapplySummary
+	if rules == nil {
+		rules = []model.EventRule{}
+	}
+
+	compiled := publish.CompileEventRules(rules)
+	summary := reapplySummary{
+		Events: make([]model.Event, 0, len(evts)),
+		Rules:  rules,
+	}
+	ops := make([]eventMutationOp, 0, len(evts))
+	promotedEvents := make([]model.Event, 0)
 	changed := false
+
 	for _, ev := range evts {
 		summary.Evaluated++
-		eval := publish.ReevaluateEvent(ev, rules)
+		eval := compiled.Reevaluate(ev)
 		if eval.Action == model.EventRuleActionIgnore || eval.Event == nil {
-			if err := repo.DeleteEvent(ctx, ev.ID); err != nil {
-				return summary, err
-			}
+			ops = append(ops, eventMutationOp{deleteID: ev.ID})
 			summary.Deleted++
 			changed = true
 			continue
 		}
-		if ev.Public == eval.Event.Public &&
-			ev.RuleAction == eval.Event.RuleAction &&
-			ev.RuleID == eval.Event.RuleID &&
-			ev.Kind == eval.Event.Kind {
+		nextEvt := *eval.Event
+		if ev.Public == nextEvt.Public &&
+			ev.RuleAction == nextEvt.RuleAction &&
+			ev.RuleID == nextEvt.RuleID &&
+			ev.Kind == nextEvt.Kind {
 			summary.Unchanged++
+			summary.Events = append(summary.Events, ev)
 			continue
 		}
-		saved, err := repo.UpsertEvent(ctx, *eval.Event)
-		if err != nil {
-			return summary, err
-		}
-		if !ev.Public && saved.Public {
+		if !ev.Public && nextEvt.Public {
 			summary.Promoted++
-			publishLivePublicEvent(ctx, appSync, saved)
-		} else if ev.Public && !saved.Public {
+			promotedEvents = append(promotedEvents, nextEvt)
+		} else if ev.Public && !nextEvt.Public {
 			summary.Demoted++
 		}
+		evtCopy := nextEvt
+		ops = append(ops, eventMutationOp{upsert: &evtCopy})
+		summary.Events = append(summary.Events, nextEvt)
 		changed = true
+	}
+
+	if err := applyEventMutationOps(ctx, repo, ops); err != nil {
+		return summary, err
+	}
+	if appSync != nil && len(promotedEvents) > 0 {
+		go publishLivePublicEventsAsync(appSync, promotedEvents)
 	}
 	if changed && broker != nil {
 		broker.Publish("event.projected", "{}")
 	}
 	return summary, nil
+}
+
+func applyEventMutationOps(ctx context.Context, repo *store.Repository, ops []eventMutationOp) error {
+	if len(ops) == 0 {
+		return nil
+	}
+	const maxWorkers = 8
+	workerCount := len(ops)
+	if workerCount > maxWorkers {
+		workerCount = maxWorkers
+	}
+	opCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	ch := make(chan eventMutationOp, len(ops))
+	for _, op := range ops {
+		ch <- op
+	}
+	close(ch)
+
+	var (
+		wg       sync.WaitGroup
+		errOnce  sync.Once
+		firstErr error
+	)
+	for range workerCount {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for op := range ch {
+				if opCtx.Err() != nil {
+					return
+				}
+				var err error
+				if op.deleteID != "" {
+					err = repo.DeleteEvent(opCtx, op.deleteID)
+				} else if op.upsert != nil {
+					_, err = repo.UpsertEvent(opCtx, *op.upsert)
+				}
+				if err != nil {
+					errOnce.Do(func() {
+						firstErr = err
+						cancel()
+					})
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	return firstErr
+}
+
+func publishLivePublicEventsAsync(publisher publish.AppSyncPublisher, evts []model.Event) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	const maxWorkers = 4
+	workerCount := len(evts)
+	if workerCount > maxWorkers {
+		workerCount = maxWorkers
+	}
+	ch := make(chan model.Event, len(evts))
+	for _, ev := range evts {
+		ch <- ev
+	}
+	close(ch)
+
+	var wg sync.WaitGroup
+	for range workerCount {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for ev := range ch {
+				publishLivePublicEvent(ctx, publisher, ev)
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 func validateEventRuleInput(rule *model.EventRule) error {

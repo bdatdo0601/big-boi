@@ -179,3 +179,50 @@ func TestRegexRulesValidationAndReevaluation(t *testing.T) {
 		t.Fatalf("expected private repo event to remain private_review on re-evaluation, got %+v", reEvalPriv)
 	}
 }
+
+func TestCompileEventRulesBatchParity(t *testing.T) {
+	rules := []model.EventRule{
+		{
+			ID:           "r-ignore-bot",
+			Name:         "Ignore bots",
+			Enabled:      true,
+			MatchMode:    model.EventRuleMatchModeRegex,
+			TitlePattern: `\[bot\]`,
+			Action:       model.EventRuleActionIgnore,
+			Priority:     100,
+		},
+		{
+			ID:          "r-pr",
+			Name:        "Auto PR",
+			Enabled:     true,
+			MatchMode:   model.EventRuleMatchModeRegex,
+			TypePattern: `^github\.pr\.merged$`,
+			Action:      model.EventRuleActionAutoPublic,
+			Priority:    50,
+		},
+		{
+			ID:          "r-paused",
+			Name:        "Paused Rule",
+			Enabled:     false,
+			MatchMode:   model.EventRuleMatchModeRegex,
+			TypePattern: ".*",
+			Action:      model.EventRuleActionIgnore,
+			Priority:    999,
+		},
+	}
+
+	compiled := CompileEventRules(rules)
+	inputs := []RawFleetBusEvent{
+		{ID: 1, Type: "github.pr.merged", Source: "github", Title: "Fast rule reapply"},
+		{ID: 2, Type: "github.pr.merged", Source: "github", Title: "chore: dependabot[bot]"},
+		{ID: 3, Type: "github.push", Source: "github", Title: "WIP push"},
+	}
+
+	for _, in := range inputs {
+		want := EvaluateFleetEvent(in, rules)
+		got := compiled.Evaluate(in)
+		if got.Action != want.Action || got.RuleID != want.RuleID {
+			t.Fatalf("compiled parity mismatch for id=%d: got (%s,%s) want (%s,%s)", in.ID, got.Action, got.RuleID, want.Action, want.RuleID)
+		}
+	}
+}
