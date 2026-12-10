@@ -251,6 +251,78 @@
     "emits_prefix": "bigboi.",
     "subscribes": ["*"],
     "webhook": "http://127.0.0.1:7810/internal/fleet-events",
+    "stream": {
+      "exclude_private": true,
+      "rules": [
+        {
+          "id": "public-github-pr-merged",
+          "name": "Merged Pull Requests",
+          "enabled": true,
+          "expr": "type in ['github.pr.merged', 'github.pull_request.merged'] && !repo_private",
+          "action": "allow",
+          "public_kind": "code",
+          "label": "Merged PR",
+          "source": "GitHub",
+          "priority": 100
+        },
+        {
+          "id": "public-github-release",
+          "name": "GitHub Releases",
+          "enabled": true,
+          "expr": "type in ['github.release', 'github.release.published'] && !repo_private",
+          "action": "allow",
+          "public_kind": "release",
+          "label": "Release",
+          "source": "GitHub",
+          "priority": 95
+        },
+        {
+          "id": "public-bluesky-post",
+          "name": "Bluesky Posts",
+          "enabled": true,
+          "expr": "type == 'bluesky.post'",
+          "action": "allow",
+          "public_kind": "post",
+          "label": "Post",
+          "source": "Bluesky",
+          "priority": 90
+        },
+        {
+          "id": "public-bigboi-post",
+          "name": "Published Posts",
+          "enabled": true,
+          "expr": "type == 'bigboi.post.published'",
+          "action": "allow",
+          "public_kind": "post",
+          "label": "Published",
+          "source": "Blog",
+          "priority": 85
+        },
+        {
+          "id": "public-bigboi-doc",
+          "name": "Published Docs",
+          "enabled": true,
+          "expr": "type == 'bigboi.doc.published'",
+          "action": "allow",
+          "public_kind": "note",
+          "label": "Updated Note",
+          "source": "Notes",
+          "priority": 80
+        }
+      ],
+      "mutes": [
+        {
+          "id": "mute-bot-actors",
+          "name": "Bot Activity",
+          "expr": "actor matches '(?i)\\[bot\\]|^dependabot|^renovate'",
+          "reason": "Ignore automated dependency and CI bots"
+        }
+      ],
+      "aggregate": {
+        "window_seconds": 300,
+        "max_bullets": 5
+      }
+    },
     "pull_sources": [
       {
         "name": "bluesky",

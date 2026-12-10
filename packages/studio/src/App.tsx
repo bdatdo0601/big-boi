@@ -138,9 +138,13 @@ export function App() {
       nextPreview.push({
         id: ev.id,
         type: ev.kind,
+        displayLabel: ev.displayLabel,
+        displaySource: ev.displaySource,
         source: ev.source,
         title: ev.title,
         summary: ev.summary,
+        bullets: ev.bullets,
+        count: ev.count,
         url: ev.url,
         tags: ev.tags,
         timestamp: ev.timestamp,

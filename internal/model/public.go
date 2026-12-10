@@ -1,5 +1,7 @@
 package model
 
+import "strings"
+
 // FilterPublicArtifacts returns only artifacts with visibility == "public".
 func FilterPublicArtifacts(artifacts []Artifact) []Artifact {
 	out := make([]Artifact, 0, len(artifacts))
@@ -186,6 +188,22 @@ func ToPublicEvent(evt Event) *PublicEvent {
 	if !evt.Public {
 		return nil
 	}
+	if strings.TrimSpace(evt.DisplayLabel) != "" {
+		return &PublicEvent{
+			ID:            evt.ID,
+			Type:          evt.Kind,
+			DisplayLabel:  strings.TrimSpace(evt.DisplayLabel),
+			Source:        evt.Source,
+			DisplaySource: nonEmptyOr(strings.TrimSpace(evt.DisplaySource), FormatEventSource(evt.Source, evt.Repo)),
+			Title:         evt.Title,
+			Summary:       evt.Summary,
+			Bullets:       evt.Bullets,
+			Count:         evt.Count,
+			URL:           evt.URL,
+			Tags:          nonNilStrings(evt.Tags),
+			Timestamp:     evt.Timestamp,
+		}
+	}
 	title, summary, displayLabel, displaySource := FormatPublicEvent(evt)
 	return &PublicEvent{
 		ID:            evt.ID,
@@ -195,6 +213,8 @@ func ToPublicEvent(evt Event) *PublicEvent {
 		DisplaySource: displaySource,
 		Title:         title,
 		Summary:       summary,
+		Bullets:       evt.Bullets,
+		Count:         evt.Count,
 		URL:           evt.URL,
 		Tags:          nonNilStrings(evt.Tags),
 		Timestamp:     evt.Timestamp,

@@ -4,6 +4,8 @@ import {
   ArtifactSchema,
   AssistantChannelSchema,
   AssistantFeedSchema,
+  BlueskyDiagnosticsSchema,
+  BlueskyPullResultSchema,
   MasterPortfolioSchema,
   MediaReviewSchema,
   ObsidianSyncResultSchema,
@@ -13,13 +15,22 @@ import {
   CuratedEventSchema,
   EventRuleSchema,
   EventRulesReapplySummarySchema,
+  FleetStreamPreviewSchema,
+  FleetStreamReplaySchema,
+  FleetStreamResponseSchema,
   type AssistantChannel,
   type AssistantFeed,
+  type BlueskyDiagnostics,
+  type BlueskyPullResult,
   type CuratedEvent,
   type EventRule,
   type EventRuleAction,
   type EventRuleMatchMode,
   type EventRulesReapplySummary,
+  type FleetStreamConfig,
+  type FleetStreamPreview,
+  type FleetStreamReplay,
+  type FleetStreamResponse,
   type MediaReview,
   type ObsidianSyncResult,
   type PublishStatus,
@@ -604,6 +615,61 @@ export async function promoteEventToThought(
       method: "POST",
     },
   );
+}
+
+export async function getBlueskyStatus(): Promise<BlueskyDiagnostics> {
+  return fetchJson("/api/events/bluesky/status", BlueskyDiagnosticsSchema);
+}
+
+export async function triggerBlueskyPull(): Promise<BlueskyPullResult> {
+  return fetchJson("/api/events/bluesky/pull", BlueskyPullResultSchema, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({}),
+  });
+}
+
+export async function getFleetEventStream(): Promise<FleetStreamResponse> {
+  return fetchJson("/api/event-stream", FleetStreamResponseSchema);
+}
+
+export async function saveFleetEventStream(
+  config: FleetStreamConfig,
+  replay = true,
+): Promise<FleetStreamResponse> {
+  const qs = replay ? "?replay=true" : "";
+
+  return fetchJson(`/api/event-stream${qs}`, FleetStreamResponseSchema, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(config),
+  });
+}
+
+export async function resetFleetEventStream(replay = true): Promise<FleetStreamResponse> {
+  const qs = replay ? "?replay=true" : "";
+
+  return fetchJson(`/api/event-stream${qs}`, FleetStreamResponseSchema, {
+    method: "DELETE",
+  });
+}
+
+export async function previewFleetEventStream(
+  config: FleetStreamConfig,
+): Promise<FleetStreamPreview> {
+  return fetchJson("/api/event-stream/preview", FleetStreamPreviewSchema, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(config),
+  });
+}
+
+export async function replayFleetEventStream(): Promise<FleetStreamReplay> {
+  return fetchJson("/api/event-stream/replay", FleetStreamReplaySchema, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({}),
+  });
 }
 
 const MediaReviewsResponseSchema = z.object({ media: z.array(MediaReviewSchema) });

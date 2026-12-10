@@ -377,6 +377,7 @@ templ keywordCardStack(keywords []string) {
 templ actionLogsCard(feed model.PublicEventFeed, cfg SiteConfig) {
 	<div
 		data-events-stream
+		data-events-layout="compact"
 		data-next-page-url={ feed.NextPageURL }
 		data-appsync-realtime={ cfg.AppSyncRealtimeDNS }
 		data-appsync-http={ cfg.AppSyncHTTPDNS }
@@ -402,7 +403,10 @@ templ actionLogsCard(feed model.PublicEventFeed, cfg SiteConfig) {
 					</div>
 					<div class="min-w-0 flex-1">
 						<div class="flex min-w-0 flex-wrap items-center gap-2 text-sm font-medium">
-							<span class="shrink-0 rounded bg-popover px-1.5 py-0.5 text-xs font-bold text-primary">{ evt.Source }</span>
+							<span class="shrink-0 rounded bg-popover px-1.5 py-0.5 text-xs font-bold text-primary">{ evt.EffectiveDisplaySource() }</span>
+							if evt.Count > 1 {
+								<span class="shrink-0 rounded bg-popover px-1.5 py-0.5 text-[10px] font-semibold text-primary">×{ fmt.Sprintf("%d", evt.Count) }</span>
+							}
 							if evt.URL != "" {
 								<a href={ templ.SafeURL(evt.URL) } target="_blank" rel="noreferrer" class="inline-flex min-w-0 max-w-full items-center gap-1 font-bold text-input underline hover:text-primary">
 									<span class="truncate">{ evt.Title }</span>
@@ -411,7 +415,9 @@ templ actionLogsCard(feed model.PublicEventFeed, cfg SiteConfig) {
 								<span class="block truncate font-semibold">{ evt.Title }</span>
 							}
 						</div>
-						<p class="mt-0.5 text-xs italic text-muted-foreground">{ evt.Timestamp } · { evt.Type }</p>
+						<p class="mt-0.5 text-xs italic text-muted-foreground">
+							<time datetime={ evt.Timestamp }>{ FormatEventDate(evt.Timestamp) }</time> · { evt.EffectiveDisplayLabel() }
+						</p>
 					</div>
 				</div>
 			}

@@ -170,6 +170,12 @@ func NewHandler(cfg Config) http.Handler {
 			cfg.AutoPublisher.Schedule(reason)
 		}
 	}
+	liveSyncer := newLiveEventsSyncer(cfg.Repo, cfg.PublishConfig.S3Sync, cfg.PublishConfig.SiteBucket)
+	scheduleLiveEventsSync := func() {
+		if liveSyncer != nil {
+			liveSyncer.Schedule()
+		}
+	}
 
 	mux := http.NewServeMux()
 
@@ -228,8 +234,23 @@ func NewHandler(cfg Config) http.Handler {
 	mux.Handle("/mcp", mcpHandler)
 
 	mux.HandleFunc("POST /internal/fleet-events", func(w http.ResponseWriter, r *http.Request) {
+		bodyBytes, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "failed to read body"})
+			return
+		}
+		var env fleetStreamWebhookEnvelope
+		if err := json.Unmarshal(bodyBytes, &env); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+			return
+		}
+		if op := strings.ToLower(strings.TrimSpace(env.Op)); op == "upsert" || op == "delete" {
+			handleStreamWebhookEnvelope(w, r, cfg, broker, schedulePublish, scheduleLiveEventsSync, env, op)
+			return
+		}
+
 		var raw publish.RawFleetBusEvent
-		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&raw); err != nil {
+		if err := json.Unmarshal(bodyBytes, &raw); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
 			return
 		}
@@ -266,6 +287,7 @@ func NewHandler(cfg Config) http.Handler {
 		livePublished := false
 		if saved.Public {
 			livePublished = publishLivePublicEvent(r.Context(), cfg.PublishConfig.AppSync, saved)
+			scheduleLiveEventsSync()
 		}
 		if raw.Type != "bigboi.public.published" && (saved.Public || promotedPostID != "") {
 			schedulePublish("event.public_ingested")
@@ -302,15 +324,7 @@ func NewHandler(cfg Config) http.Handler {
 				pullReq.Limit = bodyReq.Limit
 			}
 		}
-		handle := strings.TrimSpace(pullReq.Handle)
-		if handle == "" {
-			handle = strings.TrimSpace(cfg.BlueskyHandle)
-		}
-		if handle == "" {
-			if portfolio, _, err := cfg.Repo.GetPortfolio(r.Context()); err == nil && portfolio != nil {
-				handle = ingest.ExtractBlueskyHandle(portfolio.Basic.Profiles)
-			}
-		}
+		handle, handleSource := resolveBlueskyHandle(r.Context(), cfg, pullReq.Handle)
 		pullReq.Handle = handle
 		res, err := ingest.PullBlueskyFeed(r.Context(), ingest.BlueskyPullConfig{
 			BaseURL:    cfg.BlueskyBaseURL,
@@ -318,9 +332,11 @@ func NewHandler(cfg Config) http.Handler {
 			HTTPClient: cfg.HTTPClient,
 		}, pullReq)
 		if err != nil {
+			log.Printf("bluesky pull failed (handle=%q source=%s): %v", handle, handleSource, err)
 			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 			return
 		}
+		log.Printf("bluesky pull completed (handle=%q source=%s): events=%d cursor=%q", handle, handleSource, len(res.Events), res.Cursor)
 		writeJSON(w, http.StatusOK, res)
 	}
 	mux.HandleFunc("GET /internal/pull/bluesky", handlePullBluesky)
@@ -1673,6 +1689,10 @@ func NewHandler(cfg Config) http.Handler {
 		livePublished := false
 		if saved.Public {
 			livePublished = publishLivePublicEvent(r.Context(), cfg.PublishConfig.AppSync, saved)
+			scheduleLiveEventsSync()
+		} else if wasPublic {
+			publishLivePublicEventRemoved(r.Context(), cfg.PublishConfig.AppSync, saved.ID)
+			scheduleLiveEventsSync()
 		}
 		if wasPublic || saved.Public {
 			schedulePublish("event.updated")
@@ -1689,6 +1709,8 @@ func NewHandler(cfg Config) http.Handler {
 		}
 		broker.Publish("event.deleted", id)
 		if existing != nil && existing.Public {
+			publishLivePublicEventRemoved(r.Context(), cfg.PublishConfig.AppSync, id)
+			scheduleLiveEventsSync()
 			schedulePublish("event.deleted")
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
@@ -1750,6 +1772,9 @@ func NewHandler(cfg Config) http.Handler {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": rErr.Error()})
 				return
 			}
+			if summary.Promoted > 0 || summary.Demoted > 0 || summary.Deleted > 0 {
+				scheduleLiveEventsSync()
+			}
 			if summary.Promoted > 0 || summary.Demoted > 0 || summary.Deleted > 0 || summary.ThoughtsPromoted > 0 {
 				schedulePublish("event_rules.reapplied")
 			}
@@ -1766,6 +1791,9 @@ func NewHandler(cfg Config) http.Handler {
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
+		}
+		if summary.Promoted > 0 || summary.Demoted > 0 || summary.Deleted > 0 {
+			scheduleLiveEventsSync()
 		}
 		if summary.Promoted > 0 || summary.Demoted > 0 || summary.Deleted > 0 || summary.ThoughtsPromoted > 0 {
 			schedulePublish("event_rules.reapplied")
@@ -1866,6 +1894,9 @@ func NewHandler(cfg Config) http.Handler {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": rErr.Error()})
 				return
 			}
+			if summary.Promoted > 0 || summary.Demoted > 0 || summary.Deleted > 0 {
+				scheduleLiveEventsSync()
+			}
 			if summary.Promoted > 0 || summary.Demoted > 0 || summary.Deleted > 0 || summary.ThoughtsPromoted > 0 {
 				schedulePublish("event_rules.reapplied")
 			}
@@ -1890,6 +1921,9 @@ func NewHandler(cfg Config) http.Handler {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": rErr.Error()})
 				return
 			}
+			if summary.Promoted > 0 || summary.Demoted > 0 || summary.Deleted > 0 {
+				scheduleLiveEventsSync()
+			}
 			if summary.Promoted > 0 || summary.Demoted > 0 || summary.Deleted > 0 || summary.ThoughtsPromoted > 0 {
 				schedulePublish("event_rules.reapplied")
 			}
@@ -1900,6 +1934,8 @@ func NewHandler(cfg Config) http.Handler {
 		}
 		writeJSON(w, http.StatusOK, resp)
 	}))
+
+	registerFleetEventStreamAndBlueskyRoutes(mux, cfg, requireAuth)
 
 	mux.HandleFunc("GET /api/search", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		q := strings.TrimSpace(r.URL.Query().Get("q"))
@@ -2252,6 +2288,7 @@ func reapplyEventRules(ctx context.Context, repo *store.Repository, broker *SSEB
 	}
 	ops := make([]eventMutationOp, 0, len(evts))
 	promotedEvents := make([]model.Event, 0)
+	removedPublicIDs := make([]string, 0)
 	type thoughtCandidate struct {
 		summaryIdx int
 		evt        model.Event
@@ -2264,6 +2301,9 @@ func reapplyEventRules(ctx context.Context, repo *store.Repository, broker *SSEB
 		eval := compiled.Reevaluate(ev)
 		if eval.Action == model.EventRuleActionIgnore || eval.Event == nil {
 			ops = append(ops, eventMutationOp{deleteID: ev.ID})
+			if ev.Public {
+				removedPublicIDs = append(removedPublicIDs, ev.ID)
+			}
 			summary.Deleted++
 			changed = true
 			continue
@@ -2289,6 +2329,7 @@ func reapplyEventRules(ctx context.Context, repo *store.Repository, broker *SSEB
 			promotedEvents = append(promotedEvents, nextEvt)
 		} else if ev.Public && !nextEvt.Public {
 			summary.Demoted++
+			removedPublicIDs = append(removedPublicIDs, ev.ID)
 		}
 		evtCopy := nextEvt
 		ops = append(ops, eventMutationOp{upsert: &evtCopy})
@@ -2315,6 +2356,9 @@ func reapplyEventRules(ctx context.Context, repo *store.Repository, broker *SSEB
 	}
 	if appSync != nil && len(promotedEvents) > 0 {
 		go publishLivePublicEventsAsync(appSync, promotedEvents)
+	}
+	if appSync != nil && len(removedPublicIDs) > 0 {
+		go publishLivePublicEventRemovalsAsync(appSync, removedPublicIDs)
 	}
 	if changed && broker != nil {
 		broker.Publish("event.projected", "{}")
@@ -2535,6 +2579,434 @@ func publishLivePublicEvent(ctx context.Context, publisher publish.AppSyncPublis
 		return false
 	}
 	return true
+}
+
+func publishLivePublicEventRemoved(ctx context.Context, publisher publish.AppSyncPublisher, id string) bool {
+	cleanID := strings.TrimSpace(id)
+	if publisher == nil || cleanID == "" {
+		return false
+	}
+	pubCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := publisher.Publish(pubCtx, "/public/events", map[string]any{
+		"kind": "public.event.removed",
+		"id":   cleanID,
+	}); err != nil {
+		log.Printf("appsync remove warning for event %s: %v", cleanID, err)
+		return false
+	}
+	return true
+}
+
+func publishLivePublicEventRemovalsAsync(publisher publish.AppSyncPublisher, ids []string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	const maxWorkers = 4
+	workerCount := min(maxWorkers, len(ids))
+	ch := make(chan string, len(ids))
+	for _, id := range ids {
+		ch <- id
+	}
+	close(ch)
+
+	var wg sync.WaitGroup
+	for range workerCount {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for id := range ch {
+				publishLivePublicEventRemoved(ctx, publisher, id)
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+type liveEventsSyncer struct {
+	mu       sync.Mutex
+	timer    *time.Timer
+	repo     *store.Repository
+	putter   publish.LiveObjectPutter
+	bucket   string
+	debounce time.Duration
+}
+
+func newLiveEventsSyncer(repo *store.Repository, s3Sync publish.S3SyncClient, bucket string) *liveEventsSyncer {
+	putter, ok := s3Sync.(publish.LiveObjectPutter)
+	cleanBucket := strings.TrimSpace(bucket)
+	if !ok || putter == nil || cleanBucket == "" || cleanBucket == "UNCONFIGURED" {
+		return nil
+	}
+	return &liveEventsSyncer{
+		repo:     repo,
+		putter:   putter,
+		bucket:   cleanBucket,
+		debounce: 500 * time.Millisecond,
+	}
+}
+
+func (s *liveEventsSyncer) Schedule() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.timer != nil {
+		s.timer.Stop()
+	}
+	s.timer = time.AfterFunc(s.debounce, func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := publish.SyncLivePublicEvents(ctx, s.repo, s.putter, s.bucket, time.Now().UTC()); err != nil {
+			log.Printf("live public events s3 sync warning: %v", err)
+		}
+	})
+}
+
+type fleetStreamWebhookItem struct {
+	ID            string   `json:"id"`
+	Kind          string   `json:"kind"`
+	RawType       string   `json:"rawType"`
+	DisplayLabel  string   `json:"displayLabel"`
+	DisplaySource string   `json:"displaySource"`
+	Source        string   `json:"source"`
+	Repo          string   `json:"repo"`
+	RepoPrivate   bool     `json:"repoPrivate"`
+	Actor         string   `json:"actor"`
+	Subject       string   `json:"subject"`
+	Title         string   `json:"title"`
+	Summary       string   `json:"summary"`
+	Bullets       []string `json:"bullets"`
+	URL           string   `json:"url"`
+	Tags          []string `json:"tags"`
+	RuleID        string   `json:"ruleId"`
+	FleetEventID  int64    `json:"fleetEventId"`
+	Count         int      `json:"count"`
+	Timestamp     string   `json:"timestamp"`
+}
+
+type fleetStreamWebhookEnvelope struct {
+	Op         string                  `json:"op"`
+	Plugin     string                  `json:"plugin"`
+	ItemID     string                  `json:"item_id"`
+	StreamItem *fleetStreamWebhookItem `json:"stream_item"`
+}
+
+func handleStreamWebhookEnvelope(
+	w http.ResponseWriter,
+	r *http.Request,
+	cfg Config,
+	broker *SSEBroker,
+	schedulePublish func(string),
+	scheduleLiveEventsSync func(),
+	env fleetStreamWebhookEnvelope,
+	op string,
+) {
+	if op == "delete" {
+		itemID := strings.TrimSpace(env.ItemID)
+		if itemID == "" && env.StreamItem != nil {
+			itemID = strings.TrimSpace(env.StreamItem.ID)
+		}
+		if itemID == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "item_id is required for stream delete"})
+			return
+		}
+		existing, _ := cfg.Repo.GetEvent(r.Context(), itemID)
+		if err := cfg.Repo.DeleteEvent(r.Context(), itemID); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		broker.Publish("event.deleted", itemID)
+		removedLive := false
+		if existing != nil && existing.Public {
+			removedLive = publishLivePublicEventRemoved(r.Context(), cfg.PublishConfig.AppSync, itemID)
+			scheduleLiveEventsSync()
+			schedulePublish("event.stream_deleted")
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"deleted":       true,
+			"id":            itemID,
+			"livePublished": removedLive,
+		})
+		return
+	}
+
+	if env.StreamItem == nil || strings.TrimSpace(env.StreamItem.ID) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "stream_item with id is required for stream upsert"})
+		return
+	}
+	si := env.StreamItem
+	itemID := strings.TrimSpace(si.ID)
+	existing, _ := cfg.Repo.GetEvent(r.Context(), itemID)
+	promotedPostID := ""
+	if existing != nil {
+		promotedPostID = existing.PromotedPostID
+	}
+
+	ts := cmp.Or(strings.TrimSpace(si.Timestamp), time.Now().UTC().Format(time.RFC3339))
+	kind := cmp.Or(strings.TrimSpace(si.Kind), "external.event")
+	rawType := cmp.Or(strings.TrimSpace(si.RawType), kind)
+	src := cmp.Or(strings.TrimSpace(si.Repo), strings.TrimSpace(si.Source), "fleet")
+
+	evt := model.Event{
+		ID:             itemID,
+		Kind:           kind,
+		RawType:        rawType,
+		DisplayLabel:   strings.TrimSpace(si.DisplayLabel),
+		DisplaySource:  strings.TrimSpace(si.DisplaySource),
+		Source:         src,
+		Repo:           strings.TrimSpace(si.Repo),
+		RepoPrivate:    si.RepoPrivate,
+		Actor:          strings.TrimSpace(si.Actor),
+		Subject:        strings.TrimSpace(si.Subject),
+		Title:          cmp.Or(strings.TrimSpace(si.Title), kind),
+		Summary:        strings.TrimSpace(si.Summary),
+		Bullets:        si.Bullets,
+		Count:          si.Count,
+		URL:            strings.TrimSpace(si.URL),
+		Tags:           si.Tags,
+		Public:         true,
+		RuleAction:     model.EventRuleActionAutoPublic,
+		RuleID:         strings.TrimSpace(si.RuleID),
+		FleetEventID:   si.FleetEventID,
+		PromotedPostID: promotedPostID,
+		Timestamp:      ts,
+	}
+
+	rules, rErr := cfg.Repo.ListEventRules(r.Context())
+	shouldPromoteThought := false
+	if rErr == nil && len(rules) > 0 {
+		repoPrivate := evt.RepoPrivate
+		eval := publish.EvaluateFleetEvent(publish.RawFleetBusEvent{
+			ID:          si.FleetEventID,
+			Type:        rawType,
+			Source:      si.Source,
+			Actor:       si.Actor,
+			Subject:     si.Subject,
+			Title:       si.Title,
+			Summary:     si.Summary,
+			URL:         si.URL,
+			Repo:        si.Repo,
+			RepoPrivate: &repoPrivate,
+			Tags:        si.Tags,
+			Timestamp:   ts,
+		}, rules)
+		shouldPromoteThought = eval.PromoteToThought
+	}
+
+	saved, err := cfg.Repo.UpsertEvent(r.Context(), evt)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if shouldPromoteThought && saved.PromotedPostID == "" {
+		if promotedPost, updatedEvt, pErr := promoteEventToThought(r.Context(), cfg.Repo, broker, saved); pErr == nil {
+			saved = updatedEvt
+			promotedPostID = promotedPost.ID
+		} else {
+			log.Printf("auto-promote thought for stream event %s warning: %v", saved.ID, pErr)
+		}
+	}
+
+	b, _ := json.Marshal(saved)
+	broker.Publish("event.projected", string(b))
+	livePublished := publishLivePublicEvent(r.Context(), cfg.PublishConfig.AppSync, saved)
+	scheduleLiveEventsSync()
+	if rawType != "bigboi.public.published" {
+		schedulePublish("event.stream_upserted")
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"projected":      true,
+		"public":         true,
+		"action":         model.EventRuleActionAutoPublic,
+		"ruleId":         saved.RuleID,
+		"id":             saved.ID,
+		"promotedPostId": promotedPostID,
+		"livePublished":  livePublished,
+	})
+}
+
+func resolveBlueskyHandle(ctx context.Context, cfg Config, explicit string) (string, string) {
+	if h := strings.TrimSpace(explicit); h != "" {
+		return h, "request"
+	}
+	if h := strings.TrimSpace(cfg.BlueskyHandle); h != "" {
+		return h, "env"
+	}
+	if cfg.Repo != nil {
+		if portfolio, _, err := cfg.Repo.GetPortfolio(ctx); err == nil && portfolio != nil {
+			if h := ingest.ExtractBlueskyHandle(portfolio.Basic.Profiles); h != "" {
+				return h, "portfolio"
+			}
+		}
+	}
+	return "", ""
+}
+
+func registerFleetEventStreamAndBlueskyRoutes(
+	mux *http.ServeMux,
+	cfg Config,
+	requireAuth func(http.HandlerFunc) http.HandlerFunc,
+) {
+	proxyStream := func(w http.ResponseWriter, r *http.Request, method, upstreamPath string, offlineFallback bool) {
+		if cfg.FleetAssistant == nil {
+			if offlineFallback {
+				writeJSON(w, http.StatusOK, map[string]any{
+					"available": false,
+					"reason":    "Fleet API is not configured (local mode)",
+				})
+				return
+			}
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Fleet API is not configured"})
+			return
+		}
+		var reqBody []byte
+		if r.Body != nil && method != http.MethodGet && method != http.MethodDelete {
+			var readErr error
+			reqBody, readErr = io.ReadAll(io.LimitReader(r.Body, 2<<20))
+			if readErr != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "failed to read request body"})
+				return
+			}
+		}
+		status, respBytes, err := cfg.FleetAssistant.ProxyJSON(r.Context(), method, upstreamPath, reqBody)
+		if err != nil {
+			if offlineFallback {
+				writeJSON(w, http.StatusOK, map[string]any{
+					"available": false,
+					"reason":    err.Error(),
+				})
+				return
+			}
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		if status >= 200 && status < 300 {
+			var obj map[string]any
+			if json.Unmarshal(respBytes, &obj) == nil && obj != nil {
+				obj["available"] = true
+				writeJSON(w, status, obj)
+				return
+			}
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(status)
+		_, _ = w.Write(respBytes)
+	}
+
+	mux.HandleFunc("GET /api/event-stream", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		proxyStream(w, r, http.MethodGet, "/v1/plugins/big-boi/event-stream", true)
+	}))
+	mux.HandleFunc("PUT /api/event-stream", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		path := "/v1/plugins/big-boi/event-stream"
+		if r.URL.Query().Get("replay") == "true" {
+			path += "?replay=true"
+		}
+		proxyStream(w, r, http.MethodPut, path, false)
+	}))
+	mux.HandleFunc("DELETE /api/event-stream", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		path := "/v1/plugins/big-boi/event-stream"
+		if r.URL.Query().Get("replay") == "true" {
+			path += "?replay=true"
+		}
+		proxyStream(w, r, http.MethodDelete, path, false)
+	}))
+	mux.HandleFunc("POST /api/event-stream/preview", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		proxyStream(w, r, http.MethodPost, "/v1/plugins/big-boi/event-stream/preview", false)
+	}))
+	mux.HandleFunc("POST /api/event-stream/replay", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		proxyStream(w, r, http.MethodPost, "/v1/plugins/big-boi/event-stream/replay", false)
+	}))
+
+	mux.HandleFunc("GET /api/events/bluesky/status", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		handle, source := resolveBlueskyHandle(r.Context(), cfg, "")
+		resp := map[string]any{
+			"handle":         handle,
+			"handleSource":   source,
+			"fleetAvailable": cfg.FleetAssistant != nil,
+		}
+		if cfg.FleetAssistant != nil {
+			statusMap, err := cfg.FleetAssistant.AssistantStatus(r.Context())
+			if err != nil {
+				resp["fleetError"] = err.Error()
+			} else if pullStatus := extractBlueskyPullStatus(statusMap); pullStatus != nil {
+				resp["pullStatus"] = pullStatus
+			}
+		}
+		writeJSON(w, http.StatusOK, resp)
+	}))
+
+	mux.HandleFunc("POST /api/events/bluesky/pull", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		var bodyReq struct {
+			Handle string `json:"handle"`
+		}
+		if r.Body != nil {
+			_ = json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&bodyReq)
+		}
+		handle, source := resolveBlueskyHandle(r.Context(), cfg, bodyReq.Handle)
+		resp := map[string]any{
+			"handle":         handle,
+			"handleSource":   source,
+			"fleetTriggered": false,
+		}
+		if handle == "" {
+			resp["directError"] = "No Bluesky handle configured (set BIGBOI_BLUESKY_HANDLE or add a Bluesky link in Portfolio profiles)"
+		} else {
+			res, err := ingest.PullBlueskyFeed(r.Context(), ingest.BlueskyPullConfig{
+				BaseURL:    cfg.BlueskyBaseURL,
+				Handle:     handle,
+				HTTPClient: cfg.HTTPClient,
+			}, ingest.BlueskyPullRequest{
+				Handle: handle,
+				Limit:  10,
+			})
+			if err != nil {
+				resp["directError"] = err.Error()
+			} else {
+				resp["directCount"] = len(res.Events)
+				titles := make([]string, 0, min(5, len(res.Events)))
+				for i, ev := range res.Events {
+					if i >= 5 {
+						break
+					}
+					titles = append(titles, ev.Title)
+				}
+				resp["sampleTitles"] = titles
+			}
+		}
+		if cfg.FleetAssistant != nil {
+			trigRes, err := cfg.FleetAssistant.TriggerPullSource(r.Context(), "bluesky")
+			if err != nil {
+				resp["fleetError"] = err.Error()
+			} else {
+				resp["fleetTriggered"] = true
+				resp["fleetResult"] = trigRes
+			}
+		}
+		writeJSON(w, http.StatusOK, resp)
+	}))
+}
+
+func extractBlueskyPullStatus(statusMap map[string]any) map[string]any {
+	inbox, ok := statusMap["inbox"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	list, ok := inbox["pull_statuses"].([]any)
+	if !ok {
+		return nil
+	}
+	for _, item := range list {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		if strings.EqualFold(fmt.Sprint(m["name"]), "bluesky") {
+			return m
+		}
+	}
+	return nil
 }
 
 func deriveTitleFromFilename(filename string) string {
