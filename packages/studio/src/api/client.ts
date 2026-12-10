@@ -37,13 +37,17 @@ import {
   type ObsidianSyncResult,
   type PublishStatus,
   ReferenceSchema,
+  ResumeCompilePreviewSchema,
+  ResumeSVGResponseSchema,
   ResumeVersionSchema,
   type Artifact,
   type MasterPortfolio,
   type PostDocument,
   type PublicEvent,
   type Reference,
-  type ResumeOverrides,
+  type ResumeCompilePreview,
+  type ResumeDocument,
+  type ResumeSVGResponse,
   type ResumeVersion,
 } from "./schema.js";
 
@@ -94,6 +98,11 @@ const ResumeTailorResultSchema = z.object({
 });
 
 export type ResumeTailorOutcome = z.infer<typeof ResumeTailorResultSchema>;
+
+const ResumeDeleteResultSchema = z.object({
+  deleted: z.boolean(),
+  id: z.string(),
+});
 
 const AssistantChannelsListSchema = z.object({
   channels: z.array(AssistantChannelSchema).default([]),
@@ -375,15 +384,51 @@ export async function listResumes(): Promise<ResumeVersion[]> {
   return (await fetchJson("/api/resumes", ResumesListSchema)).resumes;
 }
 
+export async function createResumeVariant(input: {
+  readonly name?: string | undefined;
+  readonly targetCompany?: string | undefined;
+  readonly roleTitle?: string | undefined;
+  readonly visibility?: "private" | "public" | undefined;
+  readonly isPublicDefault?: boolean | undefined;
+  readonly document?: ResumeDocument | undefined;
+  readonly includePhone?: boolean | undefined;
+  readonly includePrivate?: boolean | undefined;
+  readonly includeSummary?: boolean | undefined;
+  readonly density?: string | undefined;
+  readonly fitMode?: string | undefined;
+}): Promise<ResumeVersion> {
+  return (
+    await fetchJson("/api/resumes", ResumeTailorResultSchema, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    })
+  ).version;
+}
+
+export async function compileResumePreview(
+  document: ResumeDocument,
+): Promise<ResumeCompilePreview> {
+  return fetchJson("/api/resumes/compile", ResumeCompilePreviewSchema, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ document }),
+  });
+}
+
+export async function fetchResumeSVG(id: string): Promise<ResumeSVGResponse> {
+  return fetchJson(`/api/resumes/${encodeURIComponent(id)}/svg`, ResumeSVGResponseSchema);
+}
+
 export async function tailorResume(input: {
   readonly name?: string | undefined;
-  readonly jdText: string;
+  readonly jdText?: string | undefined;
   readonly company?: string | undefined;
   readonly roleTitle?: string | undefined;
   readonly prompt?: string | undefined;
+  readonly visibility?: "private" | "public" | undefined;
   readonly densityHint?: string | undefined;
-  readonly hiddenIds?: readonly string[] | undefined;
-  readonly overrides?: ResumeOverrides | undefined;
+  readonly document?: ResumeDocument | undefined;
   readonly useAgent?: boolean | undefined;
   readonly isPublicDefault: boolean;
 }): Promise<ResumeTailorOutcome> {
@@ -402,10 +447,12 @@ export async function updateResumeVariant(
     readonly roleTitle?: string | undefined;
     readonly jdText?: string | undefined;
     readonly prompt?: string | undefined;
+    readonly tailoringNotes?: string | undefined;
+    readonly visibility?: "private" | "public" | undefined;
     readonly isPublicDefault?: boolean | undefined;
-    readonly densityHint?: string | undefined;
-    readonly hiddenIds?: readonly string[] | undefined;
-    readonly overrides?: ResumeOverrides | undefined;
+    readonly document?: ResumeDocument | undefined;
+    readonly syncFromPortfolio?: boolean | undefined;
+    readonly includePhone?: boolean | undefined;
     readonly useAgent?: boolean | undefined;
   },
 ): Promise<ResumeTailorOutcome> {
@@ -413,6 +460,12 @@ export async function updateResumeVariant(
     method: "PUT",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(patch),
+  });
+}
+
+export async function deleteResumeVariant(id: string): Promise<void> {
+  await fetchJson(`/api/resumes/${encodeURIComponent(id)}`, ResumeDeleteResultSchema, {
+    method: "DELETE",
   });
 }
 

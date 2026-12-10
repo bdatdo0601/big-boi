@@ -1,48 +1,183 @@
-import { Download, FileCode2, FileText, RefreshCw, Save, Sparkles } from "lucide-react";
-import { useState } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  ChevronRight,
+  Download,
+  Eye,
+  EyeOff,
+  FileText,
+  Layers,
+  Plus,
+  RefreshCw,
+  Save,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
+import { useEffect, useState } from "react";
 
-import { tailorResume, updateResumeVariant } from "../api/client.js";
-import type { ResumeVersion } from "../api/schema.js";
+import {
+  compileResumePreview,
+  createResumeVariant,
+  deleteResumeVariant,
+  fetchResumeSVG,
+  tailorResume,
+  updateResumeVariant,
+} from "../api/client.js";
+import {
+  ResumeDensitySchema,
+  ResumeLinkKindSchema,
+  ResumeSectionKindSchema,
+  type MasterPortfolio,
+  type ResumeCompactItem,
+  type ResumeDensity,
+  type ResumeDocument,
+  type ResumeEducationItem,
+  type ResumeEntryItem,
+  type ResumeKeyValueItem,
+  type ResumeLink,
+  type ResumeLinkKind,
+  type ResumeRenderMeta,
+  type ResumeSection,
+  type ResumeSectionKind,
+  type ResumeVersion,
+} from "../api/schema.js";
+
+function parseDensity(raw: string): ResumeDensity {
+  const parsed = ResumeDensitySchema.safeParse(raw);
+
+  return parsed.success ? parsed.data : "auto";
+}
+
+function parseLinkKind(raw: string): ResumeLinkKind {
+  const parsed = ResumeLinkKindSchema.safeParse(raw);
+
+  return parsed.success ? parsed.data : "link";
+}
+
+function parseSectionKind(raw: string): ResumeSectionKind {
+  const parsed = ResumeSectionKindSchema.safeParse(raw);
+
+  return parsed.success ? parsed.data : "entries";
+}
 
 export interface ResumeStudioViewProps {
   readonly resumes: readonly ResumeVersion[];
+  readonly portfolio: MasterPortfolio | null;
   readonly selectedId: string | null;
   readonly onSelectId: (id: string | null) => void;
   readonly onRefresh: () => Promise<void>;
 }
 
-function parseHiddenIdsInput(raw: string): string[] {
-  const hiddenIds: string[] = [];
+function emptyDocument(): ResumeDocument {
+  return {
+    schemaVersion: "1.0.0",
+    header: { name: "", links: [] },
+    layout: {
+      paper: "us-letter",
+      density: "auto",
+      fitMode: "auto_density",
+      showHeaderIcons: true,
+    },
+    sections: [],
+  };
+}
 
-  for (const part of raw.split(",")) {
-    const trimmed = part.trim();
+function moveItem<T>(items: readonly T[], index: number, delta: -1 | 1): T[] {
+  const nextIdx = index + delta;
 
-    if (trimmed.length > 0) {
-      hiddenIds.push(trimmed);
-    }
+  if (nextIdx < 0 || nextIdx >= items.length) {
+    return [...items];
   }
 
-  return hiddenIds;
+  const copy = [...items];
+  const current = copy[index];
+  const target = copy[nextIdx];
+
+  if (current === undefined || target === undefined) {
+    return copy;
+  }
+
+  copy[index] = target;
+  copy[nextIdx] = current;
+
+  return copy;
+}
+
+function splitCommaList(raw: string): string[] {
+  return raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+}
+
+function defaultSectionForKind(kind: ResumeSectionKind, idx: number): ResumeSection {
+  const id = `sec-${Date.now().toString(36)}-${String(idx)}`;
+
+  switch (kind) {
+    case "text":
+      return { id, kind, title: "Summary", visible: true, body: "" };
+    case "key_value":
+      return {
+        id,
+        kind,
+        title: "Competencies",
+        visible: true,
+        keyValues: [{ id: `kv-${String(Date.now())}`, label: "Skills", values: [] }],
+      };
+    case "entries":
+      return {
+        id,
+        kind,
+        title: "Experience",
+        visible: true,
+        entries: [{ id: `ent-${String(Date.now())}`, title: "Role", subtitle: "", bullets: [] }],
+      };
+    case "education":
+      return {
+        id,
+        kind,
+        title: "Education",
+        visible: true,
+        education: [
+          { id: `edu-${String(Date.now())}`, institution: "University", minors: [], courses: [] },
+        ],
+      };
+    case "compact_list":
+      return {
+        id,
+        kind,
+        title: "Awards & Affiliations",
+        visible: true,
+        compactItems: [{ id: `cmp-${String(Date.now())}`, title: "Award", entity: "" }],
+      };
+  }
 }
 
 export function ResumeStudioView(props: ResumeStudioViewProps) {
+  const selectedVersion =
+    props.resumes.find((r) => r.id === props.selectedId) ?? props.resumes[0] ?? null;
+
   const [name, setName] = useState("");
   const [company, setCompany] = useState("");
   const [roleTitle, setRoleTitle] = useState("");
   const [prompt, setPrompt] = useState("");
   const [jdText, setJdText] = useState("");
-  const [densityHint, setDensityHint] = useState("auto");
-  const [summaryOverride, setSummaryOverride] = useState("");
-  const [hiddenIdsText, setHiddenIdsText] = useState("");
+  const [visibility, setVisibility] = useState<"private" | "public">("private");
   const [isPublicDefault, setIsPublicDefault] = useState(false);
   const [useAgent, setUseAgent] = useState(true);
-  const [generating, setGenerating] = useState(false);
+  const [doc, setDoc] = useState<ResumeDocument>(emptyDocument);
+  const [renderMeta, setRenderMeta] = useState<ResumeRenderMeta | null>(null);
+  const [svgPages, setSvgPages] = useState<string[]>([]);
+  const [previewMode, setPreviewMode] = useState<"svg" | "pdf">("svg");
+  const [showTailorPanel, setShowTailorPanel] = useState(false);
+  const [showHeaderEditor, setShowHeaderEditor] = useState(false);
+  const [expandedSectionId, setExpandedSectionId] = useState<string | null>(null);
+  const [newSectionKind, setNewSectionKind] = useState<ResumeSectionKind>("entries");
+  const [portfolioPick, setPortfolioPick] = useState("");
+  const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [infoMsg, setInfoMsg] = useState("");
-  const [previewMode, setPreviewMode] = useState<"pdf" | "html">("pdf");
-
-  const selectedVersion =
-    props.resumes.find((r) => r.id === props.selectedId) ?? props.resumes[0] ?? null;
 
   function loadVariantIntoEditor(rv: ResumeVersion) {
     props.onSelectId(rv.id);
@@ -51,41 +186,151 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
     setRoleTitle(rv.roleTitle ?? "");
     setPrompt(rv.prompt ?? "");
     setJdText(rv.jdText ?? "");
-    setDensityHint(rv.densityHint ?? "auto");
-    setSummaryOverride(rv.overrides?.summary ?? "");
-    setHiddenIdsText((rv.hiddenIds ?? []).join(", "));
+    setVisibility(rv.visibility);
     setIsPublicDefault(rv.isPublicDefault);
+    setDoc(rv.document);
+    setRenderMeta(rv.render ?? null);
+    setExpandedSectionId(rv.document.sections[0]?.id ?? null);
   }
 
-  async function handleGenerate() {
-    if (
-      jdText.trim().length === 0 &&
-      prompt.trim().length === 0 &&
-      roleTitle.trim().length === 0 &&
-      company.trim().length === 0
-    ) {
-      setErrorMsg("Enter a job description, prompt, company, or role title.");
-
+  useEffect(() => {
+    if (selectedVersion === null) {
       return;
     }
 
-    setGenerating(true);
+    setName(selectedVersion.name || selectedVersion.slug);
+    setCompany(selectedVersion.targetCompany ?? "");
+    setRoleTitle(selectedVersion.roleTitle ?? "");
+    setPrompt(selectedVersion.prompt ?? "");
+    setJdText(selectedVersion.jdText ?? "");
+    setVisibility(selectedVersion.visibility);
+    setIsPublicDefault(selectedVersion.isPublicDefault);
+    setDoc(selectedVersion.document);
+    setRenderMeta(selectedVersion.render ?? null);
+
+    const versionId = selectedVersion.id;
+    let active = true;
+
+    async function loadPreview() {
+      try {
+        const res = await fetchResumeSVG(versionId);
+
+        if (active) {
+          setSvgPages(res.pages);
+          setRenderMeta(res.render);
+        }
+      } catch (error) {
+        if (active) {
+          setErrorMsg(error instanceof Error ? error.message : String(error));
+        }
+      }
+    }
+
+    void loadPreview();
+
+    return () => {
+      active = false;
+    };
+  }, [selectedVersion?.id, selectedVersion?.updatedAt]);
+
+  async function handleCreateFromPortfolio() {
+    setBusy(true);
     setErrorMsg("");
     setInfoMsg("");
 
     try {
-      const hiddenIds = parseHiddenIdsInput(hiddenIdsText);
+      const created = await createResumeVariant({
+        name: name.trim().length > 0 ? name.trim() : "New Resume",
+        visibility: "private",
+        isPublicDefault: false,
+        includePhone: true,
+        includePrivate: true,
+        includeSummary: false,
+        density: "auto",
+        fitMode: "auto_density",
+      });
 
+      await props.onRefresh();
+      loadVariantIntoEditor(created);
+      setInfoMsg("Created new baseline resume from MasterPortfolio.");
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePreviewSVG(targetDoc: ResumeDocument) {
+    setBusy(true);
+    setErrorMsg("");
+
+    try {
+      const preview = await compileResumePreview(targetDoc);
+      setSvgPages(preview.svgPages);
+      setRenderMeta(preview.render);
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSaveAndCompile(reTailorWithAgent: boolean) {
+    if (selectedVersion === null) {
+      return;
+    }
+
+    setBusy(true);
+    setErrorMsg("");
+    setInfoMsg("");
+
+    try {
+      const outcome = await updateResumeVariant(selectedVersion.id, {
+        name: name.trim().length > 0 ? name.trim() : selectedVersion.name,
+        targetCompany: company.trim(),
+        roleTitle: roleTitle.trim(),
+        jdText,
+        prompt,
+        visibility: isPublicDefault ? "public" : visibility,
+        isPublicDefault,
+        document: doc,
+        useAgent: reTailorWithAgent,
+      });
+
+      await props.onRefresh();
+      loadVariantIntoEditor(outcome.version);
+
+      const svgRes = await fetchResumeSVG(outcome.version.id);
+      setSvgPages(svgRes.pages);
+      setRenderMeta(svgRes.render);
+
+      if (outcome.agentWarning !== undefined && outcome.agentWarning.length > 0) {
+        setInfoMsg(`Compiled with Layer 1 fallback (agent note: ${outcome.agentWarning}).`);
+      } else if (outcome.usedAgent === true) {
+        setInfoMsg("Fleet Assistant updated and compiled your ResumeDocument.");
+      } else {
+        setInfoMsg("Saved ResumeDocument and compiled PDF.");
+      }
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleTailorNew() {
+    setBusy(true);
+    setErrorMsg("");
+    setInfoMsg("");
+
+    try {
       const outcome = await tailorResume({
         name: name.trim().length > 0 ? name.trim() : undefined,
         jdText,
         company: company.trim().length > 0 ? company.trim() : undefined,
         roleTitle: roleTitle.trim().length > 0 ? roleTitle.trim() : undefined,
         prompt: prompt.trim().length > 0 ? prompt.trim() : undefined,
-        densityHint,
-        hiddenIds: hiddenIds.length > 0 ? hiddenIds : undefined,
-        overrides:
-          summaryOverride.trim().length > 0 ? { summary: summaryOverride.trim() } : undefined,
+        visibility: isPublicDefault ? "public" : visibility,
         useAgent,
         isPublicDefault,
       });
@@ -93,311 +338,1471 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
       await props.onRefresh();
       loadVariantIntoEditor(outcome.version);
 
+      const svgRes = await fetchResumeSVG(outcome.version.id);
+      setSvgPages(svgRes.pages);
+      setRenderMeta(svgRes.render);
+
       if (outcome.agentWarning !== undefined && outcome.agentWarning.length > 0) {
-        setInfoMsg(
-          `Packed 1-page US Letter PDF with deterministic fallback (agent unavailable: ${outcome.agentWarning}).`,
-        );
+        setInfoMsg(`Created baseline resume (agent unavailable: ${outcome.agentWarning}).`);
       } else if (outcome.usedAgent === true) {
-        setInfoMsg("Fleet Assistant tailored and packed a 1-page US Letter resume.");
+        setInfoMsg("Fleet Assistant tailored and compiled a 1-page US Letter resume.");
       }
     } catch (error) {
       setErrorMsg(error instanceof Error ? error.message : String(error));
     } finally {
-      setGenerating(false);
+      setBusy(false);
     }
   }
 
-  async function handleUpdateSelected(reTailorWithAgent: boolean) {
+  async function handleSyncPortfolio() {
     if (selectedVersion === null) {
       return;
     }
 
-    setGenerating(true);
+    setBusy(true);
     setErrorMsg("");
     setInfoMsg("");
 
     try {
-      const hiddenIds = parseHiddenIdsInput(hiddenIdsText);
-
       const outcome = await updateResumeVariant(selectedVersion.id, {
-        name: name.trim().length > 0 ? name.trim() : selectedVersion.name,
-        targetCompany: company.trim(),
-        roleTitle: roleTitle.trim(),
-        jdText,
-        prompt,
-        densityHint,
-        isPublicDefault,
-        hiddenIds,
-        overrides:
-          summaryOverride.trim().length > 0
-            ? { ...selectedVersion.overrides, summary: summaryOverride.trim() }
-            : selectedVersion.overrides,
-        useAgent: reTailorWithAgent,
+        document: doc,
+        syncFromPortfolio: true,
+        includePhone: visibility === "private" && !isPublicDefault,
       });
 
       await props.onRefresh();
       loadVariantIntoEditor(outcome.version);
-
-      if (outcome.agentWarning !== undefined && outcome.agentWarning.length > 0) {
-        setInfoMsg(
-          `Re-packed 1-page US Letter PDF with deterministic fallback (agent unavailable: ${outcome.agentWarning}).`,
-        );
-      } else if (outcome.usedAgent === true) {
-        setInfoMsg("Fleet Assistant re-tailored and packed this 1-page US Letter resume.");
-      }
+      setInfoMsg("Synced portfolio-linked entries while keeping section order and custom items.");
     } catch (error) {
       setErrorMsg(error instanceof Error ? error.message : String(error));
     } finally {
-      setGenerating(false);
+      setBusy(false);
     }
   }
 
+  async function handleDeleteSelected() {
+    if (selectedVersion === null) {
+      return;
+    }
+
+    setBusy(true);
+    setErrorMsg("");
+    setInfoMsg("");
+
+    try {
+      await deleteResumeVariant(selectedVersion.id);
+      props.onSelectId(null);
+      await props.onRefresh();
+      setInfoMsg("Deleted resume variant.");
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function updateSectionAt(idx: number, updater: (s: ResumeSection) => ResumeSection) {
+    setDoc((prev) => ({
+      ...prev,
+      sections: prev.sections.map((s, i) => (i === idx ? updater(s) : s)),
+    }));
+  }
+
+  function insertPortfolioItem(choice: string) {
+    if (props.portfolio === null || choice.length === 0) {
+      return;
+    }
+
+    const [kind, id] = choice.split(":");
+
+    if (kind === undefined || id === undefined) {
+      return;
+    }
+
+    const portfolio = props.portfolio;
+
+    if (kind === "work") {
+      const w = portfolio.work.find((item) => item.id === id);
+
+      if (w === undefined) {
+        return;
+      }
+
+      const item: ResumeEntryItem = {
+        id: w.id,
+        sourceRef: `portfolio:work:${w.id}`,
+        title: w.position,
+        subtitle: w.company,
+        dateRange: `${w.startDate} - ${w.endDate}`,
+        bullets: [...w.highlights],
+      };
+
+      setDoc((prev) => {
+        const targetIdx = prev.sections.findIndex(
+          (s) => s.id === "sec-work" || s.kind === "entries",
+        );
+
+        if (targetIdx >= 0) {
+          return {
+            ...prev,
+            sections: prev.sections.map((s, i) =>
+              i === targetIdx ? { ...s, entries: [...(s.entries ?? []), item] } : s,
+            ),
+          };
+        }
+
+        return {
+          ...prev,
+          sections: [
+            ...prev.sections,
+            {
+              id: "sec-work",
+              kind: "entries",
+              title: "Experience",
+              visible: true,
+              entries: [item],
+            },
+          ],
+        };
+      });
+    } else if (kind === "project") {
+      const p = portfolio.projects.find((item) => item.id === id);
+
+      if (p === undefined) {
+        return;
+      }
+
+      const item: ResumeEntryItem = {
+        id: p.id,
+        sourceRef: `portfolio:project:${p.id}`,
+        title: p.name,
+        subtitle: p.entity,
+        dateRange: `${p.startDate} - ${p.endDate}`,
+        summary: p.description,
+        bullets: [...(p.highlights ?? [])],
+      };
+
+      setDoc((prev) => {
+        const targetIdx = prev.sections.findIndex(
+          (s) => s.id === "sec-projects" || s.kind === "entries",
+        );
+
+        if (targetIdx >= 0) {
+          return {
+            ...prev,
+            sections: prev.sections.map((s, i) =>
+              i === targetIdx ? { ...s, entries: [...(s.entries ?? []), item] } : s,
+            ),
+          };
+        }
+
+        return {
+          ...prev,
+          sections: [
+            ...prev.sections,
+            {
+              id: "sec-projects",
+              kind: "entries",
+              title: "Research & Side Projects",
+              visible: true,
+              entries: [item],
+            },
+          ],
+        };
+      });
+    } else if (kind === "skill") {
+      const sk = portfolio.skills.find((item) => item.id === id);
+
+      if (sk === undefined) {
+        return;
+      }
+
+      const item: ResumeKeyValueItem = {
+        id: sk.id,
+        sourceRef: `portfolio:skill:${sk.id}`,
+        label: sk.name,
+        values: [...sk.keywords],
+      };
+
+      setDoc((prev) => {
+        const targetIdx = prev.sections.findIndex((s) => s.kind === "key_value");
+
+        if (targetIdx >= 0) {
+          return {
+            ...prev,
+            sections: prev.sections.map((s, i) =>
+              i === targetIdx ? { ...s, keyValues: [...(s.keyValues ?? []), item] } : s,
+            ),
+          };
+        }
+
+        return {
+          ...prev,
+          sections: [
+            ...prev.sections,
+            {
+              id: "sec-skills",
+              kind: "key_value",
+              title: "Competencies",
+              visible: true,
+              keyValues: [item],
+            },
+          ],
+        };
+      });
+    } else if (kind === "education") {
+      const ed = portfolio.education.find((item) => item.id === id);
+
+      if (ed === undefined) {
+        return;
+      }
+
+      const item: ResumeEducationItem = {
+        id: ed.id,
+        sourceRef: `portfolio:education:${ed.id}`,
+        institution: ed.institution,
+        studyType: ed.studyType,
+        area: ed.area,
+        dateRange: `${ed.startDate} - ${ed.endDate}`,
+        gpa: ed.gpa,
+        minors: [...(ed.minors ?? [])],
+        courses: [...ed.courses],
+      };
+
+      setDoc((prev) => {
+        const targetIdx = prev.sections.findIndex((s) => s.kind === "education");
+
+        if (targetIdx >= 0) {
+          return {
+            ...prev,
+            sections: prev.sections.map((s, i) =>
+              i === targetIdx ? { ...s, education: [...(s.education ?? []), item] } : s,
+            ),
+          };
+        }
+
+        return {
+          ...prev,
+          sections: [
+            ...prev.sections,
+            {
+              id: "sec-education",
+              kind: "education",
+              title: "Education",
+              visible: true,
+              education: [item],
+            },
+          ],
+        };
+      });
+    } else if (kind === "award") {
+      const aw = portfolio.awards.find((item) => item.id === id);
+
+      if (aw === undefined) {
+        return;
+      }
+
+      const item: ResumeCompactItem = {
+        id: aw.id,
+        sourceRef: `portfolio:award:${aw.id}`,
+        title: aw.title,
+        entity: aw.entity,
+        detail: aw.snippet,
+        date: aw.year,
+      };
+
+      setDoc((prev) => {
+        const targetIdx = prev.sections.findIndex((s) => s.kind === "compact_list");
+
+        if (targetIdx >= 0) {
+          return {
+            ...prev,
+            sections: prev.sections.map((s, i) =>
+              i === targetIdx ? { ...s, compactItems: [...(s.compactItems ?? []), item] } : s,
+            ),
+          };
+        }
+
+        return {
+          ...prev,
+          sections: [
+            ...prev.sections,
+            {
+              id: "sec-awards",
+              kind: "compact_list",
+              title: "Awards & Affiliations",
+              visible: true,
+              compactItems: [item],
+            },
+          ],
+        };
+      });
+    }
+
+    setPortfolioPick("");
+  }
+
+  const fitsOnePage = renderMeta?.fitsOnePage ?? (selectedVersion?.pageCount ?? 1) <= 1;
+  const pageCount = renderMeta?.pageCount ?? selectedVersion?.pageCount ?? 1;
+  const fillPercent = renderMeta?.fillPercent ?? 0;
+  const overflowPt = renderMeta?.overflowPt ?? 0;
+  const resolvedDensity = renderMeta?.resolvedDensity ?? doc.layout.density;
+
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-      <section className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-border bg-card p-4 shadow-md lg:col-span-5">
-        <h2 className="text-sm font-bold text-primary">
-          Tailor Single-Page US Letter Resume (8.5&quot; × 11&quot;)
-        </h2>
+      <section className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-border bg-card p-4 shadow-md lg:col-span-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-primary">
+            Two-Layer US Letter Resume Studio (8.5&quot; × 11&quot;)
+          </h2>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleCreateFromPortfolio()}
+              className="inline-flex items-center gap-1 rounded bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              New from Portfolio
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowTailorPanel((prev) => !prev)}
+              className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2.5 py-1 text-xs font-semibold text-popover-foreground hover:border-primary"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              Tailor with AI
+            </button>
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
+              Saved Variants
+            </span>
+            {selectedVersion !== null && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleSyncPortfolio()}
+                  className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline disabled:opacity-50"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  Sync Portfolio
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleDeleteSelected()}
+                  className="inline-flex items-center gap-1 text-[11px] text-destructive hover:underline disabled:opacity-50"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  Delete
+                </button>
+              </div>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {props.resumes.map((rv) => (
+              <button
+                key={rv.id}
+                type="button"
+                onClick={() => loadVariantIntoEditor(rv)}
+                className={`inline-flex max-w-full items-center gap-1.5 rounded border px-2.5 py-1 text-xs ${
+                  selectedVersion?.id === rv.id
+                    ? "border-primary bg-popover font-semibold text-primary"
+                    : "border-border bg-background/60 text-input"
+                }`}
+              >
+                <span className="max-w-[12rem] truncate">{rv.name || rv.slug}</span>
+                <span className="text-[10px] text-muted-foreground">
+                  {String(rv.render?.pageCount ?? rv.pageCount)}p
+                </span>
+                {rv.isPublicDefault && (
+                  <span className="rounded bg-success/20 px-1 text-[10px] font-semibold text-input">
+                    Public
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {showTailorPanel && (
+          <div className="space-y-2 rounded border border-border bg-background/50 p-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-input">
+                Layer 2: AI Tailoring (New Variant)
+              </span>
+              <label className="flex items-center gap-1.5 text-xs text-input">
+                <input
+                  type="checkbox"
+                  checked={useAgent}
+                  onChange={(e) => setUseAgent(e.target.checked)}
+                />
+                Use Fleet Assistant
+              </label>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                value={company}
+                onChange={(e) => setCompany(e.target.value)}
+                placeholder="Target company"
+                className="rounded border border-border bg-popover px-2.5 py-1 text-xs text-popover-foreground"
+              />
+              <input
+                value={roleTitle}
+                onChange={(e) => setRoleTitle(e.target.value)}
+                placeholder="Role title"
+                className="rounded border border-border bg-popover px-2.5 py-1 text-xs text-popover-foreground"
+              />
+            </div>
+            <input
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              placeholder="Tailoring instructions (e.g. put Education first, tighten bullets)"
+              className="w-full rounded border border-border bg-popover px-2.5 py-1 text-xs text-popover-foreground"
+            />
+            <textarea
+              value={jdText}
+              onChange={(e) => setJdText(e.target.value)}
+              rows={3}
+              placeholder="Optional Job Description..."
+              className="w-full rounded border border-border bg-popover p-2 text-xs text-popover-foreground"
+            />
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleTailorNew()}
+              className="inline-flex items-center gap-1.5 rounded bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              {busy ? "Generating..." : "Create Tailored Variant"}
+            </button>
+          </div>
+        )}
 
         {errorMsg.length > 0 && (
-          <div className="break-words rounded border border-destructive bg-destructive/10 px-2.5 py-2 text-xs text-destructive [overflow-wrap:anywhere]">
+          <p className="rounded border border-destructive bg-destructive/15 px-2.5 py-1.5 text-xs text-input">
             {errorMsg}
-          </div>
+          </p>
         )}
         {infoMsg.length > 0 && (
-          <div className="break-words rounded border border-border bg-popover px-2.5 py-2 text-xs text-popover-foreground [overflow-wrap:anywhere]">
+          <p className="rounded border border-success bg-success/15 px-2.5 py-1.5 text-xs text-input">
             {infoMsg}
-          </div>
+          </p>
         )}
 
-        <input
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="Variant name (e.g. Anthropic Staff Systems)"
-          className="w-full rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground"
-        />
+        <div className="space-y-2 border-t border-border pt-3">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Variant name"
+              className="rounded border border-border bg-popover px-2.5 py-1 text-xs text-popover-foreground sm:col-span-2"
+            />
+            <select
+              value={isPublicDefault ? "public" : visibility}
+              disabled={isPublicDefault}
+              onChange={(e) => setVisibility(e.target.value === "public" ? "public" : "private")}
+              className="rounded border border-border bg-popover px-2 py-1 text-xs text-popover-foreground disabled:opacity-60"
+            >
+              <option value="private">Visibility: Private</option>
+              <option value="public">Visibility: Public</option>
+            </select>
+          </div>
 
-        <div className="grid grid-cols-2 gap-2">
-          <input
-            value={company}
-            onChange={(e) => setCompany(e.target.value)}
-            placeholder="Target company"
-            className="rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground"
-          />
-          <input
-            value={roleTitle}
-            onChange={(e) => setRoleTitle(e.target.value)}
-            placeholder="Role title"
-            className="rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground"
-          />
-        </div>
-
-        <div className="grid grid-cols-2 gap-2">
-          <select
-            value={densityHint}
-            onChange={(e) => setDensityHint(e.target.value)}
-            className="rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground"
-          >
-            <option value="auto">Density: Auto-fit 1 Page</option>
-            <option value="comfortable">Density: Comfortable (10.2pt)</option>
-            <option value="balanced">Density: Balanced (9.8pt)</option>
-            <option value="compact">Density: Compact (9.1pt)</option>
-          </select>
-          <input
-            value={hiddenIdsText}
-            onChange={(e) => setHiddenIdsText(e.target.value)}
-            placeholder="Hidden IDs (comma-separated)"
-            className="rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground"
-          />
-        </div>
-
-        <input
-          value={summaryOverride}
-          onChange={(e) => setSummaryOverride(e.target.value)}
-          placeholder="Optional summary override"
-          className="w-full rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground"
-        />
-
-        <input
-          value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
-          placeholder="Optional tailoring prompt (e.g. emphasize distributed systems)"
-          className="w-full rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground"
-        />
-
-        <textarea
-          value={jdText}
-          onChange={(e) => setJdText(e.target.value)}
-          rows={5}
-          placeholder="Paste Job Description here..."
-          className="w-full rounded border border-border bg-popover p-2.5 text-xs text-popover-foreground"
-        />
-
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center gap-4">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <select
+              value={doc.layout.density}
+              onChange={(e) => {
+                const val = parseDensity(e.target.value);
+                setDoc((prev) => ({ ...prev, layout: { ...prev.layout, density: val } }));
+              }}
+              className="rounded border border-border bg-popover px-2 py-1 text-xs text-popover-foreground"
+            >
+              <option value="auto">Density: Auto</option>
+              <option value="comfortable">Comfortable (9.8pt)</option>
+              <option value="balanced">Balanced (9.4pt)</option>
+              <option value="compact">Compact (9.0pt)</option>
+              <option value="tight">Tight (8.5pt)</option>
+            </select>
+            <select
+              value={doc.layout.fitMode}
+              onChange={(e) => {
+                const val = e.target.value === "strict" ? "strict" : "auto_density";
+                setDoc((prev) => ({ ...prev, layout: { ...prev.layout, fitMode: val } }));
+              }}
+              className="rounded border border-border bg-popover px-2 py-1 text-xs text-popover-foreground"
+            >
+              <option value="auto_density">Fit: Auto Density</option>
+              <option value="strict">Fit: Strict</option>
+            </select>
             <label className="flex items-center gap-1.5 text-xs text-input">
               <input
                 type="checkbox"
-                checked={useAgent}
-                onChange={(e) => setUseAgent(e.target.checked)}
+                checked={doc.layout.showHeaderIcons}
+                onChange={(e) =>
+                  setDoc((prev) => ({
+                    ...prev,
+                    layout: { ...prev.layout, showHeaderIcons: e.target.checked },
+                  }))
+                }
               />
-              Tailor with Fleet Assistant
+              Header icons
             </label>
             <label className="flex items-center gap-1.5 text-xs text-input">
               <input
                 type="checkbox"
                 checked={isPublicDefault}
-                onChange={(e) => setIsPublicDefault(e.target.checked)}
+                onChange={(e) => {
+                  setIsPublicDefault(e.target.checked);
+
+                  if (e.target.checked) {
+                    setVisibility("public");
+                  }
+                }}
               />
-              Pin as public `/resume` default
+              /resume default
             </label>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {selectedVersion !== null && (
-              <>
-                <button
-                  type="button"
-                  disabled={generating}
-                  onClick={() => void handleUpdateSelected(false)}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded bg-secondary px-3 py-1.5 text-xs font-semibold text-secondary-foreground hover:opacity-90 disabled:opacity-50"
-                >
-                  <Save className="h-3.5 w-3.5" />
-                  Save &amp; Re-pack
-                </button>
-                <button
-                  type="button"
-                  disabled={generating}
-                  onClick={() => void handleUpdateSelected(true)}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded border border-border bg-popover px-3 py-1.5 text-xs font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  Re-tailor with Agent
-                </button>
-              </>
-            )}
-            <button
-              type="button"
-              disabled={generating}
-              onClick={() => void handleGenerate()}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              {generating ? "Tailoring & Packing..." : "Generate US Letter"}
-            </button>
           </div>
         </div>
 
-        <div className="space-y-1.5 border-t border-border pt-3">
-          <h3 className="text-xs font-bold text-muted-foreground">Saved Variants</h3>
-          {props.resumes.map((rv) => (
-            <button
-              key={rv.id}
-              type="button"
-              onClick={() => loadVariantIntoEditor(rv)}
-              className={`flex w-full min-w-0 items-center justify-between gap-2 overflow-hidden rounded border px-3 py-2 text-left text-xs ${
-                selectedVersion?.id === rv.id
-                  ? "border-primary bg-popover"
-                  : "border-border bg-background/60"
-              }`}
-            >
-              <div className="min-w-0 flex-1">
-                <p title={rv.name || rv.slug} className="truncate font-semibold text-input">
-                  {rv.name || rv.slug}
-                </p>
-                <p className="text-[11px] text-muted-foreground">
-                  {String(rv.pageCount)} page · {rv.densityHint ?? "auto"} ·{" "}
-                  {rv.updatedAt.slice(0, 10)}
-                </p>
+        <div className="rounded border border-border bg-background/40 p-2.5">
+          <button
+            type="button"
+            onClick={() => setShowHeaderEditor((prev) => !prev)}
+            className="flex w-full items-center justify-between text-xs font-bold text-input"
+          >
+            <span>Header ({doc.header.name || "Unnamed"})</span>
+            {showHeaderEditor ? (
+              <ChevronDown className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronRight className="h-3.5 w-3.5" />
+            )}
+          </button>
+          {showHeaderEditor && (
+            <div className="mt-2 space-y-2">
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  value={doc.header.name}
+                  onChange={(e) =>
+                    setDoc((prev) => ({
+                      ...prev,
+                      header: { ...prev.header, name: e.target.value },
+                    }))
+                  }
+                  placeholder="Full Name"
+                  className="rounded border border-border bg-popover px-2 py-1 text-xs text-popover-foreground"
+                />
+                <input
+                  value={doc.header.label ?? ""}
+                  onChange={(e) =>
+                    setDoc((prev) => ({
+                      ...prev,
+                      header: { ...prev.header, label: e.target.value },
+                    }))
+                  }
+                  placeholder="Optional subtitle (blank for compact v1)"
+                  className="rounded border border-border bg-popover px-2 py-1 text-xs text-popover-foreground"
+                />
+                <input
+                  value={doc.header.email ?? ""}
+                  onChange={(e) =>
+                    setDoc((prev) => ({
+                      ...prev,
+                      header: { ...prev.header, email: e.target.value },
+                    }))
+                  }
+                  placeholder="Email"
+                  className="rounded border border-border bg-popover px-2 py-1 text-xs text-popover-foreground"
+                />
+                <input
+                  value={doc.header.phone ?? ""}
+                  disabled={visibility === "public" || isPublicDefault}
+                  onChange={(e) =>
+                    setDoc((prev) => ({
+                      ...prev,
+                      header: { ...prev.header, phone: e.target.value },
+                    }))
+                  }
+                  placeholder={
+                    visibility === "public" || isPublicDefault
+                      ? "Phone omitted on public variants"
+                      : "Phone (private variants only)"
+                  }
+                  className="rounded border border-border bg-popover px-2 py-1 text-xs text-popover-foreground disabled:opacity-50"
+                />
               </div>
-              {rv.isPublicDefault && (
-                <span className="shrink-0 rounded border border-success bg-success/20 px-1.5 py-0.5 text-[10px] font-semibold text-input">
-                  Public Default
-                </span>
+              <input
+                value={doc.header.location ?? ""}
+                onChange={(e) =>
+                  setDoc((prev) => ({
+                    ...prev,
+                    header: { ...prev.header, location: e.target.value },
+                  }))
+                }
+                placeholder="Location (e.g. City, ST)"
+                className="w-full rounded border border-border bg-popover px-2 py-1 text-xs text-popover-foreground"
+              />
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-muted-foreground">
+                  <span>Links</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDoc((prev) => ({
+                        ...prev,
+                        header: {
+                          ...prev.header,
+                          links: [...prev.header.links, { kind: "link", label: "", url: "" }],
+                        },
+                      }))
+                    }
+                    className="text-primary hover:underline"
+                  >
+                    + Add link
+                  </button>
+                </div>
+                {doc.header.links.map((lnk: ResumeLink, lIdx: number) => (
+                  <div key={`${lnk.kind}-${String(lIdx)}`} className="grid grid-cols-12 gap-1">
+                    <select
+                      value={lnk.kind}
+                      onChange={(e) => {
+                        const kind = parseLinkKind(e.target.value);
+                        setDoc((prev) => ({
+                          ...prev,
+                          header: {
+                            ...prev.header,
+                            links: prev.header.links.map((item, idx) =>
+                              idx === lIdx ? { ...item, kind } : item,
+                            ),
+                          },
+                        }));
+                      }}
+                      className="col-span-3 rounded border border-border bg-popover px-1.5 py-1 text-[11px] text-popover-foreground"
+                    >
+                      <option value="github">github</option>
+                      <option value="linkedin">linkedin</option>
+                      <option value="website">website</option>
+                      <option value="email">email</option>
+                      <option value="location">location</option>
+                      <option value="link">link</option>
+                    </select>
+                    <input
+                      value={lnk.label}
+                      onChange={(e) =>
+                        setDoc((prev) => ({
+                          ...prev,
+                          header: {
+                            ...prev.header,
+                            links: prev.header.links.map((item, idx) =>
+                              idx === lIdx ? { ...item, label: e.target.value } : item,
+                            ),
+                          },
+                        }))
+                      }
+                      placeholder="Label"
+                      className="col-span-4 rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground"
+                    />
+                    <input
+                      value={lnk.url ?? ""}
+                      onChange={(e) =>
+                        setDoc((prev) => ({
+                          ...prev,
+                          header: {
+                            ...prev.header,
+                            links: prev.header.links.map((item, idx) =>
+                              idx === lIdx ? { ...item, url: e.target.value } : item,
+                            ),
+                          },
+                        }))
+                      }
+                      placeholder="URL"
+                      className="col-span-4 rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDoc((prev) => ({
+                          ...prev,
+                          header: {
+                            ...prev.header,
+                            links: prev.header.links.filter((_, idx) => idx !== lIdx),
+                          },
+                        }))
+                      }
+                      className="col-span-1 text-center text-xs text-destructive"
+                      aria-label="Remove link"
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-2 border-t border-border pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1 text-xs font-bold text-input">
+              <Layers className="h-3.5 w-3.5" />
+              Ordered Sections ({String(doc.sections.length)})
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {props.portfolio !== null && (
+                <select
+                  value={portfolioPick}
+                  onChange={(e) => insertPortfolioItem(e.target.value)}
+                  className="max-w-[12rem] rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground"
+                >
+                  <option value="">+ Pull from Portfolio...</option>
+                  {props.portfolio.work.map((w) => (
+                    <option key={w.id} value={`work:${w.id}`}>
+                      Work: {w.position} @ {w.company}
+                    </option>
+                  ))}
+                  {props.portfolio.projects.map((p) => (
+                    <option key={p.id} value={`project:${p.id}`}>
+                      Project: {p.name}
+                    </option>
+                  ))}
+                  {props.portfolio.skills.map((s) => (
+                    <option key={s.id} value={`skill:${s.id}`}>
+                      Skill: {s.name}
+                    </option>
+                  ))}
+                  {props.portfolio.education.map((ed) => (
+                    <option key={ed.id} value={`education:${ed.id}`}>
+                      Edu: {ed.institution}
+                    </option>
+                  ))}
+                  {props.portfolio.awards.map((aw) => (
+                    <option key={aw.id} value={`award:${aw.id}`}>
+                      Award: {aw.title}
+                    </option>
+                  ))}
+                </select>
               )}
-            </button>
-          ))}
+              <select
+                value={newSectionKind}
+                onChange={(e) => setNewSectionKind(parseSectionKind(e.target.value))}
+                className="rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground"
+              >
+                <option value="entries">entries</option>
+                <option value="key_value">key_value</option>
+                <option value="education">education</option>
+                <option value="compact_list">compact_list</option>
+                <option value="text">text</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => {
+                  const sec = defaultSectionForKind(newSectionKind, doc.sections.length + 1);
+                  setDoc((prev) => ({ ...prev, sections: [...prev.sections, sec] }));
+                  setExpandedSectionId(sec.id);
+                }}
+                className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-1 text-[11px] font-semibold text-popover-foreground hover:border-primary"
+              >
+                <Plus className="h-3 w-3" />
+                Section
+              </button>
+            </div>
+          </div>
+
+          <div className="max-h-[26rem] space-y-2 overflow-y-auto pr-1">
+            {doc.sections.map((sec, secIdx) => {
+              const isOpen = expandedSectionId === sec.id;
+
+              return (
+                <div key={sec.id} className="rounded border border-border bg-background/50 p-2">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setExpandedSectionId(isOpen ? null : sec.id)}
+                      className="text-muted-foreground hover:text-primary"
+                      aria-label="Toggle section"
+                    >
+                      {isOpen ? (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                    <input
+                      value={sec.title}
+                      onChange={(e) =>
+                        updateSectionAt(secIdx, (s) => ({ ...s, title: e.target.value }))
+                      }
+                      className="min-w-0 flex-1 rounded border border-border bg-popover px-2 py-0.5 text-xs font-semibold text-popover-foreground"
+                    />
+                    <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                      {sec.kind}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateSectionAt(secIdx, (s) => ({ ...s, visible: !s.visible }))
+                      }
+                      className="p-0.5 text-muted-foreground hover:text-primary"
+                      title={sec.visible ? "Hide section" : "Show section"}
+                    >
+                      {sec.visible ? (
+                        <Eye className="h-3.5 w-3.5" />
+                      ) : (
+                        <EyeOff className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={secIdx === 0}
+                      onClick={() =>
+                        setDoc((prev) => ({
+                          ...prev,
+                          sections: moveItem(prev.sections, secIdx, -1),
+                        }))
+                      }
+                      className="p-0.5 text-muted-foreground hover:text-primary disabled:opacity-30"
+                      aria-label="Move section up"
+                    >
+                      <ArrowUp className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={secIdx === doc.sections.length - 1}
+                      onClick={() =>
+                        setDoc((prev) => ({
+                          ...prev,
+                          sections: moveItem(prev.sections, secIdx, 1),
+                        }))
+                      }
+                      className="p-0.5 text-muted-foreground hover:text-primary disabled:opacity-30"
+                      aria-label="Move section down"
+                    >
+                      <ArrowDown className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDoc((prev) => ({
+                          ...prev,
+                          sections: prev.sections.filter((_, i) => i !== secIdx),
+                        }))
+                      }
+                      className="p-0.5 text-destructive hover:opacity-80"
+                      aria-label="Delete section"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  {isOpen && (
+                    <div className="mt-2 space-y-2 border-t border-border/60 pt-2">
+                      {sec.kind === "text" && (
+                        <textarea
+                          value={sec.body ?? ""}
+                          onChange={(e) =>
+                            updateSectionAt(secIdx, (s) => ({ ...s, body: e.target.value }))
+                          }
+                          rows={3}
+                          className="w-full rounded border border-border bg-popover p-2 text-xs text-popover-foreground"
+                        />
+                      )}
+
+                      {sec.kind === "key_value" && (
+                        <div className="space-y-1.5">
+                          {(sec.keyValues ?? []).map((kv, kvIdx) => (
+                            <div
+                              key={kv.id ?? `kv-${String(kvIdx)}`}
+                              className="grid grid-cols-12 gap-1"
+                            >
+                              <input
+                                value={kv.label}
+                                onChange={(e) =>
+                                  updateSectionAt(secIdx, (s) => ({
+                                    ...s,
+                                    keyValues: (s.keyValues ?? []).map((row, idx) =>
+                                      idx === kvIdx ? { ...row, label: e.target.value } : row,
+                                    ),
+                                  }))
+                                }
+                                placeholder="Category"
+                                className="col-span-4 rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground"
+                              />
+                              <input
+                                value={kv.values.join(", ")}
+                                onChange={(e) => {
+                                  const values = splitCommaList(e.target.value);
+                                  updateSectionAt(secIdx, (s) => ({
+                                    ...s,
+                                    keyValues: (s.keyValues ?? []).map((row, idx) =>
+                                      idx === kvIdx ? { ...row, values } : row,
+                                    ),
+                                  }));
+                                }}
+                                placeholder="Comma-separated skills"
+                                className="col-span-7 rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground"
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateSectionAt(secIdx, (s) => ({
+                                    ...s,
+                                    keyValues: (s.keyValues ?? []).filter(
+                                      (_, idx) => idx !== kvIdx,
+                                    ),
+                                  }))
+                                }
+                                className="col-span-1 text-xs text-destructive"
+                              >
+                                ×
+                              </button>
+                            </div>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSectionAt(secIdx, (s) => ({
+                                ...s,
+                                keyValues: [
+                                  ...(s.keyValues ?? []),
+                                  { id: `kv-${String(Date.now())}`, label: "Category", values: [] },
+                                ],
+                              }))
+                            }
+                            className="text-[11px] font-semibold text-primary hover:underline"
+                          >
+                            + Add row
+                          </button>
+                        </div>
+                      )}
+
+                      {sec.kind === "entries" && (
+                        <div className="space-y-2">
+                          {(sec.entries ?? []).map((ent, eIdx) => (
+                            <div
+                              key={ent.id ?? `ent-${String(eIdx)}`}
+                              className="space-y-1.5 rounded border border-border/80 bg-card p-2"
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-[11px] font-bold text-muted-foreground">
+                                  #{String(eIdx + 1)}{" "}
+                                  {ent.sourceRef !== undefined && ent.sourceRef.length > 0
+                                    ? "(Portfolio)"
+                                    : "(Custom)"}
+                                </span>
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={eIdx === 0}
+                                    onClick={() =>
+                                      updateSectionAt(secIdx, (s) => ({
+                                        ...s,
+                                        entries: moveItem(s.entries ?? [], eIdx, -1),
+                                      }))
+                                    }
+                                    className="text-[11px] text-muted-foreground disabled:opacity-30"
+                                  >
+                                    ↑
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={eIdx === (sec.entries?.length ?? 1) - 1}
+                                    onClick={() =>
+                                      updateSectionAt(secIdx, (s) => ({
+                                        ...s,
+                                        entries: moveItem(s.entries ?? [], eIdx, 1),
+                                      }))
+                                    }
+                                    className="text-[11px] text-muted-foreground disabled:opacity-30"
+                                  >
+                                    ↓
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateSectionAt(secIdx, (s) => ({
+                                        ...s,
+                                        entries: (s.entries ?? []).filter((_, idx) => idx !== eIdx),
+                                      }))
+                                    }
+                                    className="text-[11px] text-destructive"
+                                  >
+                                    Remove
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="grid grid-cols-3 gap-1">
+                                <input
+                                  value={ent.title}
+                                  onChange={(e) =>
+                                    updateSectionAt(secIdx, (s) => ({
+                                      ...s,
+                                      entries: (s.entries ?? []).map((row, idx) =>
+                                        idx === eIdx ? { ...row, title: e.target.value } : row,
+                                      ),
+                                    }))
+                                  }
+                                  placeholder="Title / Role"
+                                  className="rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground"
+                                />
+                                <input
+                                  value={ent.subtitle ?? ""}
+                                  onChange={(e) =>
+                                    updateSectionAt(secIdx, (s) => ({
+                                      ...s,
+                                      entries: (s.entries ?? []).map((row, idx) =>
+                                        idx === eIdx ? { ...row, subtitle: e.target.value } : row,
+                                      ),
+                                    }))
+                                  }
+                                  placeholder="Company / Entity"
+                                  className="rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground"
+                                />
+                                <input
+                                  value={ent.dateRange ?? ""}
+                                  onChange={(e) =>
+                                    updateSectionAt(secIdx, (s) => ({
+                                      ...s,
+                                      entries: (s.entries ?? []).map((row, idx) =>
+                                        idx === eIdx ? { ...row, dateRange: e.target.value } : row,
+                                      ),
+                                    }))
+                                  }
+                                  placeholder="Dates"
+                                  className="rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground"
+                                />
+                              </div>
+                              <input
+                                value={ent.summary ?? ""}
+                                onChange={(e) =>
+                                  updateSectionAt(secIdx, (s) => ({
+                                    ...s,
+                                    entries: (s.entries ?? []).map((row, idx) =>
+                                      idx === eIdx ? { ...row, summary: e.target.value } : row,
+                                    ),
+                                  }))
+                                }
+                                placeholder="Optional 1-line summary"
+                                className="w-full rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground"
+                              />
+                              <textarea
+                                value={ent.bullets.join("\n")}
+                                onChange={(e) => {
+                                  const bullets = e.target.value
+                                    .split("\n")
+                                    .map((line) => line.trim())
+                                    .filter((line) => line.length > 0);
+
+                                  updateSectionAt(secIdx, (s) => ({
+                                    ...s,
+                                    entries: (s.entries ?? []).map((row, idx) =>
+                                      idx === eIdx ? { ...row, bullets } : row,
+                                    ),
+                                  }));
+                                }}
+                                rows={3}
+                                placeholder="One bullet per line..."
+                                className="w-full rounded border border-border bg-popover p-1.5 text-[11px] text-popover-foreground"
+                              />
+                            </div>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSectionAt(secIdx, (s) => ({
+                                ...s,
+                                entries: [
+                                  ...(s.entries ?? []),
+                                  {
+                                    id: `ent-${String(Date.now())}`,
+                                    title: "Custom Entry",
+                                    subtitle: "",
+                                    dateRange: "",
+                                    bullets: [],
+                                  },
+                                ],
+                              }))
+                            }
+                            className="text-[11px] font-semibold text-primary hover:underline"
+                          >
+                            + Add custom entry
+                          </button>
+                        </div>
+                      )}
+
+                      {sec.kind === "education" && (
+                        <div className="space-y-2">
+                          {(sec.education ?? []).map((ed, edIdx) => (
+                            <div
+                              key={ed.id ?? `ed-${String(edIdx)}`}
+                              className="space-y-1 rounded border border-border/80 bg-card p-2"
+                            >
+                              <div className="grid grid-cols-2 gap-1">
+                                <input
+                                  value={ed.institution}
+                                  onChange={(e) =>
+                                    updateSectionAt(secIdx, (s) => ({
+                                      ...s,
+                                      education: (s.education ?? []).map((row, idx) =>
+                                        idx === edIdx
+                                          ? { ...row, institution: e.target.value }
+                                          : row,
+                                      ),
+                                    }))
+                                  }
+                                  placeholder="Institution"
+                                  className="rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground"
+                                />
+                                <input
+                                  value={ed.dateRange ?? ""}
+                                  onChange={(e) =>
+                                    updateSectionAt(secIdx, (s) => ({
+                                      ...s,
+                                      education: (s.education ?? []).map((row, idx) =>
+                                        idx === edIdx ? { ...row, dateRange: e.target.value } : row,
+                                      ),
+                                    }))
+                                  }
+                                  placeholder="Dates"
+                                  className="rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground"
+                                />
+                                <input
+                                  value={ed.studyType ?? ""}
+                                  onChange={(e) =>
+                                    updateSectionAt(secIdx, (s) => ({
+                                      ...s,
+                                      education: (s.education ?? []).map((row, idx) =>
+                                        idx === edIdx ? { ...row, studyType: e.target.value } : row,
+                                      ),
+                                    }))
+                                  }
+                                  placeholder="Degree (e.g. B.S.)"
+                                  className="rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground"
+                                />
+                                <input
+                                  value={ed.area ?? ""}
+                                  onChange={(e) =>
+                                    updateSectionAt(secIdx, (s) => ({
+                                      ...s,
+                                      education: (s.education ?? []).map((row, idx) =>
+                                        idx === edIdx ? { ...row, area: e.target.value } : row,
+                                      ),
+                                    }))
+                                  }
+                                  placeholder="Area / Major"
+                                  className="rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground"
+                                />
+                                <input
+                                  value={ed.minors.join(", ")}
+                                  onChange={(e) => {
+                                    const minors = splitCommaList(e.target.value);
+                                    updateSectionAt(secIdx, (s) => ({
+                                      ...s,
+                                      education: (s.education ?? []).map((row, idx) =>
+                                        idx === edIdx ? { ...row, minors } : row,
+                                      ),
+                                    }));
+                                  }}
+                                  placeholder="Minors (comma-separated)"
+                                  className="rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground"
+                                />
+                                <div className="flex gap-1">
+                                  <input
+                                    value={ed.gpa ?? ""}
+                                    onChange={(e) =>
+                                      updateSectionAt(secIdx, (s) => ({
+                                        ...s,
+                                        education: (s.education ?? []).map((row, idx) =>
+                                          idx === edIdx ? { ...row, gpa: e.target.value } : row,
+                                        ),
+                                      }))
+                                    }
+                                    placeholder="GPA"
+                                    className="flex-1 rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateSectionAt(secIdx, (s) => ({
+                                        ...s,
+                                        education: (s.education ?? []).filter(
+                                          (_, idx) => idx !== edIdx,
+                                        ),
+                                      }))
+                                    }
+                                    className="px-1.5 text-xs text-destructive"
+                                  >
+                                    ×
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSectionAt(secIdx, (s) => ({
+                                ...s,
+                                education: [
+                                  ...(s.education ?? []),
+                                  {
+                                    id: `edu-${String(Date.now())}`,
+                                    institution: "University",
+                                    minors: [],
+                                    courses: [],
+                                  },
+                                ],
+                              }))
+                            }
+                            className="text-[11px] font-semibold text-primary hover:underline"
+                          >
+                            + Add degree
+                          </button>
+                        </div>
+                      )}
+
+                      {sec.kind === "compact_list" && (
+                        <div className="space-y-1.5">
+                          {(sec.compactItems ?? []).map((ci, ciIdx) => (
+                            <div
+                              key={ci.id ?? `ci-${String(ciIdx)}`}
+                              className="grid grid-cols-12 gap-1"
+                            >
+                              <input
+                                value={ci.title}
+                                onChange={(e) =>
+                                  updateSectionAt(secIdx, (s) => ({
+                                    ...s,
+                                    compactItems: (s.compactItems ?? []).map((row, idx) =>
+                                      idx === ciIdx ? { ...row, title: e.target.value } : row,
+                                    ),
+                                  }))
+                                }
+                                placeholder="Title"
+                                className="col-span-4 rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground"
+                              />
+                              <input
+                                value={ci.entity ?? ""}
+                                onChange={(e) =>
+                                  updateSectionAt(secIdx, (s) => ({
+                                    ...s,
+                                    compactItems: (s.compactItems ?? []).map((row, idx) =>
+                                      idx === ciIdx ? { ...row, entity: e.target.value } : row,
+                                    ),
+                                  }))
+                                }
+                                placeholder="Entity"
+                                className="col-span-3 rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground"
+                              />
+                              <input
+                                value={ci.detail ?? ""}
+                                onChange={(e) =>
+                                  updateSectionAt(secIdx, (s) => ({
+                                    ...s,
+                                    compactItems: (s.compactItems ?? []).map((row, idx) =>
+                                      idx === ciIdx ? { ...row, detail: e.target.value } : row,
+                                    ),
+                                  }))
+                                }
+                                placeholder="Detail"
+                                className="col-span-2 rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground"
+                              />
+                              <input
+                                value={ci.date ?? ""}
+                                onChange={(e) =>
+                                  updateSectionAt(secIdx, (s) => ({
+                                    ...s,
+                                    compactItems: (s.compactItems ?? []).map((row, idx) =>
+                                      idx === ciIdx ? { ...row, date: e.target.value } : row,
+                                    ),
+                                  }))
+                                }
+                                placeholder="Year"
+                                className="col-span-2 rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground"
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateSectionAt(secIdx, (s) => ({
+                                    ...s,
+                                    compactItems: (s.compactItems ?? []).filter(
+                                      (_, idx) => idx !== ciIdx,
+                                    ),
+                                  }))
+                                }
+                                className="col-span-1 text-xs text-destructive"
+                              >
+                                ×
+                              </button>
+                            </div>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSectionAt(secIdx, (s) => ({
+                                ...s,
+                                compactItems: [
+                                  ...(s.compactItems ?? []),
+                                  { id: `ci-${String(Date.now())}`, title: "Item", entity: "" },
+                                ],
+                              }))
+                            }
+                            className="text-[11px] font-semibold text-primary hover:underline"
+                          >
+                            + Add item
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handlePreviewSVG(doc)}
+            className="inline-flex items-center gap-1.5 rounded border border-border bg-popover px-3 py-1.5 text-xs font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
+          >
+            <Eye className="h-3.5 w-3.5" />
+            Preview SVG
+          </button>
+          {selectedVersion !== null && (
+            <>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleSaveAndCompile(true)}
+                className="inline-flex items-center gap-1.5 rounded border border-border bg-popover px-3 py-1.5 text-xs font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Tighten with AI
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleSaveAndCompile(false)}
+                className="inline-flex items-center gap-1.5 rounded bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+              >
+                <Save className="h-3.5 w-3.5" />
+                {busy ? "Compiling..." : "Save & Compile"}
+              </button>
+            </>
+          )}
         </div>
       </section>
 
-      <section className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-border bg-card p-4 shadow-md lg:col-span-7">
-        {selectedVersion === null ? (
-          <p className="text-sm text-muted-foreground">
-            No tailored resume versions generated yet.
-          </p>
+      <section className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-border bg-card p-4 shadow-md lg:col-span-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+                fitsOnePage
+                  ? "border-success bg-success/20 text-input"
+                  : "border-destructive bg-destructive/20 text-input"
+              }`}
+            >
+              {fitsOnePage
+                ? `1 page · ${fillPercent > 0 ? `${String(Math.round(fillPercent))}% full` : "fits"} · ${resolvedDensity}`
+                : `${String(pageCount)} pages · Over by ${String(Math.round(overflowPt))}pt (~${String(Math.max(1, Math.ceil(overflowPt / 11.5)))} lines)`}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setPreviewMode("svg")}
+              className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 text-xs font-medium ${
+                previewMode === "svg"
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "border-border bg-popover text-popover-foreground"
+              }`}
+            >
+              <Layers className="h-3.5 w-3.5" />
+              Typst SVG
+            </button>
+            <button
+              type="button"
+              onClick={() => setPreviewMode("pdf")}
+              className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 text-xs font-medium ${
+                previewMode === "pdf"
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "border-border bg-popover text-popover-foreground"
+              }`}
+            >
+              <FileText className="h-3.5 w-3.5" />
+              PDF
+            </button>
+            {selectedVersion !== null && (
+              <a
+                href={`/api/resumes/${encodeURIComponent(selectedVersion.id)}/pdf`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 rounded bg-secondary px-2.5 py-1 text-xs font-semibold text-secondary-foreground hover:opacity-90"
+              >
+                <Download className="h-3.5 w-3.5" />
+                PDF
+              </a>
+            )}
+          </div>
+        </div>
+
+        {renderMeta !== null && renderMeta.sectionHeights.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 text-[11px] text-muted-foreground">
+            {renderMeta.sectionHeights.map((m) => (
+              <span
+                key={m.id}
+                className="rounded border border-border bg-background/50 px-2 py-0.5"
+              >
+                {m.title}: {String(Math.round(m.heightPt))}pt
+              </span>
+            ))}
+          </div>
+        )}
+
+        {selectedVersion?.tailoringNotes !== undefined &&
+          selectedVersion.tailoringNotes.length > 0 && (
+            <p className="rounded border border-border bg-background/40 px-2.5 py-1.5 text-xs text-muted-foreground">
+              <strong className="text-input">Tailoring Notes:</strong>{" "}
+              {selectedVersion.tailoringNotes}
+            </p>
+          )}
+
+        {previewMode === "svg" ? (
+          <div className="max-h-[42rem] space-y-3 overflow-y-auto rounded border border-border bg-muted/40 p-3">
+            {svgPages.length === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                Click &quot;Preview SVG&quot; or &quot;New from Portfolio&quot; to render Typst
+                pages.
+              </p>
+            ) : (
+              svgPages.map((svg, idx) => (
+                <img
+                  key={`svg-page-${String(idx + 1)}`}
+                  alt={`US Letter resume page ${String(idx + 1)}`}
+                  src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`}
+                  className="mx-auto w-full max-w-[8.5in] rounded border border-border bg-white shadow-lg"
+                />
+              ))
+            )}
+          </div>
+        ) : selectedVersion === null ? (
+          <p className="text-xs text-muted-foreground">Select or create a variant to view PDF.</p>
         ) : (
-          <>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="min-w-0 flex-1">
-                <h3
-                  title={selectedVersion.name || selectedVersion.slug}
-                  className="truncate text-sm font-bold text-input"
-                >
-                  {selectedVersion.name || selectedVersion.slug}
-                </h3>
-                <p
-                  className={`text-xs ${
-                    selectedVersion.pageCount > 1
-                      ? "font-semibold text-destructive"
-                      : "text-muted-foreground"
-                  }`}
-                >
-                  US Letter 8.5&quot; × 11&quot; ({String(selectedVersion.pageCount)}{" "}
-                  {selectedVersion.pageCount === 1 ? "page" : "pages"})
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPreviewMode("pdf")}
-                  className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 text-xs font-medium ${
-                    previewMode === "pdf"
-                      ? "border-primary bg-primary text-primary-foreground"
-                      : "border-border bg-popover text-popover-foreground"
-                  }`}
-                >
-                  <FileText className="h-3.5 w-3.5" />
-                  Typst PDF
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPreviewMode("html")}
-                  className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 text-xs font-medium ${
-                    previewMode === "html"
-                      ? "border-primary bg-primary text-primary-foreground"
-                      : "border-border bg-popover text-popover-foreground"
-                  }`}
-                >
-                  <FileCode2 className="h-3.5 w-3.5" />
-                  HTML
-                </button>
-                <a
-                  href={`/api/resumes/${encodeURIComponent(selectedVersion.id)}/pdf`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex shrink-0 items-center gap-1 rounded bg-secondary px-3 py-1.5 text-xs font-semibold text-secondary-foreground hover:opacity-90"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  Download PDF
-                </a>
-              </div>
-            </div>
-
-            {selectedVersion.tailoringNotes !== undefined &&
-              selectedVersion.tailoringNotes.length > 0 && (
-                <div className="rounded border border-border bg-popover/80 px-3 py-2 text-xs text-popover-foreground">
-                  <span className="font-semibold text-primary">Agent Notes: </span>
-                  {selectedVersion.tailoringNotes}
-                </div>
-              )}
-
-            <iframe
-              key={`${selectedVersion.id}-${previewMode}-${selectedVersion.updatedAt}`}
-              title={`Resume Preview ${selectedVersion.slug}`}
-              src={`/api/resumes/${encodeURIComponent(selectedVersion.id)}/${previewMode}`}
-              className="h-[38rem] w-full rounded border border-border bg-white"
-            />
-          </>
+          <iframe
+            key={`${selectedVersion.id}-${selectedVersion.updatedAt}`}
+            title={`Resume PDF ${selectedVersion.slug}`}
+            src={`/api/resumes/${encodeURIComponent(selectedVersion.id)}/pdf`}
+            className="h-[42rem] w-full rounded border border-border bg-white"
+          />
         )}
       </section>
     </div>

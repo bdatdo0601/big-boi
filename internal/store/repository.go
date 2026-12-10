@@ -335,6 +335,11 @@ func (r *Repository) UpsertResumeVariant(ctx context.Context, rv model.ResumeVar
 	return decodeRecord[model.ResumeVariant](rec)
 }
 
+// DeleteResumeVariant deletes one resume variant by ID.
+func (r *Repository) DeleteResumeVariant(ctx context.Context, id string) error {
+	return r.store.Delete(ctx, CollectionResumeVariants, id)
+}
+
 // ListReferences lists references, optionally filtering by visibility ("public" or "private").
 func (r *Repository) ListReferences(ctx context.Context, visibility string) ([]model.Reference, error) {
 	var filters map[string]string

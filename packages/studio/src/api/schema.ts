@@ -253,17 +253,177 @@ export const MasterPortfolioSchema = z.object({
 
 export type MasterPortfolio = z.infer<typeof MasterPortfolioSchema>;
 
-export const ResumeOverridesSchema = z.object({
-  label: z.string().optional(),
-  summary: z.string().optional(),
-  workOrder: z.array(z.string()).optional(),
-  workHighlights: z.record(z.string(), z.array(z.string())).optional(),
-  projectOrder: z.array(z.string()).optional(),
-  projectHighlights: z.record(z.string(), z.array(z.string())).optional(),
-  skillOrder: z.array(z.string()).optional(),
+export const ResumeLinkKindSchema = z.enum([
+  "email",
+  "github",
+  "linkedin",
+  "website",
+  "phone",
+  "location",
+  "link",
+]);
+
+export type ResumeLinkKind = z.infer<typeof ResumeLinkKindSchema>;
+
+export const ResumeLinkSchema = z.object({
+  kind: ResumeLinkKindSchema.default("link"),
+  label: z.string().default(""),
+  url: z.string().optional(),
 });
 
-export type ResumeOverrides = z.infer<typeof ResumeOverridesSchema>;
+export type ResumeLink = z.infer<typeof ResumeLinkSchema>;
+
+export const ResumeHeaderSchema = z.object({
+  name: z.string().default(""),
+  label: z.string().optional(),
+  email: z.string().optional(),
+  phone: z.string().optional(),
+  location: z.string().optional(),
+  links: z.array(ResumeLinkSchema).default([]),
+});
+
+export type ResumeHeader = z.infer<typeof ResumeHeaderSchema>;
+
+export const ResumeDensitySchema = z.enum(["auto", "comfortable", "balanced", "compact", "tight"]);
+
+export type ResumeDensity = z.infer<typeof ResumeDensitySchema>;
+
+export const ResumeFitModeSchema = z.enum(["auto_density", "strict"]);
+
+export type ResumeFitMode = z.infer<typeof ResumeFitModeSchema>;
+
+export const ResumeLayoutSchema = z.object({
+  paper: z.enum(["us-letter"]).default("us-letter"),
+  density: ResumeDensitySchema.default("auto"),
+  fitMode: ResumeFitModeSchema.default("auto_density"),
+  showHeaderIcons: z.boolean().default(true),
+});
+
+export type ResumeLayout = z.infer<typeof ResumeLayoutSchema>;
+
+export const ResumeKeyValueItemSchema = z.object({
+  id: z.string().optional(),
+  sourceRef: z.string().optional(),
+  label: z.string().default(""),
+  values: z.array(z.string()).default([]),
+});
+
+export type ResumeKeyValueItem = z.infer<typeof ResumeKeyValueItemSchema>;
+
+export const ResumeEntryItemSchema = z.object({
+  id: z.string().optional(),
+  sourceRef: z.string().optional(),
+  title: z.string().default(""),
+  subtitle: z.string().optional(),
+  location: z.string().optional(),
+  dateRange: z.string().optional(),
+  url: z.string().optional(),
+  summary: z.string().optional(),
+  bullets: z.array(z.string()).default([]),
+});
+
+export type ResumeEntryItem = z.infer<typeof ResumeEntryItemSchema>;
+
+export const ResumeEducationItemSchema = z.object({
+  id: z.string().optional(),
+  sourceRef: z.string().optional(),
+  institution: z.string().default(""),
+  studyType: z.string().optional(),
+  area: z.string().optional(),
+  dateRange: z.string().optional(),
+  gpa: z.string().optional(),
+  minors: z.array(z.string()).default([]),
+  courses: z.array(z.string()).default([]),
+});
+
+export type ResumeEducationItem = z.infer<typeof ResumeEducationItemSchema>;
+
+export const ResumeCompactItemSchema = z.object({
+  id: z.string().optional(),
+  sourceRef: z.string().optional(),
+  title: z.string().default(""),
+  entity: z.string().optional(),
+  date: z.string().optional(),
+  detail: z.string().optional(),
+});
+
+export type ResumeCompactItem = z.infer<typeof ResumeCompactItemSchema>;
+
+export const ResumeSectionKindSchema = z.enum([
+  "text",
+  "key_value",
+  "entries",
+  "education",
+  "compact_list",
+]);
+
+export type ResumeSectionKind = z.infer<typeof ResumeSectionKindSchema>;
+
+export const ResumeSectionSchema = z.object({
+  id: z.string().min(1),
+  kind: ResumeSectionKindSchema,
+  title: z.string().default(""),
+  visible: z.boolean().default(true),
+  body: z.string().optional(),
+  keyValues: z.array(ResumeKeyValueItemSchema).optional(),
+  entries: z.array(ResumeEntryItemSchema).optional(),
+  education: z.array(ResumeEducationItemSchema).optional(),
+  compactItems: z.array(ResumeCompactItemSchema).optional(),
+});
+
+export type ResumeSection = z.infer<typeof ResumeSectionSchema>;
+
+export const ResumeDocumentSchema = z.object({
+  schemaVersion: z.string().default("1.0.0"),
+  header: ResumeHeaderSchema,
+  layout: ResumeLayoutSchema.default({
+    paper: "us-letter",
+    density: "auto",
+    fitMode: "auto_density",
+    showHeaderIcons: true,
+  }),
+  sections: z.array(ResumeSectionSchema).default([]),
+});
+
+export type ResumeDocument = z.infer<typeof ResumeDocumentSchema>;
+
+export const ResumeSectionMetricSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  heightPt: z.number(),
+  startPage: z.number().int(),
+  endPage: z.number().int(),
+});
+
+export type ResumeSectionMetric = z.infer<typeof ResumeSectionMetricSchema>;
+
+export const ResumeRenderMetaSchema = z.object({
+  pdfAssetKey: z.string().optional(),
+  pageCount: z.number().int().positive().default(1),
+  fitsOnePage: z.boolean().default(true),
+  fillPercent: z.number().default(0),
+  overflowPt: z.number().default(0),
+  resolvedDensity: z.string().optional(),
+  sectionHeights: z.array(ResumeSectionMetricSchema).default([]),
+  documentHash: z.string().optional(),
+  renderedAt: z.string().optional(),
+});
+
+export type ResumeRenderMeta = z.infer<typeof ResumeRenderMetaSchema>;
+
+export const ResumeCompilePreviewSchema = z.object({
+  render: ResumeRenderMetaSchema,
+  svgPages: z.array(z.string()).default([]),
+});
+
+export type ResumeCompilePreview = z.infer<typeof ResumeCompilePreviewSchema>;
+
+export const ResumeSVGResponseSchema = z.object({
+  pages: z.array(z.string()).default([]),
+  render: ResumeRenderMetaSchema,
+});
+
+export type ResumeSVGResponse = z.infer<typeof ResumeSVGResponseSchema>;
 
 export const ResumeVersionSchema = z.object({
   id: z.string().min(1),
@@ -274,14 +434,13 @@ export const ResumeVersionSchema = z.object({
   jdText: z.string().optional(),
   prompt: z.string().optional(),
   tailoringNotes: z.string().optional(),
+  visibility: VisibilitySchema.default("private"),
   isPublicDefault: z.boolean().default(false),
-  overrides: ResumeOverridesSchema.optional(),
-  hiddenIds: z.array(z.string()).optional(),
-  densityHint: z.string().optional(),
+  document: ResumeDocumentSchema,
+  render: ResumeRenderMetaSchema.optional(),
   basePortfolioHash: z.string().default("base"),
-  resume: z.record(z.string(), z.any()),
   pdfAssetKey: z.string().optional(),
-  pageCount: z.number().int().positive(),
+  pageCount: z.number().int().positive().default(1),
   createdAt: z.string().min(1),
   updatedAt: z.string().min(1),
 });

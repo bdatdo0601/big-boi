@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 
@@ -14,51 +15,40 @@ import (
 
 const defaultResumeAssistantChannel = "big-boi-resume"
 
-// AgentTailorRequest carries inputs for one agent resume-tailoring pass.
+// AgentTailorRequest carries inputs for one Layer 2 assistant tailoring pass.
 type AgentTailorRequest struct {
-	Master            model.MasterPortfolio
-	Company           string
-	RoleTitle         string
-	JobDescription    string
-	Prompt            string
-	DensityHint       string
-	InitialHiddenIDs  []string
-	InitialOverrides  *model.ResumeOverrides
-	Attempt           int
-	PreviousPageCount int
-	PreviousResume    *model.PublicPortfolio
-	TopicID           string
+	Master          model.MasterPortfolio
+	CurrentDocument *model.ResumeDocument
+	Company         string
+	RoleTitle       string
+	JobDescription  string
+	Prompt          string
+	Attempt         int
+	PreviousCompile *CompileResult
+	TopicID         string
 }
 
-// AgentTailorPlan is the structured tailoring decision returned by the agent.
-type AgentTailorPlan struct {
-	Label             string              `json:"label,omitempty"`
-	Summary           string              `json:"summary,omitempty"`
-	HiddenIDs         []string            `json:"hidden_ids,omitempty"`
-	WorkOrder         []string            `json:"work_order,omitempty"`
-	WorkHighlights    map[string][]string `json:"work_highlights,omitempty"`
-	ProjectOrder      []string            `json:"project_order,omitempty"`
-	ProjectHighlights map[string][]string `json:"project_highlights,omitempty"`
-	SkillOrder        []string            `json:"skill_order,omitempty"`
-	DensityHint       string              `json:"density_hint,omitempty"`
-	Notes             string              `json:"notes,omitempty"`
-	TopicID           string              `json:"-"`
+// AgentTailorResult is the structured ResumeDocument returned by the assistant.
+type AgentTailorResult struct {
+	Document model.ResumeDocument `json:"document"`
+	Notes    string               `json:"notes,omitempty"`
+	TopicID  string               `json:"-"`
 }
 
-// TailorAgent decides which resume items to emphasize, rewrite, or remove to fit 1 US Letter page.
+// TailorAgent authors or refines a ResumeDocument for a target role and 1-page budget.
 type TailorAgent interface {
-	Tailor(ctx context.Context, req AgentTailorRequest) (AgentTailorPlan, error)
+	Tailor(ctx context.Context, req AgentTailorRequest) (AgentTailorResult, error)
 }
 
-// TailorOutcome captures the compiled 1-page PDF and updated variant metadata.
+// TailorOutcome captures the compiled PDF/telemetry and updated variant state.
 type TailorOutcome struct {
-	Compiled     CompiledResult
+	Compiled     CompileResult
 	Variant      model.ResumeVariant
 	UsedAgent    bool
 	AgentWarning string
 }
 
-// FleetAssistantTailorAgent delegates resume tailoring to Fleet Assistant via /v1/assistant/messages.
+// FleetAssistantTailorAgent delegates Layer 2 resume authoring to Fleet Assistant via /v1/assistant/messages.
 type FleetAssistantTailorAgent struct {
 	Client  *fleetassistant.Client
 	Channel string
@@ -76,10 +66,10 @@ func NewFleetAssistantTailorAgent(client *fleetassistant.Client, channel string)
 	}
 }
 
-// Tailor asks Fleet Assistant to select and tighten resume content for a single US Letter page.
-func (a *FleetAssistantTailorAgent) Tailor(ctx context.Context, req AgentTailorRequest) (AgentTailorPlan, error) {
+// Tailor asks Fleet Assistant to produce or tighten a complete ResumeDocument JSON payload.
+func (a *FleetAssistantTailorAgent) Tailor(ctx context.Context, req AgentTailorRequest) (AgentTailorResult, error) {
 	if a == nil || a.Client == nil {
-		return AgentTailorPlan{}, errors.New("fleet assistant client is not configured")
+		return AgentTailorResult{}, errors.New("fleet assistant client is not configured")
 	}
 	ch := strings.TrimSpace(a.Channel)
 	if ch == "" {
@@ -110,14 +100,14 @@ func (a *FleetAssistantTailorAgent) Tailor(ctx context.Context, req AgentTailorR
 		},
 	})
 	if err != nil {
-		return AgentTailorPlan{}, err
+		return AgentTailorResult{}, err
 	}
-	plan, err := ParseAgentTailorPlan(reply)
+	res, err := ParseAgentTailorResult(reply)
 	if err != nil {
-		return AgentTailorPlan{}, fmt.Errorf("parse assistant tailoring plan: %w", err)
+		return AgentTailorResult{}, fmt.Errorf("parse assistant tailoring document: %w", err)
 	}
-	plan.TopicID = resolvedTopicID
-	return plan, nil
+	res.TopicID = resolvedTopicID
+	return res, nil
 }
 
 func sanitizeMasterForAgentPrompt(in model.MasterPortfolio) model.MasterPortfolio {
@@ -133,24 +123,66 @@ func buildInitialTailorPrompt(req AgentTailorRequest) string {
 	masterJSON, _ := json.MarshalIndent(sanitized, "", "  ")
 
 	var b strings.Builder
-	b.WriteString("You are tailoring the candidate's resume to fit strictly on 1 US Letter page (8.5\" x 11\") in Typst.\n\n")
-	b.WriteString("CRITICAL RULES:\n")
-	b.WriteString("1. Do NOT call `bigboi_render_resume_pdf` or `bigboi_upsert_resume_variant` during this turn. Big Boi will compile Typst using your JSON plan.\n")
-	b.WriteString("2. Never fabricate employers, job titles, dates, degrees, or metrics. You may tighten wording and draw verified details from private `evidence[]` or vault brag notes.\n")
-	b.WriteString("3. Aggressively remove unnecessary or low-relevance roles, projects, skills, awards, and excess bullets so everything fits comfortably on 1 US Letter page.\n")
-	b.WriteString("4. Return ONLY one ```json ... ``` code block matching this schema:\n")
+	b.WriteString("You are Layer 2 of a two-layer US Letter resume builder.\n")
+	b.WriteString("Your job is to populate and tailor a complete, self-contained `ResumeDocument` JSON for Layer 1 (Typst).\n\n")
+	b.WriteString("RULES:\n")
+	b.WriteString("1. Do NOT call `bigboi_compile_resume_pdf`, `bigboi_render_resume_pdf`, or `bigboi_upsert_resume_variant` during this turn.\n")
+	b.WriteString("2. Never fabricate employers, titles, dates, degrees, or metrics. You may draw verified metrics from private `evidence[]` and tighten phrasing.\n")
+	b.WriteString("3. Follow the compact v1 layout: omit `header.label` and `summary` section unless specifically requested; keep bullets concise (1 line when possible).\n")
+	b.WriteString("4. Order `sections[]` strategically for the target role (default v1 order: `key_value` Competencies -> `entries` Experience -> `entries` Research & Side Projects -> `education` Education -> `compact_list` Awards & Affiliations).\n")
+	b.WriteString("5. Preserve `sourceRef` (e.g. `portfolio:work:<id>`) for items copied from MasterPortfolio; omit `sourceRef` for custom entries.\n")
+	b.WriteString("6. Return ONLY one ```json ... ``` block matching:\n")
 	b.WriteString("```json\n")
 	b.WriteString(`{
-  "label": "optional tailored headline",
-  "summary": "concise 1-2 line tailored summary (or empty string to omit)",
-  "hidden_ids": ["ids of unnecessary work, project, skill, education, or award entries to hide"],
-  "work_order": ["ordered work IDs to keep"],
-  "work_highlights": {"work-id": ["concise bullet 1", "concise bullet 2"]},
-  "project_order": ["ordered project IDs to keep"],
-  "project_highlights": {"project-id": ["concise bullet"]},
-  "skill_order": ["ordered skill IDs to keep"],
-  "density_hint": "auto | comfortable | balanced | compact",
-  "notes": "short summary of what was emphasized and what was removed"
+  "notes": "short summary of section order, highlights emphasized, and items trimmed",
+  "document": {
+    "schemaVersion": "1.0.0",
+    "header": {
+      "name": "Candidate Name",
+      "email": "user@example.com",
+      "location": "City, ST",
+      "links": [
+        {"kind": "github", "label": "handle", "url": "https://github.com/handle"},
+        {"kind": "website", "label": "example.com", "url": "https://example.com"}
+      ]
+    },
+    "layout": {
+      "paper": "us-letter",
+      "density": "auto",
+      "fitMode": "auto_density",
+      "showHeaderIcons": true
+    },
+    "sections": [
+      {
+        "id": "sec-skills",
+        "kind": "key_value",
+        "title": "Competencies",
+        "visible": true,
+        "keyValues": [{"id": "sk-1", "sourceRef": "portfolio:skill:...", "label": "Category", "values": ["Go", "SQL"]}]
+      },
+      {
+        "id": "sec-work",
+        "kind": "entries",
+        "title": "Experience",
+        "visible": true,
+        "entries": [{"id": "w-1", "sourceRef": "portfolio:work:...", "title": "Role", "subtitle": "Company", "dateRange": "2024 - Present", "bullets": ["Concise impact bullet"]}]
+      },
+      {
+        "id": "sec-education",
+        "kind": "education",
+        "title": "Education",
+        "visible": true,
+        "education": [{"id": "e-1", "sourceRef": "portfolio:education:...", "institution": "University", "studyType": "B.S.", "area": "CS", "dateRange": "2020 - 2024", "gpa": "3.9"}]
+      },
+      {
+        "id": "sec-awards",
+        "kind": "compact_list",
+        "title": "Awards & Affiliations",
+        "visible": true,
+        "compactItems": [{"id": "a-1", "title": "Award", "entity": "Org", "detail": "1st", "date": "2024"}]
+      }
+    ]
+  }
 }`)
 	b.WriteString("\n```\n\n")
 
@@ -160,45 +192,40 @@ func buildInitialTailorPrompt(req AgentTailorRequest) string {
 	if req.RoleTitle != "" {
 		fmt.Fprintf(&b, "Role Title: %s\n", req.RoleTitle)
 	}
-	if req.DensityHint != "" {
-		fmt.Fprintf(&b, "Requested Density Hint: %s\n", req.DensityHint)
-	}
-	if len(req.InitialHiddenIDs) > 0 {
-		fmt.Fprintf(&b, "User Hidden IDs (must stay hidden): %s\n", strings.Join(req.InitialHiddenIDs, ", "))
-	}
-	if req.InitialOverrides != nil {
-		ovJSON, _ := json.Marshal(req.InitialOverrides)
-		fmt.Fprintf(&b, "User Overrides: %s\n", string(ovJSON))
-	}
 	if strings.TrimSpace(req.Prompt) != "" {
 		fmt.Fprintf(&b, "Tailoring Instructions:\n%s\n\n", strings.TrimSpace(req.Prompt))
 	}
 	if strings.TrimSpace(req.JobDescription) != "" {
 		fmt.Fprintf(&b, "Job Description:\n%s\n\n", strings.TrimSpace(req.JobDescription))
 	}
-	fmt.Fprintf(&b, "Master Portfolio JSON (use exact entry IDs; private evidence[] included for impact selection):\n```json\n%s\n```\n", string(masterJSON))
+	if req.CurrentDocument != nil {
+		cur := model.SanitizeDocumentForPublic(*req.CurrentDocument)
+		curJSON, _ := json.MarshalIndent(cur, "", "  ")
+		fmt.Fprintf(&b, "Current ResumeDocument (refine/reorder/tighten this starting point):\n```json\n%s\n```\n\n", string(curJSON))
+	}
+	fmt.Fprintf(&b, "Master Portfolio JSON (phone/address stripped; private evidence[] included for impact selection):\n```json\n%s\n```\n", string(masterJSON))
 	return b.String()
 }
 
 func buildOverflowFollowUpPrompt(req AgentTailorRequest) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Your previous plan compiled in Typst to %d pages on US Letter (8.5\" x 11\"), even at tightest density.\n", req.PreviousPageCount)
-	if req.PreviousResume != nil {
-		workBullets := 0
-		for _, w := range req.PreviousResume.Work {
-			workBullets += len(w.Highlights)
+	if req.PreviousCompile != nil {
+		approxLines := int(math.Ceil(req.PreviousCompile.OverflowPt / 11.5))
+		if approxLines < 1 {
+			approxLines = 1
 		}
-		fmt.Fprintf(&b, "Current rendered counts: summary=%d chars, work_entries=%d (%d bullets), projects=%d, skills=%d, awards=%d.\n",
-			len(req.PreviousResume.Basic.Summary),
-			len(req.PreviousResume.Work),
-			workBullets,
-			len(req.PreviousResume.Projects),
-			len(req.PreviousResume.Skills),
-			len(req.PreviousResume.Awards),
-		)
+		fmt.Fprintf(&b, "Layer 1 compiled your previous ResumeDocument to %d pages on US Letter (even at %q density).\n", req.PreviousCompile.PageCount, req.PreviousCompile.Density.Name)
+		fmt.Fprintf(&b, "Overflow: %.1fpt (~%d lines over 1 page). Fill: %.1f%%.\n", req.PreviousCompile.OverflowPt, approxLines, req.PreviousCompile.FillPercent)
+		if len(req.PreviousCompile.SectionHeights) > 0 {
+			b.WriteString("Measured section heights:\n")
+			for _, m := range req.PreviousCompile.SectionHeights {
+				fmt.Fprintf(&b, "- %s (%s): %.1fpt (pages %d-%d)\n", m.Title, m.ID, m.HeightPt, m.StartPage, m.EndPage)
+			}
+		}
+	} else {
+		b.WriteString("Layer 1 reported your previous ResumeDocument exceeded 1 US Letter page.\n")
 	}
-	b.WriteString("Please trim more unnecessary bullets, low-relevance projects/awards/older roles (via `hidden_ids`), or shorten `summary` / `work_highlights` so it fits strictly on 1 US Letter page.\n")
-	b.WriteString("Do NOT call any MCP tools. Return ONLY the updated ```json ... ``` plan block.")
+	b.WriteString("\nTighten verbose bullets, drop low-signal items or projects, and return ONLY the updated ```json ... ``` block (`{\"notes\": ..., \"document\": ...}`) without calling any MCP tools.")
 	return b.String()
 }
 
@@ -207,11 +234,11 @@ var (
 	genericFenceRe = regexp.MustCompile("(?s)```\\s*(\\{.*?\\})\\s*```")
 )
 
-// ParseAgentTailorPlan extracts and decodes an AgentTailorPlan JSON block from an assistant reply.
-func ParseAgentTailorPlan(reply string) (AgentTailorPlan, error) {
+// ParseAgentTailorResult extracts and decodes `{document, notes}` or a bare `ResumeDocument` from an assistant reply.
+func ParseAgentTailorResult(reply string) (AgentTailorResult, error) {
 	trimmed := strings.TrimSpace(reply)
 	if trimmed == "" {
-		return AgentTailorPlan{}, errors.New("empty assistant reply")
+		return AgentTailorResult{}, errors.New("empty assistant reply")
 	}
 
 	candidates := make([]string, 0, 3)
@@ -229,31 +256,37 @@ func ParseAgentTailorPlan(reply string) (AgentTailorPlan, error) {
 
 	var lastErr error
 	for _, cand := range candidates {
-		var plan AgentTailorPlan
-		if err := json.Unmarshal([]byte(cand), &plan); err == nil {
-			plan.DensityHint = normalizeDensityHint(plan.DensityHint)
-			return plan, nil
-		} else {
+		var wrapped struct {
+			Document *model.ResumeDocument `json:"document"`
+			Notes    string                `json:"notes"`
+		}
+		if err := json.Unmarshal([]byte(cand), &wrapped); err == nil && wrapped.Document != nil && (wrapped.Document.Header.Name != "" || len(wrapped.Document.Sections) > 0) {
+			return AgentTailorResult{
+				Document: model.NormalizeDocument(*wrapped.Document),
+				Notes:    strings.TrimSpace(wrapped.Notes),
+			}, nil
+		} else if err != nil {
+			lastErr = err
+		}
+
+		var bare model.ResumeDocument
+		if err := json.Unmarshal([]byte(cand), &bare); err == nil && (bare.Header.Name != "" || len(bare.Sections) > 0) {
+			return AgentTailorResult{
+				Document: model.NormalizeDocument(bare),
+			}, nil
+		} else if err != nil {
 			lastErr = err
 		}
 	}
 	if lastErr != nil {
-		return AgentTailorPlan{}, lastErr
+		return AgentTailorResult{}, lastErr
 	}
-	return AgentTailorPlan{}, errors.New("no JSON tailoring plan found in assistant reply")
+	return AgentTailorResult{}, errors.New("no ResumeDocument JSON found in assistant reply")
 }
 
-func normalizeDensityHint(hint string) string {
-	switch strings.ToLower(strings.TrimSpace(hint)) {
-	case "auto", "comfortable", "balanced", "compact":
-		return strings.ToLower(strings.TrimSpace(hint))
-	default:
-		return ""
-	}
-}
-
-// TailorAndPackSinglePage runs optional agent tailoring (with 1-page verification retry) and guarantees a 1-page US Letter PDF.
-func TailorAndPackSinglePage(
+// TailorAndCompile executes optional Layer 2 assistant tailoring followed by deterministic Layer 1 compilation.
+// Layer 1 never deletes content; overflow retries pass exact section telemetry back to the assistant.
+func TailorAndCompile(
 	ctx context.Context,
 	master model.MasterPortfolio,
 	variant model.ResumeVariant,
@@ -261,48 +294,65 @@ func TailorAndPackSinglePage(
 	runner TypstRunner,
 ) (TailorOutcome, error) {
 	working := cloneResumeVariant(variant)
+	isPublic := working.Visibility == "public" || working.IsPublicDefault
+
+	baseDoc := DocumentFromVariant(&master, working)
+	if working.Document == nil {
+		baseDoc = PopulateFromPortfolio(master, PopulateOptions{
+			IncludePhone:   !isPublic,
+			IncludePrivate: !isPublic,
+			IncludeSummary: false,
+			Density:        working.DensityHint,
+		})
+	}
+	if isPublic {
+		baseDoc = model.SanitizeDocumentForPublic(baseDoc)
+	}
+
 	usedAgent := false
 	agentWarning := ""
+	currentDoc := baseDoc
 
 	if agent != nil {
 		var topicID string
-		var prevPages int
-		var prevResume *model.PublicPortfolio
-		initialHidden := append([]string(nil), working.HiddenIDs...)
-		initialOverrides := cloneResumeOverrides(working.Overrides)
-
-		for attempt := 1; attempt <= 2; attempt++ {
-			plan, err := agent.Tailor(ctx, AgentTailorRequest{
-				Master:            master,
-				Company:           working.TargetCompany,
-				RoleTitle:         working.RoleTitle,
-				JobDescription:    working.JobDescription,
-				Prompt:            working.Prompt,
-				DensityHint:       working.DensityHint,
-				InitialHiddenIDs:  initialHidden,
-				InitialOverrides:  initialOverrides,
-				Attempt:           attempt,
-				PreviousPageCount: prevPages,
-				PreviousResume:    prevResume,
-				TopicID:           topicID,
+		var prevCompile *CompileResult
+		for attempt := 1; attempt <= 3; attempt++ {
+			docCopy := model.CloneResumeDocument(currentDoc)
+			res, err := agent.Tailor(ctx, AgentTailorRequest{
+				Master:          master,
+				CurrentDocument: &docCopy,
+				Company:         working.TargetCompany,
+				RoleTitle:       working.RoleTitle,
+				JobDescription:  working.JobDescription,
+				Prompt:          working.Prompt,
+				Attempt:         attempt,
+				PreviousCompile: prevCompile,
+				TopicID:         topicID,
 			})
 			if err != nil {
 				agentWarning = err.Error()
 				break
 			}
-
 			usedAgent = true
-			topicID = plan.TopicID
-			applyAgentTailorPlan(&working, initialHidden, initialOverrides, plan)
+			topicID = res.TopicID
+			cand := model.NormalizeDocument(res.Document)
+			if baseDoc.Header.Phone != "" && cand.Header.Phone == "" && !isPublic {
+				cand.Header.Phone = baseDoc.Header.Phone
+			}
+			if isPublic {
+				cand = model.SanitizeDocumentForPublic(cand)
+			}
+			if res.Notes != "" {
+				working.TailoringNotes = res.Notes
+			}
+			currentDoc = cand
 
-			merged := MergeVariant(master, working)
-			compiled, cErr := TryDensityLadder(ctx, merged, working.DensityHint, runner)
+			compiled, cErr := CompileDocument(ctx, currentDoc, runner)
 			if cErr != nil {
 				return TailorOutcome{}, cErr
 			}
-			if compiled.PageCount <= 1 {
-				working.Resume = &compiled.FittedResume
-				working.PageCount = compiled.PageCount
+			if compiled.FitsOnePage {
+				applyCompileResultToVariant(&working, currentDoc, compiled)
 				return TailorOutcome{
 					Compiled:     compiled,
 					Variant:      working,
@@ -310,19 +360,16 @@ func TailorAndPackSinglePage(
 					AgentWarning: agentWarning,
 				}, nil
 			}
-			prevPages = compiled.PageCount
-			fittedCopy := compiled.FittedResume
-			prevResume = &fittedCopy
+			compiledCopy := compiled
+			prevCompile = &compiledCopy
 		}
 	}
 
-	merged := MergeVariant(master, working)
-	compiled, err := PackSinglePageUSLetter(ctx, merged, working.DensityHint, runner)
+	compiled, err := CompileDocument(ctx, currentDoc, runner)
 	if err != nil {
 		return TailorOutcome{}, err
 	}
-	working.Resume = &compiled.FittedResume
-	working.PageCount = compiled.PageCount
+	applyCompileResultToVariant(&working, currentDoc, compiled)
 	return TailorOutcome{
 		Compiled:     compiled,
 		Variant:      working,
@@ -331,77 +378,21 @@ func TailorAndPackSinglePage(
 	}, nil
 }
 
-func applyAgentTailorPlan(
-	variant *model.ResumeVariant,
-	initialHidden []string,
-	initialOverrides *model.ResumeOverrides,
-	plan AgentTailorPlan,
-) {
-	variant.HiddenIDs = unionStrings(initialHidden, plan.HiddenIDs)
-
-	ov := cloneResumeOverrides(initialOverrides)
-	if ov == nil {
-		ov = &model.ResumeOverrides{}
+func applyCompileResultToVariant(variant *model.ResumeVariant, doc model.ResumeDocument, compiled CompileResult) {
+	norm := model.NormalizeDocument(doc)
+	variant.Document = &norm
+	variant.PageCount = compiled.PageCount
+	variant.DensityHint = compiled.Density.Name
+	variant.Render = &model.ResumeRenderMeta{
+		PDFAssetKey:     variant.PDFAssetKey,
+		PageCount:       compiled.PageCount,
+		FitsOnePage:     compiled.FitsOnePage,
+		FillPercent:     compiled.FillPercent,
+		OverflowPt:      compiled.OverflowPt,
+		ResolvedDensity: compiled.Density.Name,
+		SectionHeights:  compiled.SectionHeights,
+		DocumentHash:    compiled.DocumentHash,
 	}
-	if strings.TrimSpace(plan.Label) != "" {
-		ov.Label = strings.TrimSpace(plan.Label)
-	}
-	if strings.TrimSpace(plan.Summary) != "" {
-		ov.Summary = strings.TrimSpace(plan.Summary)
-	}
-	if len(plan.WorkOrder) > 0 {
-		ov.WorkOrder = copyNonNilSlice(plan.WorkOrder)
-	}
-	if len(plan.WorkHighlights) > 0 {
-		if ov.WorkHighlights == nil {
-			ov.WorkHighlights = make(map[string][]string, len(plan.WorkHighlights))
-		}
-		for k, v := range plan.WorkHighlights {
-			ov.WorkHighlights[k] = copyNonNilSlice(v)
-		}
-	}
-	if len(plan.ProjectOrder) > 0 {
-		ov.ProjectOrder = copyNonNilSlice(plan.ProjectOrder)
-	}
-	if len(plan.ProjectHighlights) > 0 {
-		if ov.ProjectHighlights == nil {
-			ov.ProjectHighlights = make(map[string][]string, len(plan.ProjectHighlights))
-		}
-		for k, v := range plan.ProjectHighlights {
-			ov.ProjectHighlights[k] = copyNonNilSlice(v)
-		}
-	}
-	if len(plan.SkillOrder) > 0 {
-		ov.SkillOrder = copyNonNilSlice(plan.SkillOrder)
-	}
-	variant.Overrides = ov
-
-	if plan.DensityHint != "" && (variant.DensityHint == "" || strings.EqualFold(variant.DensityHint, "auto")) {
-		variant.DensityHint = plan.DensityHint
-	}
-	if strings.TrimSpace(plan.Notes) != "" {
-		variant.TailoringNotes = strings.TrimSpace(plan.Notes)
-	}
-}
-
-func unionStrings(base, extra []string) []string {
-	seen := make(map[string]bool, len(base)+len(extra))
-	out := make([]string, 0, len(base)+len(extra))
-	for _, s := range base {
-		trimmed := strings.TrimSpace(s)
-		if trimmed != "" && !seen[trimmed] {
-			seen[trimmed] = true
-			out = append(out, trimmed)
-		}
-	}
-	for _, s := range extra {
-		trimmed := strings.TrimSpace(s)
-		if trimmed != "" && !seen[trimmed] {
-			seen[trimmed] = true
-			out = append(out, trimmed)
-		}
-	}
-	return out
 }
 
 func cloneResumeVariant(v model.ResumeVariant) model.ResumeVariant {
@@ -409,35 +400,16 @@ func cloneResumeVariant(v model.ResumeVariant) model.ResumeVariant {
 	if v.HiddenIDs != nil {
 		out.HiddenIDs = copyNonNilSlice(v.HiddenIDs)
 	}
-	out.Overrides = cloneResumeOverrides(v.Overrides)
+	if v.Document != nil {
+		d := model.CloneResumeDocument(*v.Document)
+		out.Document = &d
+	}
+	if v.Render != nil {
+		r := *v.Render
+		if v.Render.SectionHeights != nil {
+			r.SectionHeights = copyNonNilSlice(v.Render.SectionHeights)
+		}
+		out.Render = &r
+	}
 	return out
-}
-
-func cloneResumeOverrides(in *model.ResumeOverrides) *model.ResumeOverrides {
-	if in == nil {
-		return nil
-	}
-	out := *in
-	if in.WorkOrder != nil {
-		out.WorkOrder = copyNonNilSlice(in.WorkOrder)
-	}
-	if in.ProjectOrder != nil {
-		out.ProjectOrder = copyNonNilSlice(in.ProjectOrder)
-	}
-	if in.SkillOrder != nil {
-		out.SkillOrder = copyNonNilSlice(in.SkillOrder)
-	}
-	if in.WorkHighlights != nil {
-		out.WorkHighlights = make(map[string][]string, len(in.WorkHighlights))
-		for k, v := range in.WorkHighlights {
-			out.WorkHighlights[k] = copyNonNilSlice(v)
-		}
-	}
-	if in.ProjectHighlights != nil {
-		out.ProjectHighlights = make(map[string][]string, len(in.ProjectHighlights))
-		for k, v := range in.ProjectHighlights {
-			out.ProjectHighlights[k] = copyNonNilSlice(v)
-		}
-	}
-	return &out
 }

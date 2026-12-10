@@ -67,8 +67,8 @@ func TestMCPToolsAndHITLGuard(t *testing.T) {
 
 	listRes := callMCP(t, h, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
 	tools := listRes["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 20 {
-		t.Fatalf("expected 20 MCP tools, got %d", len(tools))
+	if len(tools) != 22 {
+		t.Fatalf("expected 22 MCP tools, got %d", len(tools))
 	}
 
 	// HITL guard on bigboi_publish_site without confirmPublic=true.
@@ -78,7 +78,40 @@ func TestMCPToolsAndHITLGuard(t *testing.T) {
 		t.Fatalf("expected HITL refusal, got %s", txt)
 	}
 
-	// Render US Letter PDF via MCP.
+	// Layer 2: seed ResumeDocument from portfolio.
+	seedRes := callMCP(t, h, `{"jsonrpc":"2.0","id":40,"method":"tools/call","params":{"name":"bigboi_seed_resume_document","arguments":{"sectionOrder":["education","work","skills"]}}}`)
+	seedTxt := seedRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(seedTxt, `"sec-education"`) {
+		t.Fatalf("expected seeded ResumeDocument with sec-education, got %s", seedTxt)
+	}
+	var seedOut struct {
+		Document model.ResumeDocument `json:"document"`
+	}
+	if err := json.Unmarshal([]byte(seedTxt), &seedOut); err != nil {
+		t.Fatalf("decode seed output: %v", err)
+	}
+
+	// Upsert variant with full document + compile immediately via Layer 1.
+	upsertArgs, _ := json.Marshal(map[string]any{
+		"id":       "rv-mcp-doc",
+		"name":     "MCP Two-Layer Variant",
+		"document": seedOut.Document,
+		"compile":  true,
+	})
+	compileRes := callMCP(t, h, `{"jsonrpc":"2.0","id":41,"method":"tools/call","params":{"name":"bigboi_upsert_resume_variant","arguments":`+string(upsertArgs)+`}}`)
+	compileTxt := compileRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(compileTxt, `"fitsOnePage": true`) {
+		t.Fatalf("expected fitsOnePage telemetry from upsert+compile, got %s", compileTxt)
+	}
+
+	// Explicit bigboi_compile_resume_pdf by variantId.
+	compRes := callMCP(t, h, `{"jsonrpc":"2.0","id":42,"method":"tools/call","params":{"name":"bigboi_compile_resume_pdf","arguments":{"variantId":"rv-mcp-doc"}}}`)
+	compTxt := compRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(compTxt, `"sectionHeights"`) {
+		t.Fatalf("expected sectionHeights telemetry from bigboi_compile_resume_pdf, got %s", compTxt)
+	}
+
+	// Backwards-compatible bigboi_render_resume_pdf alias.
 	pdfRes := callMCP(t, h, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"bigboi_render_resume_pdf","arguments":{"company":"Anthropic","roleTitle":"Systems Engineer","job_description":"Go SQLite distributed systems"}}}`)
 	pdfTxt := pdfRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
 	var pdfOut struct {

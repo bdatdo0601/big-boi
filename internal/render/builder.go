@@ -206,9 +206,19 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 	if err != nil {
 		return BuildReport{}, err
 	}
-	resumePortfolio := publicPortfolio
-	if defaultResumeVariant != nil && defaultResumeVariant.Resume != nil {
-		resumePortfolio = *defaultResumeVariant.Resume
+	var resumeDoc model.ResumeDocument
+	if defaultResumeVariant != nil {
+		resumeDoc = model.SanitizeDocumentForPublic(resume.DocumentFromVariant(master, *defaultResumeVariant))
+	} else if master != nil {
+		resumeDoc = resume.PopulateFromPortfolio(*master, resume.PopulateOptions{
+			IncludePhone:   false,
+			IncludePrivate: false,
+			IncludeSummary: false,
+		})
+	} else {
+		resumeDoc = model.NormalizeDocument(model.ResumeDocument{
+			Header: model.ResumeHeader{Name: publicPortfolio.Basic.Name},
+		})
 	}
 
 	variants, err := b.repo.ListResumeVariants(ctx)
@@ -324,14 +334,9 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 			}
 		}
 	}
-	if !hasResumePDF && opts.TypstRunner != nil && resumePortfolio.Basic.Name != "" {
-		densityHint := "auto"
-		if defaultResumeVariant != nil && defaultResumeVariant.DensityHint != "" {
-			densityHint = defaultResumeVariant.DensityHint
-		}
-		resumeInputHash := sha256HexBytes([]byte(templateEpochVersion + "|" + densityHint + "|" + mustJSON(resumePortfolio)))
+	if !hasResumePDF && opts.TypstRunner != nil && resumeDoc.Header.Name != "" {
+		resumeInputHash := sha256HexBytes([]byte(templateEpochVersion + "|" + resume.HashDocument(resumeDoc)))
 		resumePDFPath := filepath.Join(outDir, "resume.pdf")
-		fittedCachePath := filepath.Join(cacheDir, "resume-fitted.json")
 		if prevManifest.Version == templateEpochVersion &&
 			prevManifest.Hashes["resume.pdf:input"] == resumeInputHash &&
 			prevManifest.Hashes["resume.pdf"] != "" {
@@ -339,16 +344,10 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 				hasResumePDF = true
 				nextManifest.Hashes["resume.pdf"] = prevManifest.Hashes["resume.pdf"]
 				nextManifest.Hashes["resume.pdf:input"] = resumeInputHash
-				if rawFitted, fErr := os.ReadFile(fittedCachePath); fErr == nil {
-					var fitted model.PublicPortfolio
-					if uErr := json.Unmarshal(rawFitted, &fitted); uErr == nil && fitted.Basic.Name != "" {
-						resumePortfolio = fitted
-					}
-				}
 			}
 		}
 		if !hasResumePDF {
-			compiled, cErr := resume.PackSinglePageUSLetter(ctx, resumePortfolio, densityHint, opts.TypstRunner)
+			compiled, cErr := resume.CompileDocument(ctx, resumeDoc, opts.TypstRunner)
 			if cErr != nil {
 				if errors.Is(cErr, exec.ErrNotFound) || errors.Is(cErr, os.ErrNotExist) {
 					log.Printf("skipping /resume.pdf generation: %v", cErr)
@@ -357,18 +356,19 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 				}
 			} else if len(compiled.PDFBytes) > 0 {
 				hasResumePDF = true
-				resumePortfolio = compiled.FittedResume
 				if err := writeHashedFile(outDir, "resume.pdf", compiled.PDFBytes, prevManifest, &nextManifest); err != nil {
 					return BuildReport{}, err
 				}
 				nextManifest.Hashes["resume.pdf:input"] = resumeInputHash
-				_ = os.WriteFile(fittedCachePath, []byte(mustJSON(compiled.FittedResume)), 0o644)
 			}
 		}
 	}
 
 	for _, rv := range variants {
 		if rv.PDFAssetKey == "" {
+			continue
+		}
+		if rv.Visibility != "public" && !rv.IsPublicDefault {
 			continue
 		}
 		if art, aErr := b.repo.GetArtifactByKey(ctx, rv.PDFAssetKey); aErr == nil && art != nil {
@@ -478,8 +478,8 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 		templates.PortfolioPage(publicPortfolio, siteCfg)); err != nil {
 		return report, err
 	}
-	if err := renderTemplRoute("resume/index.html", []any{resumePortfolio, hasResumePDF, siteCfg},
-		templates.ResumePage(resumePortfolio, hasResumePDF, siteCfg)); err != nil {
+	if err := renderTemplRoute("resume/index.html", []any{resumeDoc, hasResumePDF, siteCfg},
+		templates.ResumePage(resumeDoc, hasResumePDF, siteCfg)); err != nil {
 		return report, err
 	}
 	if err := renderTemplRoute("faq/index.html", []any{publicPortfolio.FAQ, siteCfg},
@@ -508,7 +508,7 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 	searchIndex := buildSearchIndex(posts, docs, publicRefs, publicMedia)
 	jsonFiles := map[string]any{
 		"data/portfolio.json":     publicPortfolio,
-		"data/resume.json":        resumePortfolio,
+		"data/resume.json":        resumeDoc,
 		"data/posts.json":         posts,
 		"data/docs.json":          docs,
 		"data/graph.json":         graph,

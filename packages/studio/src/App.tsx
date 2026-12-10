@@ -703,6 +703,7 @@ export function App() {
         {activeTab === "resumes" && (
           <ResumeStudioView
             resumes={resumes}
+            portfolio={portfolio}
             selectedId={selectedResumeId}
             onSelectId={setSelectedResumeId}
             onRefresh={refreshAll}

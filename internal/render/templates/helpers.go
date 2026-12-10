@@ -659,6 +659,77 @@ func CleanWebsite(raw string) string {
 	return strings.TrimRight(s, "/")
 }
 
+// ResumeShowHeaderIcons returns whether compact contact icons should be shown in the header.
+func ResumeShowHeaderIcons(doc model.ResumeDocument) bool {
+	if doc.Layout.ShowHeaderIcons == nil {
+		return true
+	}
+	return *doc.Layout.ShowHeaderIcons
+}
+
+// ResumeContactItems returns the ordered deduplicated contact links/items for the resume header.
+func ResumeContactItems(h model.ResumeHeader) []model.ResumeLink {
+	out := make([]model.ResumeLink, 0, len(h.Links)+3)
+	if h.Email != "" {
+		out = append(out, model.ResumeLink{Kind: "email", Label: h.Email, URL: "mailto:" + h.Email})
+	}
+	for _, l := range h.Links {
+		if l.Label == "" {
+			continue
+		}
+		if l.Kind == "email" && l.Label == h.Email {
+			continue
+		}
+		if l.Kind == "phone" && l.Label == h.Phone {
+			continue
+		}
+		if l.Kind == "location" && l.Label == h.Location {
+			continue
+		}
+		out = append(out, l)
+	}
+	if h.Phone != "" {
+		out = append(out, model.ResumeLink{Kind: "phone", Label: h.Phone})
+	}
+	if h.Location != "" {
+		out = append(out, model.ResumeLink{Kind: "location", Label: h.Location})
+	}
+	return out
+}
+
+// ResumeSectionHasContent reports whether a visible resume section has renderable content.
+func ResumeSectionHasContent(sec model.ResumeSection) bool {
+	if !sec.Visible {
+		return false
+	}
+	switch sec.Kind {
+	case "text":
+		return strings.TrimSpace(sec.Body) != ""
+	case "key_value":
+		return len(sec.KeyValues) > 0
+	case "entries":
+		return len(sec.Entries) > 0
+	case "education":
+		return len(sec.Education) > 0
+	case "compact_list":
+		return len(sec.CompactItems) > 0
+	default:
+		return false
+	}
+}
+
+// FormatEducationDegree formats "StudyType: Area" cleanly when either or both are present.
+func FormatEducationDegree(ed model.ResumeEducationItem) string {
+	switch {
+	case ed.StudyType != "" && ed.Area != "":
+		return ed.StudyType + ": " + ed.Area
+	case ed.StudyType != "":
+		return ed.StudyType
+	default:
+		return ed.Area
+	}
+}
+
 // FormatSourceLabel turns a post source into a readable label.
 func FormatSourceLabel(source string) string {
 	switch source {

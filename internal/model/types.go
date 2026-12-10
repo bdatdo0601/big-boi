@@ -366,24 +366,27 @@ type ResumeOverrides struct {
 
 // ResumeVariant is stored in the "resume_variants" collection.
 type ResumeVariant struct {
-	ID                string           `json:"id"`
-	Slug              string           `json:"slug"`
-	Name              string           `json:"name"`
-	TargetCompany     string           `json:"targetCompany,omitempty"`
-	RoleTitle         string           `json:"roleTitle,omitempty"`
-	JobDescription    string           `json:"job_description,omitempty"`
-	Prompt            string           `json:"prompt,omitempty"`
-	TailoringNotes    string           `json:"tailoringNotes,omitempty"`
-	IsPublicDefault   bool             `json:"isPublicDefault"`
-	Overrides         *ResumeOverrides `json:"overrides,omitempty"`
-	HiddenIDs         []string         `json:"hidden_ids,omitempty"`
-	DensityHint       string           `json:"density_hint,omitempty"`
-	BasePortfolioHash string           `json:"basePortfolioHash,omitempty"`
-	Resume            *PublicPortfolio `json:"resume,omitempty"`
-	PDFAssetKey       string           `json:"pdfAssetKey,omitempty"`
-	PageCount         int              `json:"pageCount,omitempty"`
-	CreatedAt         string           `json:"createdAt,omitempty"`
-	UpdatedAt         string           `json:"updated_at"`
+	ID                string            `json:"id"`
+	Slug              string            `json:"slug"`
+	Name              string            `json:"name"`
+	TargetCompany     string            `json:"targetCompany,omitempty"`
+	RoleTitle         string            `json:"roleTitle,omitempty"`
+	JobDescription    string            `json:"job_description,omitempty"`
+	Prompt            string            `json:"prompt,omitempty"`
+	TailoringNotes    string            `json:"tailoringNotes,omitempty"`
+	Visibility        string            `json:"visibility,omitempty"`
+	IsPublicDefault   bool              `json:"isPublicDefault"`
+	Document          *ResumeDocument   `json:"document,omitempty"`
+	Render            *ResumeRenderMeta `json:"render,omitempty"`
+	Overrides         *ResumeOverrides  `json:"overrides,omitempty"`
+	HiddenIDs         []string          `json:"hidden_ids,omitempty"`
+	DensityHint       string            `json:"density_hint,omitempty"`
+	BasePortfolioHash string            `json:"basePortfolioHash,omitempty"`
+	Resume            *PublicPortfolio  `json:"resume,omitempty"`
+	PDFAssetKey       string            `json:"pdfAssetKey,omitempty"`
+	PageCount         int               `json:"pageCount,omitempty"`
+	CreatedAt         string            `json:"createdAt,omitempty"`
+	UpdatedAt         string            `json:"updated_at"`
 }
 
 // Reference is stored in the "references" collection.

@@ -5,6 +5,158 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["id", "slug", "name", "updated_at"],
+  "$defs": {
+    "resumeDocument": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "header", "layout", "sections"],
+      "properties": {
+        "schemaVersion": { "type": "string", "minLength": 1 },
+        "header": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name"],
+          "properties": {
+            "name": { "type": "string" },
+            "label": { "type": "string" },
+            "email": { "type": "string" },
+            "phone": { "type": "string" },
+            "location": { "type": "string" },
+            "links": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "label"],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": ["email", "github", "linkedin", "website", "phone", "location", "link"]
+                  },
+                  "label": { "type": "string" },
+                  "url": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "layout": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "paper": { "type": "string", "enum": ["us-letter"] },
+            "density": {
+              "type": "string",
+              "enum": ["auto", "comfortable", "balanced", "compact", "tight"]
+            },
+            "fitMode": {
+              "type": "string",
+              "enum": ["auto_density", "strict"]
+            },
+            "showHeaderIcons": { "type": "boolean" }
+          }
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "kind", "title", "visible"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "kind": {
+                "type": "string",
+                "enum": ["text", "key_value", "entries", "education", "compact_list"]
+              },
+              "title": { "type": "string" },
+              "visible": { "type": "boolean" },
+              "body": { "type": "string" },
+              "keyValues": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["label", "values"],
+                  "properties": {
+                    "id": { "type": "string" },
+                    "sourceRef": { "type": "string" },
+                    "label": { "type": "string" },
+                    "values": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    }
+                  }
+                }
+              },
+              "entries": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["title"],
+                  "properties": {
+                    "id": { "type": "string" },
+                    "sourceRef": { "type": "string" },
+                    "title": { "type": "string" },
+                    "subtitle": { "type": "string" },
+                    "location": { "type": "string" },
+                    "dateRange": { "type": "string" },
+                    "url": { "type": "string" },
+                    "summary": { "type": "string" },
+                    "bullets": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    }
+                  }
+                }
+              },
+              "education": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["institution"],
+                  "properties": {
+                    "id": { "type": "string" },
+                    "sourceRef": { "type": "string" },
+                    "institution": { "type": "string" },
+                    "studyType": { "type": "string" },
+                    "area": { "type": "string" },
+                    "dateRange": { "type": "string" },
+                    "gpa": { "type": "string" },
+                    "minors": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    },
+                    "courses": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    }
+                  }
+                }
+              },
+              "compactItems": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["title"],
+                  "properties": {
+                    "id": { "type": "string" },
+                    "sourceRef": { "type": "string" },
+                    "title": { "type": "string" },
+                    "entity": { "type": "string" },
+                    "date": { "type": "string" },
+                    "detail": { "type": "string" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
   "properties": {
     "id": { "type": "string", "minLength": 1 },
     "slug": { "type": "string", "minLength": 1 },
@@ -14,7 +166,38 @@
     "job_description": { "type": "string" },
     "prompt": { "type": "string" },
     "tailoringNotes": { "type": "string" },
+    "visibility": { "type": "string", "enum": ["private", "public"] },
     "isPublicDefault": { "type": "boolean" },
+    "document": { "$ref": "#/$defs/resumeDocument" },
+    "render": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pdfAssetKey": { "type": "string" },
+        "pageCount": { "type": "integer", "minimum": 1 },
+        "fitsOnePage": { "type": "boolean" },
+        "fillPercent": { "type": "number" },
+        "overflowPt": { "type": "number" },
+        "resolvedDensity": { "type": "string" },
+        "sectionHeights": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "title", "heightPt", "startPage", "endPage"],
+            "properties": {
+              "id": { "type": "string" },
+              "title": { "type": "string" },
+              "heightPt": { "type": "number" },
+              "startPage": { "type": "integer", "minimum": 1 },
+              "endPage": { "type": "integer", "minimum": 1 }
+            }
+          }
+        },
+        "documentHash": { "type": "string" },
+        "renderedAt": { "type": "string" }
+      }
+    },
     "overrides": {
       "type": "object",
       "additionalProperties": false,
@@ -55,7 +238,7 @@
     },
     "density_hint": {
       "type": "string",
-      "enum": ["auto", "comfortable", "balanced", "compact"]
+      "enum": ["auto", "comfortable", "balanced", "compact", "tight"]
     },
     "basePortfolioHash": { "type": "string" },
     "resume": { "type": "object" },

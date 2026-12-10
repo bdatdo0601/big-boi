@@ -250,8 +250,20 @@ func toolCatalog() []toolDefinition {
 			InputSchema: objSchema(map[string]any{}),
 		},
 		{
+			Name:        "bigboi_seed_resume_document",
+			Description: "Layer 2 helper: deterministically project MasterPortfolio into a baseline compact v1 ResumeDocument.",
+			InputSchema: objSchema(map[string]any{
+				"sectionOrder":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"includePhone":   map[string]any{"type": "boolean"},
+				"includeSummary": map[string]any{"type": "boolean"},
+				"includePrivate": map[string]any{"type": "boolean"},
+				"density":        map[string]any{"type": "string", "enum": []string{"auto", "comfortable", "balanced", "compact", "tight"}},
+				"fitMode":        map[string]any{"type": "string", "enum": []string{"auto_density", "strict"}},
+			}),
+		},
+		{
 			Name:        "bigboi_upsert_resume_variant",
-			Description: "Create or update a tailored resume variant (with optional JD, overrides, hidden_ids, density_hint).",
+			Description: "Create or update a resume variant with a complete ResumeDocument, metadata, visibility, and optional immediate Layer 1 compilation.",
 			InputSchema: objSchema(map[string]any{
 				"id":              map[string]any{"type": "string"},
 				"slug":            map[string]any{"type": "string"},
@@ -260,22 +272,43 @@ func toolCatalog() []toolDefinition {
 				"roleTitle":       map[string]any{"type": "string"},
 				"job_description": map[string]any{"type": "string"},
 				"prompt":          map[string]any{"type": "string"},
+				"tailoringNotes":  map[string]any{"type": "string"},
+				"visibility":      map[string]any{"type": "string", "enum": []string{"private", "public"}},
 				"isPublicDefault": map[string]any{"type": "boolean"},
+				"document":        map[string]any{"type": "object"},
+				"compile":         map[string]any{"type": "boolean"},
 				"hidden_ids":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-				"density_hint":    map[string]any{"type": "string", "enum": []string{"auto", "comfortable", "balanced", "compact"}},
+				"density_hint":    map[string]any{"type": "string", "enum": []string{"auto", "comfortable", "balanced", "compact", "tight"}},
 				"overrides":       map[string]any{"type": "object"},
 			}, "name"),
 		},
 		{
-			Name:        "bigboi_render_resume_pdf",
-			Description: "Pack and compile a guaranteed 1-page US Letter Typst PDF for a resume variant (or inline JD).",
+			Name:        "bigboi_compile_resume_pdf",
+			Description: "Layer 1 deterministic Typst compiler: compiles a ResumeDocument (or variantId) to a US Letter PDF and returns exact pageCount, fitsOnePage, fillPercent, overflowPt, and sectionHeights.",
 			InputSchema: objSchema(map[string]any{
 				"variantId":       map[string]any{"type": "string"},
+				"document":        map[string]any{"type": "object"},
 				"company":         map[string]any{"type": "string"},
 				"roleTitle":       map[string]any{"type": "string"},
 				"job_description": map[string]any{"type": "string"},
 				"prompt":          map[string]any{"type": "string"},
-				"density_hint":    map[string]any{"type": "string", "enum": []string{"auto", "comfortable", "balanced", "compact"}},
+				"density_hint":    map[string]any{"type": "string", "enum": []string{"auto", "comfortable", "balanced", "compact", "tight"}},
+				"visibility":      map[string]any{"type": "string", "enum": []string{"private", "public"}},
+				"isPublicDefault": map[string]any{"type": "boolean"},
+			}),
+		},
+		{
+			Name:        "bigboi_render_resume_pdf",
+			Description: "Alias for bigboi_compile_resume_pdf: compiles a resume variant or document into US Letter Typst PDF with telemetry.",
+			InputSchema: objSchema(map[string]any{
+				"variantId":       map[string]any{"type": "string"},
+				"document":        map[string]any{"type": "object"},
+				"company":         map[string]any{"type": "string"},
+				"roleTitle":       map[string]any{"type": "string"},
+				"job_description": map[string]any{"type": "string"},
+				"prompt":          map[string]any{"type": "string"},
+				"density_hint":    map[string]any{"type": "string", "enum": []string{"auto", "comfortable", "balanced", "compact", "tight"}},
+				"visibility":      map[string]any{"type": "string", "enum": []string{"private", "public"}},
 				"isPublicDefault": map[string]any{"type": "boolean"},
 			}),
 		},
@@ -652,17 +685,54 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 		}
 		return prettyJSON(map[string]any{"variants": variants}), false
 
+	case "bigboi_seed_resume_document":
+		var in struct {
+			SectionOrder   []string `json:"sectionOrder"`
+			IncludePhone   bool     `json:"includePhone"`
+			IncludeSummary bool     `json:"includeSummary"`
+			IncludePrivate bool     `json:"includePrivate"`
+			Density        string   `json:"density"`
+			FitMode        string   `json:"fitMode"`
+		}
+		_ = json.Unmarshal(rawArgs, &in)
+		mp, baseHash, err := deps.Repo.GetPortfolio(ctx)
+		if err != nil || mp == nil {
+			return `{"error":"Master portfolio not initialized"}`, true
+		}
+		doc := resume.PopulateFromPortfolio(*mp, resume.PopulateOptions{
+			SectionOrder:   in.SectionOrder,
+			IncludePhone:   in.IncludePhone,
+			IncludeSummary: in.IncludeSummary,
+			IncludePrivate: in.IncludePrivate,
+			Density:        in.Density,
+			FitMode:        in.FitMode,
+		})
+		return prettyJSON(map[string]any{
+			"document":          doc,
+			"basePortfolioHash": baseHash,
+		}), false
+
 	case "bigboi_upsert_resume_variant":
-		var rv model.ResumeVariant
-		if err := json.Unmarshal(rawArgs, &rv); err != nil {
+		var in struct {
+			model.ResumeVariant
+			Compile bool `json:"compile"`
+		}
+		if err := json.Unmarshal(rawArgs, &in); err != nil {
 			return errJSON(err), true
 		}
+		rv := in.ResumeVariant
 		if rv.ID == "" {
 			rv.ID = "rv-" + randHex(6)
 		}
-		var wasPublicDefault bool
+		var wasPublic bool
 		if existing, gErr := deps.Repo.GetResumeVariant(ctx, rv.ID); gErr == nil && existing != nil {
-			wasPublicDefault = existing.IsPublicDefault
+			wasPublic = existing.IsPublicDefault || existing.Visibility == "public"
+			if rv.CreatedAt == "" {
+				rv.CreatedAt = existing.CreatedAt
+			}
+			if rv.Slug == "" {
+				rv.Slug = existing.Slug
+			}
 		}
 		if rv.Slug == "" {
 			rv.Slug = content.Slugify(rv.Name)
@@ -670,31 +740,53 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 		if rv.CreatedAt == "" {
 			rv.CreatedAt = nowISO
 		}
+		if rv.IsPublicDefault || strings.EqualFold(rv.Visibility, "public") {
+			rv.Visibility = "public"
+		} else {
+			rv.Visibility = "private"
+		}
+		if rv.Document != nil {
+			norm := model.NormalizeDocument(*rv.Document)
+			if rv.Visibility == "public" || rv.IsPublicDefault {
+				norm = model.SanitizeDocumentForPublic(norm)
+			}
+			rv.Document = &norm
+		}
 		rv.UpdatedAt = nowISO
+
+		if in.Compile && rv.Document != nil {
+			return compileAndSaveMCPVariant(ctx, deps, rv, *rv.Document, nowISO)
+		}
+
 		saved, err := deps.Repo.UpsertResumeVariant(ctx, rv)
 		if err != nil {
 			return errJSON(err), true
 		}
-		if wasPublicDefault || saved.IsPublicDefault {
+		if wasPublic || saved.IsPublicDefault || saved.Visibility == "public" {
 			scheduleAutoPublish(deps, "mcp.resume_updated")
 		}
 		return prettyJSON(saved), false
 
-	case "bigboi_render_resume_pdf":
+	case "bigboi_compile_resume_pdf", "bigboi_render_resume_pdf":
 		var in struct {
-			VariantID       string `json:"variantId"`
-			Company         string `json:"company"`
-			RoleTitle       string `json:"roleTitle"`
-			JobDescription  string `json:"job_description"`
-			Prompt          string `json:"prompt"`
-			DensityHint     string `json:"density_hint"`
-			IsPublicDefault bool   `json:"isPublicDefault"`
+			VariantID       string                `json:"variantId"`
+			Document        *model.ResumeDocument `json:"document"`
+			Company         string                `json:"company"`
+			RoleTitle       string                `json:"roleTitle"`
+			JobDescription  string                `json:"job_description"`
+			Prompt          string                `json:"prompt"`
+			DensityHint     string                `json:"density_hint"`
+			Visibility      string                `json:"visibility"`
+			IsPublicDefault bool                  `json:"isPublicDefault"`
 		}
 		if err := json.Unmarshal(rawArgs, &in); err != nil {
 			return errJSON(err), true
 		}
 		mp, baseHash, err := deps.Repo.GetPortfolio(ctx)
-		if err != nil || mp == nil {
+		if err != nil {
+			return errJSON(err), true
+		}
+		if mp == nil && in.Document == nil {
 			return `{"error":"Master portfolio not initialized"}`, true
 		}
 		var variant model.ResumeVariant
@@ -710,8 +802,15 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 		} else {
 			id := "rv-" + randHex(6)
 			name := strings.TrimSpace(in.Company + " " + in.RoleTitle)
+			if name == "" && in.Document != nil && in.Document.Header.Name != "" {
+				name = in.Document.Header.Name + " Resume"
+			}
 			if name == "" {
-				name = "Tailored " + id
+				name = "Resume " + id
+			}
+			vis := "private"
+			if in.IsPublicDefault || strings.EqualFold(in.Visibility, "public") {
+				vis = "public"
 			}
 			variant = model.ResumeVariant{
 				ID:              id,
@@ -721,6 +820,7 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 				RoleTitle:       in.RoleTitle,
 				JobDescription:  in.JobDescription,
 				Prompt:          in.Prompt,
+				Visibility:      vis,
 				IsPublicDefault: in.IsPublicDefault,
 				DensityHint:     in.DensityHint,
 				CreatedAt:       nowISO,
@@ -732,77 +832,21 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 		if in.DensityHint != "" {
 			variant.DensityHint = in.DensityHint
 		}
-		merged := resume.MergeVariant(*mp, variant)
-		compiled, err := resume.PackSinglePageUSLetter(ctx, merged, variant.DensityHint, deps.TypstRunner)
-		if err != nil {
-			return errJSON(err), true
+		if in.Document != nil {
+			norm := model.NormalizeDocument(*in.Document)
+			variant.Document = &norm
 		}
-		var (
-			pdfPath    string
-			storageKey string
-		)
-		if deps.MediaStore != nil {
-			stored, sErr := deps.MediaStore.Put(ctx, media.PutInput{
-				Category:    media.CategoryResumes,
-				Visibility:  "private",
-				VariantID:   variant.ID,
-				Ext:         ".pdf",
-				ContentType: "application/pdf",
-				Data:        compiled.PDFBytes,
-			})
-			if sErr != nil {
-				return errJSON(sErr), true
-			}
-			storageKey = stored.StorageKey
-			pdfPath = stored.LocalPath
-		} else {
-			if err := os.MkdirAll(deps.MediaDir, 0o755); err != nil {
-				return errJSON(err), true
-			}
-			pdfPath = filepath.Join(deps.MediaDir, "resume-"+variant.ID+".pdf")
-			if err := os.WriteFile(pdfPath, compiled.PDFBytes, 0o644); err != nil {
-				return errJSON(err), true
-			}
+		if baseHash != "" {
+			variant.BasePortfolioHash = baseHash
 		}
-		assetKey := "asset://resume-" + variant.ID + ".pdf"
-		vis := "private"
-		if variant.IsPublicDefault {
-			vis = "public"
+		doc := resume.DocumentFromVariant(mp, variant)
+		if variant.DensityHint != "" && variant.Document == nil {
+			doc.Layout.Density = variant.DensityHint
 		}
-		if _, err := deps.Repo.SaveArtifact(ctx, model.Artifact{
-			ID:         "resume-" + variant.ID,
-			AssetKey:   assetKey,
-			Kind:       "pdf",
-			Title:      variant.Name,
-			FilePath:   pdfPath,
-			StorageKey: storageKey,
-			MimeType:   "application/pdf",
-			Visibility: vis,
-			CreatedAt:  nowISO,
-		}); err != nil {
-			return errJSON(err), true
+		if variant.Visibility == "public" || variant.IsPublicDefault {
+			doc = model.SanitizeDocumentForPublic(doc)
 		}
-		variant.BasePortfolioHash = baseHash
-		variant.Resume = &compiled.FittedResume
-		variant.PDFAssetKey = assetKey
-		variant.PageCount = compiled.PageCount
-		variant.UpdatedAt = nowISO
-		saved, err := deps.Repo.UpsertResumeVariant(ctx, variant)
-		if err != nil {
-			return errJSON(err), true
-		}
-		emitStudio(deps, "resume.generated", saved.ToStudioResumeVersion(compiled.FittedResume))
-		if saved.IsPublicDefault {
-			scheduleAutoPublish(deps, "mcp.resume_rendered")
-		}
-		return prettyJSON(map[string]any{
-			"id":        saved.ID,
-			"slug":      saved.Slug,
-			"pageCount": saved.PageCount,
-			"pdfPath":   pdfPath,
-			"assetKey":  assetKey,
-			"paperSize": "us-letter",
-		}), false
+		return compileAndSaveMCPVariant(ctx, deps, variant, doc, nowISO)
 
 	case "bigboi_publish_site":
 		var in struct {
@@ -1070,4 +1114,102 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+func compileAndSaveMCPVariant(
+	ctx context.Context,
+	deps Deps,
+	variant model.ResumeVariant,
+	doc model.ResumeDocument,
+	nowISO string,
+) (string, bool) {
+	compiled, err := resume.CompileDocument(ctx, doc, deps.TypstRunner)
+	if err != nil {
+		return errJSON(err), true
+	}
+	var (
+		pdfPath    string
+		storageKey string
+	)
+	if deps.MediaStore != nil {
+		stored, sErr := deps.MediaStore.Put(ctx, media.PutInput{
+			Category:    media.CategoryResumes,
+			Visibility:  "private",
+			VariantID:   variant.ID,
+			Ext:         ".pdf",
+			ContentType: "application/pdf",
+			Data:        compiled.PDFBytes,
+		})
+		if sErr != nil {
+			return errJSON(sErr), true
+		}
+		storageKey = stored.StorageKey
+		pdfPath = stored.LocalPath
+	} else {
+		if err := os.MkdirAll(deps.MediaDir, 0o755); err != nil {
+			return errJSON(err), true
+		}
+		pdfPath = filepath.Join(deps.MediaDir, "resume-"+variant.ID+".pdf")
+		if err := os.WriteFile(pdfPath, compiled.PDFBytes, 0o644); err != nil {
+			return errJSON(err), true
+		}
+	}
+	assetKey := "asset://resume-" + variant.ID + ".pdf"
+	vis := "private"
+	if variant.IsPublicDefault || variant.Visibility == "public" {
+		vis = "public"
+	}
+	if _, err := deps.Repo.SaveArtifact(ctx, model.Artifact{
+		ID:         "resume-" + variant.ID,
+		AssetKey:   assetKey,
+		Kind:       "pdf",
+		Title:      variant.Name,
+		FilePath:   pdfPath,
+		StorageKey: storageKey,
+		MimeType:   "application/pdf",
+		Visibility: vis,
+		CreatedAt:  nowISO,
+	}); err != nil {
+		return errJSON(err), true
+	}
+	normDoc := model.NormalizeDocument(doc)
+	variant.Visibility = vis
+	variant.Document = &normDoc
+	variant.PDFAssetKey = assetKey
+	variant.PageCount = compiled.PageCount
+	variant.DensityHint = compiled.Density.Name
+	variant.Render = &model.ResumeRenderMeta{
+		PDFAssetKey:     assetKey,
+		PageCount:       compiled.PageCount,
+		FitsOnePage:     compiled.FitsOnePage,
+		FillPercent:     compiled.FillPercent,
+		OverflowPt:      compiled.OverflowPt,
+		ResolvedDensity: compiled.Density.Name,
+		SectionHeights:  compiled.SectionHeights,
+		DocumentHash:    compiled.DocumentHash,
+		RenderedAt:      nowISO,
+	}
+	variant.UpdatedAt = nowISO
+
+	saved, err := deps.Repo.UpsertResumeVariant(ctx, variant)
+	if err != nil {
+		return errJSON(err), true
+	}
+	emitStudio(deps, "resume.generated", saved.ToStudioResumeVersion(normDoc))
+	if saved.IsPublicDefault || saved.Visibility == "public" {
+		scheduleAutoPublish(deps, "mcp.resume_rendered")
+	}
+	return prettyJSON(map[string]any{
+		"id":              saved.ID,
+		"slug":            saved.Slug,
+		"pdfPath":         pdfPath,
+		"assetKey":        assetKey,
+		"paperSize":       "us-letter",
+		"pageCount":       compiled.PageCount,
+		"fitsOnePage":     compiled.FitsOnePage,
+		"fillPercent":     compiled.FillPercent,
+		"overflowPt":      compiled.OverflowPt,
+		"resolvedDensity": compiled.Density.Name,
+		"sectionHeights":  compiled.SectionHeights,
+	}), false
 }

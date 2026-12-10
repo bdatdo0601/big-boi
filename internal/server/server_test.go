@@ -81,6 +81,64 @@ func TestServerAuthCRUDTailorAndPingCORS(t *testing.T) {
 		t.Fatalf("POST /api/posts failed: %d %s", recPost.Code, recPost.Body.String())
 	}
 
+	// Tailor 1-page US Letter resume + fetch PDF + SVG, plus create/compile/delete without JD.
+	recCreate := httptest.NewRecorder()
+	h.ServeHTTP(recCreate, httptest.NewRequest(http.MethodPost, "/api/resumes", strings.NewReader(`{"name":"Baseline No JD","includePhone":true}`)))
+	if recCreate.Code != http.StatusCreated {
+		t.Fatalf("POST /api/resumes failed: %d %s", recCreate.Code, recCreate.Body.String())
+	}
+	var createOut struct {
+		Version struct {
+			ID       string               `json:"id"`
+			Document model.ResumeDocument `json:"document"`
+		} `json:"version"`
+	}
+	if err := json.Unmarshal(recCreate.Body.Bytes(), &createOut); err != nil {
+		t.Fatal(err)
+	}
+	if len(createOut.Version.Document.Sections) == 0 {
+		t.Fatalf("expected populated sections on POST /api/resumes")
+	}
+
+	// Stateless Layer 1 compile preview.
+	compilePayload, _ := json.Marshal(map[string]any{"document": createOut.Version.Document})
+	recCompile := httptest.NewRecorder()
+	h.ServeHTTP(recCompile, httptest.NewRequest(http.MethodPost, "/api/resumes/compile", bytes.NewReader(compilePayload)))
+	var compileOut struct {
+		Render   model.ResumeRenderMeta `json:"render"`
+		SVGPages []string               `json:"svgPages"`
+	}
+	if err := json.Unmarshal(recCompile.Body.Bytes(), &compileOut); err != nil || recCompile.Code != http.StatusOK || len(compileOut.SVGPages) != 1 || !strings.Contains(compileOut.SVGPages[0], "<svg") {
+		t.Fatalf("POST /api/resumes/compile failed: %d err=%v %s", recCompile.Code, err, recCompile.Body.String())
+	}
+
+	// Reorder sections via PUT /api/resumes/{id} and fetch SVG.
+	reordered := createOut.Version.Document
+	if len(reordered.Sections) >= 2 {
+		reordered.Sections[0], reordered.Sections[1] = reordered.Sections[1], reordered.Sections[0]
+	}
+	putPayload, _ := json.Marshal(map[string]any{"document": reordered})
+	recReorder := httptest.NewRecorder()
+	h.ServeHTTP(recReorder, httptest.NewRequest(http.MethodPut, "/api/resumes/"+createOut.Version.ID, bytes.NewReader(putPayload)))
+	if recReorder.Code != http.StatusOK {
+		t.Fatalf("PUT reorder failed: %d %s", recReorder.Code, recReorder.Body.String())
+	}
+	recSVG := httptest.NewRecorder()
+	h.ServeHTTP(recSVG, httptest.NewRequest(http.MethodGet, "/api/resumes/"+createOut.Version.ID+"/svg", nil))
+	var svgOut struct {
+		Pages []string `json:"pages"`
+	}
+	if err := json.Unmarshal(recSVG.Body.Bytes(), &svgOut); err != nil || recSVG.Code != http.StatusOK || len(svgOut.Pages) != 1 || !strings.Contains(svgOut.Pages[0], "<svg") {
+		t.Fatalf("GET /api/resumes/{id}/svg failed: %d err=%v %s", recSVG.Code, err, recSVG.Body.String())
+	}
+
+	// Delete variant.
+	recDelResume := httptest.NewRecorder()
+	h.ServeHTTP(recDelResume, httptest.NewRequest(http.MethodDelete, "/api/resumes/"+createOut.Version.ID, nil))
+	if recDelResume.Code != http.StatusOK {
+		t.Fatalf("DELETE /api/resumes/{id} failed: %d %s", recDelResume.Code, recDelResume.Body.String())
+	}
+
 	// Tailor 1-page US Letter resume + fetch PDF.
 	recTailor := httptest.NewRecorder()
 	h.ServeHTTP(recTailor, httptest.NewRequest(http.MethodPost, "/api/resumes/tailor", strings.NewReader(`{"company":"Vercel","roleTitle":"Systems","jdText":"Go TypeScript AWS"}`)))
@@ -415,14 +473,18 @@ type fakeServerResumeAgent struct {
 	calls int
 }
 
-func (f *fakeServerResumeAgent) Tailor(_ context.Context, req resume.AgentTailorRequest) (resume.AgentTailorPlan, error) {
+func (f *fakeServerResumeAgent) Tailor(_ context.Context, req resume.AgentTailorRequest) (resume.AgentTailorResult, error) {
 	f.calls++
-	return resume.AgentTailorPlan{
-		Label:          "Staff Systems Engineer",
-		HiddenIDs:      []string{"proj-bigboi-v2"},
-		WorkHighlights: map[string][]string{"work-example": {"Built durable Go & TypeScript extraction pipelines."}},
-		Notes:          "Emphasized " + req.Company + " distributed systems experience.",
-		TopicID:        "top-srv-1",
+	doc := resume.PopulateFromPortfolio(req.Master, resume.PopulateOptions{
+		IncludePhone:   false,
+		IncludePrivate: false,
+		IncludeSummary: false,
+	})
+	doc.Header.Label = "Staff Systems Engineer"
+	return resume.AgentTailorResult{
+		Document: doc,
+		Notes:    "Emphasized " + req.Company + " distributed systems experience.",
+		TopicID:  "top-srv-1",
 	}, nil
 }
 

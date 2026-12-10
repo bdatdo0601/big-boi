@@ -8,6 +8,9 @@ import {
   FleetStreamResponseSchema,
   MediaReviewSchema,
   PublishStatusSchema,
+  ResumeDocumentSchema,
+  ResumeRenderMetaSchema,
+  ResumeVersionSchema,
   type PostDocument,
 } from "../src/api/schema.js";
 import { RULE_PRESETS } from "../src/lib/eventRules.js";
@@ -160,5 +163,64 @@ describe("Studio client helpers", () => {
     expect(resp.available).toBe(true);
     expect(resp.observed_categories).toBeUndefined();
     expect(resp.items).toBeUndefined();
+  });
+
+  it("parses two-layer ResumeDocument, ResumeRenderMeta, and ResumeVersion payloads", () => {
+    const doc = ResumeDocumentSchema.parse({
+      schemaVersion: "1.0.0",
+      header: {
+        name: "Sample User",
+        email: "user@example.com",
+        location: "Springfield, IL",
+        links: [{ kind: "github", label: "sampleuser", url: "https://github.com/sampleuser" }],
+      },
+      layout: {
+        paper: "us-letter",
+        density: "auto",
+        fitMode: "auto_density",
+        showHeaderIcons: true,
+      },
+      sections: [
+        {
+          id: "sec-skills",
+          kind: "key_value",
+          title: "Competencies",
+          visible: true,
+          keyValues: [{ id: "sk-1", label: "Languages", values: ["Go", "TypeScript"] }],
+        },
+      ],
+    });
+
+    expect(doc.sections[0]?.kind).toBe("key_value");
+
+    const render = ResumeRenderMetaSchema.parse({
+      pageCount: 1,
+      fitsOnePage: true,
+      fillPercent: 88.5,
+      overflowPt: 0,
+      resolvedDensity: "balanced",
+      sectionHeights: [
+        { id: "sec-skills", title: "Competencies", heightPt: 42.5, startPage: 1, endPage: 1 },
+      ],
+    });
+
+    expect(render.fitsOnePage).toBe(true);
+    expect(render.sectionHeights[0]?.heightPt).toBe(42.5);
+
+    const rv = ResumeVersionSchema.parse({
+      id: "rv-sample",
+      slug: "sample",
+      name: "Sample Resume",
+      visibility: "private",
+      isPublicDefault: false,
+      document: doc,
+      render,
+      pageCount: 1,
+      createdAt: "2026-12-10T00:00:00Z",
+      updatedAt: "2026-12-10T00:00:00Z",
+    });
+
+    expect(rv.visibility).toBe("private");
+    expect(rv.document.header.name).toBe("Sample User");
   });
 });

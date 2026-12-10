@@ -103,35 +103,45 @@ func (r Reference) ToStudioReference() StudioReference {
 
 // StudioResumeVersion mirrors Studio's ResumeVersion JSON payload.
 type StudioResumeVersion struct {
-	ID                string           `json:"id"`
-	Slug              string           `json:"slug"`
-	Name              string           `json:"name"`
-	TargetCompany     string           `json:"targetCompany,omitempty"`
-	RoleTitle         string           `json:"roleTitle,omitempty"`
-	JDText            string           `json:"jdText,omitempty"`
-	Prompt            string           `json:"prompt,omitempty"`
-	TailoringNotes    string           `json:"tailoringNotes,omitempty"`
-	IsPublicDefault   bool             `json:"isPublicDefault"`
-	Overrides         *ResumeOverrides `json:"overrides,omitempty"`
-	HiddenIDs         []string         `json:"hiddenIds,omitempty"`
-	DensityHint       string           `json:"densityHint,omitempty"`
-	BasePortfolioHash string           `json:"basePortfolioHash"`
-	Resume            PublicPortfolio  `json:"resume"`
-	PDFAssetKey       string           `json:"pdfAssetKey,omitempty"`
-	PageCount         int              `json:"pageCount"`
-	CreatedAt         string           `json:"createdAt"`
-	UpdatedAt         string           `json:"updatedAt"`
+	ID                string            `json:"id"`
+	Slug              string            `json:"slug"`
+	Name              string            `json:"name"`
+	TargetCompany     string            `json:"targetCompany,omitempty"`
+	RoleTitle         string            `json:"roleTitle,omitempty"`
+	JDText            string            `json:"jdText,omitempty"`
+	Prompt            string            `json:"prompt,omitempty"`
+	TailoringNotes    string            `json:"tailoringNotes,omitempty"`
+	Visibility        string            `json:"visibility"`
+	IsPublicDefault   bool              `json:"isPublicDefault"`
+	Document          ResumeDocument    `json:"document"`
+	Render            *ResumeRenderMeta `json:"render,omitempty"`
+	BasePortfolioHash string            `json:"basePortfolioHash"`
+	PDFAssetKey       string            `json:"pdfAssetKey,omitempty"`
+	PageCount         int               `json:"pageCount"`
+	CreatedAt         string            `json:"createdAt"`
+	UpdatedAt         string            `json:"updatedAt"`
 }
 
-// ToStudioResumeVersion converts a ResumeVariant + resolved PublicPortfolio into Studio's shape.
-func (rv ResumeVariant) ToStudioResumeVersion(fallback PublicPortfolio) StudioResumeVersion {
-	resolved := fallback
-	if rv.Resume != nil {
-		resolved = *rv.Resume
+// ToStudioResumeVersion converts a ResumeVariant + resolved ResumeDocument into Studio's shape.
+func (rv ResumeVariant) ToStudioResumeVersion(resolved ResumeDocument) StudioResumeVersion {
+	vis := rv.Visibility
+	if vis != "public" {
+		if rv.IsPublicDefault {
+			vis = "public"
+		} else {
+			vis = "private"
+		}
 	}
 	pages := rv.PageCount
+	if rv.Render != nil && rv.Render.PageCount > 0 {
+		pages = rv.Render.PageCount
+	}
 	if pages < 1 {
 		pages = 1
+	}
+	pdfKey := rv.PDFAssetKey
+	if pdfKey == "" && rv.Render != nil {
+		pdfKey = rv.Render.PDFAssetKey
 	}
 	created := nonEmptyOr(rv.CreatedAt, rv.UpdatedAt)
 	return StudioResumeVersion{
@@ -143,13 +153,12 @@ func (rv ResumeVariant) ToStudioResumeVersion(fallback PublicPortfolio) StudioRe
 		JDText:            rv.JobDescription,
 		Prompt:            rv.Prompt,
 		TailoringNotes:    rv.TailoringNotes,
+		Visibility:        vis,
 		IsPublicDefault:   rv.IsPublicDefault,
-		Overrides:         rv.Overrides,
-		HiddenIDs:         rv.HiddenIDs,
-		DensityHint:       nonEmptyOr(rv.DensityHint, "auto"),
+		Document:          NormalizeDocument(resolved),
+		Render:            rv.Render,
 		BasePortfolioHash: nonEmptyOr(rv.BasePortfolioHash, "base"),
-		Resume:            resolved,
-		PDFAssetKey:       rv.PDFAssetKey,
+		PDFAssetKey:       pdfKey,
 		PageCount:         pages,
 		CreatedAt:         created,
 		UpdatedAt:         rv.UpdatedAt,

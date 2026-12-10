@@ -28,11 +28,12 @@ Use `mcp__big-boi__bigboi_*` tools when Dat asks to save reading material, searc
   2. Call `mcp__big-boi__bigboi_upsert_post({ title, kind: "article", summary, tags, body, published: false })`.
   3. Share the Studio editor link (`https://bigboi.fleet.datbdo.com`).
 - **"Tailor a 1-page US Letter resume for this job description / recruiter email"**:
-  1. Call `mcp__big-boi__bigboi_get_portfolio()` and `mcp__big-boi__bigboi_search({ query: "<company or role skills>" })`.
-  2. Review the full portfolio, decide which details to emphasize, remove unnecessary or low-relevance entries via `hidden_ids`, and tighten bullet wording via `overrides` (`workHighlights`, `projectHighlights`, `workOrder`, `projectOrder`, `skillOrder`, `summary`, `label`).
-  3. Save the tailored configuration via `mcp__big-boi__bigboi_upsert_resume_variant` (including concise `tailoringNotes` on what was kept and removed).
-  4. Call `mcp__big-boi__bigboi_render_resume_pdf({ variantId, density_hint: "auto" })` to compile the guaranteed 1-page US Letter PDF (`8.5" × 11"`).
-  5. Return the generated `slug`, `pageCount` (guaranteed 1 US Letter page), `pdfPath`, and Studio link.
+  1. Call `mcp__big-boi__bigboi_get_portfolio()` (and optionally `mcp__big-boi__bigboi_search({ query: "<company or role skills>" })` plus `mcp__big-boi__bigboi_seed_resume_document()` to get a baseline compact `ResumeDocument`).
+  2. Author the tailored `ResumeDocument` (Layer 2): order `sections[]` for the target role, rewrite or tighten bullets using verified `evidence[]` metrics, and add or remove custom items (`sourceRef` omitted on assistant-authored entries). Keep the header compact (omit `header.label` and `summary` unless asked).
+  3. Save the variant via `mcp__big-boi__bigboi_upsert_resume_variant({ name, targetCompany, roleTitle, job_description, tailoringNotes, visibility: "private", document })`.
+  4. Compile deterministically via `mcp__big-boi__bigboi_compile_resume_pdf({ variantId })` (Layer 1) and inspect `{ fitsOnePage, pageCount, fillPercent, overflowPt, sectionHeights }`.
+  5. If `fitsOnePage` is `false`, tighten verbose bullets or drop low-signal items using `overflowPt` and `sectionHeights`, update via `bigboi_upsert_resume_variant`, and recompile until `fitsOnePage: true`.
+  6. Return `slug`, `pageCount`, `fillPercent`, `pdfPath`, and Studio link.
 - **"Publish the site"**:
   Verify Dat explicitly confirmed in this turn, then call `mcp__big-boi__bigboi_publish_site({ confirmPublic: true })`.
 - **"Review or curate incoming events / configure event rules"**:

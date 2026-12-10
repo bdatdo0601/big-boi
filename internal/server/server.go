@@ -726,10 +726,6 @@ func NewHandler(cfg Config) http.Handler {
 
 	mux.HandleFunc("GET /api/resumes", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		mp, _, _ := cfg.Repo.GetPortfolio(r.Context())
-		var fallback model.PublicPortfolio
-		if mp != nil {
-			fallback = model.ToPublicPortfolio(*mp)
-		}
 		variants, err := cfg.Repo.ListResumeVariants(r.Context())
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -737,9 +733,131 @@ func NewHandler(cfg Config) http.Handler {
 		}
 		out := make([]model.StudioResumeVersion, 0, len(variants))
 		for _, rv := range variants {
-			out = append(out, rv.ToStudioResumeVersion(fallback))
+			doc := resume.DocumentFromVariant(mp, rv)
+			out = append(out, rv.ToStudioResumeVersion(doc))
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"resumes": out})
+	}))
+
+	mux.HandleFunc("POST /api/resumes", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Name            string                `json:"name"`
+			TargetCompany   string                `json:"targetCompany"`
+			RoleTitle       string                `json:"roleTitle"`
+			Visibility      string                `json:"visibility"`
+			IsPublicDefault bool                  `json:"isPublicDefault"`
+			Document        *model.ResumeDocument `json:"document"`
+			SectionOrder    []string              `json:"sectionOrder"`
+			IncludePhone    bool                  `json:"includePhone"`
+			IncludeSummary  bool                  `json:"includeSummary"`
+			IncludePrivate  bool                  `json:"includePrivate"`
+			Density         string                `json:"density"`
+			FitMode         string                `json:"fitMode"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 2<<20)).Decode(&in); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request JSON"})
+			return
+		}
+		mp, baseHash, err := cfg.Repo.GetPortfolio(r.Context())
+		if err != nil || mp == nil {
+			if in.Document == nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Initialize master portfolio or provide a document"})
+				return
+			}
+		}
+
+		nowISO := time.Now().UTC().Format(time.RFC3339)
+		id := "rv-" + randHex(6)
+		name := strings.TrimSpace(in.Name)
+		if name == "" {
+			name = strings.TrimSpace(in.TargetCompany + " " + in.RoleTitle)
+		}
+		if name == "" {
+			name = "Resume " + id
+		}
+		vis := normalizeResumeVisibility(in.Visibility, in.IsPublicDefault)
+		isPublic := vis == "public" || in.IsPublicDefault
+
+		var doc model.ResumeDocument
+		if in.Document != nil {
+			doc = model.NormalizeDocument(*in.Document)
+		} else {
+			doc = resume.PopulateFromPortfolio(*mp, resume.PopulateOptions{
+				IncludePhone:   in.IncludePhone && !isPublic,
+				IncludePrivate: in.IncludePrivate && !isPublic,
+				IncludeSummary: in.IncludeSummary,
+				SectionOrder:   in.SectionOrder,
+				Density:        in.Density,
+				FitMode:        in.FitMode,
+			})
+		}
+		if isPublic {
+			doc = model.SanitizeDocumentForPublic(doc)
+		}
+
+		compiled, cErr := resume.CompileDocument(r.Context(), doc, cfg.TypstRunner)
+		if cErr != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": cErr.Error()})
+			return
+		}
+
+		variant := model.ResumeVariant{
+			ID:                id,
+			Slug:              content.Slugify(name + "-" + id),
+			Name:              name,
+			TargetCompany:     in.TargetCompany,
+			RoleTitle:         in.RoleTitle,
+			Visibility:        vis,
+			IsPublicDefault:   in.IsPublicDefault,
+			BasePortfolioHash: baseHash,
+			CreatedAt:         nowISO,
+			UpdatedAt:         nowISO,
+		}
+		saved, dto, pErr := persistCompiledResume(r.Context(), cfg.Repo, mediaStore, variant, doc, compiled, nowISO)
+		if pErr != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": pErr.Error()})
+			return
+		}
+		b, _ := json.Marshal(dto)
+		broker.Publish("resume.generated", string(b))
+		if saved.IsPublicDefault || saved.Visibility == "public" {
+			schedulePublish("resume.updated")
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"version": dto})
+	}))
+
+	mux.HandleFunc("POST /api/resumes/compile", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Document model.ResumeDocument `json:"document"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 2<<20)).Decode(&in); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request JSON"})
+			return
+		}
+		doc := model.NormalizeDocument(in.Document)
+		compiled, err := resume.CompileDocumentWithOptions(r.Context(), doc, resume.CompileOptions{IncludeSVG: true}, cfg.TypstRunner)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		svgPages := make([]string, 0, len(compiled.SVGPages))
+		for _, p := range compiled.SVGPages {
+			svgPages = append(svgPages, string(p))
+		}
+		meta := model.ResumeRenderMeta{
+			PageCount:       compiled.PageCount,
+			FitsOnePage:     compiled.FitsOnePage,
+			FillPercent:     compiled.FillPercent,
+			OverflowPt:      compiled.OverflowPt,
+			ResolvedDensity: compiled.Density.Name,
+			SectionHeights:  compiled.SectionHeights,
+			DocumentHash:    compiled.DocumentHash,
+			RenderedAt:      time.Now().UTC().Format(time.RFC3339),
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"render":   meta,
+			"svgPages": svgPages,
+		})
 	}))
 
 	mux.HandleFunc("POST /api/resumes/tailor", requireAuth(func(w http.ResponseWriter, r *http.Request) {
@@ -750,10 +868,12 @@ func NewHandler(cfg Config) http.Handler {
 			Company         string                 `json:"company"`
 			RoleTitle       string                 `json:"roleTitle"`
 			Prompt          string                 `json:"prompt"`
+			Visibility      string                 `json:"visibility"`
 			IsPublicDefault bool                   `json:"isPublicDefault"`
 			DensityHint     string                 `json:"densityHint"`
 			HiddenIDs       []string               `json:"hiddenIds"`
 			Overrides       *model.ResumeOverrides `json:"overrides"`
+			Document        *model.ResumeDocument  `json:"document"`
 			UseAgent        *bool                  `json:"useAgent"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 2<<20)).Decode(&in); err != nil {
@@ -764,8 +884,8 @@ func NewHandler(cfg Config) http.Handler {
 		if jd == "" {
 			jd = strings.TrimSpace(in.JobDescription)
 		}
-		if jd == "" && strings.TrimSpace(in.Prompt) == "" && strings.TrimSpace(in.RoleTitle) == "" && strings.TrimSpace(in.Company) == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Provide a job description, prompt, company, or roleTitle"})
+		if jd == "" && strings.TrimSpace(in.Prompt) == "" && strings.TrimSpace(in.RoleTitle) == "" && strings.TrimSpace(in.Company) == "" && in.Document == nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Provide a job description, prompt, company, roleTitle, or document"})
 			return
 		}
 		mp, baseHash, err := cfg.Repo.GetPortfolio(r.Context())
@@ -782,6 +902,7 @@ func NewHandler(cfg Config) http.Handler {
 		if name == "" {
 			name = "Tailored " + id
 		}
+		vis := normalizeResumeVisibility(in.Visibility, in.IsPublicDefault)
 		variant := model.ResumeVariant{
 			ID:                id,
 			Slug:              content.Slugify(strings.TrimSpace(in.Company + "-" + in.RoleTitle + "-" + id)),
@@ -790,7 +911,9 @@ func NewHandler(cfg Config) http.Handler {
 			RoleTitle:         in.RoleTitle,
 			JobDescription:    jd,
 			Prompt:            in.Prompt,
+			Visibility:        vis,
 			IsPublicDefault:   in.IsPublicDefault,
+			Document:          in.Document,
 			Overrides:         in.Overrides,
 			HiddenIDs:         in.HiddenIDs,
 			DensityHint:       in.DensityHint,
@@ -807,56 +930,20 @@ func NewHandler(cfg Config) http.Handler {
 			packCtx, cancel = context.WithTimeout(r.Context(), 120*time.Second)
 			defer cancel()
 		}
-		outcome, err := resume.TailorAndPackSinglePage(packCtx, *mp, variant, agent, cfg.TypstRunner)
+		outcome, err := resume.TailorAndCompile(packCtx, *mp, variant, agent, cfg.TypstRunner)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		variant = outcome.Variant
-		compiled := outcome.Compiled
-		storedPDF, sErr := mediaStore.Put(r.Context(), media.PutInput{
-			Category:    media.CategoryResumes,
-			Visibility:  "private",
-			VariantID:   id,
-			Ext:         ".pdf",
-			ContentType: "application/pdf",
-			Data:        compiled.PDFBytes,
-		})
-		if sErr != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": sErr.Error()})
+		doc := resume.DocumentFromVariant(mp, outcome.Variant)
+		saved, dto, pErr := persistCompiledResume(r.Context(), cfg.Repo, mediaStore, outcome.Variant, doc, outcome.Compiled, nowISO)
+		if pErr != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": pErr.Error()})
 			return
 		}
-		assetKey := "asset://resume-" + id + ".pdf"
-		vis := "private"
-		if in.IsPublicDefault {
-			vis = "public"
-		}
-		if _, err := cfg.Repo.SaveArtifact(r.Context(), model.Artifact{
-			ID:         "resume-" + id,
-			AssetKey:   assetKey,
-			Kind:       "pdf",
-			Title:      name,
-			FilePath:   storedPDF.LocalPath,
-			StorageKey: storedPDF.StorageKey,
-			MimeType:   "application/pdf",
-			Visibility: vis,
-			CreatedAt:  nowISO,
-		}); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-		variant.Resume = &compiled.FittedResume
-		variant.PDFAssetKey = assetKey
-		variant.PageCount = compiled.PageCount
-		saved, err := cfg.Repo.UpsertResumeVariant(r.Context(), variant)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-		dto := saved.ToStudioResumeVersion(compiled.FittedResume)
 		b, _ := json.Marshal(dto)
 		broker.Publish("resume.generated", string(b))
-		if saved.IsPublicDefault {
+		if saved.IsPublicDefault || saved.Visibility == "public" {
 			schedulePublish("resume.default_updated")
 		}
 		resp := map[string]any{
@@ -879,18 +966,23 @@ func NewHandler(cfg Config) http.Handler {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "Resume version not found"})
 			return
 		}
-		wasPublicDefault := existing.IsPublicDefault
+		wasPublic := existing.IsPublicDefault || existing.Visibility == "public"
 		var in struct {
-			Name            *string                `json:"name"`
-			TargetCompany   *string                `json:"targetCompany"`
-			RoleTitle       *string                `json:"roleTitle"`
-			JDText          *string                `json:"jdText"`
-			Prompt          *string                `json:"prompt"`
-			IsPublicDefault *bool                  `json:"isPublicDefault"`
-			DensityHint     *string                `json:"densityHint"`
-			HiddenIDs       []string               `json:"hiddenIds"`
-			Overrides       *model.ResumeOverrides `json:"overrides"`
-			UseAgent        bool                   `json:"useAgent"`
+			Name              *string                `json:"name"`
+			TargetCompany     *string                `json:"targetCompany"`
+			RoleTitle         *string                `json:"roleTitle"`
+			JDText            *string                `json:"jdText"`
+			Prompt            *string                `json:"prompt"`
+			TailoringNotes    *string                `json:"tailoringNotes"`
+			Visibility        *string                `json:"visibility"`
+			IsPublicDefault   *bool                  `json:"isPublicDefault"`
+			DensityHint       *string                `json:"densityHint"`
+			HiddenIDs         []string               `json:"hiddenIds"`
+			Overrides         *model.ResumeOverrides `json:"overrides"`
+			Document          *model.ResumeDocument  `json:"document"`
+			SyncFromPortfolio bool                   `json:"syncFromPortfolio"`
+			IncludePhone      *bool                  `json:"includePhone"`
+			UseAgent          bool                   `json:"useAgent"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 2<<20)).Decode(&in); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
@@ -911,8 +1003,16 @@ func NewHandler(cfg Config) http.Handler {
 		if in.Prompt != nil {
 			existing.Prompt = *in.Prompt
 		}
+		if in.TailoringNotes != nil {
+			existing.TailoringNotes = *in.TailoringNotes
+		}
 		if in.IsPublicDefault != nil {
 			existing.IsPublicDefault = *in.IsPublicDefault
+		}
+		if in.Visibility != nil {
+			existing.Visibility = normalizeResumeVisibility(*in.Visibility, existing.IsPublicDefault)
+		} else if existing.IsPublicDefault {
+			existing.Visibility = "public"
 		}
 		if in.DensityHint != nil {
 			existing.DensityHint = *in.DensityHint
@@ -923,76 +1023,65 @@ func NewHandler(cfg Config) http.Handler {
 		if in.Overrides != nil {
 			existing.Overrides = in.Overrides
 		}
+		if in.Document != nil {
+			norm := model.NormalizeDocument(*in.Document)
+			existing.Document = &norm
+		}
 		nowISO := time.Now().UTC().Format(time.RFC3339)
 		existing.UpdatedAt = nowISO
 
+		mp, baseHash, _ := cfg.Repo.GetPortfolio(r.Context())
+		if baseHash != "" {
+			existing.BasePortfolioHash = baseHash
+		}
+		doc := resume.DocumentFromVariant(mp, *existing)
+		isPublic := existing.Visibility == "public" || existing.IsPublicDefault
+		if in.SyncFromPortfolio && mp != nil {
+			includePhone := !isPublic
+			if in.IncludePhone != nil {
+				includePhone = *in.IncludePhone && !isPublic
+			}
+			doc = resume.SyncDocumentFromPortfolio(doc, *mp, includePhone, !isPublic)
+			existing.Document = &doc
+		}
+		if isPublic {
+			doc = model.SanitizeDocumentForPublic(doc)
+			existing.Document = &doc
+		}
+
 		usedAgent := false
 		agentWarning := ""
-		mp, baseHash, _ := cfg.Repo.GetPortfolio(r.Context())
-		if mp != nil {
-			var agent resume.TailorAgent
-			packCtx := r.Context()
-			if in.UseAgent && cfg.ResumeAgent != nil {
-				agent = cfg.ResumeAgent
-				var cancel context.CancelFunc
-				packCtx, cancel = context.WithTimeout(r.Context(), 120*time.Second)
-				defer cancel()
-			}
-			outcome, cErr := resume.TailorAndPackSinglePage(packCtx, *mp, *existing, agent, cfg.TypstRunner)
+		var compiled resume.CompileResult
+		if in.UseAgent && cfg.ResumeAgent != nil && mp != nil {
+			packCtx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
+			defer cancel()
+			outcome, cErr := resume.TailorAndCompile(packCtx, *mp, *existing, cfg.ResumeAgent, cfg.TypstRunner)
 			if cErr != nil {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": cErr.Error()})
 				return
 			}
 			*existing = outcome.Variant
-			compiled := outcome.Compiled
+			doc = resume.DocumentFromVariant(mp, *existing)
+			compiled = outcome.Compiled
 			usedAgent = outcome.UsedAgent
 			agentWarning = outcome.AgentWarning
-			storedPDF, sErr := mediaStore.Put(r.Context(), media.PutInput{
-				Category:    media.CategoryResumes,
-				Visibility:  "private",
-				VariantID:   existing.ID,
-				Ext:         ".pdf",
-				ContentType: "application/pdf",
-				Data:        compiled.PDFBytes,
-			})
-			if sErr != nil {
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": sErr.Error()})
+		} else {
+			var cErr error
+			compiled, cErr = resume.CompileDocument(r.Context(), doc, cfg.TypstRunner)
+			if cErr != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": cErr.Error()})
 				return
 			}
-			assetKey := "asset://resume-" + existing.ID + ".pdf"
-			vis := "private"
-			if existing.IsPublicDefault {
-				vis = "public"
-			}
-			_, _ = cfg.Repo.SaveArtifact(r.Context(), model.Artifact{
-				ID:         "resume-" + existing.ID,
-				AssetKey:   assetKey,
-				Kind:       "pdf",
-				Title:      existing.Name,
-				FilePath:   storedPDF.LocalPath,
-				StorageKey: storedPDF.StorageKey,
-				MimeType:   "application/pdf",
-				Visibility: vis,
-				CreatedAt:  nowISO,
-			})
-			existing.BasePortfolioHash = baseHash
-			existing.Resume = &compiled.FittedResume
-			existing.PDFAssetKey = assetKey
-			existing.PageCount = compiled.PageCount
 		}
-		saved, err := cfg.Repo.UpsertResumeVariant(r.Context(), *existing)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+
+		saved, dto, pErr := persistCompiledResume(r.Context(), cfg.Repo, mediaStore, *existing, doc, compiled, nowISO)
+		if pErr != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": pErr.Error()})
 			return
 		}
-		var fallback model.PublicPortfolio
-		if mp != nil {
-			fallback = model.ToPublicPortfolio(*mp)
-		}
-		dto := saved.ToStudioResumeVersion(fallback)
 		b, _ := json.Marshal(dto)
 		broker.Publish("resume.generated", string(b))
-		if wasPublicDefault || saved.IsPublicDefault {
+		if wasPublic || saved.IsPublicDefault || saved.Visibility == "public" {
 			schedulePublish("resume.default_updated")
 		}
 		resp := map[string]any{
@@ -1005,20 +1094,75 @@ func NewHandler(cfg Config) http.Handler {
 		writeJSON(w, http.StatusOK, resp)
 	}))
 
+	mux.HandleFunc("DELETE /api/resumes/{id}", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		existing, err := cfg.Repo.GetResumeVariant(r.Context(), r.PathValue("id"))
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if existing == nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "Resume version not found"})
+			return
+		}
+		if err := cfg.Repo.DeleteResumeVariant(r.Context(), existing.ID); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if existing.IsPublicDefault || existing.Visibility == "public" {
+			schedulePublish("resume.deleted")
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": existing.ID})
+	}))
+
+	mux.HandleFunc("GET /api/resumes/{id}/svg", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		rv, err := cfg.Repo.GetResumeVariant(r.Context(), r.PathValue("id"))
+		if err != nil || rv == nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "Resume version not found"})
+			return
+		}
+		mp, _, _ := cfg.Repo.GetPortfolio(r.Context())
+		doc := resume.DocumentFromVariant(mp, *rv)
+		if rv.Visibility == "public" || rv.IsPublicDefault {
+			doc = model.SanitizeDocumentForPublic(doc)
+		}
+		compiled, cErr := resume.CompileDocumentWithOptions(r.Context(), doc, resume.CompileOptions{IncludeSVG: true}, cfg.TypstRunner)
+		if cErr != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": cErr.Error()})
+			return
+		}
+		pages := make([]string, 0, len(compiled.SVGPages))
+		for _, p := range compiled.SVGPages {
+			pages = append(pages, string(p))
+		}
+		renderMeta := model.ResumeRenderMeta{
+			PDFAssetKey:     rv.PDFAssetKey,
+			PageCount:       compiled.PageCount,
+			FitsOnePage:     compiled.FitsOnePage,
+			FillPercent:     compiled.FillPercent,
+			OverflowPt:      compiled.OverflowPt,
+			ResolvedDensity: compiled.Density.Name,
+			SectionHeights:  compiled.SectionHeights,
+			DocumentHash:    compiled.DocumentHash,
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"pages":  pages,
+			"render": renderMeta,
+		})
+	}))
+
 	mux.HandleFunc("GET /api/resumes/{id}/html", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		rv, err := cfg.Repo.GetResumeVariant(r.Context(), r.PathValue("id"))
 		if err != nil || rv == nil {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "Resume version not found"})
 			return
 		}
-		var pub model.PublicPortfolio
-		if rv.Resume != nil {
-			pub = *rv.Resume
-		} else if mp, _, _ := cfg.Repo.GetPortfolio(r.Context()); mp != nil {
-			pub = resume.MergeVariant(*mp, *rv)
+		mp, _, _ := cfg.Repo.GetPortfolio(r.Context())
+		doc := resume.DocumentFromVariant(mp, *rv)
+		if rv.Visibility == "public" || rv.IsPublicDefault {
+			doc = model.SanitizeDocumentForPublic(doc)
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = io.WriteString(w, resume.RenderResumeHTML(pub))
+		_, _ = io.WriteString(w, resume.RenderDocumentHTML(doc))
 	}))
 
 	mux.HandleFunc("GET /api/resumes/{id}/pdf", requireAuth(func(w http.ResponseWriter, r *http.Request) {
@@ -1035,12 +1179,12 @@ func NewHandler(cfg Config) http.Handler {
 		}
 		if len(pdfBytes) == 0 {
 			mp, _, _ := cfg.Repo.GetPortfolio(r.Context())
-			if mp == nil {
+			doc := resume.DocumentFromVariant(mp, *rv)
+			if doc.Header.Name == "" && len(doc.Sections) == 0 {
 				writeJSON(w, http.StatusNotFound, map[string]string{"error": "Resume PDF not available"})
 				return
 			}
-			merged := resume.MergeVariant(*mp, *rv)
-			compiled, cErr := resume.PackSinglePageUSLetter(r.Context(), merged, rv.DensityHint, cfg.TypstRunner)
+			compiled, cErr := resume.CompileDocument(r.Context(), doc, cfg.TypstRunner)
 			if cErr != nil {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": cErr.Error()})
 				return
@@ -3127,4 +3271,76 @@ func safeFileExt(filename, mimeType string) string {
 	default:
 		return ".bin"
 	}
+}
+
+func normalizeResumeVisibility(vis string, isPublicDefault bool) string {
+	if isPublicDefault || strings.EqualFold(strings.TrimSpace(vis), "public") {
+		return "public"
+	}
+	return "private"
+}
+
+func persistCompiledResume(
+	ctx context.Context,
+	repo *store.Repository,
+	mediaStore media.ObjectStore,
+	variant model.ResumeVariant,
+	doc model.ResumeDocument,
+	compiled resume.CompileResult,
+	nowISO string,
+) (model.ResumeVariant, model.StudioResumeVersion, error) {
+	storedPDF, err := mediaStore.Put(ctx, media.PutInput{
+		Category:    media.CategoryResumes,
+		Visibility:  "private",
+		VariantID:   variant.ID,
+		Ext:         ".pdf",
+		ContentType: "application/pdf",
+		Data:        compiled.PDFBytes,
+	})
+	if err != nil {
+		return model.ResumeVariant{}, model.StudioResumeVersion{}, err
+	}
+	assetKey := "asset://resume-" + variant.ID + ".pdf"
+	artVis := "private"
+	if variant.IsPublicDefault || variant.Visibility == "public" {
+		artVis = "public"
+	}
+	if _, err := repo.SaveArtifact(ctx, model.Artifact{
+		ID:         "resume-" + variant.ID,
+		AssetKey:   assetKey,
+		Kind:       "pdf",
+		Title:      variant.Name,
+		FilePath:   storedPDF.LocalPath,
+		StorageKey: storedPDF.StorageKey,
+		MimeType:   "application/pdf",
+		Visibility: artVis,
+		CreatedAt:  nowISO,
+	}); err != nil {
+		return model.ResumeVariant{}, model.StudioResumeVersion{}, err
+	}
+
+	normDoc := model.NormalizeDocument(doc)
+	variant.Visibility = normalizeResumeVisibility(variant.Visibility, variant.IsPublicDefault)
+	variant.Document = &normDoc
+	variant.PDFAssetKey = assetKey
+	variant.PageCount = compiled.PageCount
+	variant.DensityHint = compiled.Density.Name
+	variant.Render = &model.ResumeRenderMeta{
+		PDFAssetKey:     assetKey,
+		PageCount:       compiled.PageCount,
+		FitsOnePage:     compiled.FitsOnePage,
+		FillPercent:     compiled.FillPercent,
+		OverflowPt:      compiled.OverflowPt,
+		ResolvedDensity: compiled.Density.Name,
+		SectionHeights:  compiled.SectionHeights,
+		DocumentHash:    compiled.DocumentHash,
+		RenderedAt:      nowISO,
+	}
+	variant.UpdatedAt = nowISO
+
+	saved, err := repo.UpsertResumeVariant(ctx, variant)
+	if err != nil {
+		return model.ResumeVariant{}, model.StudioResumeVersion{}, err
+	}
+	return saved, saved.ToStudioResumeVersion(normDoc), nil
 }

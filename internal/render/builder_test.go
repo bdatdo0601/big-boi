@@ -259,6 +259,84 @@ func TestBuilderCachesResumePDFAndDeterministicNoOpAcrossNow(t *testing.T) {
 	}
 }
 
+func TestBuilderSkipsPrivateVariantPDFsAndRespectsSectionOrder(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	if err := store.SeedLocalStoreIfEmpty(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+
+	tmpDir := t.TempDir()
+	privPDF := filepath.Join(tmpDir, "private.pdf")
+	pubPDF := filepath.Join(tmpDir, "public.pdf")
+	_ = os.WriteFile(privPDF, []byte("%PDF-1.4\n%private\n"), 0o644)
+	_ = os.WriteFile(pubPDF, []byte("%PDF-1.4\n%public\n"), 0o644)
+
+	_, _ = repo.SaveArtifact(ctx, model.Artifact{
+		ID: "resume-priv", AssetKey: "asset://resume-priv.pdf", Kind: "pdf", Title: "Private",
+		FilePath: privPDF, MimeType: "application/pdf", Visibility: "private", CreatedAt: "2026-12-10T00:00:00Z",
+	})
+	_, _ = repo.SaveArtifact(ctx, model.Artifact{
+		ID: "resume-pub", AssetKey: "asset://resume-pub.pdf", Kind: "pdf", Title: "Public",
+		FilePath: pubPDF, MimeType: "application/pdf", Visibility: "public", CreatedAt: "2026-12-10T00:00:00Z",
+	})
+
+	_, _ = repo.UpsertResumeVariant(ctx, model.ResumeVariant{
+		ID: "rv-priv", Slug: "secret-company", Name: "Secret Company", Visibility: "private",
+		PDFAssetKey: "asset://resume-priv.pdf", PageCount: 1, UpdatedAt: "2026-12-10T00:00:00Z",
+	})
+	_, _ = repo.UpsertResumeVariant(ctx, model.ResumeVariant{
+		ID: "rv-pub", Slug: "public-custom", Name: "Public Custom", Visibility: "public",
+		IsPublicDefault: true, PDFAssetKey: "asset://resume-pub.pdf", PageCount: 1,
+		Document: &model.ResumeDocument{
+			SchemaVersion: "1.0.0",
+			Header:        model.ResumeHeader{Name: "Sample User", Email: "user@example.com", Phone: "555-LEAK"},
+			Layout:        model.ResumeLayout{Paper: "us-letter"},
+			Sections: []model.ResumeSection{
+				{ID: "sec-edu", Kind: "education", Title: "Education", Visible: true, Education: []model.ResumeEducationItem{{Institution: "State U", StudyType: "B.S.", Area: "CS"}}},
+				{ID: "sec-work", Kind: "entries", Title: "Experience", Visible: true, Entries: []model.ResumeEntryItem{{Title: "Engineer", Subtitle: "Acme"}}},
+			},
+		},
+		UpdatedAt: "2026-12-10T00:00:00Z",
+	})
+
+	outDir := filepath.Join(tmpDir, "site")
+	builder := NewBuilder(repo)
+	if _, err := builder.Build(ctx, BuildOptions{
+		OutDir:   outDir,
+		CacheDir: filepath.Join(tmpDir, "cache"),
+		Now:      time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("Build failed: %v", err)
+	}
+
+	if _, err := os.Stat(filepath.Join(outDir, "resume/secret-company.pdf")); !os.IsNotExist(err) {
+		t.Fatalf("private variant PDF should NOT be exported publicly, err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(outDir, "resume/public-custom.pdf")); err != nil {
+		t.Fatalf("expected public variant PDF exported: %v", err)
+	}
+
+	resumeHTML, err := os.ReadFile(filepath.Join(outDir, "resume/index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	htmlStr := string(resumeHTML)
+	if strings.Contains(htmlStr, "555-LEAK") {
+		t.Fatalf("phone leaked into public /resume/index.html")
+	}
+	eduPos := strings.Index(htmlStr, ">EDUCATION<")
+	expPos := strings.Index(htmlStr, ">EXPERIENCE<")
+	if eduPos < 0 || expPos < 0 || eduPos > expPos {
+		t.Fatalf("expected EDUCATION before EXPERIENCE in /resume/index.html, edu=%d exp=%d", eduPos, expPos)
+	}
+}
+
 func TestBuilderEmitsGalleryJSONAndUploadedAndLegacyPhotos(t *testing.T) {
 	ctx := context.Background()
 	st, err := store.OpenLocalStore(":memory:")

@@ -114,6 +114,7 @@ type embedSchemaLoader struct {
 
 func (l embedSchemaLoader) Load(rawURL string) (any, error) {
 	name := strings.TrimPrefix(rawURL, "embed://schemas/")
+	name = strings.TrimPrefix(name, "https://big-boi.local/schemas/")
 	raw, err := fs.ReadFile(l.fsys, name)
 	if err != nil {
 		return nil, fmt.Errorf("read embedded schema %q: %w", rawURL, err)
