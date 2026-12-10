@@ -2,9 +2,17 @@ import { animated, to, useSpring } from "@react-spring/web";
 import { useDrag } from "@use-gesture/react";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { z } from "zod";
 
 import { useGlobalAnimation } from "../lib/animation.js";
 import type { GalleryPhoto } from "../lib/content.js";
+
+const GalleryPhotoListSchema = z.array(
+  z.object({
+    key: z.string(),
+    url: z.string(),
+  }),
+);
 
 export interface PhotoGalleryProps {
   readonly photos: readonly GalleryPhoto[];
@@ -128,10 +136,45 @@ function DraggableGalleryImage(props: DraggableGalleryImageProps) {
 
 export function PhotoGallery(props: PhotoGalleryProps) {
   const animate = useGlobalAnimation();
+  const [photos, setPhotos] = useState<readonly GalleryPhoto[]>(props.photos);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const colCount = useColumnCount();
 
-  if (props.photos.length === 0) {
+  useEffect(() => {
+    setPhotos(props.photos);
+
+    if (props.photos.length > 0) {
+      return undefined;
+    }
+
+    let cancelled = false;
+
+    const loadFallbackGallery = async (): Promise<void> => {
+      try {
+        const res = await fetch("/data/gallery.json");
+
+        if (!res.ok) {
+          return;
+        }
+
+        const parsed = GalleryPhotoListSchema.safeParse(await res.json());
+
+        if (!cancelled && parsed.success && parsed.data.length > 0) {
+          setPhotos(parsed.data);
+        }
+      } catch (error) {
+        console.debug("Failed loading fallback gallery photos", error);
+      }
+    };
+
+    void loadFallbackGallery();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [props.photos]);
+
+  if (photos.length === 0) {
     return (
       <div className="rounded-lg border border-border bg-card p-6 text-center text-sm text-muted-foreground">
         No gallery memories uploaded yet.
@@ -139,17 +182,15 @@ export function PhotoGallery(props: PhotoGalleryProps) {
     );
   }
 
-  const columns = distributeToColumns(props.photos, colCount);
-  const activePhoto = activeIndex !== null ? props.photos[activeIndex] : undefined;
+  const columns = distributeToColumns(photos, colCount);
+  const activePhoto = activeIndex !== null ? photos[activeIndex] : undefined;
 
   function showNext(): void {
-    setActiveIndex((prev) => (prev === null ? 0 : (prev + 1) % props.photos.length));
+    setActiveIndex((prev) => (prev === null ? 0 : (prev + 1) % photos.length));
   }
 
   function showPrev(): void {
-    setActiveIndex((prev) =>
-      prev === null ? 0 : (prev - 1 + props.photos.length) % props.photos.length,
-    );
+    setActiveIndex((prev) => (prev === null ? 0 : (prev - 1 + photos.length) % photos.length));
   }
 
   return (
@@ -183,7 +224,7 @@ export function PhotoGallery(props: PhotoGalleryProps) {
           >
             <div className="flex w-full items-center justify-between text-xs text-muted-foreground">
               <span>
-                {activePhoto.key} ({String(activeIndex + 1)} / {String(props.photos.length)})
+                {activePhoto.key} ({String(activeIndex + 1)} / {String(photos.length)})
               </span>
               <button
                 type="button"

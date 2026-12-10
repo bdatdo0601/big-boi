@@ -33,7 +33,7 @@ const faqGroups: FaqGroup[] = Array.from(groupedMap.entries()).map(([category, i
 
     <div class="space-y-14">
       {faqGroups.map((group) => (
-        <ProfileCard client:visible title={group.category}>
+        <ProfileCard client:load title={group.category}>
           <div class="space-y-6 text-left">
             {group.items.map((item) => (
               <div class="border-b border-border/50 pb-5 last:border-b-0 last:pb-0">

@@ -41,7 +41,7 @@ const bioParagraphs =
 
     {/* 2. Welcome & Contact ProfileCards */}
     <section class="grid w-full grid-cols-1 items-start gap-14 lg:grid-cols-2">
-      <ProfileCard client:visible title="Hello There!">
+      <ProfileCard client:load title="Hello There!">
         <div class="space-y-3 text-left text-base leading-relaxed text-input">
           {bioParagraphs.map((paragraph) => (
             <p>{paragraph}</p>
@@ -64,7 +64,7 @@ const bioParagraphs =
         </div>
       </ProfileCard>
 
-      <ProfileCard client:visible title="Contact Me!">
+      <ProfileCard client:load title="Contact Me!">
         <div class="flex flex-wrap justify-start gap-3">
           {portfolio.custom.contacts.map((contact) => (
             <a
@@ -83,7 +83,7 @@ const bioParagraphs =
 
     {/* 3. What I've been doing (Infinite Scroll Event Stream) */}
     <section class="w-full max-w-[1200px]">
-      <ProfileCard client:visible title="What I've been doing">
+      <ProfileCard client:load title="What I've been doing">
         <ActionLogsCard
           client:load
           initialFeed={eventFeed}
@@ -101,7 +101,7 @@ const bioParagraphs =
       <div class="grid grid-cols-1 gap-10 text-left lg:grid-cols-3">
         <div class="space-y-14 lg:col-span-1">
           <ProfileCard
-            client:visible
+            client:load
             title={portfolio.basic.name}
             subtitle={`${portfolio.basic.label} | ${portfolio.basic.location.city}, ${portfolio.basic.location.region}`}
           >
@@ -129,7 +129,7 @@ const bioParagraphs =
           </ProfileCard>
 
           {portfolio.education.length > 0 && (
-            <ProfileCard client:visible title="Education">
+            <ProfileCard client:load title="Education">
               <div class="space-y-4 text-sm text-input">
                 {portfolio.education.map((edu) => (
                   <div class="border-l-4 border-primary/70 pl-3">
@@ -148,7 +148,7 @@ const bioParagraphs =
           )}
 
           {portfolio.skills.length > 0 && (
-            <ProfileCard client:visible title="Competencies">
+            <ProfileCard client:load title="Competencies">
               <div class="space-y-5 text-sm text-input">
                 {portfolio.skills.map((skill) => (
                   <div class="border-l-4 border-primary-foreground/60 pl-3">
@@ -182,7 +182,7 @@ const bioParagraphs =
           )}
 
           {portfolio.projects.length > 0 && (
-            <ProfileCard client:visible title="Projects">
+            <ProfileCard client:load title="Projects">
               <div class="space-y-4 text-sm text-input">
                 {portfolio.projects.map((proj) => (
                   <div class="border-l-4 border-border pl-3">
@@ -204,7 +204,7 @@ const bioParagraphs =
           )}
 
           {portfolio.interests.length > 0 && (
-            <ProfileCard client:visible title="Interests">
+            <ProfileCard client:load title="Interests">
               <div class="space-y-4 text-sm text-input">
                 {portfolio.interests.map((interest) => (
                   <div class="border-l-4 border-primary-foreground/60 pl-3">
@@ -224,7 +224,7 @@ const bioParagraphs =
         </div>
 
         <div class="space-y-14 lg:col-span-2">
-          <ProfileCard client:visible title="Experiences">
+          <ProfileCard client:load title="Experiences">
             <div class="space-y-6">
               {portfolio.work.map((item) => {
                 const iconUrl = resolveArtifactUrl(portfolio, item.iconAssetKey);
@@ -268,7 +268,7 @@ const bioParagraphs =
           </ProfileCard>
 
           {portfolio.volunteer.length > 0 && (
-            <ProfileCard client:visible title="Volunteers">
+            <ProfileCard client:load title="Volunteers">
               <div class="space-y-5">
                 {portfolio.volunteer.map((vol) => (
                   <div class="border-l-2 border-border pl-4">
@@ -302,7 +302,7 @@ const bioParagraphs =
       <span class="block text-2xl italic text-input">
         Oh and here are some of my best memories 🫶
       </span>
-      <PhotoGallery client:visible photos={galleryPhotos} />
+      <PhotoGallery client:load photos={galleryPhotos} />
     </section>
   </div>
 </BaseLayout>

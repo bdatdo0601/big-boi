@@ -16,20 +16,20 @@ export function ProfileCard(props: ProfileCardProps) {
   const animate = useGlobalAnimation();
 
   const cardSpring = useSpring({
-    from: animate ? { opacity: 0, y: 20 } : { opacity: 1, y: 0 },
+    from: { opacity: 1, y: 0 },
     to: { opacity: 1, y: 0 },
     config: { duration: animate ? 450 : 0 },
   });
 
   const headerSpring = useSpring({
-    from: animate ? { opacity: 0, y: -20 } : { opacity: 1, y: 0 },
+    from: { opacity: 1, y: 0 },
     to: { opacity: 1, y: 0 },
     delay: animate ? 150 : 0,
     config: { duration: animate ? 450 : 0 },
   });
 
   const contentSpring = useSpring({
-    from: animate ? { opacity: 0 } : { opacity: 1 },
+    from: { opacity: 1 },
     to: { opacity: 1 },
     delay: animate ? 300 : 0,
     config: { duration: animate ? 450 : 0 },
