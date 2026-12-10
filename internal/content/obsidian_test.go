@@ -1,9 +1,14 @@
 package content
 
 import (
+	"bytes"
 	"context"
+	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/bdatdo0601/big-boi/internal/media"
@@ -282,5 +287,227 @@ func TestSyncObsidianDocsFolderIncrementalAndDelete(t *testing.T) {
 	docsAfterMissing, err := repo.ListDocs(ctx)
 	if err != nil || len(docsAfterMissing) != 1 {
 		t.Fatalf("expected docs preserved on missing dir, got %+v err=%v", docsAfterMissing, err)
+	}
+}
+
+func makeTestPNG(t *testing.T, w, h int, c color.RGBA) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	img.Set(0, 0, c)
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestObsidianAttachmentEmbedsRewriteDimensionsAndPromotion(t *testing.T) {
+	ctx := context.Background()
+	tmpDir := t.TempDir()
+	vaultDir := filepath.Join(tmpDir, "vault")
+	draftsDir := filepath.Join(vaultDir, "Blog", "Drafts")
+	docsDir := filepath.Join(vaultDir, "Docs")
+	attDir := filepath.Join(vaultDir, "VaultAttachments")
+	obsDir := filepath.Join(vaultDir, ".obsidian")
+
+	for _, dir := range []string{draftsDir, docsDir, filepath.Join(draftsDir, "attachments"), attDir, obsDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(obsDir, "app.json"), []byte(`{"attachmentFolderPath":"VaultAttachments"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	recDir, topDir := ResolveObsidianAttachmentDirs(vaultDir)
+	if recDir != attDir || topDir != "" {
+		t.Fatalf("expected recursive=%q top=%q, got rec=%q top=%q", attDir, "", recDir, topDir)
+	}
+
+	// Write distinct attachments including a filename collision in two directories, URL-encoded spaces, and a PDF.
+	pngA := makeTestPNG(t, 4, 6, color.RGBA{R: 255, A: 255})
+	pngB := makeTestPNG(t, 8, 5, color.RGBA{G: 255, A: 255})
+	pngFlow := makeTestPNG(t, 3, 3, color.RGBA{B: 255, A: 255})
+	pngShared := makeTestPNG(t, 2, 2, color.RGBA{R: 120, G: 120, A: 255})
+
+	if err := os.WriteFile(filepath.Join(draftsDir, "attachments", "diagram.png"), pngA, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(attDir, "diagram.png"), pngB, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(attDir, "flow chart.png"), pngFlow, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(attDir, "spec.pdf"), []byte("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(vaultDir, "Extras"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(vaultDir, "Extras", "nested.png"), pngShared, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outsideFile := filepath.Join(tmpDir, "secret.png")
+	if err := os.WriteFile(outsideFile, pngShared, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	shaA := store.SHA256Hex(string(pngA))[:12]
+	shaB := store.SHA256Hex(string(pngB))[:12]
+	shaFlow := store.SHA256Hex(string(pngFlow))[:12]
+	shaPDF := store.SHA256Hex("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n")[:12]
+	shaNested := store.SHA256Hex(string(pngShared))[:12]
+
+	draftOnePath := filepath.Join(draftsDir, "post-one.md")
+	draftOneDisk := "---\ntitle: Draft One\ncoverAssetKey: \"[[nested.png]]\"\n---\n\n" +
+		"Wiki: ![[diagram.png|Arch|400]]\n" +
+		"DimOnly: ![[nested.png|500]]\n" +
+		"MD: ![Flow Chart](../../VaultAttachments/flow%20chart.png)\n" +
+		"PDF: ![[spec.pdf|Design Spec]]\n" +
+		"Outside: ![Bad](../../../secret.png)\n\n" +
+		"```markdown\n" +
+		"![[diagram.png]]\n" +
+		"```\n"
+	if err := os.WriteFile(draftOnePath, []byte(draftOneDisk), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	draftTwoPath := filepath.Join(draftsDir, "post-two.md")
+	draftTwoDisk := "---\ntitle: Draft Two\n---\n\nVault: ![[VaultAttachments/diagram.png]]\n"
+	if err := os.WriteFile(draftTwoPath, []byte(draftTwoDisk), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	mediaStore := media.NewLocalObjectStore(filepath.Join(tmpDir, "media"))
+
+	if _, err := SyncObsidianDraftsFolder(ctx, draftsDir, repo); err != nil {
+		t.Fatal(err)
+	}
+	opts := AttachmentSyncOptions{VaultRoot: vaultDir, PostsDir: draftsDir, DocsDir: docsDir}
+	attRes, err := SyncObsidianAttachmentsWithOptions(ctx, opts, repo, mediaStore)
+	if err != nil {
+		t.Fatalf("SyncObsidianAttachmentsWithOptions: %v", err)
+	}
+	if attRes.Uploaded != 5 || attRes.Promoted != 0 || attRes.RewrittenPosts != 2 || attRes.PublicChanged {
+		t.Fatalf("unexpected attachment sync result: %+v", attRes)
+	}
+
+	// Disk markdown file must remain untouched with ![[...]] syntax.
+	rawAfter, err := os.ReadFile(draftOnePath)
+	if err != nil || string(rawAfter) != draftOneDisk {
+		t.Fatalf("expected disk file unchanged, err=%v", err)
+	}
+
+	// DB post body must be rewritten to asset://obs-<sha12> outside fenced code blocks.
+	p1, err := repo.GetPost(ctx, "draft-one")
+	if err != nil || p1 == nil {
+		t.Fatalf("GetPost draft-one failed: %+v err=%v", p1, err)
+	}
+	if p1.CoverAssetKey != "asset://obs-"+shaNested {
+		t.Fatalf("expected rewritten CoverAssetKey asset://obs-%s, got %q", shaNested, p1.CoverAssetKey)
+	}
+	for _, want := range []string{
+		"![Arch](asset://obs-" + shaA + ")",
+		"![nested.png](asset://obs-" + shaNested + ")",
+		"![Flow Chart](asset://obs-" + shaFlow + ")",
+		"[Design Spec](asset://obs-" + shaPDF + ")",
+		"![Bad](../../../secret.png)",
+		"```markdown\n![[diagram.png]]\n```",
+	} {
+		if !strings.Contains(p1.Body, want) {
+			t.Fatalf("expected p1.Body to contain %q, got:\n%s", want, p1.Body)
+		}
+	}
+
+	// Filename collision isolation: Draft Two gets shaB, distinct from Draft One's shaA.
+	p2, err := repo.GetPost(ctx, "draft-two")
+	if err != nil || p2 == nil || !strings.Contains(p2.Body, "asset://obs-"+shaB) || shaA == shaB {
+		t.Fatalf("expected isolated shaB (%s != %s) in draft-two, got %+v err=%v", shaB, shaA, p2, err)
+	}
+
+	// Draft artifacts must start private with image dimensions.
+	artA, err := repo.GetArtifactByKey(ctx, "asset://obs-"+shaA)
+	if err != nil || artA == nil || artA.Visibility != "private" || artA.Width != 4 || artA.Height != 6 {
+		t.Fatalf("expected private 4x6 image artifact for shaA, got %+v err=%v", artA, err)
+	}
+	artPDF, err := repo.GetArtifactByKey(ctx, "asset://obs-"+shaPDF)
+	if err != nil || artPDF == nil || artPDF.Kind != "pdf" || artPDF.MimeType != "application/pdf" || artPDF.Visibility != "private" {
+		t.Fatalf("expected private pdf artifact, got %+v err=%v", artPDF, err)
+	}
+
+	// Second pass (draft sync + attachment sync) must be completely idempotent.
+	draftRes2, err := SyncObsidianDraftsFolder(ctx, draftsDir, repo)
+	if err != nil || draftRes2.Synced != 0 || draftRes2.Skipped != 2 {
+		t.Fatalf("expected idempotent draft sync, got %+v err=%v", draftRes2, err)
+	}
+	attRes2, err := SyncObsidianAttachmentsWithOptions(ctx, opts, repo, mediaStore)
+	if err != nil || attRes2 != (AttachmentSyncResult{}) {
+		t.Fatalf("expected zero-op idempotent attachment sync, got %+v err=%v", attRes2, err)
+	}
+
+	// RestoreObsidianEmbedsForDisk restores ![[...]] / markdown local links when writing back to disk.
+	restored := RestoreObsidianEmbedsForDisk(p1.Body, draftOneDisk, draftOnePath, opts)
+	if !strings.Contains(restored, "![[diagram.png|Arch|400]]") ||
+		!strings.Contains(restored, "![Flow Chart](../../VaultAttachments/flow%20chart.png)") ||
+		!strings.Contains(restored, "![[spec.pdf|Design Spec]]") {
+		t.Fatalf("expected restored Obsidian embeds, got:\n%s", restored)
+	}
+
+	// Publishing Draft One via SyncPostAttachments promotes its artifacts (including shared nested.png).
+	p1.Published = true
+	p1.Status = "published"
+	pubRes, err := SyncPostAttachments(ctx, p1, draftOnePath, opts, repo, mediaStore)
+	if err != nil || pubRes.Promoted != 4 || !pubRes.PublicChanged {
+		t.Fatalf("expected 4 promoted artifacts on publish, got %+v err=%v", pubRes, err)
+	}
+	if _, err := repo.UpsertPost(ctx, *p1); err != nil {
+		t.Fatal(err)
+	}
+
+	// Re-running full attachment sync while Draft Two is still a draft must NEVER demote shared public artifacts.
+	attRes3, err := SyncObsidianAttachmentsWithOptions(ctx, opts, repo, mediaStore)
+	if err != nil {
+		t.Fatalf("SyncObsidianAttachmentsWithOptions #3: %v", err)
+	}
+	if attRes3.Promoted != 0 || attRes3.Uploaded != 0 {
+		t.Fatalf("expected no changes on #3, got %+v", attRes3)
+	}
+	artNested, _ := repo.GetArtifactByKey(ctx, "asset://obs-"+shaNested)
+	if artNested == nil || artNested.Visibility != "public" || !strings.HasPrefix(artNested.StorageKey, "public/media/uploads/") {
+		t.Fatalf("expected shared artifact to remain public, got %+v", artNested)
+	}
+	artB, _ := repo.GetArtifactByKey(ctx, "asset://obs-"+shaB)
+	if artB == nil || artB.Visibility != "private" {
+		t.Fatalf("expected unreferenced draft-two artifact to remain private, got %+v", artB)
+	}
+}
+
+func TestResolveObsidianAttachmentDirsRootFallback(t *testing.T) {
+	tmpDir := t.TempDir()
+	obsDir := filepath.Join(tmpDir, ".obsidian")
+	if err := os.MkdirAll(obsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(obsDir, "app.json"), []byte(`{"attachmentFolderPath":"/"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec, top := ResolveObsidianAttachmentDirs(tmpDir)
+	if rec != "" || top != filepath.Clean(tmpDir) {
+		t.Fatalf("expected top-level vault watch for '/', got rec=%q top=%q", rec, top)
+	}
+
+	if err := os.WriteFile(filepath.Join(obsDir, "app.json"), []byte(`{"attachmentFolderPath":"./assets"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec, top = ResolveObsidianAttachmentDirs(tmpDir)
+	if rec != "" || top != "" {
+		t.Fatalf("expected note-relative './assets' to return empty dirs, got rec=%q top=%q", rec, top)
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bdatdo0601/big-boi/internal/content"
 	"github.com/bdatdo0601/big-boi/internal/media"
 	"github.com/bdatdo0601/big-boi/internal/model"
 	"github.com/bdatdo0601/big-boi/internal/render"
@@ -171,6 +172,12 @@ func PublishSite(ctx context.Context, cfg Config) (Outcome, error) {
 		now = time.Now().UTC()
 	}
 	nowISO := now.UTC().Format(time.RFC3339)
+
+	if cfg.Repo != nil && cfg.MediaStore != nil {
+		if _, err := content.PromotePublishedContentArtifacts(ctx, cfg.Repo, cfg.MediaStore); err != nil {
+			return Outcome{}, fmt.Errorf("promote published artifacts: %w", err)
+		}
+	}
 
 	builder := render.NewBuilder(cfg.Repo)
 	buildReport, err := builder.Build(ctx, render.BuildOptions{

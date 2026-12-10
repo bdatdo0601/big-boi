@@ -204,3 +204,80 @@ func TestVaultWatcherDetectsMissingRootCreation(t *testing.T) {
 		t.Fatalf("Run returned error: %v", err)
 	}
 }
+
+func TestVaultWatcherAttachmentsAndTopLevelVaultRoot(t *testing.T) {
+	tmpDir := t.TempDir()
+	vaultDir := filepath.Join(tmpDir, "vault")
+	attDir := filepath.Join(vaultDir, "Attachments")
+	nestedDir := filepath.Join(vaultDir, "RandomSub")
+	for _, dir := range []string{vaultDir, attDir, nestedDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	gotBatchCh := make(chan VaultChangeSet, 10)
+	w, err := NewVaultWatcher(VaultWatcherConfig{
+		AttachmentsDir:   attDir,
+		VaultRootDir:     vaultDir,
+		Debounce:         50 * time.Millisecond,
+		FallbackInterval: -1,
+		OnSync: func(_ context.Context, changes VaultChangeSet) {
+			gotBatchCh <- changes
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewVaultWatcher: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- w.Run(ctx)
+	}()
+
+	// Non-attachment .md in vault root and files in unrelated nested dir must be ignored.
+	if err := os.WriteFile(filepath.Join(vaultDir, "scratch.md"), []byte("# Scratch"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nestedDir, "ignored.png"), []byte("png"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case b := <-gotBatchCh:
+		t.Fatalf("expected root .md and unrelated nested files to be ignored, got %+v", b)
+	case <-time.After(160 * time.Millisecond):
+	}
+
+	// Top-level attachment in vaultRootDir triggers Attachments=true.
+	if err := os.WriteFile(filepath.Join(vaultDir, "root-shot.png"), []byte("png"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case b := <-gotBatchCh:
+		if !b.Attachments || b.Drafts || b.Docs || b.Media {
+			t.Fatalf("expected only Attachments=true for top-level attachment, got %+v", b)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for top-level Attachments=true")
+	}
+
+	// Attachment inside recursive AttachmentsDir triggers Attachments=true for .pdf.
+	if err := os.WriteFile(filepath.Join(attDir, "spec.pdf"), []byte("%PDF-1.4"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case b := <-gotBatchCh:
+		if !b.Attachments {
+			t.Fatalf("expected Attachments=true for PDF in AttachmentsDir, got %+v", b)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for AttachmentsDir PDF event")
+	}
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+}

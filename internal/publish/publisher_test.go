@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -16,6 +17,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/bdatdo0601/big-boi/internal/media"
+	"github.com/bdatdo0601/big-boi/internal/model"
 	"github.com/bdatdo0601/big-boi/internal/store"
 )
 
@@ -192,5 +195,85 @@ func TestProjectFleetEventAllowlist(t *testing.T) {
 	}
 	if got := ProjectFleetEvent(RawFleetBusEvent{ID: 2, Type: "github.pr.merged", Repo: "bdatdo0601/big-boi", Title: "Cutover PR"}); got != nil {
 		t.Fatalf("expected unmatched PR event without explicit rule to stay private under strict opt-in, got %+v", got)
+	}
+}
+
+func TestPublishSitePromotesPrivateReferencedArtifacts(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+
+	mediaStore := media.NewLocalObjectStore(filepath.Join(t.TempDir(), "media"))
+	rawImg := []byte("fake-png-payload")
+	sha := store.SHA256Hex(string(rawImg))
+	stored, err := mediaStore.Put(ctx, media.PutInput{
+		Category:    media.CategoryUploads,
+		Visibility:  "private",
+		SHA256:      sha,
+		Ext:         ".png",
+		ContentType: "image/png",
+		Data:        rawImg,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	artKey := "asset://obs-" + sha[:12]
+	if _, err := repo.SaveArtifact(ctx, model.Artifact{
+		ID:         "obs-" + sha[:12],
+		AssetKey:   artKey,
+		Kind:       "image",
+		Title:      "chart.png",
+		MimeType:   "image/png",
+		FilePath:   stored.LocalPath,
+		StorageKey: stored.StorageKey,
+		SHA256:     "sha256:" + sha,
+		Visibility: "private",
+		CreatedAt:  "2026-12-10T12:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := repo.UpsertPost(ctx, model.Post{
+		ID:          "post-pub-art",
+		Slug:        "post-pub-art",
+		Title:       "Published With Private Artifact",
+		Kind:        "article",
+		Source:      "obsidian",
+		Status:      "published",
+		Published:   true,
+		Body:        "Chart: ![Chart](" + artKey + ")",
+		PublishedAt: "2026-12-10T12:00:00Z",
+		UpdatedAt:   "2026-12-10T12:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	outDir := filepath.Join(t.TempDir(), "site")
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+	if _, err := PublishSite(ctx, Config{
+		Repo:       repo,
+		OutDir:     outDir,
+		CacheDir:   cacheDir,
+		MediaStore: mediaStore,
+		Now:        time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("PublishSite: %v", err)
+	}
+
+	promotedArt, err := repo.GetArtifactByKey(ctx, artKey)
+	if err != nil || promotedArt == nil || promotedArt.Visibility != "public" || !strings.HasPrefix(promotedArt.StorageKey, "public/media/uploads/") {
+		t.Fatalf("expected artifact promoted to public by PublishSite, got %+v err=%v", promotedArt, err)
+	}
+
+	postHTML, err := os.ReadFile(filepath.Join(outDir, "blogs/post-pub-art/index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(postHTML), artKey) || !strings.Contains(string(postHTML), "/assets/"+sha+".png") {
+		t.Fatalf("expected promoted asset URL in rendered HTML, got:\n%s", string(postHTML))
 	}
 }

@@ -25,6 +25,7 @@ import (
 // Deps supplies dependencies for Big Boi MCP tool execution.
 type Deps struct {
 	Repo             *store.Repository
+	ObsidianVaultDir string
 	ObsidianPostsDir string
 	MediaDir         string
 	MediaStore       media.ObjectStore
@@ -485,6 +486,12 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 		saved, err := deps.Repo.UpsertPost(ctx, post)
 		if err != nil {
 			return errJSON(err), true
+		}
+		if saved.Published {
+			keys := content.ExtractAssetKeys(append([]string{saved.Body, saved.CoverAssetKey}, saved.MediaAssetKeys...)...)
+			if promoted, pErr := content.PromoteReferencedArtifacts(ctx, deps.Repo, deps.MediaStore, keys); pErr == nil && promoted > 0 {
+				emitStudio(deps, "artifact.updated", map[string]int{"promoted": promoted})
+			}
 		}
 		emitStudio(deps, "post.updated", saved.ToStudioPost())
 		if wasPublished || saved.Published {

@@ -2,13 +2,20 @@
 package content
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -26,8 +33,12 @@ import (
 var (
 	nonSlugRe        = regexp.MustCompile(`[^a-z0-9]+`)
 	wikiLinkRe       = regexp.MustCompile(`\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]`)
-	imgEmbedTargetRe = regexp.MustCompile(`!\[\[([^\]|#]+)(?:\|[^\]]+)?\]\]`)
+	imgEmbedTargetRe = regexp.MustCompile(`!\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|([^\]]+))?\]\]`)
+	mdImgEmbedRe     = regexp.MustCompile(`!\[([^\]]*)\]\(([^)\n]+)\)`)
 	mdLinkRe         = regexp.MustCompile(`\[[^\]]+\]\(([^)#:\s]+\.mdx?)\)`)
+	assetKeyURLRe    = regexp.MustCompile(`asset://[A-Za-z0-9._-]+`)
+	mdAssetRefRe     = regexp.MustCompile(`!?\[[^\]]*\]\((asset://obs-[A-Za-z0-9._-]+)\)`)
+	obsidianDimRe    = regexp.MustCompile(`^\d+(?:x\d+)?$`)
 	frontMatter      = "---\n"
 )
 
@@ -724,17 +735,145 @@ func nonEmpty(v, fallback string) string {
 	return v
 }
 
-// SyncObsidianAttachments scans Obsidian posts/docs for ![[image.ext]] embeds and uploads them to mediaStore.
-func SyncObsidianAttachments(
+// AttachmentSyncOptions configures Obsidian attachment resolution roots.
+type AttachmentSyncOptions struct {
+	VaultRoot string
+	PostsDir  string
+	DocsDir   string
+}
+
+// AttachmentSyncResult summarizes one Obsidian attachment upload, promotion, and rewrite pass.
+type AttachmentSyncResult struct {
+	Uploaded       int  `json:"uploaded"`
+	Promoted       int  `json:"promoted"`
+	RewrittenPosts int  `json:"rewrittenPosts"`
+	RewrittenDocs  int  `json:"rewrittenDocs"`
+	PublicChanged  bool `json:"publicChanged"`
+}
+
+// ResolveObsidianAttachmentDirs inspects <vaultRoot>/.obsidian/app.json and returns either a
+// recursive attachments directory or a top-level vault directory to watch non-recursively.
+func ResolveObsidianAttachmentDirs(vaultRoot string) (recursiveDir, topLevelDir string) {
+	trimmed := strings.TrimSpace(vaultRoot)
+	if trimmed == "" {
+		return "", ""
+	}
+	cleanVault := filepath.Clean(trimmed)
+
+	if folder, hasKey := readObsidianAttachmentFolder(cleanVault); hasKey {
+		switch {
+		case folder == "" || folder == "/":
+			return "", cleanVault
+		case folder == "." || strings.HasPrefix(folder, "./"):
+			return "", ""
+		default:
+			rel := strings.TrimPrefix(filepath.FromSlash(folder), string(filepath.Separator))
+			cand := filepath.Clean(filepath.Join(cleanVault, rel))
+			if cand == cleanVault {
+				return "", cleanVault
+			}
+			if IsPathWithin(cand, cleanVault) {
+				return cand, ""
+			}
+			return "", cleanVault
+		}
+	}
+
+	for _, name := range []string{"Attachments", "attachments"} {
+		cand := filepath.Join(cleanVault, name)
+		if info, err := os.Stat(cand); err == nil && info.IsDir() {
+			return cand, ""
+		}
+	}
+	return "", cleanVault
+}
+
+// ExtractAssetKeys returns sorted unique asset://... keys referenced across texts.
+func ExtractAssetKeys(texts ...string) []string {
+	seen := make(map[string]bool)
+	var out []string
+	for _, text := range texts {
+		for _, match := range assetKeyURLRe.FindAllString(text, -1) {
+			if !seen[match] {
+				seen[match] = true
+				out = append(out, match)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// PromoteReferencedArtifacts moves referenced private artifacts to public visibility.
+func PromoteReferencedArtifacts(
 	ctx context.Context,
-	postsDir, docsDir string,
+	repo *store.Repository,
+	mediaStore media.ObjectStore,
+	assetKeys []string,
+) (int, error) {
+	if repo == nil || mediaStore == nil || len(assetKeys) == 0 {
+		return 0, nil
+	}
+	seen := make(map[string]bool, len(assetKeys))
+	promoted := 0
+	for _, rawKey := range assetKeys {
+		key := strings.TrimSpace(rawKey)
+		if key == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+
+		art, err := repo.GetArtifactByKey(ctx, key)
+		if err != nil {
+			return promoted, err
+		}
+		if art == nil || art.Visibility == "public" || art.StorageKey == "" {
+			continue
+		}
+		if strings.HasPrefix(art.StorageKey, "private/resumes/") {
+			continue
+		}
+
+		cat := media.CategoryForKey(art.StorageKey, art.Gallery)
+		ext := strings.ToLower(filepath.Ext(art.StorageKey))
+		if ext == "" {
+			ext = strings.ToLower(filepath.Ext(art.Title))
+		}
+		if ext == "" {
+			ext = extForMIME(art.MimeType)
+		}
+		sha := strings.TrimPrefix(strings.TrimSpace(art.SHA256), "sha256:")
+		if sha == "" {
+			base := filepath.Base(art.StorageKey)
+			sha = strings.TrimSuffix(base, filepath.Ext(base))
+		}
+		newKey := media.BuildKey(cat, "public", sha, ext, "")
+		moved, mErr := mediaStore.Move(ctx, art.StorageKey, newKey, nonEmpty(art.MimeType, "application/octet-stream"))
+		if mErr != nil {
+			return promoted, mErr
+		}
+		art.Visibility = "public"
+		art.StorageKey = moved.StorageKey
+		art.URL = moved.PublicURL
+		art.FilePath = moved.LocalPath
+		if _, sErr := repo.SaveArtifact(ctx, *art); sErr != nil {
+			return promoted, sErr
+		}
+		promoted++
+	}
+	return promoted, nil
+}
+
+// PromotePublishedContentArtifacts promotes any private artifacts referenced by published posts or docs.
+func PromotePublishedContentArtifacts(
+	ctx context.Context,
 	repo *store.Repository,
 	mediaStore media.ObjectStore,
 ) (int, error) {
-	if mediaStore == nil || repo == nil {
+	if repo == nil || mediaStore == nil {
 		return 0, nil
 	}
-	posts, err := repo.ListPosts(ctx, false)
+	posts, err := repo.ListPosts(ctx, true)
 	if err != nil {
 		return 0, err
 	}
@@ -743,163 +882,1010 @@ func SyncObsidianAttachments(
 		return 0, err
 	}
 
-	type attachmentRef struct {
-		target     string
-		sourceFile string
-		isPublic   bool
+	var texts []string
+	for _, p := range posts {
+		texts = append(texts, p.Body, p.CoverAssetKey)
+		texts = append(texts, p.MediaAssetKeys...)
 	}
-	refsByPath := make(map[string]attachmentRef)
-	collect := func(body, sourcePath string, isPublic bool) {
-		for _, m := range imgEmbedTargetRe.FindAllStringSubmatch(body, -1) {
-			if len(m) < 2 {
-				continue
-			}
-			target := strings.TrimSpace(m[1])
-			if !isSupportedImageExt(filepath.Ext(target)) {
-				continue
-			}
-			resolved := findAttachmentFile(target, sourcePath, postsDir, docsDir)
-			if resolved == "" {
-				continue
-			}
-			prev, exists := refsByPath[resolved]
-			if exists {
-				if isPublic {
-					prev.isPublic = true
-					refsByPath[resolved] = prev
+	for _, d := range docs {
+		if d.Published {
+			texts = append(texts, d.Body)
+		}
+	}
+	return PromoteReferencedArtifacts(ctx, repo, mediaStore, ExtractAssetKeys(texts...))
+}
+
+// SyncObsidianAttachments scans Obsidian posts/docs for local attachment embeds and uploads them to mediaStore.
+func SyncObsidianAttachments(
+	ctx context.Context,
+	postsDir, docsDir string,
+	repo *store.Repository,
+	mediaStore media.ObjectStore,
+) (int, error) {
+	res, err := SyncObsidianAttachmentsWithOptions(ctx, AttachmentSyncOptions{
+		PostsDir: postsDir,
+		DocsDir:  docsDir,
+	}, repo, mediaStore)
+	return res.Uploaded + res.Promoted, err
+}
+
+// SyncObsidianAttachmentsWithOptions scans Obsidian posts/docs, uploads/promotes referenced attachments,
+// and rewrites DB post/doc bodies to asset://obs-<sha12> without altering disk files or ContentHash.
+func SyncObsidianAttachmentsWithOptions(
+	ctx context.Context,
+	opts AttachmentSyncOptions,
+	repo *store.Repository,
+	mediaStore media.ObjectStore,
+) (AttachmentSyncResult, error) {
+	var res AttachmentSyncResult
+	if mediaStore == nil || repo == nil {
+		return res, nil
+	}
+
+	posts, err := repo.ListPosts(ctx, false)
+	if err != nil {
+		return res, err
+	}
+	docs, err := repo.ListDocs(ctx)
+	if err != nil {
+		return res, err
+	}
+
+	var pubTexts []string
+	for _, p := range posts {
+		if p.Published {
+			pubTexts = append(pubTexts, p.Body, p.CoverAssetKey)
+			pubTexts = append(pubTexts, p.MediaAssetKeys...)
+		}
+	}
+	for _, d := range docs {
+		if d.Published {
+			pubTexts = append(pubTexts, d.Body)
+		}
+	}
+	publicAssetKeys := make(map[string]bool)
+	for _, key := range ExtractAssetKeys(pubTexts...) {
+		publicAssetKeys[key] = true
+	}
+
+	resolver := newAttachmentResolver(opts)
+	stagedByPath := make(map[string]*stagedAttachment)
+
+	for i := range posts {
+		p := posts[i]
+		sourceBody := p.Body
+		sourceCover := p.CoverAssetKey
+		if !p.Published && p.SourceFilePath != "" {
+			if rawDisk, rErr := os.ReadFile(p.SourceFilePath); rErr == nil {
+				if diskPost, _, pErr := ParsePostMarkdown(string(rawDisk), p.SourceFilePath, p.UpdatedAt); pErr == nil &&
+					diskPost.ContentHash == p.ContentHash {
+					sourceBody = diskPost.Body
+					sourceCover = diskPost.CoverAssetKey
 				}
-				continue
 			}
-			refsByPath[resolved] = attachmentRef{
-				target:     target,
-				sourceFile: sourcePath,
-				isPublic:   isPublic,
+		}
+
+		rewrittenBody := rewriteBodyWithResolver(sourceBody, p.SourceFilePath, p.Published, resolver, stagedByPath, publicAssetKeys)
+		rewrittenCover := rewriteCoverKeyWithResolver(sourceCover, p.SourceFilePath, p.Published, resolver, stagedByPath, publicAssetKeys)
+
+		if rewrittenBody != p.Body || rewrittenCover != p.CoverAssetKey {
+			p.Body = rewrittenBody
+			p.CoverAssetKey = rewrittenCover
+			if _, uErr := repo.UpsertPost(ctx, p); uErr != nil {
+				return res, uErr
+			}
+			res.RewrittenPosts++
+			if p.Published {
+				res.PublicChanged = true
 			}
 		}
 	}
-	for _, p := range posts {
-		collect(p.Body, p.SourceFilePath, p.Published)
-	}
-	for _, d := range docs {
-		collect(d.Body, d.SourceFilePath, d.Published)
+
+	for i := range docs {
+		d := docs[i]
+		docSourcePath := resolveDocFullPath(opts.DocsDir, d.SourceFilePath)
+		sourceBody := d.Body
+		if docSourcePath != "" {
+			if rawDisk, rErr := os.ReadFile(docSourcePath); rErr == nil && store.SHA256Hex(string(rawDisk)) == d.ContentHash {
+				if _, diskBody, fErr := ParseFrontmatter(string(rawDisk)); fErr == nil {
+					sourceBody = diskBody
+				}
+			}
+		}
+
+		rewrittenBody := rewriteBodyWithResolver(sourceBody, docSourcePath, d.Published, resolver, stagedByPath, publicAssetKeys)
+		if rewrittenBody != d.Body {
+			d.Body = rewrittenBody
+			if _, uErr := repo.UpsertDoc(ctx, d); uErr != nil {
+				return res, uErr
+			}
+			res.RewrittenDocs++
+			if d.Published {
+				res.PublicChanged = true
+			}
+		}
 	}
 
-	if len(refsByPath) == 0 {
-		return 0, nil
+	if err := persistStagedAttachments(ctx, stagedByPath, publicAssetKeys, repo, mediaStore, &res); err != nil {
+		return res, err
 	}
 
-	paths := make([]string, 0, len(refsByPath))
-	for p := range refsByPath {
+	promoted, err := PromotePublishedContentArtifacts(ctx, repo, mediaStore)
+	if err != nil {
+		return res, err
+	}
+	if promoted > 0 {
+		res.Promoted += promoted
+		res.PublicChanged = true
+	}
+
+	return res, nil
+}
+
+// SyncPostAttachments resolves local embeds on a single post, uploads/promotes referenced artifacts,
+// and rewrites post.Body / post.CoverAssetKey to asset://obs-<sha12>.
+func SyncPostAttachments(
+	ctx context.Context,
+	post *model.Post,
+	sourceFilePath string,
+	opts AttachmentSyncOptions,
+	repo *store.Repository,
+	mediaStore media.ObjectStore,
+) (AttachmentSyncResult, error) {
+	var res AttachmentSyncResult
+	if post == nil || repo == nil || mediaStore == nil {
+		return res, nil
+	}
+
+	srcPath := strings.TrimSpace(sourceFilePath)
+	if srcPath == "" {
+		srcPath = strings.TrimSpace(post.SourceFilePath)
+	}
+
+	resolver := newAttachmentResolver(opts)
+	stagedByPath := make(map[string]*stagedAttachment)
+	publicAssetKeys := make(map[string]bool)
+
+	rewrittenBody := rewriteBodyWithResolver(post.Body, srcPath, post.Published, resolver, stagedByPath, publicAssetKeys)
+	rewrittenCover := rewriteCoverKeyWithResolver(post.CoverAssetKey, srcPath, post.Published, resolver, stagedByPath, publicAssetKeys)
+	if rewrittenBody != post.Body {
+		post.Body = rewrittenBody
+		res.RewrittenPosts = 1
+	}
+	if rewrittenCover != post.CoverAssetKey {
+		post.CoverAssetKey = rewrittenCover
+		res.RewrittenPosts = 1
+	}
+
+	if err := persistStagedAttachments(ctx, stagedByPath, publicAssetKeys, repo, mediaStore, &res); err != nil {
+		return res, err
+	}
+
+	if post.Published {
+		keys := ExtractAssetKeys(append([]string{post.Body, post.CoverAssetKey}, post.MediaAssetKeys...)...)
+		promoted, err := PromoteReferencedArtifacts(ctx, repo, mediaStore, keys)
+		if err != nil {
+			return res, err
+		}
+		if promoted > 0 {
+			res.Promoted += promoted
+			res.PublicChanged = true
+		}
+	}
+
+	return res, nil
+}
+
+// RestoreObsidianEmbedsForDisk restores asset://obs-<sha12> links back to Obsidian embeds from prevDiskBody
+// so draft markdown files remain previewable inside Obsidian.
+func RestoreObsidianEmbedsForDisk(body, prevDiskBody, sourceFilePath string, opts AttachmentSyncOptions) string {
+	if strings.TrimSpace(prevDiskBody) == "" || strings.TrimSpace(body) == "" {
+		return body
+	}
+	resolver := newAttachmentResolver(opts)
+	embedsByKey := make(map[string]string)
+
+	scanMarkdownOutsideFences(prevDiskBody, func(seg string) {
+		for _, match := range findLocalEmbedsInSegment(seg) {
+			resolved := resolver.resolve(match.target, sourceFilePath)
+			if resolved == "" {
+				continue
+			}
+			data, err := os.ReadFile(resolved)
+			if err != nil || len(data) == 0 {
+				continue
+			}
+			sha := store.SHA256Hex(string(data))
+			assetKey := "asset://obs-" + sha[:12]
+			if _, exists := embedsByKey[assetKey]; !exists {
+				embedsByKey[assetKey] = match.raw
+			}
+		}
+	})
+	if len(embedsByKey) == 0 {
+		return body
+	}
+
+	return transformMarkdownOutsideFences(body, func(seg string) string {
+		return mdAssetRefRe.ReplaceAllStringFunc(seg, func(full string) string {
+			sub := mdAssetRefRe.FindStringSubmatch(full)
+			if len(sub) < 2 {
+				return full
+			}
+			if orig, ok := embedsByKey[sub[1]]; ok {
+				return orig
+			}
+			return full
+		})
+	})
+}
+
+type stagedAttachment struct {
+	filePath string
+	data     []byte
+	sha      string
+	id       string
+	assetKey string
+	kind     string
+	ext      string
+	mimeType string
+	width    int
+	height   int
+	isPublic bool
+}
+
+type localEmbedMatch struct {
+	start  int
+	end    int
+	raw    string
+	target string
+	alt    string
+	kind   string
+}
+
+func rewriteBodyWithResolver(
+	body, sourceFilePath string,
+	isPublic bool,
+	resolver *attachmentResolver,
+	stagedByPath map[string]*stagedAttachment,
+	publicAssetKeys map[string]bool,
+) string {
+	return transformMarkdownOutsideFences(body, func(seg string) string {
+		matches := findLocalEmbedsInSegment(seg)
+		if len(matches) == 0 {
+			return seg
+		}
+		var b strings.Builder
+		cursor := 0
+		for _, m := range matches {
+			b.WriteString(seg[cursor:m.start])
+			att := stageAttachmentFile(m.target, sourceFilePath, isPublic, resolver, stagedByPath, publicAssetKeys)
+			if att == nil {
+				b.WriteString(m.raw)
+			} else if att.kind == "image" {
+				b.WriteString("![" + m.alt + "](" + att.assetKey + ")")
+			} else {
+				b.WriteString("[" + m.alt + "](" + att.assetKey + ")")
+			}
+			cursor = m.end
+		}
+		b.WriteString(seg[cursor:])
+		return b.String()
+	})
+}
+
+func rewriteCoverKeyWithResolver(
+	coverKey, sourceFilePath string,
+	isPublic bool,
+	resolver *attachmentResolver,
+	stagedByPath map[string]*stagedAttachment,
+	publicAssetKeys map[string]bool,
+) string {
+	target, ok := normalizeCoverTarget(coverKey)
+	if !ok {
+		return coverKey
+	}
+	att := stageAttachmentFile(target, sourceFilePath, isPublic, resolver, stagedByPath, publicAssetKeys)
+	if att == nil || att.kind != "image" {
+		return coverKey
+	}
+	return att.assetKey
+}
+
+func normalizeCoverTarget(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", false
+	}
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "asset://") ||
+		strings.HasPrefix(lower, "http://") ||
+		strings.HasPrefix(lower, "https://") ||
+		strings.HasPrefix(trimmed, "/") {
+		return "", false
+	}
+	trimmed = strings.TrimPrefix(trimmed, "!")
+	if strings.HasPrefix(trimmed, "[[") && strings.HasSuffix(trimmed, "]]") {
+		trimmed = strings.TrimSuffix(strings.TrimPrefix(trimmed, "[["), "]]")
+		if idx := strings.IndexByte(trimmed, '|'); idx >= 0 {
+			trimmed = trimmed[:idx]
+		}
+		if idx := strings.IndexByte(trimmed, '#'); idx >= 0 {
+			trimmed = trimmed[:idx]
+		}
+	}
+	target := cleanLocalTarget(trimmed)
+	if target == "" {
+		return "", false
+	}
+	kind, ok := attachmentKindForExt(filepath.Ext(target))
+	if !ok || kind != "image" {
+		return "", false
+	}
+	return target, true
+}
+
+func stageAttachmentFile(
+	target, sourceFilePath string,
+	isPublic bool,
+	resolver *attachmentResolver,
+	stagedByPath map[string]*stagedAttachment,
+	publicAssetKeys map[string]bool,
+) *stagedAttachment {
+	resolved := resolver.resolve(target, sourceFilePath)
+	if resolved == "" {
+		return nil
+	}
+	if prev, ok := stagedByPath[resolved]; ok {
+		if isPublic {
+			prev.isPublic = true
+			publicAssetKeys[prev.assetKey] = true
+		}
+		return prev
+	}
+	data, err := os.ReadFile(resolved)
+	if err != nil || len(data) == 0 {
+		return nil
+	}
+	ext := strings.ToLower(filepath.Ext(resolved))
+	kind, ok := attachmentKindForExt(ext)
+	if !ok {
+		return nil
+	}
+	sha := store.SHA256Hex(string(data))
+	id := "obs-" + sha[:12]
+	assetKey := "asset://" + id
+	var width, height int
+	if kind == "image" {
+		width, height = readImageDimensions(data)
+	}
+	if isPublic {
+		publicAssetKeys[assetKey] = true
+	}
+	att := &stagedAttachment{
+		filePath: resolved,
+		data:     data,
+		sha:      sha,
+		id:       id,
+		assetKey: assetKey,
+		kind:     kind,
+		ext:      ext,
+		mimeType: detectAttachmentMIME(ext, data),
+		width:    width,
+		height:   height,
+		isPublic: isPublic,
+	}
+	stagedByPath[resolved] = att
+	return att
+}
+
+func persistStagedAttachments(
+	ctx context.Context,
+	stagedByPath map[string]*stagedAttachment,
+	publicAssetKeys map[string]bool,
+	repo *store.Repository,
+	mediaStore media.ObjectStore,
+	res *AttachmentSyncResult,
+) error {
+	if len(stagedByPath) == 0 {
+		return nil
+	}
+	paths := make([]string, 0, len(stagedByPath))
+	for p := range stagedByPath {
 		paths = append(paths, p)
 	}
 	sort.Strings(paths)
 
-	synced := 0
 	nowISO := time.Now().UTC().Format(time.RFC3339)
 	for _, fp := range paths {
-		ref := refsByPath[fp]
-		data, rErr := os.ReadFile(fp)
-		if rErr != nil || len(data) == 0 {
+		att := stagedByPath[fp]
+		wantPublic := att.isPublic || publicAssetKeys[att.assetKey]
+
+		existing, err := repo.GetArtifactByKey(ctx, att.assetKey)
+		if err != nil {
+			return err
+		}
+		if existing != nil && existing.StorageKey != "" {
+			if existing.Visibility == "public" || !wantPublic {
+				continue
+			}
+			newKey := media.BuildKey(media.CategoryUploads, "public", att.sha, att.ext, "")
+			moved, mErr := mediaStore.Move(ctx, existing.StorageKey, newKey, nonEmpty(existing.MimeType, att.mimeType))
+			if mErr != nil {
+				return mErr
+			}
+			existing.Visibility = "public"
+			existing.StorageKey = moved.StorageKey
+			existing.URL = moved.PublicURL
+			existing.FilePath = moved.LocalPath
+			if _, sErr := repo.SaveArtifact(ctx, *existing); sErr != nil {
+				return sErr
+			}
+			res.Promoted++
+			res.PublicChanged = true
 			continue
 		}
-		sha := store.SHA256Hex(string(data))
-		id := "obs-" + sha[:12]
-		assetKey := "asset://" + id
+
 		vis := "private"
-		if ref.isPublic {
+		if wantPublic {
 			vis = "public"
 		}
-		ext := strings.ToLower(filepath.Ext(fp))
-		mimeType := http.DetectContentType(data)
-		if ext == ".svg" {
-			mimeType = "image/svg+xml"
+		stored, pErr := mediaStore.Put(ctx, media.PutInput{
+			Category:    media.CategoryUploads,
+			Visibility:  vis,
+			SHA256:      att.sha,
+			Ext:         att.ext,
+			ContentType: att.mimeType,
+			Data:        att.data,
+		})
+		if pErr != nil {
+			return pErr
 		}
-
-		existing, _ := repo.GetArtifactByKey(ctx, assetKey)
-		if existing != nil && existing.Visibility == vis && existing.StorageKey != "" {
-			continue
-		}
-
-		var stored media.StoredObject
-		if existing != nil && existing.StorageKey != "" {
-			newKey := media.BuildKey(media.CategoryUploads, vis, sha, ext, "")
-			moved, mErr := mediaStore.Move(ctx, existing.StorageKey, newKey, nonEmpty(existing.MimeType, mimeType))
-			if mErr != nil {
-				return synced, mErr
-			}
-			stored = moved
-		} else {
-			putRes, pErr := mediaStore.Put(ctx, media.PutInput{
-				Category:    media.CategoryUploads,
-				Visibility:  vis,
-				SHA256:      sha,
-				Ext:         ext,
-				ContentType: mimeType,
-				Data:        data,
-			})
-			if pErr != nil {
-				return synced, pErr
-			}
-			stored = putRes
-		}
-
 		createdAt := nowISO
 		if existing != nil && existing.CreatedAt != "" {
 			createdAt = existing.CreatedAt
 		}
 		art := model.Artifact{
-			ID:         id,
-			AssetKey:   assetKey,
-			Kind:       "image",
-			Title:      filepath.Base(fp),
+			ID:         att.id,
+			AssetKey:   att.assetKey,
+			Kind:       att.kind,
+			Title:      filepath.Base(att.filePath),
 			URL:        stored.PublicURL,
-			MimeType:   mimeType,
+			MimeType:   att.mimeType,
 			FilePath:   stored.LocalPath,
 			StorageKey: stored.StorageKey,
-			SHA256:     "sha256:" + sha,
+			SHA256:     "sha256:" + att.sha,
+			Width:      att.width,
+			Height:     att.height,
 			Visibility: vis,
 			CreatedAt:  createdAt,
 		}
 		if _, sErr := repo.SaveArtifact(ctx, art); sErr != nil {
-			return synced, sErr
+			return sErr
 		}
-		synced++
+		res.Uploaded++
+		if vis == "public" {
+			res.PublicChanged = true
+		}
 	}
-	return synced, nil
+	return nil
 }
 
-func isSupportedImageExt(ext string) bool {
-	switch strings.ToLower(strings.TrimSpace(ext)) {
-	case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg":
-		return true
-	default:
+func findLocalEmbedsInSegment(seg string) []localEmbedMatch {
+	var matches []localEmbedMatch
+
+	for _, loc := range imgEmbedTargetRe.FindAllStringSubmatchIndex(seg, -1) {
+		if len(loc) < 4 {
+			continue
+		}
+		raw := seg[loc[0]:loc[1]]
+		target := cleanLocalTarget(seg[loc[2]:loc[3]])
+		if target == "" {
+			continue
+		}
+		kind, ok := attachmentKindForExt(filepath.Ext(target))
+		if !ok {
+			continue
+		}
+		pipeText := ""
+		if len(loc) >= 6 && loc[4] >= 0 && loc[5] >= 0 {
+			pipeText = seg[loc[4]:loc[5]]
+		}
+		matches = append(matches, localEmbedMatch{
+			start:  loc[0],
+			end:    loc[1],
+			raw:    raw,
+			target: target,
+			alt:    parseObsidianEmbedAlt(target, pipeText),
+			kind:   kind,
+		})
+	}
+
+	for _, loc := range mdImgEmbedRe.FindAllStringSubmatchIndex(seg, -1) {
+		if len(loc) < 6 {
+			continue
+		}
+		raw := seg[loc[0]:loc[1]]
+		rawAlt := strings.TrimSpace(seg[loc[2]:loc[3]])
+		rawDest := seg[loc[4]:loc[5]]
+		target := parseMarkdownEmbedTarget(rawDest)
+		if target == "" {
+			continue
+		}
+		kind, ok := attachmentKindForExt(filepath.Ext(target))
+		if !ok {
+			continue
+		}
+		alt := rawAlt
+		if alt == "" {
+			alt = filepath.Base(target)
+		}
+		matches = append(matches, localEmbedMatch{
+			start:  loc[0],
+			end:    loc[1],
+			raw:    raw,
+			target: target,
+			alt:    alt,
+			kind:   kind,
+		})
+	}
+
+	sort.Slice(matches, func(i, j int) bool {
+		if matches[i].start != matches[j].start {
+			return matches[i].start < matches[j].start
+		}
+		return matches[i].end < matches[j].end
+	})
+
+	// Drop overlapping matches (if any) keeping earliest.
+	filtered := matches[:0]
+	lastEnd := -1
+	for _, m := range matches {
+		if m.start < lastEnd {
+			continue
+		}
+		filtered = append(filtered, m)
+		lastEnd = m.end
+	}
+	return filtered
+}
+
+func parseObsidianEmbedAlt(target, pipeText string) string {
+	if strings.TrimSpace(pipeText) != "" {
+		parts := strings.Split(pipeText, "|")
+		var kept []string
+		for _, part := range parts {
+			trimmed := strings.TrimSpace(part)
+			if trimmed != "" {
+				kept = append(kept, trimmed)
+			}
+		}
+		if len(kept) > 0 && obsidianDimRe.MatchString(kept[len(kept)-1]) {
+			kept = kept[:len(kept)-1]
+		}
+		if len(kept) > 0 {
+			return strings.Join(kept, "|")
+		}
+	}
+	return filepath.Base(target)
+}
+
+func parseMarkdownEmbedTarget(rawDest string) string {
+	dest := strings.TrimSpace(rawDest)
+	if dest == "" {
+		return ""
+	}
+	if strings.HasPrefix(dest, "<") {
+		if end := strings.IndexByte(dest, '>'); end > 1 {
+			dest = dest[1:end]
+		}
+	} else {
+		for _, quote := range []string{` "`, ` '`} {
+			if idx := strings.Index(dest, quote); idx > 0 {
+				dest = strings.TrimSpace(dest[:idx])
+				break
+			}
+		}
+	}
+	lower := strings.ToLower(dest)
+	if dest == "" ||
+		strings.HasPrefix(lower, "http://") ||
+		strings.HasPrefix(lower, "https://") ||
+		strings.HasPrefix(lower, "data:") ||
+		strings.HasPrefix(lower, "asset://") ||
+		strings.HasPrefix(lower, "/media/") ||
+		strings.HasPrefix(lower, "/assets/") ||
+		strings.HasPrefix(lower, "#") {
+		return ""
+	}
+	if unescaped, err := url.PathUnescape(dest); err == nil {
+		dest = unescaped
+	}
+	if idx := strings.IndexByte(dest, '#'); idx >= 0 {
+		dest = dest[:idx]
+	}
+	return cleanLocalTarget(dest)
+}
+
+func cleanLocalTarget(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if unescaped, err := url.PathUnescape(trimmed); err == nil {
+		trimmed = unescaped
+	}
+	return strings.TrimSpace(trimmed)
+}
+
+func scanMarkdownOutsideFences(body string, fn func(segment string)) {
+	_ = transformMarkdownOutsideFences(body, func(seg string) string {
+		fn(seg)
+		return seg
+	})
+}
+
+func transformMarkdownOutsideFences(body string, fn func(segment string) string) string {
+	if body == "" {
+		return ""
+	}
+	lines := strings.SplitAfter(body, "\n")
+	var (
+		out       strings.Builder
+		plain     strings.Builder
+		inFence   bool
+		fenceChar byte
+		fenceLen  int
+	)
+	flushPlain := func() {
+		if plain.Len() == 0 {
+			return
+		}
+		out.WriteString(fn(plain.String()))
+		plain.Reset()
+	}
+
+	for _, line := range lines {
+		trimmed := strings.TrimLeft(line, " \t")
+		trimmedNoNL := strings.TrimRight(trimmed, "\r\n")
+		if !inFence {
+			if fc, fl, ok := parseFenceOpen(trimmedNoNL); ok {
+				flushPlain()
+				inFence = true
+				fenceChar = fc
+				fenceLen = fl
+				out.WriteString(line)
+				continue
+			}
+			plain.WriteString(line)
+			continue
+		}
+
+		out.WriteString(line)
+		if isFenceClose(trimmedNoNL, fenceChar, fenceLen) {
+			inFence = false
+			fenceChar = 0
+			fenceLen = 0
+		}
+	}
+	flushPlain()
+	return out.String()
+}
+
+func parseFenceOpen(trimmedLine string) (byte, int, bool) {
+	if len(trimmedLine) < 3 {
+		return 0, 0, false
+	}
+	ch := trimmedLine[0]
+	if ch != '`' && ch != '~' {
+		return 0, 0, false
+	}
+	count := 0
+	for count < len(trimmedLine) && trimmedLine[count] == ch {
+		count++
+	}
+	if count < 3 {
+		return 0, 0, false
+	}
+	if ch == '`' && strings.IndexByte(trimmedLine[count:], '`') >= 0 {
+		return 0, 0, false
+	}
+	return ch, count, true
+}
+
+func isFenceClose(trimmedLine string, fenceChar byte, minLen int) bool {
+	if len(trimmedLine) < minLen {
 		return false
 	}
+	count := 0
+	for count < len(trimmedLine) && trimmedLine[count] == fenceChar {
+		count++
+	}
+	if count < minLen {
+		return false
+	}
+	return strings.TrimSpace(trimmedLine[count:]) == ""
+}
+
+func attachmentKindForExt(ext string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(ext)) {
+	case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg":
+		return "image", true
+	case ".mp4", ".webm", ".mov":
+		return "video", true
+	case ".pdf":
+		return "pdf", true
+	default:
+		return "", false
+	}
+}
+
+func detectAttachmentMIME(ext string, data []byte) string {
+	switch strings.ToLower(strings.TrimSpace(ext)) {
+	case ".svg":
+		return "image/svg+xml"
+	case ".webp":
+		return "image/webp"
+	case ".pdf":
+		return "application/pdf"
+	case ".mp4":
+		return "video/mp4"
+	case ".webm":
+		return "video/webm"
+	case ".mov":
+		return "video/quicktime"
+	default:
+		return http.DetectContentType(data)
+	}
+}
+
+func extForMIME(mimeType string) string {
+	base := strings.ToLower(strings.TrimSpace(strings.Split(mimeType, ";")[0]))
+	switch base {
+	case "image/png":
+		return ".png"
+	case "image/jpeg":
+		return ".jpg"
+	case "image/webp":
+		return ".webp"
+	case "image/gif":
+		return ".gif"
+	case "image/svg+xml":
+		return ".svg"
+	case "application/pdf":
+		return ".pdf"
+	case "video/mp4":
+		return ".mp4"
+	case "video/webm":
+		return ".webm"
+	case "video/quicktime":
+		return ".mov"
+	default:
+		return ".bin"
+	}
+}
+
+func readImageDimensions(data []byte) (int, int) {
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+		return 0, 0
+	}
+	return cfg.Width, cfg.Height
+}
+
+func readObsidianAttachmentFolder(vaultRoot string) (string, bool) {
+	if strings.TrimSpace(vaultRoot) == "" {
+		return "", false
+	}
+	raw, err := os.ReadFile(filepath.Join(vaultRoot, ".obsidian", "app.json"))
+	if err != nil {
+		return "", false
+	}
+	var cfg struct {
+		AttachmentFolderPath *string `json:"attachmentFolderPath"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil || cfg.AttachmentFolderPath == nil {
+		return "", false
+	}
+	return strings.TrimSpace(*cfg.AttachmentFolderPath), true
 }
 
 func findAttachmentFile(target, sourceFilePath, postsDir, docsDir string) string {
-	cleanTarget := filepath.FromSlash(strings.TrimSpace(target))
-	baseTarget := filepath.Base(cleanTarget)
-	var roots []string
-	if sourceFilePath != "" {
-		dir := filepath.Dir(sourceFilePath)
-		roots = append(roots, dir, filepath.Join(dir, "attachments"))
+	return newAttachmentResolver(AttachmentSyncOptions{
+		PostsDir: postsDir,
+		DocsDir:  docsDir,
+	}).resolve(target, sourceFilePath)
+}
+
+func resolveDocFullPath(docsDir, sourceFilePath string) string {
+	cleanSource := strings.TrimSpace(sourceFilePath)
+	if cleanSource == "" {
+		return ""
 	}
-	for _, d := range []string{postsDir, docsDir} {
-		if d != "" {
-			roots = append(roots, d, filepath.Join(d, "attachments"))
+	if filepath.IsAbs(cleanSource) {
+		return filepath.Clean(cleanSource)
+	}
+	if strings.TrimSpace(docsDir) != "" {
+		return filepath.Join(docsDir, filepath.FromSlash(cleanSource))
+	}
+	return filepath.Clean(cleanSource)
+}
+
+type attachmentResolver struct {
+	vaultRoot           string
+	postsDir            string
+	docsDir             string
+	appAttachmentFolder string
+	allowedRoots        []string
+	walked              bool
+	byRel               map[string]string
+	byBase              map[string]string
+}
+
+func newAttachmentResolver(opts AttachmentSyncOptions) *attachmentResolver {
+	vaultRoot := cleanOptionalDir(opts.VaultRoot)
+	postsDir := cleanOptionalDir(opts.PostsDir)
+	docsDir := cleanOptionalDir(opts.DocsDir)
+
+	var allowed []string
+	for _, r := range []string{vaultRoot, postsDir, docsDir} {
+		if r != "" {
+			allowed = append(allowed, r)
 		}
 	}
-	for _, root := range roots {
-		for _, rel := range []string{cleanTarget, baseTarget} {
-			if rel == "" || rel == "." {
-				continue
+	appFolder, _ := readObsidianAttachmentFolder(vaultRoot)
+	return &attachmentResolver{
+		vaultRoot:           vaultRoot,
+		postsDir:            postsDir,
+		docsDir:             docsDir,
+		appAttachmentFolder: appFolder,
+		allowedRoots:        allowed,
+	}
+}
+
+func (r *attachmentResolver) isAllowedFile(cand string) bool {
+	absCand, err := filepath.Abs(cand)
+	if err != nil {
+		absCand = filepath.Clean(cand)
+	}
+	info, err := os.Stat(absCand)
+	if err != nil || info.IsDir() {
+		return false
+	}
+	if len(r.allowedRoots) == 0 {
+		return false
+	}
+	for _, root := range r.allowedRoots {
+		if IsPathWithin(absCand, root) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *attachmentResolver) resolve(target, sourceFilePath string) string {
+	cleanSlash := strings.TrimSpace(filepath.ToSlash(strings.TrimSpace(target)))
+	if cleanSlash == "" || filepath.IsAbs(target) || strings.HasPrefix(cleanSlash, "/") {
+		return ""
+	}
+	cleanTarget := filepath.FromSlash(cleanSlash)
+	baseTarget := filepath.Base(cleanTarget)
+
+	var roots []string
+	if sourceFilePath != "" {
+		srcDir := filepath.Dir(sourceFilePath)
+		if !filepath.IsAbs(srcDir) && r.docsDir != "" {
+			srcDir = filepath.Join(r.docsDir, srcDir)
+		}
+		// Direct note-relative check supports ../Attachments/file.png safely via isAllowedFile.
+		if direct := filepath.Clean(filepath.Join(srcDir, cleanTarget)); r.isAllowedFile(direct) {
+			return direct
+		}
+		roots = append(roots, srcDir, filepath.Join(srcDir, "attachments"), filepath.Join(srcDir, "Attachments"))
+		if strings.HasPrefix(r.appAttachmentFolder, "./") {
+			relApp := strings.TrimSpace(strings.TrimPrefix(r.appAttachmentFolder, "./"))
+			if relApp != "" {
+				roots = append(roots, filepath.Join(srcDir, filepath.FromSlash(relApp)))
 			}
-			cand := filepath.Join(root, rel)
-			if info, err := os.Stat(cand); err == nil && !info.IsDir() {
+		}
+	}
+
+	if r.vaultRoot != "" && r.appAttachmentFolder != "" && !strings.HasPrefix(r.appAttachmentFolder, "./") && r.appAttachmentFolder != "/" {
+		relApp := strings.TrimPrefix(filepath.FromSlash(r.appAttachmentFolder), string(filepath.Separator))
+		if relApp != "" {
+			roots = append(roots, filepath.Join(r.vaultRoot, relApp))
+		}
+	}
+
+	for _, d := range []string{r.postsDir, r.docsDir} {
+		if d != "" {
+			roots = append(roots, d, filepath.Join(d, "attachments"), filepath.Join(d, "Attachments"))
+		}
+	}
+
+	if r.vaultRoot != "" {
+		roots = append(roots,
+			r.vaultRoot,
+			filepath.Join(r.vaultRoot, "attachments"),
+			filepath.Join(r.vaultRoot, "Attachments"),
+			filepath.Join(r.vaultRoot, "assets"),
+			filepath.Join(r.vaultRoot, "Assets"),
+		)
+	}
+
+	for _, root := range roots {
+		cand := filepath.Clean(filepath.Join(root, cleanTarget))
+		if r.isAllowedFile(cand) {
+			return cand
+		}
+	}
+
+	if r.vaultRoot != "" {
+		r.ensureVaultIndex()
+		relKey := strings.ToLower(strings.TrimPrefix(filepath.ToSlash(filepath.Clean(cleanTarget)), "./"))
+		if found, ok := r.byRel[relKey]; ok && r.isAllowedFile(found) {
+			return found
+		}
+	}
+
+	if baseTarget != "" && baseTarget != "." && baseTarget != cleanTarget {
+		for _, root := range roots {
+			cand := filepath.Clean(filepath.Join(root, baseTarget))
+			if r.isAllowedFile(cand) {
 				return cand
 			}
 		}
 	}
+
+	if r.vaultRoot != "" {
+		r.ensureVaultIndex()
+		baseKey := strings.ToLower(baseTarget)
+		if found, ok := r.byBase[baseKey]; ok && r.isAllowedFile(found) {
+			return found
+		}
+	}
 	return ""
+}
+
+func (r *attachmentResolver) ensureVaultIndex() {
+	if r.walked {
+		return
+	}
+	r.walked = true
+	r.byRel = make(map[string]string)
+	r.byBase = make(map[string]string)
+	if r.vaultRoot == "" {
+		return
+	}
+	_ = filepath.WalkDir(r.vaultRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		name := d.Name()
+		if path != r.vaultRoot && isHiddenDotName(name) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if _, ok := attachmentKindForExt(filepath.Ext(name)); !ok {
+			return nil
+		}
+		rel, err := filepath.Rel(r.vaultRoot, path)
+		if err != nil {
+			return nil
+		}
+		relKey := strings.ToLower(filepath.ToSlash(rel))
+		if _, exists := r.byRel[relKey]; !exists {
+			r.byRel[relKey] = path
+		}
+		baseKey := strings.ToLower(name)
+		if _, exists := r.byBase[baseKey]; !exists {
+			r.byBase[baseKey] = path
+		}
+		return nil
+	})
 }

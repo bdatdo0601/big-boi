@@ -913,3 +913,129 @@ drainSSE:
 		t.Fatal("timed out waiting for auto-publish after media edit")
 	}
 }
+
+func TestObsidianAttachmentSyncDraftEditAndPublishPromotion(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+
+	tmpDir := t.TempDir()
+	vaultDir := filepath.Join(tmpDir, "vault")
+	draftsDir := filepath.Join(vaultDir, "Drafts")
+	archiveDir := filepath.Join(vaultDir, "Archive")
+	attDir := filepath.Join(vaultDir, "Attachments")
+	obsDir := filepath.Join(vaultDir, ".obsidian")
+	for _, dir := range []string{draftsDir, archiveDir, attDir, obsDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(obsDir, "app.json"), []byte(`{"attachmentFolderPath":"Attachments"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var imgBuf bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 5, 4))
+	img.Set(0, 0, color.RGBA{R: 40, G: 180, B: 220, A: 255})
+	if err := png.Encode(&imgBuf, img); err != nil {
+		t.Fatal(err)
+	}
+	imgBytes := imgBuf.Bytes()
+	sha12 := store.SHA256Hex(string(imgBytes))[:12]
+	if err := os.WriteFile(filepath.Join(attDir, "diagram.png"), imgBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	draftPath := filepath.Join(draftsDir, "with-diagram.md")
+	if err := os.WriteFile(draftPath, []byte("---\ntitle: Draft With Diagram\n---\n\nLook: ![[diagram.png|Architecture]]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var pubCalls atomic.Int32
+	publishedCh := make(chan string, 4)
+	autoPub := publish.NewAutoPublisher(publish.AutoPublishConfig{
+		Enabled:  true,
+		Debounce: 25 * time.Millisecond,
+		MaxWait:  100 * time.Millisecond,
+		PublishFunc: func(_ context.Context, _ publish.Config) (publish.Outcome, error) {
+			pubCalls.Add(1)
+			return publish.Outcome{UploadedFiles: 1}, nil
+		},
+		OnPublished: func(_ context.Context, _ publish.Outcome, trigger string) {
+			publishedCh <- trigger
+		},
+	})
+	autoPub.Start(ctx)
+	defer autoPub.Stop()
+
+	h := NewHandler(Config{
+		Repo:               repo,
+		Auth:               auth.Config{SessionSecret: "test-secret", DevBypassAuth: true},
+		ObsidianVaultDir:   vaultDir,
+		ObsidianDraftsDir:  draftsDir,
+		ObsidianArchiveDir: archiveDir,
+		MediaDir:           filepath.Join(tmpDir, "media"),
+		AutoPublisher:      autoPub,
+	})
+
+	// 1. POST /api/obsidian/sync uploads draft attachment privately, rewrites DB body, and does NOT trigger auto-publish.
+	recSync := httptest.NewRecorder()
+	h.ServeHTTP(recSync, httptest.NewRequest(http.MethodPost, "/api/obsidian/sync", nil))
+	if recSync.Code != http.StatusOK || !strings.Contains(recSync.Body.String(), `"attachmentsSynced":1`) {
+		t.Fatalf("POST /api/obsidian/sync failed: %d %s", recSync.Code, recSync.Body.String())
+	}
+	time.Sleep(80 * time.Millisecond)
+	if pubCalls.Load() != 0 {
+		t.Fatalf("expected 0 auto-publishes for private draft attachment sync, got %d", pubCalls.Load())
+	}
+
+	post, err := repo.GetPost(ctx, "draft-with-diagram")
+	if err != nil || post == nil {
+		t.Fatalf("GetPost failed: %+v err=%v", post, err)
+	}
+	if !strings.Contains(post.Body, "![Architecture](asset://obs-"+sha12+")") {
+		t.Fatalf("expected DB post.Body rewritten to asset://obs-%s, got %q", sha12, post.Body)
+	}
+	art, err := repo.GetArtifactByKey(ctx, "asset://obs-"+sha12)
+	if err != nil || art == nil || art.Visibility != "private" {
+		t.Fatalf("expected private artifact before publish, got %+v err=%v", art, err)
+	}
+
+	// 2. PATCH /api/posts/{id} draft edit keeps ![[diagram.png|Architecture]] on disk and asset://obs- in DB.
+	patchDraftPayload, _ := json.Marshal(map[string]any{
+		"bodyMdx": post.Body + "\n\nMore notes.",
+		"publish": false,
+	})
+	recPatch := httptest.NewRecorder()
+	h.ServeHTTP(recPatch, httptest.NewRequest(http.MethodPatch, "/api/posts/"+post.ID, bytes.NewReader(patchDraftPayload)))
+	if recPatch.Code != http.StatusOK {
+		t.Fatalf("PATCH draft failed: %d %s", recPatch.Code, recPatch.Body.String())
+	}
+	diskAfterPatch, err := os.ReadFile(draftPath)
+	if err != nil || !strings.Contains(string(diskAfterPatch), "![[diagram.png|Architecture]]") || strings.Contains(string(diskAfterPatch), "asset://obs-") {
+		t.Fatalf("expected disk draft to preserve ![[...]], got:\n%s (err=%v)", string(diskAfterPatch), err)
+	}
+
+	// 3. PATCH /api/posts/{id} publish graduates draft, promotes artifact to public, and triggers auto-publish.
+	recPub := httptest.NewRecorder()
+	h.ServeHTTP(recPub, httptest.NewRequest(http.MethodPatch, "/api/posts/"+post.ID, strings.NewReader(`{"publish":true}`)))
+	if recPub.Code != http.StatusOK {
+		t.Fatalf("PATCH publish failed: %d %s", recPub.Code, recPub.Body.String())
+	}
+	artPub, err := repo.GetArtifactByKey(ctx, "asset://obs-"+sha12)
+	if err != nil || artPub == nil || artPub.Visibility != "public" || !strings.HasPrefix(artPub.StorageKey, "public/media/uploads/") {
+		t.Fatalf("expected promoted public artifact, got %+v err=%v", artPub, err)
+	}
+	if _, err := os.Stat(filepath.Join(archiveDir, "with-diagram.md")); err != nil {
+		t.Fatalf("expected archived draft file, err=%v", err)
+	}
+	select {
+	case <-publishedCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for auto-publish after graduating post")
+	}
+}

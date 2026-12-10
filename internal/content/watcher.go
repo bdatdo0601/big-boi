@@ -19,15 +19,16 @@ const (
 
 // VaultChangeSet identifies which Obsidian vault sections changed.
 type VaultChangeSet struct {
-	Drafts bool
-	Media  bool
-	Docs   bool
-	Full   bool
+	Drafts      bool
+	Media       bool
+	Docs        bool
+	Attachments bool
+	Full        bool
 }
 
 // IsEmpty reports whether no vault section flags are set.
 func (c VaultChangeSet) IsEmpty() bool {
-	return !c.Drafts && !c.Media && !c.Docs && !c.Full
+	return !c.Drafts && !c.Media && !c.Docs && !c.Attachments && !c.Full
 }
 
 // Merge combines another VaultChangeSet into c.
@@ -35,6 +36,7 @@ func (c *VaultChangeSet) Merge(other VaultChangeSet) {
 	c.Drafts = c.Drafts || other.Drafts
 	c.Media = c.Media || other.Media
 	c.Docs = c.Docs || other.Docs
+	c.Attachments = c.Attachments || other.Attachments
 	c.Full = c.Full || other.Full
 }
 
@@ -43,6 +45,8 @@ type VaultWatcherConfig struct {
 	DraftsDir        string
 	MediaDir         string
 	DocsDir          string
+	AttachmentsDir   string
+	VaultRootDir     string
 	Debounce         time.Duration
 	FallbackInterval time.Duration
 	OnSync           func(ctx context.Context, changes VaultChangeSet)
@@ -51,12 +55,14 @@ type VaultWatcherConfig struct {
 
 // VaultWatcher monitors Obsidian vault directories via fsnotify with debounced coalescing.
 type VaultWatcher struct {
-	cfg       VaultWatcherConfig
-	draftsDir string
-	mediaDir  string
-	docsDir   string
-	watcher   *fsnotify.Watcher
-	watched   map[string]bool
+	cfg            VaultWatcherConfig
+	draftsDir      string
+	mediaDir       string
+	docsDir        string
+	attachmentsDir string
+	vaultRootDir   string
+	watcher        *fsnotify.Watcher
+	watched        map[string]bool
 
 	mu     sync.Mutex
 	queued VaultChangeSet
@@ -77,12 +83,14 @@ func NewVaultWatcher(cfg VaultWatcherConfig) (*VaultWatcher, error) {
 	}
 
 	w := &VaultWatcher{
-		cfg:       cfg,
-		draftsDir: cleanOptionalDir(cfg.DraftsDir),
-		mediaDir:  cleanOptionalDir(cfg.MediaDir),
-		docsDir:   cleanOptionalDir(cfg.DocsDir),
-		watcher:   fw,
-		watched:   make(map[string]bool),
+		cfg:            cfg,
+		draftsDir:      cleanOptionalDir(cfg.DraftsDir),
+		mediaDir:       cleanOptionalDir(cfg.MediaDir),
+		docsDir:        cleanOptionalDir(cfg.DocsDir),
+		attachmentsDir: cleanOptionalDir(cfg.AttachmentsDir),
+		vaultRootDir:   cleanOptionalDir(cfg.VaultRootDir),
+		watcher:        fw,
+		watched:        make(map[string]bool),
 	}
 	w.registerRoots()
 	return w, nil
@@ -196,10 +204,11 @@ func (w *VaultWatcher) Run(ctx context.Context) error {
 		case <-fallbackCh:
 			w.registerRoots()
 			enqueue(VaultChangeSet{
-				Drafts: w.draftsDir != "",
-				Media:  w.mediaDir != "",
-				Docs:   w.docsDir != "",
-				Full:   true,
+				Drafts:      w.draftsDir != "",
+				Media:       w.mediaDir != "",
+				Docs:        w.docsDir != "",
+				Attachments: w.attachmentsDir != "" || w.vaultRootDir != "" || w.draftsDir != "" || w.docsDir != "",
+				Full:        true,
 			})
 		}
 	}
@@ -255,12 +264,27 @@ func (w *VaultWatcher) handleEvent(ev fsnotify.Event) (VaultChangeSet, bool) {
 	checkRoot(w.draftsDir, &changes.Drafts)
 	checkRoot(w.mediaDir, &changes.Media)
 	checkRoot(w.docsDir, &changes.Docs)
+	if w.attachmentsDir != "" && (evPath == w.attachmentsDir || IsPathWithin(evPath, w.attachmentsDir)) {
+		if !isIgnoredVaultRelPath(w.attachmentsDir, evPath) && (isDir || isAttachmentEntry(evPath, ev.Op)) {
+			changes.Attachments = true
+			matchedAny = true
+		}
+	}
+	if w.vaultRootDir != "" && filepath.Dir(evPath) == w.vaultRootDir {
+		if !isHiddenDotName(filepath.Base(evPath)) && !isTempVaultFile(evPath) && !isDir && isAttachmentExt(filepath.Ext(evPath)) {
+			changes.Attachments = true
+			matchedAny = true
+		}
+	}
 	return changes, matchedAny
 }
 
 func (w *VaultWatcher) shouldWatchCreatedDir(dirPath string) bool {
 	if isHiddenDotName(filepath.Base(dirPath)) {
 		return false
+	}
+	if w.vaultRootDir != "" && (dirPath == w.vaultRootDir || IsPathWithin(w.vaultRootDir, dirPath)) {
+		return true
 	}
 	for _, root := range w.configuredRoots() {
 		if dirPath == root || IsPathWithin(dirPath, root) || IsPathWithin(root, dirPath) {
@@ -277,6 +301,13 @@ func (w *VaultWatcher) registerRoots() {
 			continue
 		}
 		if ancestor := nearestExistingDir(root); ancestor != "" {
+			w.addWatch(ancestor)
+		}
+	}
+	if w.vaultRootDir != "" {
+		if info, err := os.Stat(w.vaultRootDir); err == nil && info.IsDir() {
+			w.addWatch(w.vaultRootDir)
+		} else if ancestor := nearestExistingDir(w.vaultRootDir); ancestor != "" {
 			w.addWatch(ancestor)
 		}
 	}
@@ -312,7 +343,7 @@ func (w *VaultWatcher) addWatch(dir string) {
 
 func (w *VaultWatcher) configuredRoots() []string {
 	var roots []string
-	for _, r := range []string{w.draftsDir, w.mediaDir, w.docsDir} {
+	for _, r := range []string{w.draftsDir, w.mediaDir, w.docsDir, w.attachmentsDir} {
 		if r != "" {
 			roots = append(roots, r)
 		}
@@ -371,25 +402,39 @@ func isIgnoredVaultRelPath(root, target string) bool {
 			return true
 		}
 	}
+	return isTempVaultFile(target)
+}
+
+func isTempVaultFile(target string) bool {
 	base := strings.ToLower(filepath.Base(target))
-	if strings.HasSuffix(base, ".tmp") ||
+	return strings.HasSuffix(base, ".tmp") ||
 		strings.HasSuffix(base, ".swp") ||
 		strings.HasSuffix(base, ".swo") ||
-		strings.HasSuffix(base, "~") {
+		strings.HasSuffix(base, "~")
+}
+
+func isAttachmentExt(ext string) bool {
+	_, ok := attachmentKindForExt(ext)
+	return ok
+}
+
+func isAttachmentEntry(path string, op fsnotify.Op) bool {
+	ext := strings.ToLower(filepath.Ext(path))
+	if isAttachmentExt(ext) {
 		return true
 	}
-	return false
+	return ext == "" && op&(fsnotify.Remove|fsnotify.Rename) != 0
 }
 
 func isRelevantVaultEntry(path string, op fsnotify.Op) bool {
 	ext := strings.ToLower(filepath.Ext(path))
 	switch ext {
-	case ".md", ".mdx", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg":
+	case ".md", ".mdx":
 		return true
 	case "":
 		// Removed or renamed directories have no extension and cannot be stat'd after deletion.
 		return op&(fsnotify.Remove|fsnotify.Rename) != 0
 	default:
-		return false
+		return isAttachmentExt(ext)
 	}
 }

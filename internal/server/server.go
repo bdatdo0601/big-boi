@@ -91,6 +91,7 @@ type Config struct {
 	Repo               *store.Repository
 	Auth               auth.Config
 	TokenVerifier      auth.TokenVerifier
+	ObsidianVaultDir   string
 	ObsidianPostsDir   string
 	ObsidianDraftsDir  string
 	ObsidianArchiveDir string
@@ -173,6 +174,7 @@ func NewHandler(cfg Config) http.Handler {
 
 	mcpHandler := mcp.Handler(mcp.Deps{
 		Repo:             cfg.Repo,
+		ObsidianVaultDir: cfg.ObsidianVaultDir,
 		ObsidianPostsDir: draftsDir,
 		MediaDir:         cfg.MediaDir,
 		MediaStore:       mediaStore,
@@ -1288,6 +1290,14 @@ func NewHandler(cfg Config) http.Handler {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
+		if saved.Published {
+			keys := content.ExtractAssetKeys(append([]string{saved.Body, saved.CoverAssetKey}, saved.MediaAssetKeys...)...)
+			if promoted, pErr := content.PromoteReferencedArtifacts(r.Context(), cfg.Repo, mediaStore, keys); pErr != nil {
+				log.Printf("promote post %s artifacts warning: %v", saved.ID, pErr)
+			} else if promoted > 0 {
+				broker.Publish("artifact.updated", "{}")
+			}
+		}
 		dto := saved.ToStudioPost()
 		b, _ := json.Marshal(dto)
 		broker.Publish("post.updated", string(b))
@@ -1362,21 +1372,38 @@ func NewHandler(cfg Config) http.Handler {
 		}
 		existing.UpdatedAt = nowISO
 		existing.HasUnpublishedChanges = true
-		existing.ContentHash = store.SHA256Hex(existing.Title + "\n" + existing.Summary + "\n" + existing.Body)
+
+		attOpts := content.AttachmentSyncOptions{
+			VaultRoot: cfg.ObsidianVaultDir,
+			PostsDir:  draftsDir,
+			DocsDir:   cfg.ObsidianDocsDir,
+		}
+		attRes, attErr := content.SyncPostAttachments(r.Context(), existing, linkedFile, attOpts, cfg.Repo, mediaStore)
+		if attErr != nil {
+			log.Printf("sync post attachments %s warning: %v", existing.ID, attErr)
+		}
 
 		graduating := !wasPublished && existing.Published && linkedFile != ""
 		if graduating {
 			existing.SourceFilePath = ""
+			existing.ContentHash = store.SHA256Hex(existing.Title + "\n" + existing.Summary + "\n" + existing.Body)
 		} else if !existing.Published && linkedFile != "" {
 			syncMu.Lock()
 			var extra map[string]any
+			var prevBody string
 			if rawPrev, rErr := os.ReadFile(linkedFile); rErr == nil {
-				if _, parsedExtra, pErr := content.ParsePostMarkdown(string(rawPrev), linkedFile, nowISO); pErr == nil {
+				if prevPost, parsedExtra, pErr := content.ParsePostMarkdown(string(rawPrev), linkedFile, nowISO); pErr == nil {
 					extra = parsedExtra
+					prevBody = prevPost.Body
 				}
 			}
-			_, _ = content.WritePostAtomically(linkedFile, *existing, extra)
+			diskPost := *existing
+			diskPost.Body = content.RestoreObsidianEmbedsForDisk(existing.Body, prevBody, linkedFile, attOpts)
+			existing.ContentHash = store.SHA256Hex(diskPost.Title + "\n" + diskPost.Summary + "\n" + diskPost.Body)
+			_, _ = content.WritePostAtomically(linkedFile, diskPost, extra)
 			syncMu.Unlock()
+		} else {
+			existing.ContentHash = store.SHA256Hex(existing.Title + "\n" + existing.Summary + "\n" + existing.Body)
 		}
 
 		saved, err := cfg.Repo.UpsertPost(r.Context(), *existing)
@@ -1391,6 +1418,9 @@ func NewHandler(cfg Config) http.Handler {
 			if mErr != nil {
 				log.Printf("graduate obsidian draft %s warning: %v", linkedFile, mErr)
 			}
+		}
+		if attRes.Uploaded > 0 || attRes.Promoted > 0 {
+			broker.Publish("artifact.updated", "{}")
 		}
 		dto := saved.ToStudioPost()
 		b, _ := json.Marshal(dto)
@@ -1472,31 +1502,40 @@ func NewHandler(cfg Config) http.Handler {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		attCount, err := content.SyncObsidianAttachments(r.Context(), draftsDir, cfg.ObsidianDocsDir, cfg.Repo, mediaStore)
+		attRes, err := content.SyncObsidianAttachmentsWithOptions(r.Context(), content.AttachmentSyncOptions{
+			VaultRoot: cfg.ObsidianVaultDir,
+			PostsDir:  draftsDir,
+			DocsDir:   cfg.ObsidianDocsDir,
+		}, cfg.Repo, mediaStore)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
+		attCount := attRes.Uploaded + attRes.Promoted
 		out := map[string]any{
 			"drafts":            draftsRes,
 			"media":             mediaRes,
 			"docs":              docsRes,
 			"docsSynced":        docsRes.Total,
 			"attachmentsSynced": attCount,
+			"attachments":       attRes,
 		}
 		b, _ := json.Marshal(out)
 		broker.Publish("obsidian.synced", string(b))
-		if draftsRes.Synced > 0 || draftsRes.Deleted > 0 {
+		if draftsRes.Synced > 0 || draftsRes.Deleted > 0 || attRes.RewrittenPosts > 0 {
 			broker.Publish("post.updated", "{}")
 		}
 		if mediaRes.Synced > 0 || mediaRes.Deleted > 0 || mediaRes.PostersLoaded > 0 {
 			broker.Publish("media.updated", "{}")
 		}
-		if docsRes.Synced > 0 || docsRes.Deleted > 0 {
+		if docsRes.Synced > 0 || docsRes.Deleted > 0 || attRes.RewrittenDocs > 0 {
 			broker.Publish("doc.updated", "{}")
 		}
+		if attRes.Uploaded > 0 || attRes.Promoted > 0 {
+			broker.Publish("artifact.updated", "{}")
+		}
 		if mediaRes.Synced > 0 || mediaRes.Deleted > 0 || mediaRes.PostersLoaded > 0 ||
-			docsRes.Synced > 0 || docsRes.Deleted > 0 || attCount > 0 {
+			docsRes.Synced > 0 || docsRes.Deleted > 0 || attRes.PublicChanged {
 			schedulePublish("obsidian.synced")
 		}
 		writeJSON(w, http.StatusOK, out)

@@ -157,6 +157,7 @@ func runServe(args []string) error {
 	archiveDir := resolveVaultDir(vaultRoot, os.Getenv("BIGBOI_OBSIDIAN_ARCHIVE_DIR"))
 	mediaVaultDir := resolveVaultDir(vaultRoot, os.Getenv("BIGBOI_OBSIDIAN_MEDIA_DIR"))
 	docsDir := resolveVaultDir(vaultRoot, os.Getenv("BIGBOI_OBSIDIAN_DOCS_DIR"))
+	attRecursiveDir, attTopLevelDir := content.ResolveObsidianAttachmentDirs(vaultRoot)
 
 	repo, closeStore, err := openStoreAndRepo(ctx, *local, dataDir)
 	if err != nil {
@@ -323,6 +324,7 @@ func runServe(args []string) error {
 			SessionSecret: sessionSecret,
 			DevBypassAuth: devBypass,
 		},
+		ObsidianVaultDir:   vaultRoot,
 		ObsidianDraftsDir:  draftsDir,
 		ObsidianArchiveDir: archiveDir,
 		ObsidianMediaDir:   mediaVaultDir,
@@ -363,6 +365,7 @@ func runServe(args []string) error {
 			runObsidianSyncPass(
 				ctx,
 				obsidianSyncMu,
+				vaultRoot,
 				draftsDir,
 				mediaVaultDir,
 				docsDir,
@@ -370,7 +373,7 @@ func runServe(args []string) error {
 				mediaStore,
 				posterFetcher,
 				sseBroker,
-				content.VaultChangeSet{Drafts: true, Media: true, Docs: true, Full: true},
+				content.VaultChangeSet{Drafts: true, Media: true, Docs: true, Attachments: true, Full: true},
 				true,
 				autoPub.Schedule,
 			)
@@ -378,6 +381,8 @@ func runServe(args []string) error {
 				DraftsDir:        draftsDir,
 				MediaDir:         mediaVaultDir,
 				DocsDir:          docsDir,
+				AttachmentsDir:   attRecursiveDir,
+				VaultRootDir:     attTopLevelDir,
 				Debounce:         watchDebounce,
 				FallbackInterval: fallbackSyncInterval,
 				Logf:             log.Printf,
@@ -385,6 +390,7 @@ func runServe(args []string) error {
 					runObsidianSyncPass(
 						syncCtx,
 						obsidianSyncMu,
+						vaultRoot,
 						draftsDir,
 						mediaVaultDir,
 						docsDir,
@@ -410,6 +416,7 @@ func runServe(args []string) error {
 						runObsidianSyncPass(
 							ctx,
 							obsidianSyncMu,
+							vaultRoot,
 							draftsDir,
 							mediaVaultDir,
 							docsDir,
@@ -417,7 +424,7 @@ func runServe(args []string) error {
 							mediaStore,
 							posterFetcher,
 							sseBroker,
-							content.VaultChangeSet{Drafts: true, Media: true, Docs: true, Full: true},
+							content.VaultChangeSet{Drafts: true, Media: true, Docs: true, Attachments: true, Full: true},
 							false,
 							autoPub.Schedule,
 						)
@@ -830,7 +837,7 @@ func resolveVaultDir(vaultRoot, configured string) string {
 func runObsidianSyncPass(
 	ctx context.Context,
 	mu *sync.Mutex,
-	draftsDir, mediaVaultDir, docsDir string,
+	vaultRoot, draftsDir, mediaVaultDir, docsDir string,
 	repo *store.Repository,
 	mediaStore media.ObjectStore,
 	posterFetcher content.PosterFetcher,
@@ -888,12 +895,33 @@ func runObsidianSyncPass(
 		}
 	}
 
-	if (changes.Full || changes.Drafts || changes.Docs) && (draftsDir != "" || docsDir != "") {
-		if syncedAtt, aErr := content.SyncObsidianAttachments(ctx, draftsDir, docsDir, repo, mediaStore); aErr != nil {
+	if (changes.Full || changes.Drafts || changes.Docs || changes.Attachments) && (draftsDir != "" || docsDir != "" || vaultRoot != "") {
+		attRes, aErr := content.SyncObsidianAttachmentsWithOptions(ctx, content.AttachmentSyncOptions{
+			VaultRoot: vaultRoot,
+			PostsDir:  draftsDir,
+			DocsDir:   docsDir,
+		}, repo, mediaStore)
+		if aErr != nil {
 			log.Printf("obsidian attachments sync warning: %v", aErr)
-		} else if syncedAtt > 0 {
-			log.Printf("synced %d obsidian attachments", syncedAtt)
-			publicChanged = true
+		} else {
+			if attRes.Uploaded > 0 || attRes.Promoted > 0 || attRes.RewrittenPosts > 0 || attRes.RewrittenDocs > 0 {
+				log.Printf("obsidian attachments sync: uploaded=%d promoted=%d rewrittenPosts=%d rewrittenDocs=%d publicChanged=%t",
+					attRes.Uploaded, attRes.Promoted, attRes.RewrittenPosts, attRes.RewrittenDocs, attRes.PublicChanged)
+			}
+			if broker != nil {
+				if attRes.Uploaded > 0 || attRes.Promoted > 0 {
+					broker.Publish("artifact.updated", "{}")
+				}
+				if attRes.RewrittenPosts > 0 {
+					broker.Publish("post.updated", "{}")
+				}
+				if attRes.RewrittenDocs > 0 {
+					broker.Publish("doc.updated", "{}")
+				}
+			}
+			if attRes.PublicChanged {
+				publicChanged = true
+			}
 		}
 	}
 
