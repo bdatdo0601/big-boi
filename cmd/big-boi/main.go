@@ -171,6 +171,14 @@ func runServe(args []string) error {
 		log.Printf("imported %d legacy gallery photos", imported)
 	}
 
+	repairCtx, repairCancel := context.WithTimeout(ctx, 15*time.Second)
+	if tsReport, tsErr := ingest.RepairSocialTimestamps(repairCtx, repo); tsErr != nil {
+		log.Printf("social timestamp repair warning: %v", tsErr)
+	} else if tsReport.PostsRepaired > 0 || tsReport.EventsRepaired > 0 {
+		log.Printf("repaired social timestamps: posts=%d events=%d", tsReport.PostsRepaired, tsReport.EventsRepaired)
+	}
+	repairCancel()
+
 	awsRegion := envOrDefault("AWS_REGION", "us-east-1")
 	siteBucket := firstNonEmptyEnv("BIGBOI_SITE_BUCKET", "BIGBOI_PUBLIC_BUCKET")
 	mediaBucket := os.Getenv("BIGBOI_MEDIA_BUCKET")

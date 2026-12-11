@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/bdatdo0601/big-boi/internal/model"
 )
@@ -238,5 +239,25 @@ func TestParseBlueskyPostATURIAndFetchImages(t *testing.T) {
 	}
 	if _, err := FetchBlueskyPostImages(context.Background(), cfg, "https://bsky.app/profile/datbdo.bsky.social/post/boom"); err == nil {
 		t.Fatalf("expected error on HTTP 500")
+	}
+}
+
+func TestDecodeBlueskyTIDTimestamp(t *testing.T) {
+	ts, ok := ExtractBlueskyPostTimestamp("https://bsky.app/profile/sampleuser.bsky.social/post/3n4ehxoojus26")
+	if !ok {
+		t.Fatalf("expected valid TID timestamp for 3n4ehxoojus26")
+	}
+	if got := ts.UTC().Truncate(time.Second).Format(time.RFC3339); got != "2026-12-11T03:42:30Z" {
+		t.Fatalf("ExtractBlueskyPostTimestamp = %q, want 2026-12-11T03:42:30Z", got)
+	}
+
+	if _, ok := DecodeBlueskyTIDTimestamp("short"); ok {
+		t.Fatalf("expected short TID to return false")
+	}
+	if _, ok := DecodeBlueskyTIDTimestamp("0000000000000"); ok {
+		t.Fatalf("expected invalid alphabet TID to return false")
+	}
+	if _, ok := ExtractBlueskyPostTimestamp("https://bsky.app/profile/sampleuser.bsky.social/post/post2"); ok {
+		t.Fatalf("expected synthetic non-TID rkey to return false")
 	}
 }

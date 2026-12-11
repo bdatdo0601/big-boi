@@ -463,3 +463,38 @@ func TestPullXTimelineUnconfiguredAndExtractHandle(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeXSnowflakeTimestamp(t *testing.T) {
+	cases := []struct {
+		urlOrID string
+		isURL   bool
+		wantISO string
+		wantOK  bool
+	}{
+		{"1885594574334103911", false, "2025-02-01T07:42:33Z", true},
+		{"1642142075465478144", false, "2023-04-01T12:29:14Z", true},
+		{"977960771241070594", false, "2018-03-25T17:29:52Z", true},
+		{"https://x.com/sampleuser/status/981750977660424193", true, "2018-04-05T04:30:47Z", true},
+		{"2002", false, "", false},
+		{"987654", false, "", false},
+		{"https://x.com/exampleuser/status/987654", true, "", false},
+		{"not-a-snowflake", false, "", false},
+	}
+	for _, tc := range cases {
+		var (
+			got time.Time
+			ok  bool
+		)
+		if tc.isURL {
+			got, ok = ExtractXTweetTimestamp(tc.urlOrID)
+		} else {
+			got, ok = DecodeXSnowflakeTimestamp(tc.urlOrID)
+		}
+		if ok != tc.wantOK {
+			t.Fatalf("decode(%q) ok=%v, want %v (got=%s)", tc.urlOrID, ok, tc.wantOK, got)
+		}
+		if ok && got.UTC().Truncate(time.Second).Format(time.RFC3339) != tc.wantISO {
+			t.Fatalf("decode(%q) = %s, want %s", tc.urlOrID, got.UTC().Format(time.RFC3339), tc.wantISO)
+		}
+	}
+}

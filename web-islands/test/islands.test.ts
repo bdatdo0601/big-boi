@@ -6,7 +6,11 @@ import {
   resolveViewportWidth,
   scaledVisualViewportWidth,
 } from "../src/dom.js";
-import { buildAppSyncSubprotocolHeader } from "../src/events.js";
+import {
+  buildAppSyncSubprotocolHeader,
+  findEventInsertIndex,
+  parseEventTimestampMs,
+} from "../src/events.js";
 import { eventIconSvg, uiIconSvg } from "../src/icons.js";
 import {
   computeBubblePosition,
@@ -270,5 +274,17 @@ describe("web-islands utilities", () => {
     expect(isSearchShortcutKey("/", true, false)).toBe(false);
     expect(isSearchShortcutKey("/", false, true)).toBe(false);
     expect(isSearchShortcutKey("k", false, false)).toBe(false);
+  });
+
+  it("inserts incoming public events in strict reverse-chronological order", () => {
+    const existing = ["2026-12-11T10:00:00Z", "2026-12-10T18:00:00+00:00", "2025-02-01T07:42:33Z"];
+
+    expect(findEventInsertIndex(existing, parseEventTimestampMs("2026-12-11T12:00:00Z"))).toBe(0);
+    expect(findEventInsertIndex(existing, parseEventTimestampMs("2026-12-10T19:00:00Z"))).toBe(1);
+    expect(findEventInsertIndex(existing, parseEventTimestampMs("2026-12-10T12:00:00-05:00"))).toBe(
+      2,
+    );
+    expect(findEventInsertIndex(existing, parseEventTimestampMs("2018-04-05T04:30:47Z"))).toBe(3);
+    expect(findEventInsertIndex(existing, parseEventTimestampMs("invalid-ts"))).toBe(3);
   });
 });

@@ -69,6 +69,67 @@ function formatEventTimestamp(iso: string): string {
   return iso.slice(0, 16).replace("T", " ");
 }
 
+export function parseEventTimestampMs(iso: string): number {
+  const ms = Date.parse(iso);
+
+  return Number.isNaN(ms) ? Number.NEGATIVE_INFINITY : ms;
+}
+
+export function findEventInsertIndex(
+  existingTimestamps: readonly string[],
+  targetTimestampMs: number,
+): number {
+  for (let i = 0; i < existingTimestamps.length; i += 1) {
+    const raw = existingTimestamps[i];
+
+    if (raw !== undefined && parseEventTimestampMs(raw) < targetTimestampMs) {
+      return i;
+    }
+  }
+
+  return existingTimestamps.length;
+}
+
+export function insertEventCardInOrder(
+  listEl: HTMLElement,
+  card: HTMLElement,
+  timestampMs: number,
+  sentinel: HTMLElement | null,
+): void {
+  const existingCards: HTMLElement[] = [];
+  const existingTimestamps: string[] = [];
+
+  for (const child of queryAllHtml("[data-event-id]", listEl)) {
+    if (child === card) {
+      continue;
+    }
+
+    existingCards.push(child);
+    existingTimestamps.push(
+      child.dataset["eventTs"] ??
+        child.querySelector("time[datetime]")?.getAttribute("datetime") ??
+        "",
+    );
+  }
+
+  const idx = findEventInsertIndex(existingTimestamps, timestampMs);
+  const target = existingCards[idx];
+
+  if (target !== undefined) {
+    target.before(card);
+
+    return;
+  }
+
+  if (sentinel !== null && sentinel.parentElement === listEl) {
+    sentinel.before(card);
+
+    return;
+  }
+
+  listEl.append(card);
+}
+
 function eventSignature(evt: PublicEventItem): string {
   const bullets = evt.bullets?.join("\n") ?? "";
 
@@ -94,7 +155,7 @@ function renderCompactEventCardHtml(evt: PublicEventItem): string {
 
   const sig = escapeHtml(eventSignature(evt));
 
-  return `<div data-event-id="${escapeHtml(evt.id)}" data-event-type="${escapeHtml(evt.type)}" data-event-sig="${sig}" class="flex min-w-0 items-center gap-2.5 overflow-hidden rounded-lg border border-border/30 bg-muted/90 px-3 py-2 text-left text-foreground shadow-sm transition-colors hover:border-primary/40"><div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border/70 bg-popover text-primary">${iconSvg}</div><div class="min-w-0 flex-1"><div class="flex min-w-0 flex-wrap items-center gap-1.5 text-sm font-medium"><span class="shrink-0 rounded bg-popover px-1.5 py-0.5 text-[11px] font-bold text-primary">${escapeHtml(source)}</span>${countHtml}${titleHtml}</div><p class="mt-0.5 text-[11px] italic text-muted-foreground"><time datetime="${escapeHtml(evt.timestamp)}">${escapeHtml(formatEventTimestamp(evt.timestamp))}</time> · ${escapeHtml(label)}</p></div></div>`;
+  return `<div data-event-id="${escapeHtml(evt.id)}" data-event-type="${escapeHtml(evt.type)}" data-event-ts="${escapeHtml(evt.timestamp)}" data-event-sig="${sig}" class="flex min-w-0 items-center gap-2.5 overflow-hidden rounded-lg border border-border/30 bg-muted/90 px-3 py-2 text-left text-foreground shadow-sm transition-colors hover:border-primary/40"><div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border/70 bg-popover text-primary">${iconSvg}</div><div class="min-w-0 flex-1"><div class="flex min-w-0 flex-wrap items-center gap-1.5 text-sm font-medium"><span class="shrink-0 rounded bg-popover px-1.5 py-0.5 text-[11px] font-bold text-primary">${escapeHtml(source)}</span>${countHtml}${titleHtml}</div><p class="mt-0.5 text-[11px] italic text-muted-foreground"><time datetime="${escapeHtml(evt.timestamp)}">${escapeHtml(formatEventTimestamp(evt.timestamp))}</time> · ${escapeHtml(label)}</p></div></div>`;
 }
 
 function parseHtmlElement(html: string): HTMLElement | null {
@@ -219,15 +280,12 @@ export function initEventsIsland(): void {
     }
   }
 
-  const upsertCard = (
-    evt: PublicEventItem,
-    position: "afterbegin" | "beforeend",
-    animate: boolean,
-  ): void => {
+  const upsertCard = (evt: PublicEventItem, animate: boolean): void => {
     if (listEl === null) {
       return;
     }
 
+    const tsMs = parseEventTimestampMs(evt.timestamp);
     const existing = findCardById(evt.id);
 
     if (existing !== null) {
@@ -238,6 +296,7 @@ export function initEventsIsland(): void {
 
         if (replacement !== null) {
           existing.replaceWith(replacement);
+          insertEventCardInOrder(listEl, replacement, tsMs, sentinel);
 
           if (animate) {
             applyIncomingAnimation(replacement, "event-card-updated");
@@ -257,13 +316,7 @@ export function initEventsIsland(): void {
       return;
     }
 
-    if (position === "beforeend" && sentinel !== null && sentinel.parentElement === listEl) {
-      sentinel.before(el);
-    } else if (position === "afterbegin") {
-      listEl.prepend(el);
-    } else {
-      listEl.append(el);
-    }
+    insertEventCardInOrder(listEl, el, tsMs, sentinel);
 
     if (animate) {
       applyIncomingAnimation(el, "event-card-enter");
@@ -326,7 +379,7 @@ export function initEventsIsland(): void {
         if (evt !== undefined) {
           const isNew = !seenIds.has(evt.id);
           page0Ids.add(evt.id);
-          upsertCard(evt, "afterbegin", shouldAnimateNew && isNew);
+          upsertCard(evt, shouldAnimateNew && isNew);
         }
       }
 
@@ -364,7 +417,7 @@ export function initEventsIsland(): void {
 
       for (const evt of parsed.data.events) {
         if (!seenIds.has(evt.id)) {
-          upsertCard(evt, "beforeend", false);
+          upsertCard(evt, false);
         }
       }
 
@@ -511,7 +564,7 @@ export function initEventsIsland(): void {
           }
 
           page0Ids.add(msg.data.event.id);
-          upsertCard(msg.data.event, "afterbegin", true);
+          upsertCard(msg.data.event, true);
         }
       };
 

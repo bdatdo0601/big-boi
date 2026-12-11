@@ -287,3 +287,106 @@ func (e *SocialMediaEnricher) downloadImage(ctx context.Context, rawURL string) 
 	}
 	return data, ct, ext, nil
 }
+
+// SocialTimestampRepairReport summarizes one RepairSocialTimestamps pass.
+type SocialTimestampRepairReport struct {
+	PostsChecked   int `json:"postsChecked"`
+	PostsRepaired  int `json:"postsRepaired"`
+	EventsChecked  int `json:"eventsChecked"`
+	EventsRepaired int `json:"eventsRepaired"`
+}
+
+// ResolveCanonicalSocialTimestamp derives the authoritative UTC RFC3339 timestamp from
+// deterministic post identifiers (X Snowflake IDs or Bluesky TID rkeys) when available.
+func ResolveCanonicalSocialTimestamp(source, rawType, externalURL string) (string, bool) {
+	ls := strings.ToLower(strings.TrimSpace(source))
+	lt := strings.ToLower(strings.TrimSpace(rawType))
+	urlStr := strings.TrimSpace(externalURL)
+	if urlStr == "" {
+		return "", false
+	}
+	isX := ls == "x" || ls == "twitter" || ls == "pull:x" ||
+		strings.HasPrefix(lt, "x.") || strings.Contains(ls, "twitter") ||
+		ExtractTweetID(urlStr) != ""
+	if isX {
+		if ts, ok := ExtractXTweetTimestamp(urlStr); ok {
+			return ts.UTC().Truncate(time.Second).Format(time.RFC3339), true
+		}
+	}
+	_, isBskyURI := ParseBlueskyPostATURI(urlStr)
+	isBsky := strings.Contains(ls, "bluesky") || strings.Contains(ls, "bsky") ||
+		strings.Contains(lt, "bluesky") || isBskyURI
+	if isBsky {
+		if ts, ok := ExtractBlueskyPostTimestamp(urlStr); ok {
+			return ts.UTC().Truncate(time.Second).Format(time.RFC3339), true
+		}
+	}
+	return "", false
+}
+
+func sameUTCSecond(existingRaw, canonicalRFC3339 string) bool {
+	if strings.TrimSpace(existingRaw) == canonicalRFC3339 {
+		return true
+	}
+	canonTS, err := time.Parse(time.RFC3339, canonicalRFC3339)
+	if err != nil {
+		return false
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+		if existingTS, eErr := time.Parse(layout, strings.TrimSpace(existingRaw)); eErr == nil {
+			return existingTS.UTC().Truncate(time.Second).Equal(canonTS.UTC().Truncate(time.Second))
+		}
+	}
+	return false
+}
+
+// RepairSocialTimestamps repairs social posts and events whose stored timestamps reflect
+// ingestion time instead of the canonical creation timestamp encoded in their X/Bluesky IDs.
+func RepairSocialTimestamps(ctx context.Context, repo *store.Repository) (SocialTimestampRepairReport, error) {
+	var report SocialTimestampRepairReport
+	if repo == nil {
+		return report, nil
+	}
+
+	posts, err := repo.ListPosts(ctx, false)
+	if err != nil {
+		return report, err
+	}
+	for _, p := range posts {
+		if ctx.Err() != nil {
+			return report, ctx.Err()
+		}
+		report.PostsChecked++
+		canonicalTS, ok := ResolveCanonicalSocialTimestamp(p.Source, "", p.ExternalURL)
+		if !ok || sameUTCSecond(p.PublishedAt, canonicalTS) {
+			continue
+		}
+		p.PublishedAt = canonicalTS
+		p.HasUnpublishedChanges = true
+		if _, err := repo.UpsertPost(ctx, p); err != nil {
+			return report, err
+		}
+		report.PostsRepaired++
+	}
+
+	events, err := repo.ListEvents(ctx, false)
+	if err != nil {
+		return report, err
+	}
+	for _, ev := range events {
+		if ctx.Err() != nil {
+			return report, ctx.Err()
+		}
+		report.EventsChecked++
+		canonicalTS, ok := ResolveCanonicalSocialTimestamp(ev.Source, ev.RawType, ev.URL)
+		if !ok || sameUTCSecond(ev.Timestamp, canonicalTS) {
+			continue
+		}
+		ev.Timestamp = canonicalTS
+		if _, err := repo.UpsertEvent(ctx, ev); err != nil {
+			return report, err
+		}
+		report.EventsRepaired++
+	}
+	return report, nil
+}

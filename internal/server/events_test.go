@@ -1373,3 +1373,88 @@ func TestXTimelinePullDiagnosticsAndThoughtPromotion(t *testing.T) {
 		t.Fatalf("expected published X thought post with source=x, got %+v", posts)
 	}
 }
+
+func TestXStreamCanonicalTimestampAndRepairOrder(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+
+	// Seed a newer 2026 manual post and an older X post whose timestamp was wrongly stamped to 2026-12-11.
+	if _, err := repo.UpsertPost(ctx, model.Post{
+		ID: "post-manual-2026", Slug: "manual-2026", Title: "Manual 2026", Kind: "article", Source: "manual",
+		Status: "published", Published: true, Body: "Manual",
+		PublishedAt: "2026-12-10T12:00:00Z", UpdatedAt: "2026-12-10T12:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.UpsertPost(ctx, model.Post{
+		ID: "post-x-stale", Slug: "x-stale", Title: "Stale X", Kind: "thought", Source: "x",
+		Status: "published", Published: true, Body: "Stale X",
+		ExternalURL: "https://x.com/sampleuser/status/1642142075465478144", // 2023-04-01T12:29:14Z
+		PublishedAt: "2026-12-11T14:39:03Z", UpdatedAt: "2026-12-11T14:39:03Z",
+		EmbedStatus: "no_media",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	h := NewHandler(Config{
+		Repo: repo,
+		Auth: auth.Config{
+			SessionSecret: "test-secret",
+			DevBypassAuth: true,
+		},
+		DataDir: t.TempDir(),
+	})
+
+	// 1. Incoming historical X stream event with ingestion-time timestamp is stored with 2018 Snowflake timestamp.
+	streamPayload := `{
+		"op": "upsert",
+		"plugin": "big-boi",
+		"stream_item": {
+			"id": "stream-x-2018",
+			"kind": "post",
+			"rawType": "x.post",
+			"displayLabel": "Post",
+			"displaySource": "X",
+			"source": "pull:x",
+			"title": "2018 tweet",
+			"summary": "2018 tweet",
+			"url": "https://x.com/sampleuser/status/981750977660424193",
+			"tags": ["x", "promote:thought"],
+			"ruleId": "public-x-post",
+			"timestamp": "2026-12-11T14:39:03+00:00"
+		}
+	}`
+	recStream := httptest.NewRecorder()
+	h.ServeHTTP(recStream, httptest.NewRequest(http.MethodPost, "/internal/fleet-events", strings.NewReader(streamPayload)))
+	if recStream.Code != http.StatusOK {
+		t.Fatalf("POST /internal/fleet-events failed: %d %s", recStream.Code, recStream.Body.String())
+	}
+
+	ev, err := repo.GetEvent(ctx, "stream-x-2018")
+	if err != nil || ev == nil || ev.Timestamp != "2018-04-05T04:30:47Z" {
+		t.Fatalf("expected canonical 2018-04-05T04:30:47Z event timestamp, got %+v err=%v", ev, err)
+	}
+
+	// 2. POST /api/posts/sync-social-media repairs existing bad X timestamp and restores reverse-chronological order.
+	recSync := httptest.NewRecorder()
+	h.ServeHTTP(recSync, httptest.NewRequest(http.MethodPost, "/api/posts/sync-social-media", nil))
+	if recSync.Code != http.StatusOK || !strings.Contains(recSync.Body.String(), `"postsRepaired":1`) {
+		t.Fatalf("expected postsRepaired=1 from sync-social-media, got %d %s", recSync.Code, recSync.Body.String())
+	}
+
+	orderedPosts, err := repo.ListPosts(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(orderedPosts) != 3 ||
+		orderedPosts[0].ID != "post-manual-2026" ||
+		orderedPosts[1].ID != "post-x-stale" ||
+		orderedPosts[2].ExternalURL != "https://x.com/sampleuser/status/981750977660424193" {
+		t.Fatalf("expected strict reverse-chronological order [2026 manual, 2023 X, 2018 X], got %+v", orderedPosts)
+	}
+}

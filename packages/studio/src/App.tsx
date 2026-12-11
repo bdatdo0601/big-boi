@@ -679,6 +679,7 @@ export function App() {
           <BlogEditorView
             posts={posts}
             artifacts={artifacts}
+            curatedEvents={curatedEvents}
             selectedId={selectedPostId}
             onSelectId={setSelectedPostId}
             onRefresh={refreshAll}

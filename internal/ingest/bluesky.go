@@ -366,6 +366,49 @@ func ParseBlueskyPostATURI(rawURL string) (string, bool) {
 	return "at://" + actor + "/app.bsky.feed.post/" + rkey, true
 }
 
+// DecodeBlueskyTIDTimestamp decodes an ATProto TID record key into its UTC creation time.
+func DecodeBlueskyTIDTimestamp(rkey string) (time.Time, bool) {
+	trimmed := strings.TrimSpace(rkey)
+	if len(trimmed) != 13 {
+		return time.Time{}, false
+	}
+	const alphabet = "234567abcdefghijklmnopqrstuvwxyz"
+	var val uint64
+	for i := 0; i < len(trimmed); i++ {
+		digit := strings.IndexByte(alphabet, trimmed[i])
+		if digit < 0 {
+			return time.Time{}, false
+		}
+		if i == 0 && digit >= 16 {
+			return time.Time{}, false
+		}
+		val = (val << 5) | uint64(digit)
+	}
+	micros := int64(val >> 10)
+	ts := time.UnixMicro(micros).UTC()
+	minTS := time.Date(2022, 1, 1, 0, 0, 0, 0, time.UTC)
+	maxTS := time.Now().UTC().Add(24 * time.Hour)
+	if ts.Before(minTS) || ts.After(maxTS) {
+		return time.Time{}, false
+	}
+	return ts, true
+}
+
+// ExtractBlueskyPostTimestamp extracts and decodes the creation time from a bsky.app URL or AT URI.
+func ExtractBlueskyPostTimestamp(postURL string) (time.Time, bool) {
+	atURI, ok := ParseBlueskyPostATURI(postURL)
+	if !ok {
+		return time.Time{}, false
+	}
+	const marker = "/app.bsky.feed.post/"
+	idx := strings.LastIndex(atURI, marker)
+	if idx < 0 {
+		return time.Time{}, false
+	}
+	rkey := strings.TrimSpace(atURI[idx+len(marker):])
+	return DecodeBlueskyTIDTimestamp(rkey)
+}
+
 // FetchBlueskyPostImages fetches image URLs attached to a single Bluesky post.
 func FetchBlueskyPostImages(ctx context.Context, cfg BlueskyPullConfig, postURL string) ([]string, error) {
 	atURI, ok := ParseBlueskyPostATURI(postURL)

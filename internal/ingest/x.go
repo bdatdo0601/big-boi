@@ -28,7 +28,8 @@ const (
 	defaultXAPIBaseURL         = "https://api.x.com"
 	defaultXAuthorizeURL       = "https://x.com/i/oauth2/authorize"
 	// XOAuth2Scopes requests read-only timeline, profile, and refresh-token scopes for X API v2.
-	XOAuth2Scopes = "tweet.read users.read offline.access"
+	XOAuth2Scopes     = "tweet.read users.read offline.access"
+	xSnowflakeEpochMs = int64(1288834974657)
 )
 
 // XPullConfig configures public X/Twitter post media lookup.
@@ -79,6 +80,35 @@ func isASCIIDigits(s string) bool {
 		}
 	}
 	return true
+}
+
+// DecodeXSnowflakeTimestamp decodes an X/Twitter Snowflake status ID into its UTC creation time.
+func DecodeXSnowflakeTimestamp(tweetID string) (time.Time, bool) {
+	trimmed := strings.TrimSpace(tweetID)
+	if !isASCIIDigits(trimmed) {
+		return time.Time{}, false
+	}
+	val, err := strconv.ParseUint(trimmed, 10, 64)
+	if err != nil || val < (1<<22) {
+		return time.Time{}, false
+	}
+	ms := int64(val>>22) + xSnowflakeEpochMs
+	ts := time.UnixMilli(ms).UTC()
+	minTS := time.Date(2011, 1, 1, 0, 0, 0, 0, time.UTC)
+	maxTS := time.Now().UTC().Add(24 * time.Hour)
+	if ts.Before(minTS) || ts.After(maxTS) {
+		return time.Time{}, false
+	}
+	return ts, true
+}
+
+// ExtractXTweetTimestamp extracts and decodes the creation time from an x.com or twitter.com status URL.
+func ExtractXTweetTimestamp(postURL string) (time.Time, bool) {
+	tweetID := ExtractTweetID(postURL)
+	if tweetID == "" {
+		return time.Time{}, false
+	}
+	return DecodeXSnowflakeTimestamp(tweetID)
 }
 
 // ComputeSyndicationToken computes the deterministic token expected by X's syndication endpoint.

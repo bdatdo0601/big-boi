@@ -1,5 +1,10 @@
 # Repository Agent Instructions
 
+## Definition of Done
+
+- **Always push to `develop`:** Every implementation task is not done until all required checks pass and the verified commit is pushed directly to `origin/develop` (`git fetch origin develop && git rebase origin/develop && git push origin HEAD:develop`).
+- Never leave completed work uncommitted or only on a local/feature branch unless the user explicitly asks to hold pushing.
+
 ## Git Workflow
 
 - Push verified changes directly to `develop` (`git fetch origin develop && git rebase origin/develop && git push origin HEAD:develop`).

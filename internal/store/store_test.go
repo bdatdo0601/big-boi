@@ -178,3 +178,78 @@ func TestLegacyGalleryImportRestoreAndDeleteArtifact(t *testing.T) {
 		t.Fatalf("expected idempotent RestoreLegacyGallery (0), got %d err=%v", restored2, err)
 	}
 }
+
+func TestRepositoryReverseChronologicalSortingAcrossFormats(t *testing.T) {
+	ctx := context.Background()
+	st, err := OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := NewRepository(st)
+
+	posts := []model.Post{
+		{
+			ID: "p-est", Slug: "p-est", Title: "EST Post", Kind: "article", Source: "manual",
+			Status: "published", Published: true, Body: "b",
+			// 2026-12-10T18:00:00Z
+			PublishedAt: "2026-12-10T13:00:00-05:00", UpdatedAt: "2026-12-10T18:00:00Z",
+		},
+		{
+			ID: "p-utc", Slug: "p-utc", Title: "UTC Post", Kind: "thought", Source: "x",
+			Status: "published", Published: true, Body: "b",
+			// 2026-12-10T19:00:00Z (newer than EST despite smaller hour if compared as strings)
+			PublishedAt: "2026-12-10T19:00:00+00:00", UpdatedAt: "2026-12-10T19:00:00Z",
+		},
+		{
+			ID: "p-date-only", Slug: "p-date-only", Title: "Date Only", Kind: "thought", Source: "instagram",
+			Status: "published", Published: true, Body: "b",
+			PublishedAt: "2025-12-01", UpdatedAt: "2026-12-11T00:00:00Z",
+		},
+		{
+			ID: "p-draft", Slug: "p-draft", Title: "Draft", Kind: "article", Source: "obsidian",
+			Status: "draft", Published: false, Body: "b",
+			UpdatedAt: "2026-12-11T01:00:00Z",
+		},
+	}
+	for _, p := range posts {
+		if _, err := repo.UpsertPost(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	gotPosts, err := repo.ListPosts(ctx, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPostOrder := []string{"p-draft", "p-utc", "p-est", "p-date-only"}
+	if len(gotPosts) != len(wantPostOrder) {
+		t.Fatalf("expected %d posts, got %d", len(wantPostOrder), len(gotPosts))
+	}
+	for i, wantID := range wantPostOrder {
+		if gotPosts[i].ID != wantID {
+			t.Fatalf("ListPosts[%d].ID = %q, want %q (all=%+v)", i, gotPosts[i].ID, wantID, gotPosts)
+		}
+	}
+
+	events := []model.Event{
+		{ID: "e-est", Kind: "post", Source: "x", Title: "EST", Public: true, Timestamp: "2026-12-10T14:00:00-05:00"}, // 19:00Z
+		{ID: "e-z", Kind: "post", Source: "x", Title: "Z", Public: true, Timestamp: "2026-12-10T20:00:00Z"},
+		{ID: "e-old", Kind: "post", Source: "x", Title: "Old", Public: true, Timestamp: "2023-04-01T12:29:14Z"},
+	}
+	for _, ev := range events {
+		if _, err := repo.UpsertEvent(ctx, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gotEvents, err := repo.ListEvents(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantEvtOrder := []string{"e-z", "e-est", "e-old"}
+	for i, wantID := range wantEvtOrder {
+		if gotEvents[i].ID != wantID {
+			t.Fatalf("ListEvents[%d].ID = %q, want %q", i, gotEvents[i].ID, wantID)
+		}
+	}
+}

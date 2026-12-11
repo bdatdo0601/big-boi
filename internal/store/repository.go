@@ -121,18 +121,24 @@ func (r *Repository) ListPosts(ctx context.Context, publishedOnly bool) ([]model
 		out = append(out, p)
 	}
 	sort.Slice(out, func(i, j int) bool {
-		di := out[i].PublishedAt
+		di := strings.TrimSpace(out[i].PublishedAt)
 		if di == "" {
-			di = out[i].UpdatedAt
+			di = strings.TrimSpace(out[i].UpdatedAt)
 		}
-		dj := out[j].PublishedAt
+		dj := strings.TrimSpace(out[j].PublishedAt)
 		if dj == "" {
-			dj = out[j].UpdatedAt
+			dj = strings.TrimSpace(out[j].UpdatedAt)
 		}
-		if di != dj {
-			return di > dj
+		if cmp := compareTimestampsDesc(di, dj); cmp != 0 {
+			return cmp < 0
 		}
-		return out[i].Slug < out[j].Slug
+		if cmp := compareTimestampsDesc(out[i].UpdatedAt, out[j].UpdatedAt); cmp != 0 {
+			return cmp < 0
+		}
+		if out[i].Slug != out[j].Slug {
+			return out[i].Slug < out[j].Slug
+		}
+		return out[i].ID < out[j].ID
 	})
 	return out, nil
 }
@@ -418,12 +424,61 @@ func (r *Repository) ListEvents(ctx context.Context, publicOnly bool) ([]model.E
 		out = append(out, evt)
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].Timestamp != out[j].Timestamp {
-			return out[i].Timestamp > out[j].Timestamp
+		if cmp := compareTimestampsDesc(out[i].Timestamp, out[j].Timestamp); cmp != 0 {
+			return cmp < 0
 		}
 		return out[i].ID < out[j].ID
 	})
 	return out, nil
+}
+
+func parseFlexibleTimestamp(raw string) (time.Time, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return time.Time{}, false
+	}
+	layouts := []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02T15:04:05",
+		"2006-01-02 15:04:05",
+		"2006-01-02",
+	}
+	for _, layout := range layouts {
+		if ts, err := time.Parse(layout, trimmed); err == nil {
+			return ts.UTC(), true
+		}
+	}
+	return time.Time{}, false
+}
+
+func compareTimestampsDesc(a, b string) int {
+	ti, okI := parseFlexibleTimestamp(a)
+	tj, okJ := parseFlexibleTimestamp(b)
+	switch {
+	case okI && okJ:
+		if ti.After(tj) {
+			return -1
+		}
+		if ti.Before(tj) {
+			return 1
+		}
+		return 0
+	case okI && !okJ:
+		return -1
+	case !okI && okJ:
+		return 1
+	default:
+		sa := strings.TrimSpace(a)
+		sb := strings.TrimSpace(b)
+		if sa > sb {
+			return -1
+		}
+		if sa < sb {
+			return 1
+		}
+		return 0
+	}
 }
 
 // UpsertEvent saves one event record.

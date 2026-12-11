@@ -220,3 +220,93 @@ func TestSocialMediaEnricherBackfillAndFallback(t *testing.T) {
 		t.Fatalf("expected 0 checked on Backfill #3, got %+v err=%v", rep3, err)
 	}
 }
+
+func TestResolveAndRepairSocialTimestamps(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+
+	if ts, ok := ResolveCanonicalSocialTimestamp("x", "x.post", "https://x.com/sampleuser/status/1885594574334103911"); !ok || ts != "2025-02-01T07:42:33Z" {
+		t.Fatalf("ResolveCanonicalSocialTimestamp(X) = (%q, %v), want 2025-02-01T07:42:33Z", ts, ok)
+	}
+	if ts, ok := ResolveCanonicalSocialTimestamp("bluesky", "bluesky.post", "https://bsky.app/profile/sampleuser.bsky.social/post/3n4ehxoojus26"); !ok || ts != "2026-12-11T03:42:30Z" {
+		t.Fatalf("ResolveCanonicalSocialTimestamp(Bluesky) = (%q, %v), want 2026-12-11T03:42:30Z", ts, ok)
+	}
+
+	seedPosts := []model.Post{
+		{
+			ID: "p-x-bad", Slug: "x-bad", Title: "Old X", Kind: "thought", Source: "x",
+			Status: "published", Published: true, Body: "Old X",
+			ExternalURL: "https://x.com/sampleuser/status/1642142075465478144",
+			PublishedAt: "2026-12-11T14:39:03Z", UpdatedAt: "2026-12-11T14:39:03Z",
+		},
+		{
+			ID: "p-bsky-bad", Slug: "bsky-bad", Title: "Bsky", Kind: "thought", Source: "bluesky",
+			Status: "published", Published: true, Body: "Bsky",
+			ExternalURL: "https://bsky.app/profile/sampleuser.bsky.social/post/3n4ehxoojus26",
+			PublishedAt: "2026-12-11T14:39:03Z", UpdatedAt: "2026-12-11T14:39:03Z",
+		},
+		{
+			ID: "p-manual", Slug: "manual-ok", Title: "Manual", Kind: "article", Source: "manual",
+			Status: "published", Published: true, Body: "Manual",
+			PublishedAt: "2026-12-10T12:00:00Z", UpdatedAt: "2026-12-10T12:00:00Z",
+		},
+	}
+	for _, p := range seedPosts {
+		if _, err := repo.UpsertPost(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	seedEvents := []model.Event{
+		{
+			ID: "evt-x-bad", Kind: "post", RawType: "x.post", Source: "pull:x",
+			Title: "Old X", URL: "https://x.com/sampleuser/status/977960771241070594",
+			Public: true, Timestamp: "2026-12-11T14:39:03+00:00",
+		},
+		{
+			ID: "evt-gh-ok", Kind: "code", RawType: "github.pr.merged", Source: "example-user/big-boi",
+			Title: "PR #160", URL: "https://github.com/example-user/big-boi/pull/160",
+			Public: true, Timestamp: "2026-12-10T18:03:29Z",
+		},
+	}
+	for _, ev := range seedEvents {
+		if _, err := repo.UpsertEvent(ctx, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rep1, err := RepairSocialTimestamps(ctx, repo)
+	if err != nil {
+		t.Fatalf("RepairSocialTimestamps #1 failed: %v", err)
+	}
+	if rep1.PostsRepaired != 2 || rep1.EventsRepaired != 1 {
+		t.Fatalf("unexpected repair report #1: %+v", rep1)
+	}
+
+	xPost, _ := repo.GetPost(ctx, "p-x-bad")
+	if xPost == nil || xPost.PublishedAt != "2023-04-01T12:29:14Z" {
+		t.Fatalf("expected repaired X PublishedAt, got %+v", xPost)
+	}
+	bskyPost, _ := repo.GetPost(ctx, "p-bsky-bad")
+	if bskyPost == nil || bskyPost.PublishedAt != "2026-12-11T03:42:30Z" {
+		t.Fatalf("expected repaired Bluesky PublishedAt, got %+v", bskyPost)
+	}
+	manualPost, _ := repo.GetPost(ctx, "p-manual")
+	if manualPost == nil || manualPost.PublishedAt != "2026-12-10T12:00:00Z" {
+		t.Fatalf("expected manual post untouched, got %+v", manualPost)
+	}
+	xEvt, _ := repo.GetEvent(ctx, "evt-x-bad")
+	if xEvt == nil || xEvt.Timestamp != "2018-03-25T17:29:52Z" {
+		t.Fatalf("expected repaired X event timestamp, got %+v", xEvt)
+	}
+
+	rep2, err := RepairSocialTimestamps(ctx, repo)
+	if err != nil || rep2.PostsRepaired != 0 || rep2.EventsRepaired != 0 {
+		t.Fatalf("expected idempotent repair #2 (0/0), got %+v err=%v", rep2, err)
+	}
+}

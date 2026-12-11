@@ -316,6 +316,9 @@ func NewHandler(cfg Config) http.Handler {
 			})
 			return
 		}
+		if canonicalTS, ok := ingest.ResolveCanonicalSocialTimestamp(eval.Event.Source, eval.Event.RawType, eval.Event.URL); ok {
+			eval.Event.Timestamp = canonicalTS
+		}
 		saved, err := cfg.Repo.UpsertEvent(r.Context(), *eval.Event)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -1580,16 +1583,32 @@ func NewHandler(cfg Config) http.Handler {
 				BlueskyBaseURL: cfg.BlueskyBaseURL,
 			}
 		}
+		tsReport, tsErr := ingest.RepairSocialTimestamps(r.Context(), cfg.Repo)
+		if tsErr != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": tsErr.Error()})
+			return
+		}
 		report, err := enricher.BackfillSocialPostMedia(r.Context())
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		if report.Enriched > 0 {
+		if tsReport.EventsRepaired > 0 {
+			broker.Publish("event.projected", "{}")
+			scheduleLiveEventsSync()
+		}
+		if tsReport.PostsRepaired > 0 || report.Enriched > 0 {
 			broker.Publish("post.updated", "{}")
 			schedulePublish("social.media_backfilled")
 		}
-		writeJSON(w, http.StatusOK, report)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"checked":        report.Checked,
+			"enriched":       report.Enriched,
+			"noMedia":        report.NoMedia,
+			"failed":         report.Failed,
+			"postsRepaired":  tsReport.PostsRepaired,
+			"eventsRepaired": tsReport.EventsRepaired,
+		})
 	}))
 
 	mux.HandleFunc("POST /api/obsidian/sync", requireAuth(func(w http.ResponseWriter, r *http.Request) {
@@ -2838,6 +2857,7 @@ func promoteEventToThought(ctx context.Context, repo *store.Repository, broker *
 		return model.Post{}, evt, err
 	}
 
+	postSource := normalizePostSourceForEvent(evt)
 	slug := content.Slugify(evt.Title) + "-" + store.SHA256Hex(evt.ID)[:6]
 	publishedAt := cmp.Or(strings.TrimSpace(evt.Timestamp), nowISO)
 	var coverAssetKey, embedStatus string
@@ -2853,6 +2873,9 @@ func promoteEventToThought(ctx context.Context, repo *store.Repository, broker *
 		mediaAssetKeys = append([]string(nil), existingPost.MediaAssetKeys...)
 		embedStatus = existingPost.EmbedStatus
 	}
+	if canonicalTS, ok := ingest.ResolveCanonicalSocialTimestamp(postSource, evt.RawType, evt.URL); ok {
+		publishedAt = canonicalTS
+	}
 
 	title := cmp.Or(strings.TrimSpace(evt.Title), "Thought")
 	body := strings.TrimSpace(evt.Summary)
@@ -2864,7 +2887,7 @@ func promoteEventToThought(ctx context.Context, repo *store.Repository, broker *
 		Slug:                  slug,
 		Title:                 title,
 		Kind:                  "thought",
-		Source:                normalizePostSourceForEvent(evt),
+		Source:                postSource,
 		Status:                "published",
 		Published:             true,
 		Summary:               strings.TrimSpace(evt.Summary),
@@ -3225,10 +3248,13 @@ func handleStreamWebhookEnvelope(
 		promotedPostID = existing.PromotedPostID
 	}
 
-	ts := cmp.Or(strings.TrimSpace(si.Timestamp), time.Now().UTC().Format(time.RFC3339))
 	kind := cmp.Or(strings.TrimSpace(si.Kind), "external.event")
 	rawType := cmp.Or(strings.TrimSpace(si.RawType), kind)
 	src := cmp.Or(strings.TrimSpace(si.Repo), strings.TrimSpace(si.Source), "fleet")
+	ts := cmp.Or(strings.TrimSpace(si.Timestamp), time.Now().UTC().Format(time.RFC3339))
+	if canonicalTS, ok := ingest.ResolveCanonicalSocialTimestamp(src, rawType, si.URL); ok {
+		ts = canonicalTS
+	}
 
 	shouldPromoteThought := false
 	var cleanTags []string

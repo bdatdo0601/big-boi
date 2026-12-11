@@ -1,5 +1,5 @@
 import { ImagePlus, Plus, RefreshCw, Save, Send, Trash2, Upload } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   artifactFileUrl,
@@ -12,12 +12,20 @@ import {
   updatePost,
   uploadArtifact,
 } from "../api/client.js";
-import type { Artifact, PostDocument } from "../api/schema.js";
+import type { Artifact, CuratedEvent, PostDocument } from "../api/schema.js";
+import {
+  buildPostSourceFilterOptions,
+  filterPostsBySource,
+  formatPostListDate,
+  formatSourceFilterLabel,
+  sortPostsReverseChronological,
+} from "../lib/posts.js";
 import { AlertBanner } from "./ui.js";
 
 export interface BlogEditorViewProps {
   readonly posts: readonly PostDocument[];
   readonly artifacts: readonly Artifact[];
+  readonly curatedEvents?: readonly CuratedEvent[] | undefined;
   readonly selectedId: string | null;
   readonly onSelectId: (id: string | null) => void;
   readonly onRefresh: () => Promise<void>;
@@ -43,9 +51,22 @@ export function BlogEditorView(props: BlogEditorViewProps) {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [postError, setPostError] = useState("");
 
-  const selectedPost =
-    props.posts.find((p) => p.frontmatter.id === props.selectedId) ?? props.posts[0] ?? null;
+  const sortedPosts = useMemo(() => sortPostsReverseChronological(props.posts), [props.posts]);
 
+  const sourceOptions = useMemo(
+    () => buildPostSourceFilterOptions(sortedPosts, props.curatedEvents),
+    [sortedPosts, props.curatedEvents],
+  );
+
+  const filteredPosts = useMemo(
+    () => filterPostsBySource(sortedPosts, sourceFilter, props.curatedEvents),
+    [sortedPosts, sourceFilter, props.curatedEvents],
+  );
+
+  const selectedPost =
+    filteredPosts.find((p) => p.frontmatter.id === props.selectedId) ?? filteredPosts[0] ?? null;
+
+  const lastSyncedPostIdRef = useRef<string | null>(selectedPost?.frontmatter.id ?? null);
   const [title, setTitle] = useState(selectedPost?.frontmatter.title ?? "");
   const [summary, setSummary] = useState(selectedPost?.frontmatter.summary ?? "");
   const [tagsText, setTagsText] = useState(selectedPost?.frontmatter.tags.join(", ") ?? "");
@@ -55,7 +76,25 @@ export function BlogEditorView(props: BlogEditorViewProps) {
     selectedPost?.frontmatter.giscusEnabled ?? true,
   );
 
+  useEffect(() => {
+    const nextId = selectedPost?.frontmatter.id ?? null;
+
+    if (nextId === lastSyncedPostIdRef.current) {
+      return;
+    }
+
+    lastSyncedPostIdRef.current = nextId;
+    setTitle(selectedPost?.frontmatter.title ?? "");
+    setSummary(selectedPost?.frontmatter.summary ?? "");
+    setTagsText(selectedPost?.frontmatter.tags.join(", ") ?? "");
+    setBodyMdx(selectedPost?.bodyMdx ?? "");
+    setGiscusEnabled(selectedPost?.frontmatter.giscusEnabled ?? true);
+    setConfirmDeleteId(null);
+    setPostError("");
+  }, [selectedPost]);
+
   function selectPost(post: PostDocument) {
+    lastSyncedPostIdRef.current = post.frontmatter.id;
     props.onSelectId(post.frontmatter.id);
     setTitle(post.frontmatter.title);
     setSummary(post.frontmatter.summary ?? "");
@@ -131,7 +170,7 @@ export function BlogEditorView(props: BlogEditorViewProps) {
 
       let nextPost: PostDocument | null = null;
 
-      for (const candidate of props.posts) {
+      for (const candidate of filteredPosts) {
         if (candidate.frontmatter.id !== post.frontmatter.id) {
           nextPost = candidate;
           break;
@@ -142,6 +181,7 @@ export function BlogEditorView(props: BlogEditorViewProps) {
         if (nextPost !== null) {
           selectPost(nextPost);
         } else {
+          lastSyncedPostIdRef.current = null;
           props.onSelectId(null);
           setTitle("");
           setSummary("");
@@ -236,11 +276,6 @@ export function BlogEditorView(props: BlogEditorViewProps) {
     }
   }
 
-  const filteredPosts =
-    sourceFilter === "all"
-      ? props.posts
-      : props.posts.filter((p) => p.frontmatter.source === sourceFilter);
-
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
       <section className="ui-card min-w-0 space-y-3 overflow-hidden p-3 lg:col-span-4">
@@ -269,48 +304,68 @@ export function BlogEditorView(props: BlogEditorViewProps) {
         </div>
 
         <select
+          aria-label="Filter posts by source"
           value={sourceFilter}
           onChange={(e) => setSourceFilter(e.target.value)}
           className="w-full rounded border border-border bg-popover px-2 py-1.5 text-xs text-popover-foreground"
         >
-          <option value="all">All sources</option>
-          <option value="obsidian">Obsidian</option>
-          <option value="studio">Studio</option>
-          <option value="bluesky">Bluesky</option>
-          <option value="github">GitHub</option>
-          <option value="manual">Manual</option>
+          {sourceOptions.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label} ({String(opt.count)})
+            </option>
+          ))}
         </select>
 
         <div className="max-h-[34rem] space-y-2 overflow-y-auto overflow-x-hidden">
-          {filteredPosts.map((post) => {
-            const badge = resolvePostBadge(post);
-            const active = selectedPost?.frontmatter.id === post.frontmatter.id;
+          {filteredPosts.length === 0 ? (
+            <p className="rounded border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+              No posts match this source filter.
+            </p>
+          ) : (
+            filteredPosts.map((post) => {
+              const badge = resolvePostBadge(post);
+              const active = selectedPost?.frontmatter.id === post.frontmatter.id;
+              const postDate = formatPostListDate(post);
 
-            return (
-              <button
-                key={post.frontmatter.id}
-                type="button"
-                onClick={() => selectPost(post)}
-                className={`w-full overflow-hidden rounded border p-2.5 text-left transition ${
-                  active
-                    ? "border-primary bg-popover"
-                    : "border-border bg-background/60 hover:border-primary/60"
-                }`}
-              >
-                <div className="flex min-w-0 items-start justify-between gap-2">
-                  <span className="min-w-0 flex-1 break-words text-sm font-semibold text-foreground [overflow-wrap:anywhere]">
-                    {post.frontmatter.title}
-                  </span>
-                  <span className={`shrink-0 ${BADGE_CLASSES[badge.tone]}`}>{badge.label}</span>
-                </div>
-                <div className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground">
-                  <span>{post.frontmatter.source}</span>
-                  <span>·</span>
-                  <span>{post.frontmatter.kind}</span>
-                </div>
-              </button>
-            );
-          })}
+              return (
+                <button
+                  key={post.frontmatter.id}
+                  type="button"
+                  onClick={() => selectPost(post)}
+                  className={`w-full overflow-hidden rounded border p-2.5 text-left transition ${
+                    active
+                      ? "border-primary bg-popover"
+                      : "border-border bg-background/60 hover:border-primary/60"
+                  }`}
+                >
+                  <div className="flex min-w-0 items-start justify-between gap-2">
+                    <span className="min-w-0 flex-1 break-words text-sm font-semibold text-foreground [overflow-wrap:anywhere]">
+                      {post.frontmatter.title}
+                    </span>
+                    <span className={`shrink-0 ${BADGE_CLASSES[badge.tone]}`}>{badge.label}</span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                    <span>{formatSourceFilterLabel(post.frontmatter.source)}</span>
+                    <span>·</span>
+                    <span>{post.frontmatter.kind}</span>
+                    {postDate.length > 0 && (
+                      <>
+                        <span>·</span>
+                        <span>{postDate}</span>
+                      </>
+                    )}
+                    {post.frontmatter.sourceEventId !== undefined &&
+                      post.frontmatter.sourceEventId.length > 0 && (
+                        <>
+                          <span>·</span>
+                          <span>event</span>
+                        </>
+                      )}
+                  </div>
+                </button>
+              );
+            })
+          )}
         </div>
       </section>
 
