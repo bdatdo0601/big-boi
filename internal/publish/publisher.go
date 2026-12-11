@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
 	"regexp"
 	"sort"
 	"strconv"
@@ -209,18 +210,33 @@ func PublishSite(ctx context.Context, cfg Config) (Outcome, error) {
 		if s3Configured {
 			paths = syncRes.ChangedPaths
 		} else if buildReport.RenderedFiles > 0 {
-			paths = buildReport.ChangedPaths
+			paths = expandInvalidationPaths(buildReport.ChangedPaths)
 		}
 		if len(paths) > 20 {
 			paths = []string{"/*"}
 		}
 	}
 
-	posts, _ := cfg.Repo.ListPosts(ctx, true)
-	docs, _ := cfg.Repo.ListDocs(ctx)
-	refs, _ := cfg.Repo.ListReferences(ctx, "public")
-	evts, _ := cfg.Repo.ListEvents(ctx, true)
-	mediaItems, _ := cfg.Repo.ListMediaReviews(ctx)
+	posts, err := cfg.Repo.ListPosts(ctx, true)
+	if err != nil {
+		return Outcome{}, fmt.Errorf("list posts: %w", err)
+	}
+	docs, err := cfg.Repo.ListDocs(ctx)
+	if err != nil {
+		return Outcome{}, fmt.Errorf("list docs: %w", err)
+	}
+	refs, err := cfg.Repo.ListReferences(ctx, "public")
+	if err != nil {
+		return Outcome{}, fmt.Errorf("list references: %w", err)
+	}
+	evts, err := cfg.Repo.ListEvents(ctx, true)
+	if err != nil {
+		return Outcome{}, fmt.Errorf("list events: %w", err)
+	}
+	mediaItems, err := cfg.Repo.ListMediaReviews(ctx)
+	if err != nil {
+		return Outcome{}, fmt.Errorf("list media reviews: %w", err)
+	}
 
 	if err := cfg.Repo.MarkPostsPublished(ctx, nowISO); err != nil {
 		return Outcome{}, err
@@ -252,10 +268,12 @@ func PublishSite(ctx context.Context, cfg Config) (Outcome, error) {
 			postWG.Add(1)
 			go func() {
 				defer postWG.Done()
-				_ = cfg.AppSync.Publish(ctx, "/public/events", map[string]any{
+				if err := cfg.AppSync.Publish(ctx, "/public/events", map[string]any{
 					"kind":  "public.event",
 					"event": pe,
-				})
+				}); err != nil {
+					log.Printf("publish appsync event warning: %v", err)
+				}
 			}()
 		}
 	}
@@ -263,7 +281,7 @@ func PublishSite(ctx context.Context, cfg Config) (Outcome, error) {
 		postWG.Add(1)
 		go func() {
 			defer postWG.Done()
-			_ = cfg.FleetEmitter.Emit(ctx, FleetEventEnvelope{
+			if err := cfg.FleetEmitter.Emit(ctx, FleetEventEnvelope{
 				Type:      "bigboi.public.published",
 				Source:    "plugin:big-boi",
 				Subject:   "public-site",
@@ -278,7 +296,9 @@ func PublishSite(ctx context.Context, cfg Config) (Outcome, error) {
 					"exportedMedia":      len(mediaItems),
 					"uploadedFiles":      syncRes.UploadedFiles,
 				},
-			})
+			}); err != nil {
+				log.Printf("emit fleet publish event warning: %v", err)
+			}
 		}()
 	}
 	postWG.Wait()
@@ -774,7 +794,26 @@ func payloadStr(m map[string]any, key string) string {
 	return strings.TrimSpace(v)
 }
 
-func marshalCompact(v any) string {
-	b, _ := json.Marshal(v)
-	return string(b)
+func expandInvalidationPaths(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(raw)*2)
+	for _, p := range raw {
+		if p == "" {
+			continue
+		}
+		if p == "/" {
+			seen["/"] = true
+			seen["/index.html"] = true
+			continue
+		}
+		if strings.HasSuffix(p, "/") {
+			seen[p] = true
+			seen[p+"index.html"] = true
+			continue
+		}
+		seen[p] = true
+	}
+	return sortedKeys(seen)
 }

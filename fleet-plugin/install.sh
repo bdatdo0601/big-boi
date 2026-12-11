@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Smooth one-command onboarding installer for Big Boi on Fleet Lighthouse.
 # Usage:
-#   ./fleet-plugin/install.sh [--bootstrap] [--with-1password] [--op-vault FleetAgent] [--op-item Big-Boi-Prod] [--backup-bucket big-private-backup-prod] [--update-config] [--no-load]
+#   ./fleet-plugin/install.sh [--bootstrap] [--with-1password] [--op-vault FleetAgent] [--op-item plugin-big-boi] [--backup-bucket big-private-backup-prod] [--update-config] [--no-load]
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -13,7 +13,7 @@ LOAD_LAUNCHD=true
 UPDATE_CONFIG=false
 OP_MODE="auto"
 OP_VAULT="${BIGBOI_OP_VAULT:-FleetAgent}"
-OP_ITEM="${BIGBOI_OP_ITEM:-Big-Boi-Prod}"
+OP_ITEM="${BIGBOI_OP_ITEM:-plugin-big-boi}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -61,7 +61,7 @@ Options:
   --with-1password         Write op:// and op-optional:// references into ~/.config/big-boi/config.env (auto-enabled when ~/.fleet/op-service-account.token exists)
   --no-1password           Disable 1Password ref generation in config.env
   --op-vault <name>        1Password vault name (default: FleetAgent)
-  --op-item <title>        1Password item title (default: Big-Boi-Prod)
+  --op-item <title>        1Password item title (default: plugin-big-boi)
   --update-config          Overwrite ~/.config/big-boi/config.env even if it already exists
   --no-load                Install files without calling launchctl bootstrap/load
 EOF
@@ -93,13 +93,7 @@ if [[ "${OP_MODE}" == "auto" ]]; then
 fi
 
 echo "==> Checking prerequisites..."
-NODE_BIN="$(command -v node || true)"
-if [[ -z "${NODE_BIN}" ]]; then
-  echo "Error: node (>=22) is required." >&2
-  exit 1
-fi
-
-for optional_cmd in aws pnpm typst litestream op; do
+for optional_cmd in go make aws pnpm node typst litestream op; do
   if ! command -v "${optional_cmd}" >/dev/null 2>&1; then
     case "${optional_cmd}" in
       typst|litestream)
@@ -109,7 +103,7 @@ for optional_cmd in aws pnpm typst litestream op; do
         echo "  [warn] 'op' (1Password CLI) not found (install with: brew install 1password-cli)"
         ;;
       *)
-        echo "  [warn] '${optional_cmd}' not found in PATH"
+        echo "  [info] '${optional_cmd}' not found in PATH"
         ;;
     esac
   else
@@ -132,48 +126,60 @@ mkdir -p \
   "${HOME}/Library/LaunchAgents" \
   "${HOME}/Library/Logs"
 
-if [[ ! -d "${REPO_DIR}/packages/daemon/dist" || ! -d "${REPO_DIR}/packages/studio/dist" ]]; then
-  if command -v pnpm >/dev/null 2>&1; then
-    echo "==> Building workspace packages..."
-    (cd "${REPO_DIR}" && pnpm install --frozen-lockfile && pnpm build)
-  else
-    echo "  [warn] dist directories missing and pnpm not found; build before starting daemon."
-  fi
+BIGBOI_BIN=""
+if [[ -x "${SCRIPT_DIR}/runtime/big-boi" ]]; then
+  BIGBOI_BIN="${SCRIPT_DIR}/runtime/big-boi"
+elif [[ -x "${REPO_DIR}/bin/big-boi" ]]; then
+  BIGBOI_BIN="${REPO_DIR}/bin/big-boi"
+elif [[ -f "${REPO_DIR}/go.mod" ]] && command -v make >/dev/null 2>&1 && command -v go >/dev/null 2>&1; then
+  echo "==> Building Go binary (./bin/big-boi)..."
+  (cd "${REPO_DIR}" && make build)
+  BIGBOI_BIN="${REPO_DIR}/bin/big-boi"
 fi
+
+if [[ -z "${BIGBOI_BIN}" || ! -x "${BIGBOI_BIN}" ]]; then
+  echo "Error: big-boi Go binary not found at ${SCRIPT_DIR}/runtime/big-boi or ${REPO_DIR}/bin/big-boi (run 'make build' first)." >&2
+  exit 1
+fi
+echo "  [ok] big-boi binary: ${BIGBOI_BIN}"
 
 ENV_FILE="${CONFIG_DIR}/config.env"
 if [[ ! -f "${ENV_FILE}" || "${UPDATE_CONFIG}" == "true" ]]; then
   if [[ "${OP_MODE}" == "on" ]]; then
-    cat > "${ENV_FILE}" <<EOF
+    (
+      umask 077
+      cat > "${ENV_FILE}" <<EOF
 # Big Boi Lighthouse Daemon Configuration (1Password mode; zero plaintext secrets on disk)
 BIGBOI_HOST=127.0.0.1
 BIGBOI_PORT=7810
 BIGBOI_DATA_DIR=${DATA_DIR}
 BIGBOI_OBSIDIAN_POSTS_DIR=${OBSIDIAN_POSTS}
 BIGBOI_OBSIDIAN_DOCS_DIR=${OBSIDIAN_DOCS}
-BIGBOI_STUDIO_DIST_DIR=${REPO_DIR}/packages/studio/dist
-BIGBOI_WEB_PACKAGE_DIR=${REPO_DIR}/packages/web
 AWS_REGION=us-east-1
 
 # Public AWS Stack (BigBoiPublicStack-prod)
-BIGBOI_SITE_BUCKET=big-public-site-prod
-BIGBOI_DISTRIBUTION_ID=E27S979RGN208F
-BIGBOI_BACKUP_BUCKET=${BACKUP_BUCKET}
-BIGBOI_APPSYNC_HTTP_DNS=5ub3o45ndbdcjfrxgb2qn3iqme.appsync-api.us-east-1.amazonaws.com
-BIGBOI_APPSYNC_REALTIME_DNS=5ub3o45ndbdcjfrxgb2qn3iqme.appsync-realtime-api.us-east-1.amazonaws.com
+BIGBOI_SITE_BUCKET=op-optional://${OP_VAULT}/${OP_ITEM}/site_bucket
+BIGBOI_DISTRIBUTION_ID=op-optional://${OP_VAULT}/${OP_ITEM}/distribution_id
+BIGBOI_BACKUP_BUCKET=op-optional://${OP_VAULT}/${OP_ITEM}/backup_bucket
+BIGBOI_MEDIA_BUCKET=op-optional://${OP_VAULT}/${OP_ITEM}/media_bucket
+BIGBOI_APPSYNC_HTTP_DNS=op-optional://${OP_VAULT}/${OP_ITEM}/appsync_http_dns
+BIGBOI_APPSYNC_REALTIME_DNS=op-optional://${OP_VAULT}/${OP_ITEM}/appsync_realtime_dns
+BIGBOI_INTEREST_FEED_TOKENS_PARAM=/big-boi/prod/interest-feed-tokens
 
 # Secrets resolved in memory at runtime via 1Password (${OP_VAULT}/${OP_ITEM})
 BIGBOI_SESSION_SECRET=op://${OP_VAULT}/${OP_ITEM}/session_secret
 BIGBOI_APPSYNC_API_KEY=op-optional://${OP_VAULT}/${OP_ITEM}/appsync_api_key
+BIGBOI_INTEREST_FEED_TOKENS=op-optional://${OP_VAULT}/${OP_ITEM}/interest_feed_tokens
 BIGBOI_OPENROUTER_API_KEY=op-optional://${OP_VAULT}/${OP_ITEM}/openrouter_api_key
 AWS_ACCESS_KEY_ID=op-optional://${OP_VAULT}/${OP_ITEM}/aws_access_key_id
 AWS_SECRET_ACCESS_KEY=op-optional://${OP_VAULT}/${OP_ITEM}/aws_secret_access_key
+POCKET_ID_CLIENT_ID=op-optional://${OP_VAULT}/${OP_ITEM}/pocket_id_client_id
 POCKET_ID_CLIENT_SECRET=op-optional://${OP_VAULT}/${OP_ITEM}/pocket_id_client_secret
 
 # Pocket ID Passkey OIDC & Optional Giscus overrides
 POCKET_ID_ISSUER=https://auth.fleet.datbdo.com
-POCKET_ID_CLIENT_ID=big-boi-studio
 POCKET_ID_REDIRECT_URI=https://bigboi.fleet.datbdo.com/auth/callback
+BIGBOI_X_REDIRECT_URI=https://bigboi.fleet.datbdo.com/api/events/x/oauth/callback
 BIGBOI_GISCUS_REPO=op-optional://${OP_VAULT}/${OP_ITEM}/giscus_repo
 BIGBOI_GISCUS_REPO_ID=op-optional://${OP_VAULT}/${OP_ITEM}/giscus_repo_id
 BIGBOI_GISCUS_CATEGORY=op-optional://${OP_VAULT}/${OP_ITEM}/giscus_category
@@ -183,35 +189,37 @@ BIGBOI_GISCUS_CATEGORY_ID=op-optional://${OP_VAULT}/${OP_ITEM}/giscus_category_i
 FLEET_API_URL=http://127.0.0.1:7443
 FLEET_UI_URL=https://fleet.datbdo.com
 EOF
+    )
     echo "==> Wrote 1Password-backed config to ${ENV_FILE} (mode 0600, ref op://${OP_VAULT}/${OP_ITEM})"
   else
-    cat > "${ENV_FILE}" <<EOF
+    (
+      umask 077
+      cat > "${ENV_FILE}" <<EOF
 # Big Boi Lighthouse Daemon Configuration (generated by install.sh)
 BIGBOI_HOST=127.0.0.1
 BIGBOI_PORT=7810
 BIGBOI_DATA_DIR=${DATA_DIR}
 BIGBOI_OBSIDIAN_POSTS_DIR=${OBSIDIAN_POSTS}
 BIGBOI_OBSIDIAN_DOCS_DIR=${OBSIDIAN_DOCS}
-BIGBOI_STUDIO_DIST_DIR=${REPO_DIR}/packages/studio/dist
-BIGBOI_WEB_PACKAGE_DIR=${REPO_DIR}/packages/web
 AWS_REGION=us-east-1
 
 # Public AWS Stack (BigBoiPublicStack-prod)
 BIGBOI_SITE_BUCKET=big-public-site-prod
-BIGBOI_DISTRIBUTION_ID=E27S979RGN208F
+BIGBOI_MEDIA_BUCKET=big-media-prod
 BIGBOI_BACKUP_BUCKET=${BACKUP_BUCKET}
-BIGBOI_APPSYNC_HTTP_DNS=5ub3o45ndbdcjfrxgb2qn3iqme.appsync-api.us-east-1.amazonaws.com
-BIGBOI_APPSYNC_REALTIME_DNS=5ub3o45ndbdcjfrxgb2qn3iqme.appsync-realtime-api.us-east-1.amazonaws.com
+BIGBOI_INTEREST_FEED_TOKENS_PARAM=/big-boi/prod/interest-feed-tokens
 
 # Pocket ID Passkey OIDC
 POCKET_ID_ISSUER=https://auth.fleet.datbdo.com
 POCKET_ID_CLIENT_ID=big-boi-studio
 POCKET_ID_REDIRECT_URI=https://bigboi.fleet.datbdo.com/auth/callback
+BIGBOI_X_REDIRECT_URI=https://bigboi.fleet.datbdo.com/api/events/x/oauth/callback
 
 # Fleet Core Integration
 FLEET_API_URL=http://127.0.0.1:7443
 FLEET_UI_URL=https://fleet.datbdo.com
 EOF
+    )
     echo "==> Wrote default config to ${ENV_FILE} (mode 0600)"
   fi
   chmod 600 "${ENV_FILE}"
@@ -219,11 +227,13 @@ else
   echo "==> Keeping existing ${ENV_FILE} (pass --update-config to regenerate)"
 fi
 
-if [[ "${BOOTSTRAP}" == "true" || ! -f "${DATA_DIR}/bigboi.db" ]]; then
+if [[ "${BOOTSTRAP}" == "true" ]]; then
   if command -v aws >/dev/null 2>&1; then
     echo "==> Bootstrapping SQLite database and media from s3://${BACKUP_BUCKET}/bootstrap/..."
-    "${SCRIPT_DIR}/bin/run-with-op.sh" aws s3 cp "s3://${BACKUP_BUCKET}/bootstrap/bigboi.db" "${DATA_DIR}/bigboi.db" --region us-east-1
-    "${SCRIPT_DIR}/bin/run-with-op.sh" aws s3 sync "s3://${BACKUP_BUCKET}/bootstrap/media" "${DATA_DIR}/media" --region us-east-1
+    if "${SCRIPT_DIR}/bin/run-with-op.sh" aws s3 cp "s3://${BACKUP_BUCKET}/bootstrap/bigboi.db" "${DATA_DIR}/bigboi.db" --region us-east-1; then
+      echo "  [info] Downloaded ${DATA_DIR}/bigboi.db; run '${BIGBOI_BIN} migrate --from ${DATA_DIR}/bigboi.db' to import into Fleet Plugin Store."
+    fi
+    "${SCRIPT_DIR}/bin/run-with-op.sh" aws s3 sync "s3://${BACKUP_BUCKET}/bootstrap/media" "${DATA_DIR}/media" --region us-east-1 || true
   else
     echo "  [warn] aws CLI not found; skipping S3 bootstrap."
   fi
@@ -238,12 +248,24 @@ fi
 cp "${SCRIPT_DIR}/manifest.json" "${PLUGIN_DST}/manifest.json"
 cp -R "${SCRIPT_DIR}/skills/big-boi/"* "${SKILL_DST}/"
 
+escape_sed_repl() {
+  printf '%s' "$1" | sed -e 's/[\\&|]/\\&/g'
+}
+
+ESC_BIGBOI_BIN="$(escape_sed_repl "${BIGBOI_BIN}")"
+ESC_SCRIPT_DIR="$(escape_sed_repl "${SCRIPT_DIR}")"
+ESC_REPO_DIR="$(escape_sed_repl "${REPO_DIR}")"
+ESC_HOME="$(escape_sed_repl "${HOME}")"
+ESC_OBSIDIAN_POSTS="$(escape_sed_repl "${OBSIDIAN_POSTS}")"
+ESC_OBSIDIAN_DOCS="$(escape_sed_repl "${OBSIDIAN_DOCS}")"
+
 sed \
-  -e "s|__NODE_BIN__|${NODE_BIN}|g" \
-  -e "s|__REPO_DIR__|${REPO_DIR}|g" \
-  -e "s|__HOME__|${HOME}|g" \
-  -e "s|__OBSIDIAN_POSTS_DIR__|${OBSIDIAN_POSTS}|g" \
-  -e "s|__OBSIDIAN_DOCS_DIR__|${OBSIDIAN_DOCS}|g" \
+  -e "s|__BIGBOI_BIN__|${ESC_BIGBOI_BIN}|g" \
+  -e "s|__SCRIPT_DIR__|${ESC_SCRIPT_DIR}|g" \
+  -e "s|__REPO_DIR__|${ESC_REPO_DIR}|g" \
+  -e "s|__HOME__|${ESC_HOME}|g" \
+  -e "s|__OBSIDIAN_POSTS_DIR__|${ESC_OBSIDIAN_POSTS}|g" \
+  -e "s|__OBSIDIAN_DOCS_DIR__|${ESC_OBSIDIAN_DOCS}|g" \
   "${SCRIPT_DIR}/launchd/io.github.bdatdo0601.big-boi.plist.template" > "${PLIST_DST}"
 
 echo "==> Installed Fleet plugin manifest -> ${PLUGIN_DST}/manifest.json"
@@ -252,10 +274,11 @@ echo "==> Installed LaunchAgent -> ${PLIST_DST}"
 
 LITESTREAM_BIN="$(command -v litestream || true)"
 if [[ -n "${LITESTREAM_BIN}" && -f "${SCRIPT_DIR}/launchd/io.github.bdatdo0601.big-boi-litestream.plist.template" ]]; then
+  ESC_LITESTREAM_BIN="$(escape_sed_repl "${LITESTREAM_BIN}")"
   sed \
-    -e "s|__LITESTREAM_BIN__|${LITESTREAM_BIN}|g" \
-    -e "s|__REPO_DIR__|${REPO_DIR}|g" \
-    -e "s|__HOME__|${HOME}|g" \
+    -e "s|__LITESTREAM_BIN__|${ESC_LITESTREAM_BIN}|g" \
+    -e "s|__REPO_DIR__|${ESC_REPO_DIR}|g" \
+    -e "s|__HOME__|${ESC_HOME}|g" \
     "${SCRIPT_DIR}/launchd/io.github.bdatdo0601.big-boi-litestream.plist.template" > "${LITESTREAM_PLIST_DST}"
   echo "==> Installed Litestream LaunchAgent -> ${LITESTREAM_PLIST_DST}"
 fi
@@ -291,7 +314,7 @@ if [[ "${LOAD_LAUNCHD}" == "true" && "$(uname -s)" == "Darwin" ]]; then
   done
 fi
 
-if [[ -f "${REPO_DIR}/packages/daemon/dist/bin/cli.js" ]]; then
+if [[ -x "${BIGBOI_BIN}" ]]; then
   echo "==> Running integration doctor..."
-  "${NODE_BIN}" "${REPO_DIR}/packages/daemon/dist/bin/cli.js" doctor || true
+  "${SCRIPT_DIR}/bin/run-with-op.sh" "${BIGBOI_BIN}" doctor || true
 fi

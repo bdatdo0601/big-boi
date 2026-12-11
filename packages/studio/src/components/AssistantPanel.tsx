@@ -18,6 +18,7 @@ import {
   formatActiveRunStatus,
   parseAssistantStreamEvent,
 } from "../lib/assistantStream.js";
+import { safeHttpUrl } from "../lib/safeUrl.js";
 
 export interface StudioEmbedContext {
   readonly plugin: "big-boi";
@@ -50,6 +51,7 @@ function buildContextPrefix(ctx: StudioEmbedContext): string {
 }
 
 export function AssistantPanel(props: AssistantPanelProps) {
+  const { onChannelChange, onClose } = props;
   const [channels, setChannels] = useState<AssistantChannel[]>([]);
   const [localChannel, setLocalChannel] = useState("general");
   const channel = props.channel ?? localChannel;
@@ -57,9 +59,9 @@ export function AssistantPanel(props: AssistantPanelProps) {
   const setChannel = useCallback(
     (next: string) => {
       setLocalChannel(next);
-      props.onChannelChange?.(next);
+      onChannelChange?.(next);
     },
-    [props.onChannelChange],
+    [onChannelChange],
   );
 
   const [messages, setMessages] = useState<AssistantMessage[]>([]);
@@ -236,6 +238,24 @@ export function AssistantPanel(props: AssistantPanelProps) {
     scrollEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length, activeRun]);
 
+  useEffect(() => {
+    if (!props.open || props.embedded === true) {
+      return;
+    }
+
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [props.open, props.embedded, onClose]);
+
   async function handleSend() {
     const trimmed = draft.trim();
 
@@ -278,13 +298,20 @@ export function AssistantPanel(props: AssistantPanelProps) {
     return null;
   }
 
+  const safeFleetUrl = safeHttpUrl(props.fleetUrl);
+
   const containerClass =
     props.embedded === true
       ? "flex h-screen w-full flex-col bg-background text-foreground"
       : "fixed inset-y-0 right-0 z-40 flex w-full max-w-lg flex-col border-l border-border bg-background text-foreground shadow-2xl sm:w-[32rem]";
 
   return (
-    <aside className={containerClass}>
+    <aside
+      role={props.embedded === true ? undefined : "dialog"}
+      aria-modal={props.embedded === true ? undefined : true}
+      aria-label="Fleet Assistant"
+      className={containerClass}
+    >
       <header className="flex items-center justify-between gap-2 border-b border-border bg-muted px-4 py-3">
         <div className="flex min-w-0 items-center gap-2 text-sm font-semibold text-primary">
           <MessageSquare className="h-4 w-4 shrink-0" />
@@ -304,15 +331,17 @@ export function AssistantPanel(props: AssistantPanelProps) {
               </option>
             ))}
           </select>
-          <a
-            href={props.fleetUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-1 text-xs text-popover-foreground hover:border-primary"
-          >
-            <span>Open</span>
-            <ExternalLink className="h-3 w-3" />
-          </a>
+          {safeFleetUrl !== null && (
+            <a
+              href={safeFleetUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-1 text-xs text-popover-foreground hover:border-primary"
+            >
+              <span>Open</span>
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          )}
           {props.embedded !== true && (
             <button
               type="button"

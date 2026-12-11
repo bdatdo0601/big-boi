@@ -24,6 +24,7 @@ import {
   type MediaGCReport,
 } from "../api/client.js";
 import type { Artifact } from "../api/schema.js";
+import { removeQueuedUploadById, validateGalleryUploadFile } from "../lib/galleryUpload.js";
 
 export interface GalleryViewProps {
   readonly artifacts: readonly Artifact[];
@@ -41,6 +42,7 @@ interface QueuedUpload {
 export function GalleryView(props: GalleryViewProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const queuedUrlsRef = useRef<string[]>([]);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [queue, setQueue] = useState<QueuedUpload[]>([]);
   const [failedPreviewIds, setFailedPreviewIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -78,11 +80,33 @@ export function GalleryView(props: GalleryViewProps) {
 
   useEffect(() => {
     return () => {
+      if (copiedTimerRef.current !== null) {
+        clearTimeout(copiedTimerRef.current);
+      }
+
       for (const url of queuedUrlsRef.current) {
         URL.revokeObjectURL(url);
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (previewArtifact === null) {
+      return;
+    }
+
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") {
+        setPreviewArtifact(null);
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [previewArtifact]);
 
   const imageArtifacts = useMemo(() => {
     const images: Artifact[] = [];
@@ -149,8 +173,16 @@ export function GalleryView(props: GalleryViewProps) {
     }
 
     const nextItems: QueuedUpload[] = [];
+    const rejected: string[] = [];
 
     for (const file of Array.from(fileList)) {
+      const check = validateGalleryUploadFile(file);
+
+      if (!check.valid) {
+        rejected.push(`${file.name} (${check.reason})`);
+        continue;
+      }
+
       const id = `${file.name}-${String(file.size)}-${String(file.lastModified)}-${String(Math.random())}`;
       nextItems.push({
         id,
@@ -159,23 +191,26 @@ export function GalleryView(props: GalleryViewProps) {
       });
     }
 
-    setQueue((prev) => [...prev, ...nextItems]);
-    setErrorMessage("");
+    if (nextItems.length > 0) {
+      setQueue((prev) => [...prev, ...nextItems]);
+    }
+
+    if (rejected.length > 0) {
+      setErrorMessage(`Skipped invalid file(s): ${rejected.join(", ")}.`);
+    } else {
+      setErrorMessage("");
+    }
   }
 
   function removeQueuedItem(id: string): void {
     setQueue((prev) => {
-      const kept: QueuedUpload[] = [];
-
       for (const item of prev) {
         if (item.id === id) {
           URL.revokeObjectURL(item.previewUrl);
-        } else {
-          kept.push(item);
         }
       }
 
-      return kept;
+      return removeQueuedUploadById(prev, id);
     });
     setFailedPreviewIds((prev) => {
       if (!prev.has(id)) {
@@ -209,6 +244,11 @@ export function GalleryView(props: GalleryViewProps) {
       return;
     }
 
+    const itemsToUpload = [...queue];
+    const totalCount = itemsToUpload.length;
+    const singleItemTitle = totalCount === 1 ? titleInput.trim() : "";
+    const resolvedGallery = visibilityInput === "private" ? false : includeInGallery;
+
     setUploading(true);
     setStatusMessage("");
     setErrorMessage("");
@@ -216,31 +256,34 @@ export function GalleryView(props: GalleryViewProps) {
     let uploadedCount = 0;
 
     try {
-      for (let i = 0; i < queue.length; i += 1) {
-        const item = queue[i];
+      for (let i = 0; i < itemsToUpload.length; i += 1) {
+        const item = itemsToUpload[i];
 
         if (item === undefined) {
           continue;
         }
 
-        setUploadProgress(`Uploading ${String(i + 1)} / ${String(queue.length)}...`);
-        const customTitle = queue.length === 1 ? titleInput.trim() : "";
+        setUploadProgress(`Uploading ${String(i + 1)} / ${String(totalCount)}...`);
 
         const resolvedTitle =
-          customTitle.length > 0 ? customTitle : deriveImageTitle(item.file.name);
+          singleItemTitle.length > 0 ? singleItemTitle : deriveImageTitle(item.file.name);
 
         await uploadArtifact({
           title: resolvedTitle,
           caption: captionInput.trim(),
           kind: "image",
           visibility: visibilityInput,
-          gallery: includeInGallery,
+          gallery: resolvedGallery,
           file: item.file,
         });
         uploadedCount += 1;
+        removeQueuedItem(item.id);
       }
 
-      clearQueue();
+      if (fileInputRef.current !== null) {
+        fileInputRef.current.value = "";
+      }
+
       setTitleInput("");
       setCaptionInput("");
       await props.onRefresh();
@@ -248,7 +291,18 @@ export function GalleryView(props: GalleryViewProps) {
         `Uploaded ${String(uploadedCount)} image${uploadedCount === 1 ? "" : "s"}. Click "Publish Public Site" to update the live gallery.`,
       );
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : String(error));
+      const errMsg = error instanceof Error ? error.message : String(error);
+
+      if (uploadedCount > 0) {
+        await props.onRefresh().catch((refreshErr) => {
+          console.debug("Partial upload refresh failed", refreshErr);
+        });
+        setErrorMessage(
+          `Uploaded ${String(uploadedCount)} image${uploadedCount === 1 ? "" : "s"} before error: ${errMsg}`,
+        );
+      } else {
+        setErrorMessage(errMsg);
+      }
     } finally {
       setUploading(false);
       setUploadProgress("");
@@ -294,7 +348,13 @@ export function GalleryView(props: GalleryViewProps) {
     try {
       await navigator.clipboard.writeText(snippet);
       setCopiedId(art.id);
-      window.setTimeout(() => {
+
+      if (copiedTimerRef.current !== null) {
+        clearTimeout(copiedTimerRef.current);
+      }
+
+      copiedTimerRef.current = setTimeout(() => {
+        copiedTimerRef.current = null;
         setCopiedId((prev) => (prev === art.id ? null : prev));
       }, 1500);
     } catch (error) {
@@ -359,7 +419,12 @@ export function GalleryView(props: GalleryViewProps) {
 
     try {
       const nextVis = art.visibility === "public" ? "private" : "public";
-      await updateArtifact(art.id, { visibility: nextVis });
+      await updateArtifact(
+        art.id,
+        nextVis === "private"
+          ? { visibility: "private", gallery: false }
+          : { visibility: "public" },
+      );
       await props.onRefresh();
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : String(error));
@@ -531,9 +596,14 @@ export function GalleryView(props: GalleryViewProps) {
               />
               <select
                 value={visibilityInput}
-                onChange={(e) =>
-                  setVisibilityInput(e.target.value === "private" ? "private" : "public")
-                }
+                onChange={(e) => {
+                  const nextVis = e.target.value === "private" ? "private" : "public";
+                  setVisibilityInput(nextVis);
+
+                  if (nextVis === "private") {
+                    setIncludeInGallery(false);
+                  }
+                }}
                 className="rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground"
               >
                 <option value="public">Public (visible on site)</option>
@@ -542,7 +612,8 @@ export function GalleryView(props: GalleryViewProps) {
               <label className="flex items-center gap-2 rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground">
                 <input
                   type="checkbox"
-                  checked={includeInGallery}
+                  disabled={visibilityInput === "private"}
+                  checked={visibilityInput === "private" ? false : includeInGallery}
                   onChange={(e) => setIncludeInGallery(e.target.checked)}
                 />
                 <span>Show in homepage gallery</span>
@@ -821,6 +892,7 @@ export function GalleryView(props: GalleryViewProps) {
         <div
           role="dialog"
           aria-modal="true"
+          aria-label={`Preview ${previewArtifact.title}`}
           onClick={(e) => {
             if (e.target === e.currentTarget) {
               setPreviewArtifact(null);

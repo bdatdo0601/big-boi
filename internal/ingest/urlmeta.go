@@ -4,9 +4,13 @@ package ingest
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"html"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
@@ -67,7 +71,7 @@ func ResolveURLMetadata(ctx context.Context, rawURL string, client *http.Client)
 		return URLMetadata{}
 	}
 	if client == nil {
-		client = &http.Client{Timeout: 8 * time.Second}
+		client = newSafeURLMetaHTTPClient()
 	}
 
 	if parsed, err := url.Parse(normalized); err == nil {
@@ -213,7 +217,7 @@ func resolveYouTubeMetadata(ctx context.Context, rawURL string, client *http.Cli
 		CanonicalURL: rawURL,
 		Title:        title,
 		Description:  desc,
-		ImageURL:     strings.TrimSpace(payload.ThumbnailURL),
+		ImageURL:     sanitizeHTTPURL(strings.TrimSpace(payload.ThumbnailURL)),
 		FaviconURL:   "https://www.youtube.com/favicon.ico",
 		SiteName:     "YouTube",
 		ContentKind:  "video",
@@ -232,6 +236,9 @@ func fetchHTMLMetadata(ctx context.Context, rawURL string, client *http.Client) 
 		}
 	}
 
+	if parsed, err := url.Parse(fetchURL); err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || strings.TrimSpace(parsed.Hostname()) == "" {
+		return URLMetadata{}
+	}
 	reqCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, fetchURL, nil)
@@ -321,7 +328,9 @@ func ExtractHTMLMetadataWithURL(body, pageURL string) URLMetadata {
 			}
 		case "og:image", "twitter:image":
 			if out.ImageURL == "" {
-				out.ImageURL = resolveRelativeURL(pageURL, content)
+				if safeImg := sanitizeHTTPURL(resolveRelativeURL(pageURL, content)); safeImg != "" {
+					out.ImageURL = safeImg
+				}
 			}
 		case "og:site_name", "application-name":
 			if out.SiteName == "" {
@@ -537,4 +546,99 @@ func dedupeStrings(items []string) []string {
 		out = append(out, trimmed)
 	}
 	return out
+}
+
+var cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
+
+func isBlockedSSRFIP(stdIP net.IP) bool {
+	addr, ok := netip.AddrFromSlice(stdIP)
+	if !ok {
+		return true
+	}
+	addr = addr.Unmap()
+	if !addr.IsValid() ||
+		addr.IsLoopback() ||
+		addr.IsPrivate() ||
+		addr.IsLinkLocalUnicast() ||
+		addr.IsLinkLocalMulticast() ||
+		addr.IsMulticast() ||
+		addr.IsUnspecified() ||
+		addr.IsInterfaceLocalMulticast() ||
+		!addr.IsGlobalUnicast() ||
+		cgnatPrefix.Contains(addr) {
+		return true
+	}
+	return false
+}
+
+func newSafeURLMetaHTTPClient() *http.Client {
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	transport := &http.Transport{
+		Proxy: nil,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, fmt.Errorf("invalid dial address %q: %w", addr, err)
+			}
+			if ip := net.ParseIP(host); ip != nil {
+				if isBlockedSSRFIP(ip) {
+					return nil, fmt.Errorf("ssrf blocked ip %s", ip.String())
+				}
+				return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+			}
+			ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+			if err != nil {
+				return nil, err
+			}
+			if len(ips) == 0 {
+				return nil, fmt.Errorf("no IP addresses resolved for %s", host)
+			}
+			for _, ip := range ips {
+				if isBlockedSSRFIP(ip.IP) {
+					return nil, fmt.Errorf("ssrf blocked resolved ip %s for %s", ip.IP.String(), host)
+				}
+			}
+			return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
+		},
+	}
+	return &http.Client{
+		Timeout:   8 * time.Second,
+		Transport: transport,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			if req.URL == nil {
+				return errors.New("missing redirect URL")
+			}
+			scheme := strings.ToLower(req.URL.Scheme)
+			if scheme != "http" && scheme != "https" {
+				return fmt.Errorf("ssrf blocked redirect scheme %q", req.URL.Scheme)
+			}
+			host := strings.TrimSpace(req.URL.Hostname())
+			if host == "" {
+				return errors.New("missing redirect host")
+			}
+			if ip := net.ParseIP(host); ip != nil && isBlockedSSRFIP(ip) {
+				return fmt.Errorf("ssrf blocked redirect ip %s", ip.String())
+			}
+			return nil
+		},
+	}
+}
+
+func sanitizeHTTPURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.ContainsAny(trimmed, "\r\n\x00") {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return ""
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if (scheme != "http" && scheme != "https") || strings.TrimSpace(u.Host) == "" {
+		return ""
+	}
+	return u.String()
 }

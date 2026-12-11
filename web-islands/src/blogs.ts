@@ -11,6 +11,23 @@ import { fuzzyTextMatches } from "./media.js";
 export const BLOGS_TWO_COL_MIN_WIDTH = 768;
 export const BLOGS_THREE_COL_MIN_WIDTH = 1280;
 
+let activeCarouselsController: AbortController | null = null;
+let activeBlogsController: AbortController | null = null;
+
+export function cleanupCarousels(): void {
+  if (activeCarouselsController !== null) {
+    activeCarouselsController.abort();
+    activeCarouselsController = null;
+  }
+}
+
+export function cleanupBlogsIsland(): void {
+  if (activeBlogsController !== null) {
+    activeBlogsController.abort();
+    activeBlogsController = null;
+  }
+}
+
 export function masonryColsForWidth(width: number): number {
   if (width < BLOGS_TWO_COL_MIN_WIDTH) {
     return 1;
@@ -94,7 +111,7 @@ function nearestSlideIndex(track: HTMLElement, slides: HTMLElement[]): number {
   return width > 0 ? Math.round(scrollLeft / width) : 0;
 }
 
-function wireCarousel(carousel: HTMLElement): void {
+function wireCarousel(carousel: HTMLElement, signal: AbortSignal): void {
   if (carousel.dataset["carouselWired"] === "true") {
     return;
   }
@@ -116,6 +133,24 @@ function wireCarousel(carousel: HTMLElement): void {
   let rafId = 0;
   let programmaticTarget: number | null = null;
   let clearTargetTimer = 0;
+
+  signal.addEventListener(
+    "abort",
+    () => {
+      delete carousel.dataset["carouselWired"];
+
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+
+      if (clearTargetTimer !== 0) {
+        window.clearTimeout(clearTargetTimer);
+        clearTargetTimer = 0;
+      }
+    },
+    { once: true },
+  );
 
   const updateUI = (rawIndex: number): void => {
     const clamped = clampCarouselIndex(rawIndex, slides.length);
@@ -167,91 +202,127 @@ function wireCarousel(carousel: HTMLElement): void {
   };
 
   if (prevBtn instanceof HTMLButtonElement) {
-    prevBtn.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      scrollToSlide(currentIndex - 1);
-    });
+    prevBtn.addEventListener(
+      "click",
+      (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        scrollToSlide(currentIndex - 1);
+      },
+      { signal },
+    );
   }
 
   if (nextBtn instanceof HTMLButtonElement) {
-    nextBtn.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      scrollToSlide(currentIndex + 1);
-    });
+    nextBtn.addEventListener(
+      "click",
+      (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        scrollToSlide(currentIndex + 1);
+      },
+      { signal },
+    );
   }
 
   for (const dot of dots) {
-    dot.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      const raw = dot.dataset["carouselDot"] ?? "0";
-      const parsed = Number.parseInt(raw, 10);
+    dot.addEventListener(
+      "click",
+      (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const raw = dot.dataset["carouselDot"] ?? "0";
+        const parsed = Number.parseInt(raw, 10);
 
-      if (!Number.isNaN(parsed)) {
-        scrollToSlide(parsed);
-      }
-    });
+        if (!Number.isNaN(parsed)) {
+          scrollToSlide(parsed);
+        }
+      },
+      { signal },
+    );
   }
 
   track.addEventListener(
     "scroll",
     () => {
-      if (rafId !== 0) {
+      if (rafId !== 0 || signal.aborted) {
         return;
       }
 
       rafId = window.requestAnimationFrame(() => {
         rafId = 0;
 
-        if (programmaticTarget !== null) {
+        if (signal.aborted || !carousel.isConnected || programmaticTarget !== null) {
           return;
         }
 
         updateUI(nearestSlideIndex(track, slides));
       });
     },
-    { passive: true },
+    { passive: true, signal },
   );
 
-  track.addEventListener("scrollend", () => {
-    if (clearTargetTimer !== 0) {
-      window.clearTimeout(clearTargetTimer);
-      clearTargetTimer = 0;
-    }
+  track.addEventListener(
+    "scrollend",
+    () => {
+      if (clearTargetTimer !== 0) {
+        window.clearTimeout(clearTargetTimer);
+        clearTargetTimer = 0;
+      }
 
-    programmaticTarget = null;
-    updateUI(nearestSlideIndex(track, slides));
-  });
+      programmaticTarget = null;
+      updateUI(nearestSlideIndex(track, slides));
+    },
+    { signal },
+  );
 
-  track.addEventListener("keydown", (event) => {
-    if (event.key === "ArrowLeft") {
-      event.preventDefault();
-      scrollToSlide(currentIndex - 1);
-    } else if (event.key === "ArrowRight") {
-      event.preventDefault();
-      scrollToSlide(currentIndex + 1);
-    }
-  });
+  track.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        scrollToSlide(currentIndex - 1);
+      } else if (event.key === "ArrowRight") {
+        event.preventDefault();
+        scrollToSlide(currentIndex + 1);
+      }
+    },
+    { signal },
+  );
 
   updateUI(0);
 }
 
 export function initCarousels(): void {
+  cleanupCarousels();
+  const controller = new AbortController();
+  activeCarouselsController = controller;
+
   for (const carousel of queryAllHtml("[data-carousel]")) {
-    wireCarousel(carousel);
+    wireCarousel(carousel, controller.signal);
   }
 }
 
 export function initBlogsIsland(): void {
+  cleanupBlogsIsland();
   const root = queryHtml("[data-blogs-stream]");
 
   if (root === null || root.dataset["wired"] === "true") {
     return;
   }
 
+  const controller = new AbortController();
+  activeBlogsController = controller;
+  const { signal } = controller;
+
   root.dataset["wired"] = "true";
+  signal.addEventListener(
+    "abort",
+    () => {
+      delete root.dataset["wired"];
+    },
+    { once: true },
+  );
   const cards = queryAllHtml("[data-blog-card]", root);
   const grid = queryHtml("[data-blogs-masonry]", root);
   const emptyEl = queryHtml("[data-blogs-empty]", root);
@@ -394,72 +465,85 @@ export function initBlogsIsland(): void {
   };
 
   for (const tabBtn of tabs) {
-    tabBtn.addEventListener("click", () => {
-      activeTab = tabBtn.dataset["blogTab"] ?? "all";
+    tabBtn.addEventListener(
+      "click",
+      () => {
+        activeTab = tabBtn.dataset["blogTab"] ?? "all";
 
-      for (const btn of tabs) {
-        const selected = btn === tabBtn;
-        btn.className = `cursor-pointer pb-1.5 text-sm font-bold transition-colors ${
-          selected
-            ? "border-b-2 border-primary text-primary"
-            : "text-muted-foreground hover:text-primary"
-        }`;
-      }
+        for (const btn of tabs) {
+          const selected = btn === tabBtn;
+          btn.className = `cursor-pointer pb-1.5 text-sm font-bold transition-colors ${
+            selected
+              ? "border-b-2 border-primary text-primary"
+              : "text-muted-foreground hover:text-primary"
+          }`;
+        }
 
-      applyFilterAndLayout();
-    });
+        applyFilterAndLayout();
+      },
+      { signal },
+    );
   }
 
   if (searchToggle !== null) {
-    searchToggle.addEventListener("click", () => {
-      if (searchOpen) {
-        closeSearch();
-      } else {
-        openSearch();
-      }
-    });
+    searchToggle.addEventListener(
+      "click",
+      () => {
+        if (searchOpen) {
+          closeSearch();
+        } else {
+          openSearch();
+        }
+      },
+      { signal },
+    );
   }
 
   if (searchClose !== null) {
-    searchClose.addEventListener("click", () => {
-      closeSearch();
-    });
+    searchClose.addEventListener(
+      "click",
+      () => {
+        closeSearch();
+      },
+      { signal },
+    );
   }
 
   if (searchClear !== null) {
-    searchClear.addEventListener("click", () => {
-      query = "";
+    searchClear.addEventListener(
+      "click",
+      () => {
+        query = "";
 
-      if (searchInput instanceof HTMLInputElement) {
-        searchInput.value = "";
-        searchInput.focus();
-      }
+        if (searchInput instanceof HTMLInputElement) {
+          searchInput.value = "";
+          searchInput.focus();
+        }
 
-      syncSearchIndicators();
-      applyFilterAndLayout();
-    });
+        syncSearchIndicators();
+        applyFilterAndLayout();
+      },
+      { signal },
+    );
   }
 
   if (searchInput instanceof HTMLInputElement) {
-    searchInput.addEventListener("input", () => {
-      query = searchInput.value;
-      syncSearchIndicators();
-      applyFilterAndLayout();
-    });
+    searchInput.addEventListener(
+      "input",
+      () => {
+        query = searchInput.value;
+        syncSearchIndicators();
+        applyFilterAndLayout();
+      },
+      { signal },
+    );
   }
 
   const mdQuery = window.matchMedia?.("(min-width: 768px)");
   const xlQuery = window.matchMedia?.("(min-width: 1280px)");
 
   const onViewportChange = (): void => {
-    if (!root.isConnected) {
-      window.removeEventListener("resize", onViewportChange);
-      window.removeEventListener("orientationchange", onViewportChange);
-      window.visualViewport?.removeEventListener("resize", onViewportChange);
-      window.removeEventListener("keydown", onKeyDown);
-      mdQuery?.removeEventListener("change", onViewportChange);
-      xlQuery?.removeEventListener("change", onViewportChange);
-
+    if (!root.isConnected || signal.aborted) {
       return;
     }
 
@@ -475,9 +559,7 @@ export function initBlogsIsland(): void {
   };
 
   const onKeyDown = (event: KeyboardEvent): void => {
-    if (!root.isConnected) {
-      window.removeEventListener("keydown", onKeyDown);
-
+    if (!root.isConnected || signal.aborted) {
       return;
     }
 
@@ -512,12 +594,12 @@ export function initBlogsIsland(): void {
     }
   };
 
-  window.addEventListener("resize", onViewportChange);
-  window.addEventListener("orientationchange", onViewportChange);
-  window.visualViewport?.addEventListener("resize", onViewportChange);
-  window.addEventListener("keydown", onKeyDown);
-  mdQuery?.addEventListener("change", onViewportChange);
-  xlQuery?.addEventListener("change", onViewportChange);
+  window.addEventListener("resize", onViewportChange, { signal });
+  window.addEventListener("orientationchange", onViewportChange, { signal });
+  window.visualViewport?.addEventListener("resize", onViewportChange, { signal });
+  window.addEventListener("keydown", onKeyDown, { signal });
+  mdQuery?.addEventListener("change", onViewportChange, { signal });
+  xlQuery?.addEventListener("change", onViewportChange, { signal });
 
   syncSearchIndicators();
   applyFilterAndLayout();

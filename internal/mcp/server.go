@@ -7,10 +7,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bdatdo0601/big-boi/internal/content"
@@ -34,6 +36,7 @@ type Deps struct {
 	MediaStore       media.ObjectStore
 	PublishConfig    publish.Config
 	AutoPublisher    *publish.AutoPublisher
+	PublishMutex     *sync.Mutex
 	FleetEmitter      publish.FleetEventEmitter
 	TypstRunner       resume.TypstRunner
 	ReferenceEnricher ingest.ReferenceEnricher
@@ -79,6 +82,9 @@ func Handler(deps Deps) http.Handler {
 		_, _ = rand.Read(secret)
 		deps.ElicitationSecret = secret
 	}
+	if deps.PublishMutex == nil {
+		deps.PublishMutex = &sync.Mutex{}
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			writeJSON(w, http.StatusOK, map[string]any{
@@ -90,6 +96,13 @@ func Handler(deps Deps) http.Handler {
 		}
 		if r.Method != http.MethodPost {
 			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || !strings.EqualFold(mt, "application/json") {
+			writeJSON(w, http.StatusUnsupportedMediaType, rpcResponse{
+				JSONRPC: "2.0",
+				Error:   &rpcError{Code: -32700, Message: "Content-Type must be application/json"},
+			})
 			return
 		}
 		var req rpcRequest
@@ -590,12 +603,23 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 		if existing == nil {
 			return `{"error":"artifact not found"}`, true
 		}
+		sharedKey, sharedPath := hasOtherArtifactUsingBlob(ctx, deps.Repo, existing.ID, existing.StorageKey, existing.FilePath)
 		if err := deps.Repo.DeleteArtifact(ctx, existing.ID); err != nil {
 			return errJSON(err), true
 		}
 		if deps.MediaStore != nil {
-			if err := deps.MediaStore.Delete(ctx, existing.StorageKey, existing.FilePath); err != nil {
-				return errJSON(err), true
+			delKey := ""
+			if !sharedKey {
+				delKey = existing.StorageKey
+			}
+			delPath := ""
+			if !sharedPath {
+				delPath = existing.FilePath
+			}
+			if delKey != "" || delPath != "" {
+				if err := deps.MediaStore.Delete(ctx, delKey, delPath); err != nil {
+					return errJSON(err), true
+				}
 			}
 		}
 		emitStudio(deps, "artifact.updated", map[string]any{"id": existing.ID, "deleted": true})
@@ -952,7 +976,9 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 		if pubCfg.FleetEmitter == nil {
 			pubCfg.FleetEmitter = deps.FleetEmitter
 		}
+		deps.PublishMutex.Lock()
 		outcome, err := publish.PublishSite(ctx, pubCfg)
+		deps.PublishMutex.Unlock()
 		if err != nil {
 			return errJSON(err), true
 		}
@@ -1149,8 +1175,33 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 		return prettyJSON(map[string]any{"media": filtered}), false
 
 	default:
-		return fmt.Sprintf(`{"error":"unknown tool: %s"}`, name), true
+		return errJSON(fmt.Errorf("unknown tool: %s", name)), true
 	}
+}
+
+func hasOtherArtifactUsingBlob(ctx context.Context, repo *store.Repository, excludeID, storageKey, filePath string) (sharedKey, sharedPath bool) {
+	if repo == nil || (storageKey == "" && filePath == "") {
+		return false, false
+	}
+	arts, err := repo.ListArtifacts(ctx, "")
+	if err != nil {
+		return storageKey != "", filePath != ""
+	}
+	for _, art := range arts {
+		if art.ID == excludeID {
+			continue
+		}
+		if storageKey != "" && art.StorageKey == storageKey {
+			sharedKey = true
+		}
+		if filePath != "" && art.FilePath == filePath {
+			sharedPath = true
+		}
+		if sharedKey && sharedPath {
+			break
+		}
+	}
+	return sharedKey, sharedPath
 }
 
 func objSchema(props map[string]any, required ...string) map[string]any {

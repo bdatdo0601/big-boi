@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/bdatdo0601/big-boi/internal/media"
@@ -278,5 +279,95 @@ func TestMCPToolsAndHITLGuard(t *testing.T) {
 	enrichTxt := enrichRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
 	if !strings.Contains(enrichTxt, `"updated": true`) || !strings.Contains(enrichTxt, `"paper.research"`) {
 		t.Fatalf("expected bigboi_enrich_references to tag paper.research, got %s", enrichTxt)
+	}
+}
+
+func TestMCPSecurityUnknownToolJSONContentTypeAndSharedArtifactDelete(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	if err := store.SeedLocalStoreIfEmpty(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+
+	tmpDir := t.TempDir()
+	mediaStore := media.NewLocalObjectStore(filepath.Join(tmpDir, "media"))
+	h := Handler(Deps{
+		Repo:         repo,
+		MediaDir:     filepath.Join(tmpDir, "media"),
+		MediaStore:   mediaStore,
+		PublishMutex: &sync.Mutex{},
+		PublishConfig: publish.Config{
+			OutDir:   filepath.Join(tmpDir, "out"),
+			CacheDir: filepath.Join(tmpDir, "cache"),
+		},
+	})
+
+	// 1. Unknown tool with JSON special characters must return valid JSON.
+	badName, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      99,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      `evil"tool","injected":true}`,
+			"arguments": map[string]any{},
+		},
+	})
+	res := callMCP(t, h, string(badName))
+	contentTxt := res["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	var parsedErr map[string]any
+	if err := json.Unmarshal([]byte(contentTxt), &parsedErr); err != nil {
+		t.Fatalf("expected valid JSON error from unknown tool, got %q err=%v", contentTxt, err)
+	}
+	if _, injected := parsedErr["injected"]; injected {
+		t.Fatalf("JSON injection succeeded: %+v", parsedErr)
+	}
+
+	// 2. POST /mcp rejects non-JSON Content-Type with 415.
+	reqBadCT := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+	reqBadCT.Header.Set("Content-Type", "text/plain")
+	recBadCT := httptest.NewRecorder()
+	h.ServeHTTP(recBadCT, reqBadCT)
+	if recBadCT.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("expected 415 for text/plain on POST /mcp, got %d", recBadCT.Code)
+	}
+
+	// 3. Shared-hash artifact deletion keeps blob while sibling still references it.
+	storedObj, err := mediaStore.Put(ctx, media.PutInput{
+		Category:    media.CategoryUploads,
+		Visibility:  "private",
+		SHA256:      "sharedhash123",
+		Ext:         ".png",
+		ContentType: "image/png",
+		Data:        []byte("shared-png"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"art-shared-1", "art-shared-2"} {
+		if _, err := repo.SaveArtifact(ctx, model.Artifact{
+			ID:         id,
+			AssetKey:   "asset://" + id,
+			Kind:       "image",
+			Title:      id,
+			FilePath:   storedObj.LocalPath,
+			StorageKey: storedObj.StorageKey,
+			Visibility: "private",
+			CreatedAt:  "2026-12-11T00:00:00Z",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	callMCP(t, h, `{"jsonrpc":"2.0","id":100,"method":"tools/call","params":{"name":"bigboi_delete_artifact","arguments":{"idOrAssetKey":"art-shared-1"}}}`)
+	if _, err := os.Stat(storedObj.LocalPath); err != nil {
+		t.Fatalf("expected shared blob preserved when art-shared-2 still references it, err=%v", err)
+	}
+	callMCP(t, h, `{"jsonrpc":"2.0","id":101,"method":"tools/call","params":{"name":"bigboi_delete_artifact","arguments":{"idOrAssetKey":"art-shared-2"}}}`)
+	if _, err := os.Stat(storedObj.LocalPath); !os.IsNotExist(err) {
+		t.Fatalf("expected shared blob deleted once last reference removed, err=%v", err)
 	}
 }

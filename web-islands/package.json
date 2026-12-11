@@ -9,8 +9,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "swup": "^4.8.2",
-    "zod": "^4.0.0"
+    "swup": "^4.8.2"
   },
   "devDependencies": {
     "@tailwindcss/cli": "^4.1.0",

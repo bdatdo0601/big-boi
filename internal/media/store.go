@@ -166,15 +166,80 @@ func encodeCopySource(bucket, key string) string {
 }
 
 func pathWithinDir(baseDir, targetPath string) (string, bool) {
-	if baseDir == "" || targetPath == "" {
+	if strings.TrimSpace(baseDir) == "" || strings.TrimSpace(targetPath) == "" {
 		return "", false
 	}
-	cleanBase := filepath.Clean(baseDir)
-	cleanTarget := filepath.Clean(targetPath)
-	if !strings.HasPrefix(cleanTarget, cleanBase+string(os.PathSeparator)) {
+	absBase, err := filepath.Abs(baseDir)
+	if err != nil {
 		return "", false
 	}
-	return cleanTarget, true
+	absTarget, err := filepath.Abs(targetPath)
+	if err != nil {
+		return "", false
+	}
+	realBase := resolvePathWithExistingAncestor(absBase)
+	realTarget := resolvePathWithExistingAncestor(absTarget)
+	realRel, err := filepath.Rel(realBase, realTarget)
+	if err != nil || realRel == "." || realRel == ".." || strings.HasPrefix(realRel, ".."+string(os.PathSeparator)) {
+		return "", false
+	}
+	return realTarget, true
+}
+
+func resolvePathWithExistingAncestor(absPath string) string {
+	if resolved, err := filepath.EvalSymlinks(absPath); err == nil {
+		return resolved
+	}
+	cur := absPath
+	var tail []string
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return absPath
+		}
+		tail = append(tail, filepath.Base(cur))
+		if resolved, err := filepath.EvalSymlinks(parent); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			return resolved
+		}
+		cur = parent
+	}
+}
+
+func writeFileAtomically(dstPath string, data []byte, perm fs.FileMode) error {
+	dir := filepath.Dir(dstPath)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".bigboi-tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, dstPath); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 func keyFilePath(baseDir, storageKey string) (string, bool) {
@@ -228,9 +293,7 @@ func (s *S3ObjectStore) Put(ctx context.Context, in PutInput) (StoredObject, err
 	}
 
 	if cp, ok := keyFilePath(s.CacheDir, key); ok {
-		if os.MkdirAll(filepath.Dir(cp), 0o755) == nil {
-			_ = os.WriteFile(cp, in.Data, 0o644)
-		}
+		_ = writeFileAtomically(cp, in.Data, 0o644)
 	}
 
 	return StoredObject{
@@ -273,9 +336,7 @@ func (s *S3ObjectStore) Move(ctx context.Context, oldKey, newKey, contentType st
 	if oldCache, okOld := keyFilePath(s.CacheDir, oldKey); okOld {
 		if data, rErr := os.ReadFile(oldCache); rErr == nil {
 			if newCache, okNew := keyFilePath(s.CacheDir, newKey); okNew {
-				if os.MkdirAll(filepath.Dir(newCache), 0o755) == nil {
-					_ = os.WriteFile(newCache, data, 0o644)
-				}
+				_ = writeFileAtomically(newCache, data, 0o644)
 			}
 			_ = os.Remove(oldCache)
 		}
@@ -294,9 +355,9 @@ func (s *S3ObjectStore) Get(ctx context.Context, storageKey, fallbackFilePath st
 			return raw, DetectContentType(raw, storageKey, ""), nil
 		}
 	}
-	if fallbackFilePath != "" {
-		if raw, err := os.ReadFile(fallbackFilePath); err == nil {
-			return raw, DetectContentType(raw, nonEmpty(storageKey, fallbackFilePath), ""), nil
+	if cleanPath, ok := pathWithinDir(s.CacheDir, fallbackFilePath); ok {
+		if raw, err := os.ReadFile(cleanPath); err == nil {
+			return raw, DetectContentType(raw, nonEmpty(storageKey, cleanPath), ""), nil
 		}
 	}
 	if storageKey == "" {
@@ -323,9 +384,7 @@ func (s *S3ObjectStore) Get(ctx context.Context, storageKey, fallbackFilePath st
 	ct = DetectContentType(raw, storageKey, ct)
 
 	if cp, ok := keyFilePath(s.CacheDir, storageKey); ok {
-		if os.MkdirAll(filepath.Dir(cp), 0o755) == nil {
-			_ = os.WriteFile(cp, raw, 0o644)
-		}
+		_ = writeFileAtomically(cp, raw, 0o644)
 	}
 	return raw, ct, nil
 }
@@ -425,10 +484,7 @@ func (l *LocalObjectStore) Put(_ context.Context, in PutInput) (StoredObject, er
 	if !ok {
 		return StoredObject{}, fmt.Errorf("invalid local object path for key %q", key)
 	}
-	if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
-		return StoredObject{}, err
-	}
-	if err := os.WriteFile(fullPath, in.Data, 0o644); err != nil {
+	if err := writeFileAtomically(fullPath, in.Data, 0o644); err != nil {
 		return StoredObject{}, err
 	}
 	return StoredObject{
@@ -457,7 +513,7 @@ func (l *LocalObjectStore) Move(_ context.Context, oldKey, newKey, _ string) (St
 		if rErr != nil {
 			return StoredObject{}, rErr
 		}
-		if wErr := os.WriteFile(newPath, data, 0o644); wErr != nil {
+		if wErr := writeFileAtomically(newPath, data, 0o644); wErr != nil {
 			return StoredObject{}, wErr
 		}
 		_ = os.Remove(oldPath)
@@ -476,9 +532,9 @@ func (l *LocalObjectStore) Get(_ context.Context, storageKey, fallbackFilePath s
 			return raw, DetectContentType(raw, storageKey, ""), nil
 		}
 	}
-	if fallbackFilePath != "" {
-		if raw, err := os.ReadFile(fallbackFilePath); err == nil {
-			return raw, DetectContentType(raw, fallbackFilePath, ""), nil
+	if cleanPath, ok := pathWithinDir(l.BaseDir, fallbackFilePath); ok {
+		if raw, err := os.ReadFile(cleanPath); err == nil {
+			return raw, DetectContentType(raw, cleanPath, ""), nil
 		}
 	}
 	return nil, "", os.ErrNotExist

@@ -15,6 +15,7 @@ import (
 	"html"
 	"io/fs"
 	"math"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -637,7 +638,11 @@ func RenderDocumentHTML(doc model.ResumeDocument) string {
 	norm := model.NormalizeDocument(doc)
 	var contacts []string
 	if norm.Header.Email != "" {
-		contacts = append(contacts, fmt.Sprintf(`<a href="mailto:%s">%s</a>`, html.EscapeString(norm.Header.Email), html.EscapeString(norm.Header.Email)))
+		if safeMail := sanitizeResumeHref("mailto:" + norm.Header.Email); safeMail != "" {
+			contacts = append(contacts, fmt.Sprintf(`<a href="%s">%s</a>`, html.EscapeString(safeMail), html.EscapeString(norm.Header.Email)))
+		} else {
+			contacts = append(contacts, html.EscapeString(norm.Header.Email))
+		}
 	}
 	for _, link := range norm.Header.Links {
 		if link.Label == "" {
@@ -652,8 +657,8 @@ func RenderDocumentHTML(doc model.ResumeDocument) string {
 		if link.Kind == "location" && link.Label == norm.Header.Location {
 			continue
 		}
-		if link.URL != "" {
-			contacts = append(contacts, fmt.Sprintf(`<a href="%s">%s</a>`, html.EscapeString(link.URL), html.EscapeString(link.Label)))
+		if safeURL := sanitizeResumeHref(link.URL); safeURL != "" {
+			contacts = append(contacts, fmt.Sprintf(`<a href="%s">%s</a>`, html.EscapeString(safeURL), html.EscapeString(link.Label)))
 		} else {
 			contacts = append(contacts, html.EscapeString(link.Label))
 		}
@@ -810,4 +815,29 @@ func RenderDocumentHTML(doc model.ResumeDocument) string {
 		strings.Join(contacts, " | "),
 		sectionsBuf.String(),
 	)
+}
+
+func sanitizeResumeHref(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.ContainsAny(trimmed, "\r\n\x00") {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return ""
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+		if strings.TrimSpace(u.Host) == "" {
+			return ""
+		}
+		return u.String()
+	case "mailto":
+		if strings.TrimSpace(u.Opaque) == "" && strings.TrimSpace(u.Path) == "" {
+			return ""
+		}
+		return u.String()
+	default:
+		return ""
+	}
 }

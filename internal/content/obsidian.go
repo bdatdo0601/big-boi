@@ -331,11 +331,35 @@ func IsPathWithin(targetPath, rootDir string) bool {
 	if err != nil {
 		absTarget = filepath.Clean(targetPath)
 	}
-	rel, err := filepath.Rel(absRoot, absTarget)
+	realRoot := resolvePathWithExistingAncestor(absRoot)
+	realTarget := resolvePathWithExistingAncestor(absTarget)
+	realRel, err := filepath.Rel(realRoot, realTarget)
 	if err != nil {
 		return false
 	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return realRel != ".." && !strings.HasPrefix(realRel, ".."+string(filepath.Separator))
+}
+
+func resolvePathWithExistingAncestor(absPath string) string {
+	if resolved, err := filepath.EvalSymlinks(absPath); err == nil {
+		return resolved
+	}
+	cur := absPath
+	var tail []string
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return absPath
+		}
+		tail = append(tail, filepath.Base(cur))
+		if resolved, err := filepath.EvalSymlinks(parent); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			return resolved
+		}
+		cur = parent
+	}
 }
 
 // MoveOrDeleteDraftFile removes a graduated draft file or moves it to archiveDir when configured.
@@ -1871,9 +1895,13 @@ func newAttachmentResolver(opts AttachmentSyncOptions) *attachmentResolver {
 func (r *attachmentResolver) isAllowedFile(cand string) bool {
 	absCand, err := filepath.Abs(cand)
 	if err != nil {
-		absCand = filepath.Clean(cand)
+		return false
 	}
-	info, err := os.Stat(absCand)
+	realCand, err := filepath.EvalSymlinks(absCand)
+	if err != nil {
+		return false
+	}
+	info, err := os.Stat(realCand)
 	if err != nil || info.IsDir() {
 		return false
 	}
@@ -1881,7 +1909,7 @@ func (r *attachmentResolver) isAllowedFile(cand string) bool {
 		return false
 	}
 	for _, root := range r.allowedRoots {
-		if IsPathWithin(absCand, root) {
+		if IsPathWithin(realCand, root) {
 			return true
 		}
 	}

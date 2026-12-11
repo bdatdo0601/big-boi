@@ -17,7 +17,7 @@ import {
   User,
   Wrench,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { savePortfolio } from "../api/client.js";
 import { MasterPortfolioSchema, type Artifact, type MasterPortfolio } from "../api/schema.js";
@@ -201,9 +201,6 @@ export function PortfolioView(props: PortfolioViewProps) {
     return JSON.stringify(draft) !== baselineJson;
   }, [draft, baselineJson, baselineFormattedJson, viewMode, rawJsonText]);
 
-  const isDirtyRef = useRef(isDirty);
-  isDirtyRef.current = isDirty;
-
   useEffect(() => {
     const nextServerJson = props.portfolio !== null ? JSON.stringify(props.portfolio) : null;
 
@@ -216,7 +213,7 @@ export function PortfolioView(props: PortfolioViewProps) {
         ? JSON.stringify(sanitizePortfolioForSave(props.portfolio), null, 2)
         : "";
 
-    if (!isDirtyRef.current || draft === null) {
+    if (!isDirty || draft === null) {
       setDraft(props.portfolio);
       setBaselineJson(nextServerJson);
       setBaselineFormattedJson(nextFormatted);
@@ -225,7 +222,7 @@ export function PortfolioView(props: PortfolioViewProps) {
     } else {
       setRemoteUpdateAvailable(true);
     }
-  }, [props.portfolio, baselineJson, draft]);
+  }, [props.portfolio, baselineJson, draft, isDirty]);
 
   const rawParseStatus = useMemo(() => {
     if (viewMode !== "json") {

@@ -1,42 +1,188 @@
-import { z } from "zod";
-
-import { escapeHtml, queryAllHtml, queryHtml, readAnimationEnabled } from "./dom.js";
+import { escapeHtml, queryAllHtml, queryHtml, readAnimationEnabled, safeHref } from "./dom.js";
 import { eventIconSvg, uiIconSvg } from "./icons.js";
+import {
+  type JsonRecord,
+  getOwnField,
+  isJsonRecord,
+  isString,
+  isUnknownJsonRecord,
+  isUnknownString,
+  readOptionalBoolean,
+  readOptionalNumber,
+  readOptionalString,
+  readOptionalStringArray,
+  readRequiredString,
+  readStringArrayWithDefault,
+} from "./validate.js";
 
-const PublicEventSchema = z.object({
-  id: z.string(),
-  type: z.string(),
-  displayLabel: z.string().optional(),
-  source: z.string(),
-  displaySource: z.string().optional(),
-  title: z.string(),
-  summary: z.string().optional(),
-  bullets: z.array(z.string()).optional(),
-  count: z.number().optional(),
-  url: z.string().optional(),
-  tags: z.array(z.string()).default([]),
-  timestamp: z.string(),
-});
+export interface PublicEventItem {
+  readonly id: string;
+  readonly type: string;
+  readonly displayLabel?: string | undefined;
+  readonly source: string;
+  readonly displaySource?: string | undefined;
+  readonly title: string;
+  readonly summary?: string | undefined;
+  readonly bullets?: readonly string[] | undefined;
+  readonly count?: number | undefined;
+  readonly url?: string | undefined;
+  readonly tags: readonly string[];
+  readonly timestamp: string;
+}
 
-const PublicEventFeedSchema = z.object({
-  generatedAt: z.string(),
-  events: z.array(PublicEventSchema),
-  totalCount: z.number().optional(),
-  hasMore: z.boolean().optional(),
-  nextPageUrl: z.string().optional(),
-});
+export interface PublicEventFeed {
+  readonly generatedAt: string;
+  readonly events: readonly PublicEventItem[];
+  readonly totalCount?: number | undefined;
+  readonly hasMore?: boolean | undefined;
+  readonly nextPageUrl?: string | undefined;
+}
 
-const AppSyncFrameSchema = z.object({
-  type: z.string(),
-  event: z.string().optional(),
-});
+interface AppSyncFrame {
+  readonly type: string;
+  readonly event?: string | undefined;
+}
 
-const AppSyncMessageSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("public.event"), event: PublicEventSchema }),
-  z.object({ kind: z.literal("public.event.removed"), id: z.string() }),
-]);
+export type AppSyncMessage =
+  | { readonly kind: "public.event"; readonly event: PublicEventItem }
+  | { readonly kind: "public.event.removed"; readonly id: string };
 
-export type PublicEventItem = z.infer<typeof PublicEventSchema>;
+let activeEventsController: AbortController | null = null;
+
+export function parsePublicEventItem(record: JsonRecord): PublicEventItem | null {
+  const id = readRequiredString(record, "id");
+  const type = readRequiredString(record, "type");
+  const source = readRequiredString(record, "source");
+  const title = readRequiredString(record, "title");
+  const timestamp = readRequiredString(record, "timestamp");
+
+  if (id === null || type === null || source === null || title === null || timestamp === null) {
+    return null;
+  }
+
+  const displayLabel = readOptionalString(record, "displayLabel");
+  const displaySource = readOptionalString(record, "displaySource");
+  const summary = readOptionalString(record, "summary");
+  const bullets = readOptionalStringArray(record, "bullets");
+  const count = readOptionalNumber(record, "count");
+  const url = readOptionalString(record, "url");
+  const tags = readStringArrayWithDefault(record, "tags");
+
+  if (
+    !displayLabel.ok ||
+    !displaySource.ok ||
+    !summary.ok ||
+    !bullets.ok ||
+    !count.ok ||
+    !url.ok ||
+    !tags.ok
+  ) {
+    return null;
+  }
+
+  return {
+    id,
+    type,
+    displayLabel: displayLabel.value,
+    source,
+    displaySource: displaySource.value,
+    title,
+    summary: summary.value,
+    bullets: bullets.value,
+    count: count.value,
+    url: url.value,
+    tags: tags.value,
+    timestamp,
+  };
+}
+
+export function parsePublicEventFeed(record: JsonRecord): PublicEventFeed | null {
+  const generatedAt = readRequiredString(record, "generatedAt");
+  const rawEvents = getOwnField(record, "events");
+  const totalCount = readOptionalNumber(record, "totalCount");
+  const hasMore = readOptionalBoolean(record, "hasMore");
+  const nextPageUrl = readOptionalString(record, "nextPageUrl");
+
+  if (
+    generatedAt === null ||
+    !Array.isArray(rawEvents) ||
+    !totalCount.ok ||
+    !hasMore.ok ||
+    !nextPageUrl.ok
+  ) {
+    return null;
+  }
+
+  const events: PublicEventItem[] = [];
+
+  for (const item of rawEvents) {
+    if (!isJsonRecord(item)) {
+      return null;
+    }
+
+    const parsed = parsePublicEventItem(item);
+
+    if (parsed === null) {
+      return null;
+    }
+
+    events.push(parsed);
+  }
+
+  return {
+    generatedAt,
+    events,
+    totalCount: totalCount.value,
+    hasMore: hasMore.value,
+    nextPageUrl: nextPageUrl.value,
+  };
+}
+
+function parseAppSyncFrame(record: JsonRecord): AppSyncFrame | null {
+  const type = readRequiredString(record, "type");
+  const event = readOptionalString(record, "event");
+
+  if (type === null || !event.ok) {
+    return null;
+  }
+
+  return { type, event: event.value };
+}
+
+export function parseAppSyncMessage(record: JsonRecord): AppSyncMessage | null {
+  const kind = getOwnField(record, "kind");
+
+  if (!isString(kind)) {
+    return null;
+  }
+
+  if (kind === "public.event.removed") {
+    const id = readRequiredString(record, "id");
+
+    return id === null ? null : { kind: "public.event.removed", id };
+  }
+
+  if (kind === "public.event") {
+    const rawEvent = getOwnField(record, "event");
+
+    if (!isJsonRecord(rawEvent)) {
+      return null;
+    }
+
+    const evt = parsePublicEventItem(rawEvent);
+
+    return evt === null ? null : { kind: "public.event", event: evt };
+  }
+
+  return null;
+}
+
+export function cleanupEventsIsland(): void {
+  if (activeEventsController !== null) {
+    activeEventsController.abort();
+    activeEventsController = null;
+  }
+}
 
 type FeedStatusState = "idle" | "live" | "reconnecting" | "paused";
 
@@ -138,10 +284,11 @@ function eventSignature(evt: PublicEventItem): string {
 
 function renderCompactEventCardHtml(evt: PublicEventItem): string {
   const extIcon = uiIconSvg("external-link", "h-3 w-3 shrink-0 opacity-60");
+  const safeUrl = evt.url !== undefined ? safeHref(evt.url) : null;
 
   const titleHtml =
-    evt.url !== undefined && evt.url.length > 0
-      ? `<a href="${escapeHtml(evt.url)}" target="_blank" rel="noreferrer" class="inline-flex min-w-0 max-w-full items-center gap-1 font-bold text-foreground underline decoration-border/70 underline-offset-2 hover:text-primary hover:decoration-primary"><span class="truncate">${escapeHtml(evt.title)}</span>${extIcon}</a>`
+    safeUrl !== null
+      ? `<a href="${escapeHtml(safeUrl)}" target="_blank" rel="noreferrer" class="inline-flex min-w-0 max-w-full items-center gap-1 font-bold text-foreground underline decoration-border/70 underline-offset-2 hover:text-primary hover:decoration-primary"><span class="truncate">${escapeHtml(evt.title)}</span>${extIcon}</a>`
       : `<span class="block truncate font-semibold">${escapeHtml(evt.title)}</span>`;
 
   const label = evt.displayLabel ?? evt.type;
@@ -185,13 +332,25 @@ function applyIncomingAnimation(el: HTMLElement, className: string): void {
 }
 
 export function initEventsIsland(): void {
+  cleanupEventsIsland();
   const root = queryHtml("[data-events-stream]");
 
   if (root === null || root.dataset["wired"] === "true") {
     return;
   }
 
+  const controller = new AbortController();
+  activeEventsController = controller;
+  const { signal } = controller;
+
   root.dataset["wired"] = "true";
+  signal.addEventListener(
+    "abort",
+    () => {
+      delete root.dataset["wired"];
+    },
+    { once: true },
+  );
   const listEl = queryHtml("[data-events-list]", root);
   const sentinel = queryHtml("[data-events-sentinel]", root);
   const statusEl = queryHtml("[data-events-status]", root);
@@ -343,21 +502,22 @@ export function initEventsIsland(): void {
     const shouldAnimateNew = initialReconcileDone;
 
     try {
-      const res = await fetch("/data/events/page-0.json", { cache: "no-store" });
+      const res = await fetch("/data/events/page-0.json", { cache: "no-store", signal });
 
-      if (!res.ok) {
+      if (!res.ok || signal.aborted) {
         return;
       }
 
-      const parsed = PublicEventFeedSchema.safeParse(await res.json());
+      const rawFeed: unknown = await res.json();
+      const feed = isUnknownJsonRecord(rawFeed) ? parsePublicEventFeed(rawFeed) : null;
 
-      if (!parsed.success) {
+      if (feed === null || signal.aborted) {
         return;
       }
 
       const latestIds = new Set<string>();
 
-      for (const evt of parsed.data.events) {
+      for (const evt of feed.events) {
         latestIds.add(evt.id);
       }
 
@@ -373,8 +533,8 @@ export function initEventsIsland(): void {
         removeCardById(id);
       }
 
-      for (let i = parsed.data.events.length - 1; i >= 0; i -= 1) {
-        const evt = parsed.data.events[i];
+      for (let i = feed.events.length - 1; i >= 0; i -= 1) {
+        const evt = feed.events[i];
 
         if (evt !== undefined) {
           const isNew = !seenIds.has(evt.id);
@@ -392,48 +552,59 @@ export function initEventsIsland(): void {
   };
 
   const loadNext = async (): Promise<void> => {
-    if (loading || nextPageUrl.length === 0 || listEl === null) {
+    if (loading || nextPageUrl.length === 0 || listEl === null || signal.aborted) {
       return;
     }
 
     loading = true;
 
     try {
-      const res = await fetch(nextPageUrl);
+      const res = await fetch(nextPageUrl, { signal });
 
-      if (!res.ok) {
-        nextPageUrl = "";
-
-        return;
-      }
-
-      const parsed = PublicEventFeedSchema.safeParse(await res.json());
-
-      if (!parsed.success) {
-        nextPageUrl = "";
+      if (!res.ok || signal.aborted) {
+        if (!signal.aborted) {
+          nextPageUrl = "";
+        }
 
         return;
       }
 
-      for (const evt of parsed.data.events) {
+      const rawFeed: unknown = await res.json();
+      const feed = isUnknownJsonRecord(rawFeed) ? parsePublicEventFeed(rawFeed) : null;
+
+      if (feed === null || signal.aborted) {
+        if (!signal.aborted) {
+          nextPageUrl = "";
+        }
+
+        return;
+      }
+
+      for (const evt of feed.events) {
         if (!seenIds.has(evt.id)) {
           upsertCard(evt, false);
         }
       }
 
-      nextPageUrl = parsed.data.hasMore ? (parsed.data.nextPageUrl ?? "") : "";
+      nextPageUrl = feed.hasMore ? (feed.nextPageUrl ?? "") : "";
 
       if (nextPageUrl.length === 0 && loadBtn !== null) {
         loadBtn.classList.add("hidden");
       }
+    } catch {
+      // Keep already-loaded cards when pagination fetch or parse fails.
     } finally {
       loading = false;
     }
   };
 
-  loadBtn?.addEventListener("click", () => {
-    void loadNext();
-  });
+  loadBtn?.addEventListener(
+    "click",
+    () => {
+      void loadNext();
+    },
+    { signal },
+  );
 
   if (sentinel !== null && nextPageUrl.length > 0) {
     const observer = new IntersectionObserver(
@@ -446,6 +617,9 @@ export function initEventsIsland(): void {
     );
 
     observer.observe(sentinel);
+    signal.addEventListener("abort", () => {
+      observer.disconnect();
+    });
   }
 
   void reconcileLatestPage();
@@ -501,7 +675,7 @@ export function initEventsIsland(): void {
     };
 
     const connect = (): void => {
-      if (socket !== null || document.hidden) {
+      if (socket !== null || document.hidden || signal.aborted) {
         return;
       }
 
@@ -516,25 +690,46 @@ export function initEventsIsland(): void {
       socket = ws;
 
       ws.onopen = () => {
+        if (signal.aborted) {
+          intentionalClose = true;
+          ws.close();
+
+          return;
+        }
+
         resetKaWatchdog();
         ws.send(JSON.stringify({ type: "connection_init" }));
       };
 
       ws.onmessage = (evt) => {
+        if (signal.aborted) {
+          return;
+        }
+
         resetKaWatchdog();
-        const rawText = z.string().safeParse(evt.data);
+        const rawEvtData: unknown = evt.data;
 
-        if (!rawText.success) {
+        if (!isUnknownString(rawEvtData)) {
           return;
         }
 
-        const frame = AppSyncFrameSchema.safeParse(JSON.parse(rawText.data));
+        let frame: AppSyncFrame | null = null;
 
-        if (!frame.success) {
+        try {
+          const decodedFrame: unknown = JSON.parse(rawEvtData);
+
+          if (isUnknownJsonRecord(decodedFrame)) {
+            frame = parseAppSyncFrame(decodedFrame);
+          }
+        } catch {
           return;
         }
 
-        if (frame.data.type === "connection_ack") {
+        if (frame === null) {
+          return;
+        }
+
+        if (frame.type === "connection_ack") {
           reconnectAttempt = 0;
           setStatusState("live");
           ws.send(
@@ -550,21 +745,31 @@ export function initEventsIsland(): void {
           return;
         }
 
-        if (frame.data.type === "data" && frame.data.event !== undefined) {
-          const msg = AppSyncMessageSchema.safeParse(JSON.parse(frame.data.event));
+        if (frame.type === "data" && frame.event !== undefined) {
+          let msg: AppSyncMessage | null = null;
 
-          if (!msg.success) {
+          try {
+            const decodedMsg: unknown = JSON.parse(frame.event);
+
+            if (isUnknownJsonRecord(decodedMsg)) {
+              msg = parseAppSyncMessage(decodedMsg);
+            }
+          } catch {
             return;
           }
 
-          if (msg.data.kind === "public.event.removed") {
-            removeCardById(msg.data.id);
+          if (msg === null) {
+            return;
+          }
+
+          if (msg.kind === "public.event.removed") {
+            removeCardById(msg.id);
 
             return;
           }
 
-          page0Ids.add(msg.data.event.id);
-          upsertCard(msg.data.event, true);
+          page0Ids.add(msg.event.id);
+          upsertCard(msg.event, true);
         }
       };
 
@@ -581,50 +786,74 @@ export function initEventsIsland(): void {
           socket = null;
         }
 
-        if (!intentionalClose) {
+        if (!intentionalClose && !signal.aborted) {
           scheduleReconnect();
         }
       };
     };
 
-    document.addEventListener("visibilitychange", () => {
-      if (document.hidden) {
-        clearReconnectTimer();
+    document.addEventListener(
+      "visibilitychange",
+      () => {
+        if (document.hidden) {
+          clearReconnectTimer();
 
-        if (hiddenTimer === null) {
-          hiddenTimer = window.setTimeout(() => {
-            hiddenTimer = null;
+          if (hiddenTimer === null) {
+            hiddenTimer = window.setTimeout(() => {
+              hiddenTimer = null;
 
-            if (socket !== null) {
-              intentionalClose = true;
-              socket.close();
-              socket = null;
-              setStatusState("paused");
-            }
-          }, hiddenDisconnectDelayMs);
+              if (socket !== null) {
+                intentionalClose = true;
+                socket.close();
+                socket = null;
+                setStatusState("paused");
+              }
+            }, hiddenDisconnectDelayMs);
+          }
+
+          return;
         }
 
-        return;
-      }
+        if (hiddenTimer !== null) {
+          window.clearTimeout(hiddenTimer);
+          hiddenTimer = null;
+        }
+
+        if (socket === null) {
+          reconnectAttempt = 0;
+          connect();
+        } else {
+          void reconcileLatestPage();
+        }
+      },
+      { signal },
+    );
+
+    window.addEventListener(
+      "bigboi:animation-change",
+      () => {
+        const current = statusEl?.dataset["statusState"];
+
+        if (current === "live") {
+          setStatusState("live");
+        }
+      },
+      { signal },
+    );
+
+    signal.addEventListener("abort", () => {
+      intentionalClose = true;
+      clearReconnectTimer();
+      clearKaTimer();
 
       if (hiddenTimer !== null) {
         window.clearTimeout(hiddenTimer);
         hiddenTimer = null;
       }
 
-      if (socket === null) {
-        reconnectAttempt = 0;
-        connect();
-      } else {
-        void reconcileLatestPage();
-      }
-    });
-
-    window.addEventListener("bigboi:animation-change", () => {
-      const current = statusEl?.dataset["statusState"];
-
-      if (current === "live") {
-        setStatusState("live");
+      if (socket !== null) {
+        socket.close();
+        socket = null;
       }
     });
 

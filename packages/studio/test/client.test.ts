@@ -1,10 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { createServer, type Server } from "node:http";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { z } from "zod";
 
 import {
   artifactFileUrl,
   deriveImageTitle,
+  fetchJson,
   isHeicFile,
   resolvePostBadge,
+  setAuthExpiredHandler,
 } from "../src/api/client.js";
 import {
   EventStreamCatalogSchema,
@@ -43,6 +48,7 @@ function makePost(overrides: {
       status: overrides.status,
       publish: overrides.publish,
       tags: [],
+      mediaAssetKeys: [],
       updatedAt: "2026-12-09T12:00:00Z",
       giscusEnabled: true,
     },
@@ -411,5 +417,92 @@ describe("Studio client helpers", () => {
     });
 
     expect(syncReport.metaUpdated).toBe(9);
+  });
+});
+
+describe("fetchJson auth and error handling", () => {
+  let server: Server;
+  let baseUrl = "";
+
+  beforeAll(async () => {
+    server = createServer((req, res) => {
+      if (req.url === "/ok") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ value: "hello" }));
+
+        return;
+      }
+
+      if (req.url === "/unauthorized") {
+        res.writeHead(401, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "session expired" }));
+
+        return;
+      }
+
+      if (req.url === "/server-error") {
+        res.writeHead(500, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "database unavailable" }));
+
+        return;
+      }
+
+      res.writeHead(502, { "content-type": "text/plain" });
+      res.end("bad gateway");
+    });
+
+    await new Promise<void>((resolve) => {
+      server.listen(0, "127.0.0.1", () => {
+        const info = z.object({ port: z.number().int().positive() }).parse(server.address());
+        baseUrl = `http://127.0.0.1:${String(info.port)}`;
+        resolve();
+      });
+    });
+  });
+
+  afterAll(async () => {
+    setAuthExpiredHandler(null);
+    await new Promise<void>((resolve, reject) => {
+      server.close((err) => {
+        if (err !== undefined) {
+          reject(err);
+
+          return;
+        }
+
+        resolve();
+      });
+    });
+  });
+
+  it("parses valid JSON responses and triggers auth-expired callback only on 401", async () => {
+    const schema = z.object({ value: z.string() });
+    const ok = await fetchJson(`${baseUrl}/ok`, schema);
+
+    expect(ok).toEqual({ value: "hello" });
+
+    let expiredCalls = 0;
+    setAuthExpiredHandler(() => {
+      expiredCalls += 1;
+    });
+
+    await expect(fetchJson(`${baseUrl}/unauthorized`, schema)).rejects.toThrow(
+      `Request ${baseUrl}/unauthorized failed (401): session expired`,
+    );
+    expect(expiredCalls).toBe(1);
+
+    await expect(fetchJson(`${baseUrl}/server-error`, schema)).rejects.toThrow(
+      `Request ${baseUrl}/server-error failed (500): database unavailable`,
+    );
+    expect(expiredCalls).toBe(1);
+
+    await expect(fetchJson(`${baseUrl}/bad-gateway`, schema)).rejects.toThrow(
+      `Request ${baseUrl}/bad-gateway failed (502)`,
+    );
+    expect(expiredCalls).toBe(1);
+
+    setAuthExpiredHandler(null);
+    await expect(fetchJson(`${baseUrl}/unauthorized`, schema)).rejects.toThrow("(401)");
+    expect(expiredCalls).toBe(1);
   });
 });

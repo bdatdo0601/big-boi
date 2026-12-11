@@ -34,6 +34,11 @@ export class IngestAndBackupConstruct extends Construct {
       autoDeleteObjects: config.stage !== "prod",
       lifecycleRules: [
         {
+          id: "abort-incomplete-multipart-uploads",
+          abortIncompleteMultipartUploadAfter: cdk.Duration.days(7),
+          enabled: true,
+        },
+        {
           id: "expire-old-backup-versions",
           noncurrentVersionExpiration: cdk.Duration.days(30),
           enabled: true,

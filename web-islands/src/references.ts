@@ -1,5 +1,3 @@
-import { z } from "zod";
-
 import {
   currentViewportWidth,
   escapeHtml,
@@ -8,30 +6,99 @@ import {
   mediaQueryMatches,
   queryAllHtml,
   queryHtml,
+  safeHref,
+  safeMediaUrl,
 } from "./dom.js";
 import { uiIconSvg } from "./icons.js";
 import { fuzzyTextMatches } from "./media.js";
+import {
+  type JsonRecord,
+  isJsonRecord,
+  isUnknownJsonArray,
+  readOptionalString,
+  readRequiredString,
+  readStringArrayWithDefault,
+} from "./validate.js";
 
 const VIEW_PREF_KEY = "bigboi:referenceViewMode";
 
-const PublicReferenceItemSchema = z.object({
-  id: z.string(),
-  url: z.string().optional(),
-  title: z.string(),
-  description: z.string().optional(),
-  note: z.string().optional(),
-  faviconUrl: z.string().optional(),
-  siteName: z.string().optional(),
-  contentKind: z.string().optional(),
-  tags: z.array(z.string()).default([]),
-  category: z.string().optional(),
-  source: z.string(),
-  visibility: z.string(),
-  createdAt: z.string(),
-  updatedAt: z.string(),
-});
+export interface PublicReferenceItem {
+  readonly id: string;
+  readonly url?: string | undefined;
+  readonly title: string;
+  readonly description?: string | undefined;
+  readonly note?: string | undefined;
+  readonly faviconUrl?: string | undefined;
+  readonly siteName?: string | undefined;
+  readonly contentKind?: string | undefined;
+  readonly tags: readonly string[];
+  readonly category?: string | undefined;
+  readonly source: string;
+  readonly visibility: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
 
-export type PublicReferenceItem = z.infer<typeof PublicReferenceItemSchema>;
+let activeReferencesController: AbortController | null = null;
+
+export function parsePublicReferenceItem(record: JsonRecord): PublicReferenceItem | null {
+  const id = readRequiredString(record, "id");
+  const title = readRequiredString(record, "title");
+  const source = readRequiredString(record, "source");
+  const visibility = readRequiredString(record, "visibility");
+  const createdAt = readRequiredString(record, "createdAt");
+  const updatedAt = readRequiredString(record, "updatedAt");
+
+  if (
+    id === null ||
+    title === null ||
+    source === null ||
+    visibility === null ||
+    createdAt === null ||
+    updatedAt === null
+  ) {
+    return null;
+  }
+
+  const url = readOptionalString(record, "url");
+  const description = readOptionalString(record, "description");
+  const note = readOptionalString(record, "note");
+  const faviconUrl = readOptionalString(record, "faviconUrl");
+  const siteName = readOptionalString(record, "siteName");
+  const contentKind = readOptionalString(record, "contentKind");
+  const tags = readStringArrayWithDefault(record, "tags");
+  const category = readOptionalString(record, "category");
+
+  if (
+    !url.ok ||
+    !description.ok ||
+    !note.ok ||
+    !faviconUrl.ok ||
+    !siteName.ok ||
+    !contentKind.ok ||
+    !tags.ok ||
+    !category.ok
+  ) {
+    return null;
+  }
+
+  return {
+    id,
+    url: url.value,
+    title,
+    description: description.value,
+    note: note.value,
+    faviconUrl: faviconUrl.value,
+    siteName: siteName.value,
+    contentKind: contentKind.value,
+    tags: tags.value,
+    category: category.value,
+    source,
+    visibility,
+    createdAt,
+    updatedAt,
+  };
+}
 
 export const REF_TWO_COL_MIN_WIDTH = 768;
 export const REF_THREE_COL_MIN_WIDTH = 1024;
@@ -176,10 +243,7 @@ export function buildReferenceTree(refs: readonly PublicReferenceItem[]): Refere
       }
     }
 
-    if (cleanTags.length === 0) {
-      tagless.push(ref);
-      continue;
-    }
+    let placedInTree = false;
 
     for (const tag of cleanTags) {
       const parts: string[] = [];
@@ -190,6 +254,10 @@ export function buildReferenceTree(refs: readonly PublicReferenceItem[]): Refere
         if (p.length > 0) {
           parts.push(p);
         }
+      }
+
+      if (parts.length === 0) {
+        continue;
       }
 
       let cursorMap = rootChildren;
@@ -218,7 +286,12 @@ export function buildReferenceTree(refs: readonly PublicReferenceItem[]): Refere
 
       if (currentNode !== undefined) {
         currentNode.references.push(ref);
+        placedInTree = true;
       }
+    }
+
+    if (!placedInTree) {
+      tagless.push(ref);
     }
   }
 
@@ -312,28 +385,41 @@ export function sortReferences(
   return copy.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
-function isSafeMediaUrl(rawUrl: string | undefined): boolean {
-  if (rawUrl === undefined || rawUrl.length === 0) {
-    return false;
-  }
-
-  return rawUrl.startsWith("https://") || rawUrl.startsWith("http://") || rawUrl.startsWith("/");
-}
-
-function parseReferencesJson(raw: string): PublicReferenceItem[] {
+export function parseReferencesJson(raw: string): PublicReferenceItem[] {
   try {
     const decoded: unknown = JSON.parse(raw || "[]");
-    const parsed = z.array(PublicReferenceItemSchema).safeParse(decoded);
 
-    return parsed.success ? parsed.data : [];
+    if (!isUnknownJsonArray(decoded)) {
+      return [];
+    }
+
+    const items: PublicReferenceItem[] = [];
+
+    for (const entry of decoded) {
+      if (!isJsonRecord(entry)) {
+        return [];
+      }
+
+      const parsed = parsePublicReferenceItem(entry);
+
+      if (parsed === null) {
+        return [];
+      }
+
+      items.push(parsed);
+    }
+
+    return items;
   } catch {
     return [];
   }
 }
 
 function renderFaviconHtml(ref: PublicReferenceItem): string {
-  if (isSafeMediaUrl(ref.faviconUrl)) {
-    return `<img src="${escapeHtml(ref.faviconUrl ?? "")}" alt="" loading="lazy" referrerpolicy="no-referrer" class="h-3.5 w-3.5 shrink-0 rounded-xs object-contain" />`;
+  const safeFavicon = ref.faviconUrl !== undefined ? safeMediaUrl(ref.faviconUrl) : null;
+
+  if (safeFavicon !== null) {
+    return `<img src="${escapeHtml(safeFavicon)}" alt="" loading="lazy" referrerpolicy="no-referrer" class="h-3.5 w-3.5 shrink-0 rounded-xs object-contain" />`;
   }
 
   return `<span class="inline-flex shrink-0 text-muted-foreground">${uiIconSvg("bookmark", "h-3 w-3")}</span>`;
@@ -341,12 +427,13 @@ function renderFaviconHtml(ref: PublicReferenceItem): string {
 
 function renderBadgeHtml(ref: PublicReferenceItem): string {
   const titleText = escapeHtml(ref.title);
-  const domain = extractDomain(ref.url);
-  const tooltip = escapeHtml(ref.description ?? ref.note ?? ref.url ?? ref.title);
+  const safeUrl = ref.url !== undefined ? safeHref(ref.url) : null;
+  const domain = extractDomain(safeUrl ?? undefined);
+  const tooltip = escapeHtml(ref.description ?? ref.note ?? safeUrl ?? ref.title);
 
   const linkHtml =
-    ref.url !== undefined && ref.url.length > 0
-      ? `<a href="${escapeHtml(ref.url)}" target="_blank" rel="noreferrer" class="truncate text-xs font-medium text-foreground underline-offset-2 transition-colors hover:text-primary hover:underline">${titleText}</a>`
+    safeUrl !== null
+      ? `<a href="${escapeHtml(safeUrl)}" target="_blank" rel="noreferrer" class="truncate text-xs font-medium text-foreground underline-offset-2 transition-colors hover:text-primary hover:underline">${titleText}</a>`
       : `<span class="truncate text-xs font-medium text-foreground">${titleText}</span>`;
 
   const domainHtml =
@@ -355,8 +442,8 @@ function renderBadgeHtml(ref: PublicReferenceItem): string {
       : "";
 
   const copyBtn =
-    ref.url !== undefined && ref.url.length > 0
-      ? `<button type="button" data-copy-url="${escapeHtml(ref.url)}" title="Copy link" aria-label="Copy link for ${titleText}" class="inline-flex shrink-0 cursor-pointer items-center justify-center rounded p-0.5 text-muted-foreground/70 transition-colors hover:text-primary">${uiIconSvg("copy", "h-3 w-3")}</button>`
+    safeUrl !== null
+      ? `<button type="button" data-copy-url="${escapeHtml(safeUrl)}" title="Copy link" aria-label="Copy link for ${titleText}" class="inline-flex shrink-0 cursor-pointer items-center justify-center rounded p-0.5 text-muted-foreground/70 transition-colors hover:text-primary">${uiIconSvg("copy", "h-3 w-3")}</button>`
       : "";
 
   return `<div title="${tooltip}" class="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-2 py-1 transition-colors hover:border-primary/60">${renderFaviconHtml(ref)}${linkHtml}${domainHtml}${copyBtn}</div>`;
@@ -364,18 +451,19 @@ function renderBadgeHtml(ref: PublicReferenceItem): string {
 
 function renderRowHtml(ref: PublicReferenceItem): string {
   const titleText = escapeHtml(ref.title);
-  const domain = extractDomain(ref.url);
+  const safeUrl = ref.url !== undefined ? safeHref(ref.url) : null;
+  const domain = extractDomain(safeUrl ?? undefined);
   const siteLabel = escapeHtml(ref.siteName ?? domain);
   const summaryText = ref.description ?? ref.note ?? "";
 
   const linkHtml =
-    ref.url !== undefined && ref.url.length > 0
-      ? `<a href="${escapeHtml(ref.url)}" target="_blank" rel="noreferrer" class="min-w-0 truncate text-sm font-medium text-foreground underline-offset-2 transition-colors hover:text-primary hover:underline">${titleText}</a>`
+    safeUrl !== null
+      ? `<a href="${escapeHtml(safeUrl)}" target="_blank" rel="noreferrer" class="min-w-0 truncate text-sm font-medium text-foreground underline-offset-2 transition-colors hover:text-primary hover:underline">${titleText}</a>`
       : `<span class="min-w-0 truncate text-sm font-medium text-foreground">${titleText}</span>`;
 
   const copyBtn =
-    ref.url !== undefined && ref.url.length > 0
-      ? `<button type="button" data-copy-url="${escapeHtml(ref.url)}" title="Copy link" aria-label="Copy link for ${titleText}" class="inline-flex shrink-0 cursor-pointer items-center justify-center rounded p-1 text-muted-foreground/75 transition-colors hover:text-primary">${uiIconSvg("copy", "h-3.5 w-3.5")}</button>`
+    safeUrl !== null
+      ? `<button type="button" data-copy-url="${escapeHtml(safeUrl)}" title="Copy link" aria-label="Copy link for ${titleText}" class="inline-flex shrink-0 cursor-pointer items-center justify-center rounded p-1 text-muted-foreground/75 transition-colors hover:text-primary">${uiIconSvg("copy", "h-3.5 w-3.5")}</button>`
       : "";
 
   const metaChips: string[] = [];
@@ -443,14 +531,33 @@ function countBranchItems(node: TreeNode): number {
   return count;
 }
 
+export function cleanupReferencesIsland(): void {
+  if (activeReferencesController !== null) {
+    activeReferencesController.abort();
+    activeReferencesController = null;
+  }
+}
+
 export function initReferencesIsland(): void {
+  cleanupReferencesIsland();
   const root = queryHtml("[data-references-view]");
 
   if (root === null || root.dataset["wired"] === "true") {
     return;
   }
 
+  const controller = new AbortController();
+  activeReferencesController = controller;
+  const { signal } = controller;
+
   root.dataset["wired"] = "true";
+  signal.addEventListener(
+    "abort",
+    () => {
+      delete root.dataset["wired"];
+    },
+    { once: true },
+  );
   const dataEl = queryHtml("[data-references-json]", root);
   const references = dataEl !== null ? parseReferencesJson(dataEl.textContent ?? "") : [];
 
@@ -689,9 +796,7 @@ export function initReferencesIsland(): void {
   }
 
   const onKeyDown = (event: KeyboardEvent): void => {
-    if (!root.isConnected) {
-      window.removeEventListener("keydown", onKeyDown);
-
+    if (!root.isConnected || signal.aborted) {
       return;
     }
 
@@ -714,13 +819,10 @@ export function initReferencesIsland(): void {
     }
   };
 
-  window.addEventListener("keydown", onKeyDown);
+  window.addEventListener("keydown", onKeyDown, { signal });
 
   const onResize = (): void => {
-    if (!root.isConnected) {
-      window.removeEventListener("resize", onResize);
-      window.removeEventListener("orientationchange", onResize);
-
+    if (!root.isConnected || signal.aborted) {
       return;
     }
 
@@ -740,43 +842,56 @@ export function initReferencesIsland(): void {
     }
   };
 
-  window.addEventListener("resize", onResize);
-  window.addEventListener("orientationchange", onResize);
+  window.addEventListener("resize", onResize, { signal });
+  window.addEventListener("orientationchange", onResize, { signal });
 
-  root.addEventListener("click", (e) => {
-    const target = e.target;
+  root.addEventListener(
+    "click",
+    (e) => {
+      const target = e.target;
 
-    if (!(target instanceof Element)) {
-      return;
-    }
-
-    const tagBtn = target.closest("[data-filter-tag]");
-
-    if (tagBtn instanceof HTMLElement) {
-      e.preventDefault();
-      e.stopPropagation();
-      const clickedTag = tagBtn.dataset["filterTag"] ?? "";
-      selectedTag = selectedTag === clickedTag ? "all" : clickedTag;
-      render();
-
-      return;
-    }
-
-    const copyBtn = target.closest("[data-copy-url]");
-
-    if (copyBtn instanceof HTMLElement) {
-      const url = copyBtn.dataset["copyUrl"] ?? "";
-
-      if (url.length > 0 && navigator.clipboard !== undefined) {
-        void navigator.clipboard.writeText(url).then(() => {
-          copyBtn.innerHTML = uiIconSvg("check", "h-3 w-3 text-success");
-          window.setTimeout(() => {
-            copyBtn.innerHTML = uiIconSvg("copy", "h-3 w-3");
-          }, 1200);
-        });
+      if (!(target instanceof Element)) {
+        return;
       }
-    }
-  });
+
+      const tagBtn = target.closest("[data-filter-tag]");
+
+      if (tagBtn instanceof HTMLElement) {
+        e.preventDefault();
+        e.stopPropagation();
+        const clickedTag = tagBtn.dataset["filterTag"] ?? "";
+        selectedTag = selectedTag === clickedTag ? "all" : clickedTag;
+        render();
+
+        return;
+      }
+
+      const copyBtn = target.closest("[data-copy-url]");
+
+      if (copyBtn instanceof HTMLElement) {
+        const url = copyBtn.dataset["copyUrl"] ?? "";
+
+        if (url.length > 0 && navigator.clipboard !== undefined) {
+          void navigator.clipboard.writeText(url).then(() => {
+            if (!copyBtn.isConnected || signal.aborted) {
+              return;
+            }
+
+            copyBtn.innerHTML = uiIconSvg("check", "h-3 w-3 text-success");
+
+            const timerId = window.setTimeout(() => {
+              if (copyBtn.isConnected && !signal.aborted) {
+                copyBtn.innerHTML = uiIconSvg("copy", "h-3 w-3");
+              }
+            }, 1200);
+
+            signal.addEventListener("abort", () => window.clearTimeout(timerId), { once: true });
+          });
+        }
+      }
+    },
+    { signal },
+  );
 
   syncSearchIndicators();
   render();

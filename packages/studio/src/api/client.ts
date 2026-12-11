@@ -178,26 +178,50 @@ const ApiErrorBodySchema = z.object({
   error: z.string().optional(),
 });
 
-async function fetchJson<T>(url: string, schema: z.ZodType<T>, init?: RequestInit): Promise<T> {
+let authExpiredHandler: (() => void) | null = null;
+
+/** Register a callback invoked whenever an authenticated API request receives HTTP 401. */
+export function setAuthExpiredHandler(handler: (() => void) | null): void {
+  authExpiredHandler = handler;
+}
+
+async function readApiErrorDetail(response: Response): Promise<string> {
+  try {
+    const parsedErr = ApiErrorBodySchema.safeParse(await response.json());
+
+    if (parsedErr.success && parsedErr.data.error !== undefined) {
+      return `: ${parsedErr.data.error}`;
+    }
+  } catch (err) {
+    console.debug("Failed to parse API error response", err);
+  }
+
+  return "";
+}
+
+async function buildHttpError(response: Response, label: string): Promise<Error> {
+  if (response.status === 401) {
+    authExpiredHandler?.();
+  }
+
+  const detail = await readApiErrorDetail(response);
+
+  return new Error(`${label} (${String(response.status)})${detail}`);
+}
+
+/** Perform an authenticated JSON request, validating the response body with Zod. */
+export async function fetchJson<T>(
+  url: string,
+  schema: z.ZodType<T>,
+  init?: RequestInit,
+): Promise<T> {
   const response = await fetch(url, {
     credentials: "include",
     ...init,
   });
 
   if (!response.ok) {
-    let detail = "";
-
-    try {
-      const parsedErr = ApiErrorBodySchema.safeParse(await response.json());
-
-      if (parsedErr.success && parsedErr.data.error !== undefined) {
-        detail = `: ${parsedErr.data.error}`;
-      }
-    } catch {
-      detail = "";
-    }
-
-    throw new Error(`Request ${url} failed (${String(response.status)})${detail}`);
+    throw await buildHttpError(response, `Request ${url} failed`);
   }
 
   return schema.parse(await response.json());
@@ -215,6 +239,18 @@ export async function getAuthStatus(): Promise<AuthMeResponse | null> {
   }
 
   return AuthMeSchema.parse(await response.json());
+}
+
+/** End the current Studio session cookie on the server. */
+export async function logout(): Promise<void> {
+  const response = await fetch("/auth/logout", {
+    method: "POST",
+    credentials: "include",
+  });
+
+  if (!response.ok) {
+    throw await buildHttpError(response, "Logout failed");
+  }
 }
 
 export async function listPosts(): Promise<PostDocument[]> {
@@ -387,19 +423,7 @@ export async function uploadArtifact(input: {
   });
 
   if (!response.ok) {
-    let detail = "";
-
-    try {
-      const parsedErr = ApiErrorBodySchema.safeParse(await response.json());
-
-      if (parsedErr.success && parsedErr.data.error !== undefined) {
-        detail = `: ${parsedErr.data.error}`;
-      }
-    } catch (parseErr) {
-      detail = parseErr instanceof Error ? "" : "";
-    }
-
-    throw new Error(`Artifact upload failed (${String(response.status)})${detail}`);
+    throw await buildHttpError(response, "Artifact upload failed");
   }
 
   return ArtifactSingleSchema.parse(await response.json()).artifact;

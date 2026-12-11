@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
@@ -1006,7 +1007,10 @@ func TestServerAutoPublishTriggersAndLoopGuard(t *testing.T) {
 
 	// 3. bigboi.public.published webhook event must NOT trigger auto-publish (loop guard).
 	recLoop := httptest.NewRecorder()
-	h.ServeHTTP(recLoop, httptest.NewRequest(http.MethodPost, "/internal/fleet-events", strings.NewReader(`{"id":99,"type":"bigboi.public.published","source":"plugin:big-boi","title":"Published Big Boi public site","visibility":"public"}`)))
+	reqLoop := httptest.NewRequest(http.MethodPost, "/internal/fleet-events", strings.NewReader(`{"id":99,"type":"bigboi.public.published","source":"plugin:big-boi","title":"Published Big Boi public site","visibility":"public"}`))
+	reqLoop.RemoteAddr = "127.0.0.1:12345"
+	reqLoop.Header.Set("Content-Type", "application/json")
+	h.ServeHTTP(recLoop, reqLoop)
 	if recLoop.Code != http.StatusOK {
 		t.Fatalf("POST /internal/fleet-events failed: %d %s", recLoop.Code, recLoop.Body.String())
 	}
@@ -1474,4 +1478,501 @@ func TestReferencesReworkCORSAndEnrich(t *testing.T) {
 	if err != nil || gotDeleted != nil {
 		t.Fatalf("expected deleted reference removed, got %+v err=%v", gotDeleted, err)
 	}
+}
+
+type nonceCheckingVerifier struct {
+	user          auth.SessionUser
+	expectedNonce string
+}
+
+func (v nonceCheckingVerifier) VerifyIDToken(_ context.Context, _ string) (auth.SessionUser, error) {
+	return v.user, nil
+}
+
+func (v nonceCheckingVerifier) VerifyIDTokenWithNonce(_ context.Context, _ string, expectedNonce string) (auth.SessionUser, error) {
+	if v.expectedNonce != expectedNonce {
+		return auth.SessionUser{}, os.ErrPermission
+	}
+	return v.user, nil
+}
+
+func TestRequireLocalOrAuthCSRFAndContentType(t *testing.T) {
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+
+	const secret = "session-secret-0123456789"
+	const webhookSecret = "hook-secret-abcdef"
+	h := NewHandler(Config{
+		Repo: repo,
+		Auth: auth.Config{
+			SessionSecret: secret,
+			DevBypassAuth: false,
+		},
+		IngestWebhookSecret: webhookSecret,
+		StudioFS: fstest.MapFS{
+			"index.html": &fstest.MapFile{Data: []byte("<html></html>")},
+		},
+	})
+
+	routes := []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/mcp", `{"jsonrpc":"2.0","id":1,"method":"ping"}`},
+		{http.MethodPost, "/internal/fleet-events", `{"id":1,"type":"test.ev","source":"test","title":"t"}`},
+		{http.MethodPost, "/internal/config-reload", `{}`},
+		{http.MethodGet, "/internal/pull/bluesky", ""},
+		{http.MethodGet, "/internal/pull/x", ""},
+	}
+
+	// 1. Non-loopback without auth is rejected, and forwarding headers negate loopback.
+	for _, rt := range routes {
+		reqRemote := httptest.NewRequest(rt.method, rt.path, strings.NewReader(rt.body))
+		reqRemote.RemoteAddr = "203.0.113.5:5555"
+		reqRemote.Header.Set("Content-Type", "application/json")
+		recRemote := httptest.NewRecorder()
+		h.ServeHTTP(recRemote, reqRemote)
+		if recRemote.Code != http.StatusUnauthorized && recRemote.Code != http.StatusForbidden {
+			t.Fatalf("%s %s non-loopback expected 401/403, got %d", rt.method, rt.path, recRemote.Code)
+		}
+
+		for _, fwdHdr := range []string{"X-Forwarded-For", "X-Forwarded-Host", "Forwarded"} {
+			reqFwd := httptest.NewRequest(rt.method, rt.path, strings.NewReader(rt.body))
+			reqFwd.RemoteAddr = "127.0.0.1:5555"
+			reqFwd.Header.Set("Content-Type", "application/json")
+			reqFwd.Header.Set(fwdHdr, "10.0.0.2")
+			recFwd := httptest.NewRecorder()
+			h.ServeHTTP(recFwd, reqFwd)
+			if recFwd.Code != http.StatusUnauthorized && recFwd.Code != http.StatusForbidden {
+				t.Fatalf("%s %s with %s expected 401/403, got %d", rt.method, rt.path, fwdHdr, recFwd.Code)
+			}
+		}
+
+		// Wrong bearer token rejected.
+		reqBadTok := httptest.NewRequest(rt.method, rt.path, strings.NewReader(rt.body))
+		reqBadTok.RemoteAddr = "203.0.113.5:5555"
+		reqBadTok.Header.Set("Content-Type", "application/json")
+		reqBadTok.Header.Set("Authorization", "Bearer wrong-secret")
+		recBadTok := httptest.NewRecorder()
+		h.ServeHTTP(recBadTok, reqBadTok)
+		if recBadTok.Code != http.StatusUnauthorized && recBadTok.Code != http.StatusForbidden {
+			t.Fatalf("%s %s wrong bearer expected 401/403, got %d", rt.method, rt.path, recBadTok.Code)
+		}
+	}
+
+	// 2. Direct IPv4/IPv6 loopback, valid Bearer webhook secret, and Pocket ID session cookie succeed.
+	for _, remote := range []string{"127.0.0.1:1234", "[::1]:1234"} {
+		reqMCP := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+		reqMCP.RemoteAddr = remote
+		reqMCP.Header.Set("Content-Type", "application/json")
+		recMCP := httptest.NewRecorder()
+		h.ServeHTTP(recMCP, reqMCP)
+		if recMCP.Code != http.StatusOK {
+			t.Fatalf("POST /mcp from %s expected 200, got %d %s", remote, recMCP.Code, recMCP.Body.String())
+		}
+	}
+
+	reqBearer := httptest.NewRequest(http.MethodPost, "/internal/fleet-events", strings.NewReader(`{"id":1,"type":"test.ev","source":"test","title":"t"}`))
+	reqBearer.RemoteAddr = "203.0.113.5:5555"
+	reqBearer.Header.Set("Content-Type", "application/json")
+	reqBearer.Header.Set("Authorization", "Bearer "+webhookSecret)
+	recBearer := httptest.NewRecorder()
+	h.ServeHTTP(recBearer, reqBearer)
+	if recBearer.Code != http.StatusOK {
+		t.Fatalf("POST /internal/fleet-events with bearer expected 200, got %d %s", recBearer.Code, recBearer.Body.String())
+	}
+
+	signed, err := auth.SignSessionCookie(auth.SessionUser{
+		Sub:   "user-1",
+		Email: "user@example.com",
+		Exp:   time.Now().Add(time.Hour).Unix(),
+	}, secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqCookie := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"ping"}`))
+	reqCookie.RemoteAddr = "203.0.113.5:5555"
+	reqCookie.Header.Set("Content-Type", "application/json")
+	reqCookie.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: signed})
+	recCookie := httptest.NewRecorder()
+	h.ServeHTTP(recCookie, reqCookie)
+	if recCookie.Code != http.StatusOK {
+		t.Fatalf("POST /mcp with session cookie expected 200, got %d %s", recCookie.Code, recCookie.Body.String())
+	}
+
+	// 3. CSRF checks reject cross-origin Origin on /mcp, /internal/fleet-events, /auth/logout, and /api/*.
+	csrfTargets := []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/mcp", `{"jsonrpc":"2.0","id":1,"method":"ping"}`},
+		{http.MethodPost, "/internal/fleet-events", `{"id":1,"type":"t","source":"s","title":"t"}`},
+		{http.MethodPost, "/auth/logout", ""},
+		{http.MethodPost, "/api/posts", `{"title":"x","bodyMdx":"y"}`},
+		{http.MethodPost, "/api/references", `{"url":"https://example.com"}`},
+	}
+	for _, ct := range csrfTargets {
+		reqEvil := httptest.NewRequest(ct.method, ct.path, strings.NewReader(ct.body))
+		reqEvil.RemoteAddr = "127.0.0.1:1234"
+		reqEvil.Host = "bigboi.fleet.datbdo.com"
+		reqEvil.Header.Set("Origin", "https://evil.com")
+		reqEvil.Header.Set("Content-Type", "application/json")
+		reqEvil.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: signed})
+		recEvil := httptest.NewRecorder()
+		h.ServeHTTP(recEvil, reqEvil)
+		if recEvil.Code != http.StatusForbidden {
+			t.Fatalf("%s %s cross-origin evil expected 403, got %d", ct.method, ct.path, recEvil.Code)
+		}
+	}
+
+	// Same-origin Studio host passes CSRF.
+	reqSameOrigin := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
+	reqSameOrigin.Host = "bigboi.fleet.datbdo.com"
+	reqSameOrigin.Header.Set("Origin", "https://bigboi.fleet.datbdo.com")
+	recSameOrigin := httptest.NewRecorder()
+	h.ServeHTTP(recSameOrigin, reqSameOrigin)
+	if recSameOrigin.Code != http.StatusOK {
+		t.Fatalf("same-origin logout expected 200, got %d", recSameOrigin.Code)
+	}
+
+	// 4. Content-Type enforcement on POST /mcp and POST /internal/fleet-events.
+	for _, p := range []string{"/mcp", "/internal/fleet-events"} {
+		reqText := httptest.NewRequest(http.MethodPost, p, strings.NewReader(`{}`))
+		reqText.RemoteAddr = "127.0.0.1:1234"
+		reqText.Header.Set("Content-Type", "text/plain")
+		recText := httptest.NewRecorder()
+		h.ServeHTTP(recText, reqText)
+		if recText.Code != http.StatusUnsupportedMediaType {
+			t.Fatalf("POST %s text/plain expected 415, got %d", p, recText.Code)
+		}
+	}
+}
+
+func TestCookieSecurePKCECleanupNonceAllowlistAndMeshCORS(t *testing.T) {
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+
+	oidcSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id_token":"mock-id-token"}`))
+	}))
+	defer oidcSrv.Close()
+
+	// 1. Prod handler sets Secure=true on cookies, verifies nonce, enforces allowlist, and clears PKCE cookie on error.
+	prodHandler := NewHandler(Config{
+		Repo: repo,
+		Auth: auth.Config{
+			IssuerURL:     oidcSrv.URL,
+			ClientID:      "client-123",
+			RedirectURI:   "https://bigboi.fleet.datbdo.com/auth/callback",
+			SessionSecret: "prod-secret",
+			AllowedEmails: []string{"allowed@example.com"},
+			HTTPClient:    oidcSrv.Client(),
+		},
+		TokenVerifier: nonceCheckingVerifier{
+			expectedNonce: "wrong-nonce-never-matches",
+			user: auth.SessionUser{
+				Sub:   "u1",
+				Email: "allowed@example.com",
+				Exp:   time.Now().Add(time.Hour).Unix(),
+			},
+		},
+	})
+
+	recLogin := httptest.NewRecorder()
+	prodHandler.ServeHTTP(recLogin, httptest.NewRequest(http.MethodGet, "/auth/login?next=/vault", nil))
+	if recLogin.Code != http.StatusFound {
+		t.Fatalf("login expected 302, got %d", recLogin.Code)
+	}
+	loc, _ := url.Parse(recLogin.Header().Get("Location"))
+	state := loc.Query().Get("state")
+	nonce := loc.Query().Get("nonce")
+	if state == "" || nonce == "" {
+		t.Fatalf("expected both state and nonce in authorize URL: %s", loc.String())
+	}
+	var pkceCookie *http.Cookie
+	for _, c := range recLogin.Result().Cookies() {
+		if c.Name == auth.PKCECookieName {
+			pkceCookie = c
+		}
+	}
+	if pkceCookie == nil || !pkceCookie.Secure {
+		t.Fatalf("expected Secure=true on PKCE cookie in prod, got %+v", pkceCookie)
+	}
+
+	// Nonce mismatch returns 401 and clears PKCE cookie.
+	cbBadNonce := httptest.NewRequest(http.MethodGet, "/auth/callback?code=c1&state="+url.QueryEscape(state), nil)
+	cbBadNonce.AddCookie(pkceCookie)
+	recBadNonce := httptest.NewRecorder()
+	prodHandler.ServeHTTP(recBadNonce, cbBadNonce)
+	if recBadNonce.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on nonce mismatch, got %d", recBadNonce.Code)
+	}
+	var clearedPKCE bool
+	for _, c := range recBadNonce.Result().Cookies() {
+		if c.Name == auth.PKCECookieName && c.MaxAge < 0 {
+			clearedPKCE = true
+		}
+	}
+	if !clearedPKCE {
+		t.Fatal("expected PKCE cookie cleared on callback error")
+	}
+
+	// Allowlist rejects disallowed user with 403 even when nonce matches.
+	disallowedHandler := NewHandler(Config{
+		Repo: repo,
+		Auth: auth.Config{
+			IssuerURL:     oidcSrv.URL,
+			ClientID:      "client-123",
+			RedirectURI:   "https://bigboi.fleet.datbdo.com/auth/callback",
+			SessionSecret: "prod-secret",
+			AllowedEmails: []string{"allowed@example.com"},
+			HTTPClient:    oidcSrv.Client(),
+		},
+		TokenVerifier: nonceCheckingVerifier{
+			expectedNonce: nonce,
+			user: auth.SessionUser{
+				Sub:   "u2",
+				Email: "intruder@example.com",
+				Exp:   time.Now().Add(time.Hour).Unix(),
+			},
+		},
+	})
+	cbDisallowed := httptest.NewRequest(http.MethodGet, "/auth/callback?code=c1&state="+url.QueryEscape(state), nil)
+	cbDisallowed.AddCookie(pkceCookie)
+	recDisallowed := httptest.NewRecorder()
+	disallowedHandler.ServeHTTP(recDisallowed, cbDisallowed)
+	if recDisallowed.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for disallowed user email, got %d", recDisallowed.Code)
+	}
+
+	// Logout cookie in prod has Secure=true.
+	recLogout := httptest.NewRecorder()
+	prodHandler.ServeHTTP(recLogout, httptest.NewRequest(http.MethodPost, "/auth/logout", nil))
+	var logoutCookie *http.Cookie
+	for _, c := range recLogout.Result().Cookies() {
+		if c.Name == auth.SessionCookieName {
+			logoutCookie = c
+		}
+	}
+	if logoutCookie == nil || !logoutCookie.Secure {
+		t.Fatalf("expected Secure=true on logout cookie in prod, got %+v", logoutCookie)
+	}
+
+	// 2. Mesh CORS checks in prod vs dev.
+	for _, badOrigin := range []string{
+		"https://evil.com",
+		"https://evil.com/.datbdo.com",
+		"http://datbdo.com",
+		"http://localhost:5173",
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/ping", nil)
+		req.Header.Set("Origin", badOrigin)
+		rec := httptest.NewRecorder()
+		prodHandler.ServeHTTP(rec, req)
+		if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "" {
+			t.Fatalf("prod CORS should not allow %q, got %q", badOrigin, got)
+		}
+		if got := rec.Header().Get("Access-Control-Allow-Private-Network"); got != "" {
+			t.Fatalf("prod CORS should not set PNA header for %q", badOrigin)
+		}
+	}
+
+	devHandler := NewHandler(Config{
+		Repo: repo,
+		Auth: auth.Config{DevBypassAuth: true},
+	})
+	reqDevLocal := httptest.NewRequest(http.MethodGet, "/api/ping", nil)
+	reqDevLocal.Header.Set("Origin", "http://localhost:5173")
+	recDevLocal := httptest.NewRecorder()
+	devHandler.ServeHTTP(recDevLocal, reqDevLocal)
+	if recDevLocal.Header().Get("Access-Control-Allow-Origin") != "http://localhost:5173" ||
+		recDevLocal.Header().Get("Access-Control-Allow-Private-Network") != "true" {
+		t.Fatalf("expected dev localhost CORS headers, got %+v", recDevLocal.Header())
+	}
+}
+
+func TestArtifactUploadDoSXSSSharedHashResumePDFSSEAndPublishLock(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	_ = store.SeedLocalStoreIfEmpty(ctx, repo)
+
+	tmpDir := t.TempDir()
+	h := NewHandler(Config{
+		Repo:     repo,
+		Auth:     auth.Config{DevBypassAuth: true},
+		MediaDir: filepath.Join(tmpDir, "media"),
+		PublishConfig: publish.Config{
+			OutDir:   filepath.Join(tmpDir, "out"),
+			CacheDir: filepath.Join(tmpDir, "cache"),
+		},
+	})
+
+	uploadFile := func(filename, contentType string, content []byte) *httptest.ResponseRecorder {
+		var body bytes.Buffer
+		mw := multipart.NewWriter(&body)
+		part, err := mw.CreateFormFile("file", filename)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = part.Write(content)
+		_ = mw.Close()
+		req := httptest.NewRequest(http.MethodPost, "/api/artifacts", &body)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		if contentType != "" {
+			req.Header.Set("X-Client-Hint", contentType)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. Oversized upload (>25 MiB) returns 413.
+	tooBig := bytes.Repeat([]byte("A"), (25<<20)+1024)
+	recBig := uploadFile("big.png", "", tooBig)
+	if recBig.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413 for >25 MiB upload, got %d %s", recBig.Code, recBig.Body.String())
+	}
+
+	// 2. HTML / JS upload rejected.
+	for _, bad := range []struct {
+		name string
+		data string
+	}{
+		{"evil.html", "<html><script>alert(1)</script></html>"},
+		{"evil.js", "alert(1)"},
+		{"spoof.png", "<html><body><script>alert(1)</script></body></html>"},
+	} {
+		recBad := uploadFile(bad.name, "", []byte(bad.data))
+		if recBad.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for dangerous upload %s, got %d %s", bad.name, recBad.Code, recBad.Body.String())
+		}
+	}
+
+	// 3. SVG upload is served with nosniff + sandbox + attachment.
+	recSVG := uploadFile("diagram.svg", "", []byte(`<svg xmlns="http://www.w3.org/2000/svg"><circle r="10"/></svg>`))
+	if recSVG.Code != http.StatusCreated {
+		t.Fatalf("SVG upload failed: %d %s", recSVG.Code, recSVG.Body.String())
+	}
+	var svgResp struct {
+		Artifact model.Artifact `json:"artifact"`
+	}
+	_ = json.Unmarshal(recSVG.Body.Bytes(), &svgResp)
+	recSVGFile := httptest.NewRecorder()
+	h.ServeHTTP(recSVGFile, httptest.NewRequest(http.MethodGet, "/api/artifacts/"+svgResp.Artifact.ID+"/file", nil))
+	if recSVGFile.Code != http.StatusOK {
+		t.Fatalf("GET SVG file failed: %d", recSVGFile.Code)
+	}
+	if recSVGFile.Header().Get("X-Content-Type-Options") != "nosniff" ||
+		recSVGFile.Header().Get("Content-Security-Policy") != "sandbox" ||
+		recSVGFile.Header().Get("Content-Disposition") != "attachment" {
+		t.Fatalf("missing SVG sandbox headers: %+v", recSVGFile.Header())
+	}
+
+	// 4. Shared-hash PNG artifacts: PATCH and DELETE preserve sibling blob.
+	var pngBuf bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	img.Set(0, 0, color.RGBA{R: 255, A: 255})
+	_ = png.Encode(&pngBuf, img)
+	pngBytes := pngBuf.Bytes()
+
+	rec1 := uploadFile("a.png", "", pngBytes)
+	rec2 := uploadFile("b.png", "", pngBytes)
+	if rec1.Code != http.StatusCreated || rec2.Code != http.StatusCreated {
+		t.Fatalf("PNG uploads failed: %d / %d", rec1.Code, rec2.Code)
+	}
+	var a1, a2 struct {
+		Artifact model.Artifact `json:"artifact"`
+	}
+	_ = json.Unmarshal(rec1.Body.Bytes(), &a1)
+	_ = json.Unmarshal(rec2.Body.Bytes(), &a2)
+
+	// Make a1 public -> a2's private blob must remain intact.
+	recPatch := httptest.NewRecorder()
+	h.ServeHTTP(recPatch, httptest.NewRequest(http.MethodPatch, "/api/artifacts/"+a1.Artifact.ID, strings.NewReader(`{"visibility":"public"}`)))
+	if recPatch.Code != http.StatusOK {
+		t.Fatalf("PATCH shared artifact failed: %d %s", recPatch.Code, recPatch.Body.String())
+	}
+	recA2File := httptest.NewRecorder()
+	h.ServeHTTP(recA2File, httptest.NewRequest(http.MethodGet, "/api/artifacts/"+a2.Artifact.ID+"/file", nil))
+	if recA2File.Code != http.StatusOK || recA2File.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("expected sibling a2 file still readable with nosniff, got %d %+v", recA2File.Code, recA2File.Header())
+	}
+	if recA2File.Header().Get("Content-Security-Policy") != "" {
+		t.Fatalf("expected PNG not to have sandbox CSP, got %q", recA2File.Header().Get("Content-Security-Policy"))
+	}
+
+	// Create a third artifact sharing a2's private key and delete one -> blob stays.
+	rec3 := uploadFile("c.png", "", pngBytes)
+	var a3 struct {
+		Artifact model.Artifact `json:"artifact"`
+	}
+	_ = json.Unmarshal(rec3.Body.Bytes(), &a3)
+	recDel2 := httptest.NewRecorder()
+	h.ServeHTTP(recDel2, httptest.NewRequest(http.MethodDelete, "/api/artifacts/"+a2.Artifact.ID, nil))
+	if recDel2.Code != http.StatusOK {
+		t.Fatalf("DELETE a2 failed: %d", recDel2.Code)
+	}
+	recA3File := httptest.NewRecorder()
+	h.ServeHTTP(recA3File, httptest.NewRequest(http.MethodGet, "/api/artifacts/"+a3.Artifact.ID+"/file", nil))
+	if recA3File.Code != http.StatusOK {
+		t.Fatalf("expected a3 file preserved after deleting sibling a2, got %d", recA3File.Code)
+	}
+
+	// 5. Resume PDF Content-Disposition sanitizes malicious Slug.
+	if _, err := repo.UpsertResumeVariant(ctx, model.ResumeVariant{
+		ID:         "rv-slug-evil",
+		Slug:       "bad\"\r\nX-Injected: yes",
+		Name:       "Bad Slug",
+		Visibility: "private",
+		CreatedAt:  "2026-12-11T00:00:00Z",
+		UpdatedAt:  "2026-12-11T00:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	recPDF := httptest.NewRecorder()
+	h.ServeHTTP(recPDF, httptest.NewRequest(http.MethodGet, "/api/resumes/rv-slug-evil/pdf", nil))
+	if recPDF.Code != http.StatusOK {
+		t.Fatalf("GET resume PDF failed: %d %s", recPDF.Code, recPDF.Body.String())
+	}
+	cd := recPDF.Header().Get("Content-Disposition")
+	if strings.ContainsAny(cd, "\r\n") || !strings.HasPrefix(cd, "inline; filename=") {
+		t.Fatalf("unsafe Content-Disposition header: %q", cd)
+	}
+
+	// 6. SSEBroker double unsubscribe does not panic.
+	broker := NewSSEBroker()
+	_, unsub := broker.Subscribe()
+	unsub()
+	unsub()
+
+	// 7. Concurrent POST /api/publish serializes safely under -race.
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			recPub := httptest.NewRecorder()
+			h.ServeHTTP(recPub, httptest.NewRequest(http.MethodPost, "/api/publish", nil))
+			if recPub.Code != http.StatusOK {
+				t.Errorf("POST /api/publish failed: %d %s", recPub.Code, recPub.Body.String())
+			}
+		}()
+	}
+	wg.Wait()
 }

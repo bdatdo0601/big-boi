@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -69,11 +70,14 @@ func (b *SSEBroker) Subscribe() (<-chan SSEEvent, func()) {
 	b.nextID++
 	ch := make(chan SSEEvent, 16)
 	b.listeners[id] = ch
+	var once sync.Once
 	return ch, func() {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		delete(b.listeners, id)
-		close(ch)
+		once.Do(func() {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			delete(b.listeners, id)
+			close(ch)
+		})
 	}
 }
 
@@ -110,7 +114,9 @@ type Config struct {
 	SocialMediaEnricher *ingest.SocialMediaEnricher
 	ReferenceEnricher   ingest.ReferenceEnricher
 	SyncMutex           *sync.Mutex
-	FleetUIURL         string
+	PublishMutex        *sync.Mutex
+	IngestWebhookSecret string
+	FleetUIURL          string
 	BlueskyHandle      string
 	BlueskyBaseURL     string
 	XHandle            string
@@ -170,6 +176,17 @@ func NewHandler(cfg Config) http.Handler {
 	if syncMu == nil {
 		syncMu = &sync.Mutex{}
 	}
+	publishMu := cfg.PublishMutex
+	if publishMu == nil {
+		publishMu = &sync.Mutex{}
+	}
+	webhookSecret := cmp.Or(strings.TrimSpace(cfg.IngestWebhookSecret), strings.TrimSpace(os.Getenv("BIGBOI_INGEST_WEBHOOK_SECRET")))
+	if len(cfg.Auth.AllowedEmails) == 0 {
+		cfg.Auth.AllowedEmails = splitCSVList(os.Getenv("BIGBOI_ALLOWED_EMAILS"))
+	}
+	if len(cfg.Auth.AllowedSubs) == 0 {
+		cfg.Auth.AllowedSubs = splitCSVList(os.Getenv("BIGBOI_ALLOWED_SUBS"))
+	}
 	posterFetcher := cfg.PosterFetcher
 	if posterFetcher == nil {
 		posterFetcher = &content.HTTPPosterFetcher{
@@ -217,6 +234,7 @@ func NewHandler(cfg Config) http.Handler {
 		MediaStore:        mediaStore,
 		PublishConfig:     cfg.PublishConfig,
 		AutoPublisher:     cfg.AutoPublisher,
+		PublishMutex:      publishMu,
 		FleetEmitter:      fleetEmitter,
 		TypstRunner:       cfg.TypstRunner,
 		ReferenceEnricher: cfg.ReferenceEnricher,
@@ -224,6 +242,49 @@ func NewHandler(cfg Config) http.Handler {
 		OnStudioEvent:     broker.Publish,
 	})
 
+	isLocalOrAuthAllowed := func(r *http.Request) bool {
+		if isLoopbackRequest(r) {
+			return true
+		}
+		if _, ok := auth.ResolveCookieSessionUser(r, cfg.Auth); ok {
+			return true
+		}
+		if webhookSecret != "" {
+			authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
+			if strings.HasPrefix(authHeader, "Bearer ") {
+				tok := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
+				if tok != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(webhookSecret)) == 1 {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	requireLocalOrAuth := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if !isLocalOrAuthAllowed(r) {
+				status := http.StatusUnauthorized
+				if r.URL.Path == "/internal/config-reload" {
+					status = http.StatusForbidden
+				}
+				writeJSON(w, status, map[string]string{"error": "Unauthorized"})
+				return
+			}
+			next(w, r)
+		}
+	}
+	requireJSONPost := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPost {
+				mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+				if err != nil || !strings.EqualFold(mt, "application/json") {
+					writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
+					return
+				}
+			}
+			next(w, r)
+		}
+	}
 	schedulePublish := func(reason string) {
 		if cfg.AutoPublisher != nil {
 			cfg.AutoPublisher.Schedule(reason)
@@ -255,11 +316,7 @@ func NewHandler(cfg Config) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "service": "big-boi-go"})
 	})
 
-	mux.HandleFunc("POST /internal/config-reload", func(w http.ResponseWriter, r *http.Request) {
-		if !isLoopbackRequest(r) {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "loopback origin required"})
-			return
-		}
+	mux.HandleFunc("POST /internal/config-reload", requireLocalOrAuth(func(w http.ResponseWriter, r *http.Request) {
 		if cfg.VaultManager == nil {
 			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "configured": false})
 			return
@@ -271,14 +328,14 @@ func NewHandler(cfg Config) http.Handler {
 		st := cfg.VaultManager.Status(r.Context())
 		publishVaultStatus(st)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": st})
-	})
+	}))
 
 	mux.HandleFunc("OPTIONS /api/ping", func(w http.ResponseWriter, r *http.Request) {
-		applyMeshCORS(w, r.Header.Get("Origin"))
+		applyMeshCORS(w, r.Header.Get("Origin"), cfg.Auth.DevBypassAuth)
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /api/ping", func(w http.ResponseWriter, r *http.Request) {
-		applyMeshCORS(w, r.Header.Get("Origin"))
+		applyMeshCORS(w, r.Header.Get("Origin"), cfg.Auth.DevBypassAuth)
 		fleetURL := cfg.FleetUIURL
 		if fleetURL == "" {
 			fleetURL = "https://fleet.datbdo.com"
@@ -294,12 +351,14 @@ func NewHandler(cfg Config) http.Handler {
 
 	mux.HandleFunc("GET /auth/login", handleLogin(cfg))
 	mux.HandleFunc("GET /auth/callback", handleCallback(cfg, verifier))
-	mux.HandleFunc("POST /auth/logout", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("POST /auth/logout", func(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, &http.Cookie{
 			Name:     auth.SessionCookieName,
 			Value:    "",
 			Path:     "/",
 			HttpOnly: true,
+			Secure:   isSecureRequest(r, cfg),
+			SameSite: http.SameSiteLaxMode,
 			MaxAge:   -1,
 		})
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -321,9 +380,9 @@ func NewHandler(cfg Config) http.Handler {
 		})
 	})
 
-	mux.Handle("/mcp", mcpHandler)
+	mux.HandleFunc("/mcp", requireLocalOrAuth(requireJSONPost(mcpHandler.ServeHTTP)))
 
-	mux.HandleFunc("POST /internal/fleet-events", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /internal/fleet-events", requireLocalOrAuth(requireJSONPost(func(w http.ResponseWriter, r *http.Request) {
 		bodyBytes, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "failed to read body"})
@@ -394,7 +453,7 @@ func NewHandler(cfg Config) http.Handler {
 			"promotedPostId": promotedPostID,
 			"livePublished":  livePublished,
 		})
-	})
+	})))
 
 	handlePullBluesky := func(w http.ResponseWriter, r *http.Request) {
 		pullReq := ingest.BlueskyPullRequest{
@@ -432,8 +491,8 @@ func NewHandler(cfg Config) http.Handler {
 		log.Printf("bluesky pull completed (handle=%q source=%s): events=%d cursor=%q", handle, handleSource, len(res.Events), res.Cursor)
 		writeJSON(w, http.StatusOK, res)
 	}
-	mux.HandleFunc("GET /internal/pull/bluesky", handlePullBluesky)
-	mux.HandleFunc("POST /internal/pull/bluesky", handlePullBluesky)
+	mux.HandleFunc("GET /internal/pull/bluesky", requireLocalOrAuth(handlePullBluesky))
+	mux.HandleFunc("POST /internal/pull/bluesky", requireLocalOrAuth(handlePullBluesky))
 
 	handlePullX := func(w http.ResponseWriter, r *http.Request) {
 		pullReq := ingest.XTimelinePullRequest{
@@ -472,8 +531,8 @@ func NewHandler(cfg Config) http.Handler {
 		log.Printf("x pull completed (handle=%q userId=%q source=%s authMode=%q): events=%d cursor=%q", handle, xCfg.UserID, handleSource, xCfg.AuthMode(), len(res.Events), res.Cursor)
 		writeJSON(w, http.StatusOK, res)
 	}
-	mux.HandleFunc("GET /internal/pull/x", handlePullX)
-	mux.HandleFunc("POST /internal/pull/x", handlePullX)
+	mux.HandleFunc("GET /internal/pull/x", requireLocalOrAuth(handlePullX))
+	mux.HandleFunc("POST /internal/pull/x", requireLocalOrAuth(handlePullX))
 
 	requireAuth := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -648,7 +707,15 @@ func NewHandler(cfg Config) http.Handler {
 	}))
 
 	mux.HandleFunc("POST /api/artifacts", requireAuth(func(w http.ResponseWriter, r *http.Request) {
-		if err := r.ParseMultipartForm(32 << 20); err != nil {
+		const maxUploadBodyBytes = 26 << 20
+		const maxArtifactFileBytes = 25 << 20
+		r.Body = http.MaxBytesReader(w, r.Body, maxUploadBodyBytes)
+		if err := r.ParseMultipartForm(maxUploadBodyBytes); err != nil {
+			var maxBytesErr *http.MaxBytesError
+			if errors.As(err, &maxBytesErr) {
+				writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "upload exceeds 25 MiB limit"})
+				return
+			}
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "expected multipart form"})
 			return
 		}
@@ -658,13 +725,26 @@ func NewHandler(cfg Config) http.Handler {
 			return
 		}
 		defer func() { _ = file.Close() }()
-		data, err := io.ReadAll(io.LimitReader(file, 25<<20))
+		data, err := io.ReadAll(io.LimitReader(file, maxArtifactFileBytes+1))
 		if err != nil {
+			var maxBytesErr *http.MaxBytesError
+			if errors.As(err, &maxBytesErr) {
+				writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "upload exceeds 25 MiB limit"})
+				return
+			}
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if len(data) > maxArtifactFileBytes {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "file exceeds 25 MiB limit"})
 			return
 		}
 		if len(data) == 0 {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "file is empty"})
+			return
+		}
+		if isBlockedUploadExtension(hdr.Filename) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "HTML and JavaScript uploads are not allowed"})
 			return
 		}
 
@@ -688,12 +768,13 @@ func NewHandler(cfg Config) http.Handler {
 			vis = "public"
 		}
 
-		mimeType := strings.TrimSpace(hdr.Header.Get("Content-Type"))
-		if mimeType == "" || mimeType == "application/octet-stream" {
-			mimeType = media.DetectContentType(data, hdr.Filename, mimeType)
+		mimeType, sniffErr := sniffArtifactMimeType(data, hdr.Filename)
+		if sniffErr != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": sniffErr.Error()})
+			return
 		}
 		ext := safeFileExt(hdr.Filename, mimeType)
-		if (kind == "image" || kind == "diagram") && media.IsHEIC(data, hdr.Filename, mimeType) {
+		if (kind == "image" || kind == "diagram") && isHEICBytesOrSafeFallback(data, hdr.Filename, mimeType) {
 			norm, convErr := media.NormalizeImageForWeb(r.Context(), heicConverter, data, hdr.Filename, mimeType)
 			if convErr != nil {
 				writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "Failed to convert HEIC image: " + convErr.Error()})
@@ -749,7 +830,9 @@ func NewHandler(cfg Config) http.Handler {
 			CreatedAt:  time.Now().UTC().Format(time.RFC3339),
 		})
 		if err != nil {
-			_ = mediaStore.Delete(r.Context(), stored.StorageKey, stored.LocalPath)
+			if otherKey, _ := hasOtherArtifactUsingBlob(r.Context(), cfg.Repo, id, stored.StorageKey, stored.LocalPath); !otherKey {
+				_ = mediaStore.Delete(r.Context(), stored.StorageKey, stored.LocalPath)
+			}
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
@@ -802,8 +885,13 @@ func NewHandler(cfg Config) http.Handler {
 						ct = media.DetectContentType(data, nonEmpty(art.StorageKey, art.FilePath), ct)
 					}
 				}
+				w.Header().Set("X-Content-Type-Options", "nosniff")
 				if ct != "" {
 					w.Header().Set("Content-Type", ct)
+				}
+				if !isSafeInlineArtifactType(ct) {
+					w.Header().Set("Content-Security-Policy", "sandbox")
+					w.Header().Set("Content-Disposition", "attachment")
 				}
 				if etag != "" {
 					w.Header().Set("ETag", fmt.Sprintf("%q", etag))
@@ -847,6 +935,9 @@ func NewHandler(cfg Config) http.Handler {
 		}
 		prevVis := existing.Visibility
 		prevGallery := existing.Gallery
+		prevStorageKey := existing.StorageKey
+		prevURL := existing.URL
+		prevFilePath := existing.FilePath
 		if patch.Title != nil {
 			trimmed := strings.TrimSpace(*patch.Title)
 			if trimmed == "" {
@@ -873,6 +964,8 @@ func NewHandler(cfg Config) http.Handler {
 		if patch.Gallery != nil {
 			existing.Gallery = *patch.Gallery
 		}
+		var movedNewBlob bool
+		var copiedNewBlob bool
 		if existing.StorageKey != "" && existing.Kind != "pdf" && (existing.Visibility != prevVis || existing.Gallery != prevGallery) {
 			cat := media.CategoryForKey(existing.StorageKey, existing.Gallery)
 			ext := filepath.Ext(existing.StorageKey)
@@ -881,17 +974,54 @@ func NewHandler(cfg Config) http.Handler {
 				sha = strings.TrimSuffix(filepath.Base(existing.StorageKey), ext)
 			}
 			newKey := media.BuildKey(cat, existing.Visibility, sha, ext, "")
-			moved, mErr := mediaStore.Move(r.Context(), existing.StorageKey, newKey, existing.MimeType)
-			if mErr != nil {
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": mErr.Error()})
-				return
+			if newKey != existing.StorageKey {
+				sharedOld, _ := hasOtherArtifactUsingBlob(r.Context(), cfg.Repo, existing.ID, existing.StorageKey, "")
+				if sharedOld {
+					raw, _, gErr := mediaStore.Get(r.Context(), existing.StorageKey, existing.FilePath)
+					if gErr != nil {
+						writeJSON(w, http.StatusInternalServerError, map[string]string{"error": gErr.Error()})
+						return
+					}
+					putObj, pErr := mediaStore.Put(r.Context(), media.PutInput{
+						Category:    cat,
+						Visibility:  existing.Visibility,
+						SHA256:      sha,
+						Ext:         ext,
+						ContentType: existing.MimeType,
+						Data:        raw,
+					})
+					if pErr != nil {
+						writeJSON(w, http.StatusInternalServerError, map[string]string{"error": pErr.Error()})
+						return
+					}
+					existing.StorageKey = putObj.StorageKey
+					existing.URL = putObj.PublicURL
+					existing.FilePath = putObj.LocalPath
+					copiedNewBlob = true
+				} else {
+					moved, mErr := mediaStore.Move(r.Context(), existing.StorageKey, newKey, existing.MimeType)
+					if mErr != nil {
+						writeJSON(w, http.StatusInternalServerError, map[string]string{"error": mErr.Error()})
+						return
+					}
+					existing.StorageKey = moved.StorageKey
+					existing.URL = moved.PublicURL
+					existing.FilePath = moved.LocalPath
+					movedNewBlob = true
+				}
 			}
-			existing.StorageKey = moved.StorageKey
-			existing.URL = moved.PublicURL
-			existing.FilePath = moved.LocalPath
 		}
 		saved, err := cfg.Repo.SaveArtifact(r.Context(), *existing)
 		if err != nil {
+			if movedNewBlob {
+				_, _ = mediaStore.Move(r.Context(), existing.StorageKey, prevStorageKey, existing.MimeType)
+			} else if copiedNewBlob {
+				if otherNew, _ := hasOtherArtifactUsingBlob(r.Context(), cfg.Repo, existing.ID, existing.StorageKey, existing.FilePath); !otherNew {
+					_ = mediaStore.Delete(r.Context(), existing.StorageKey, existing.FilePath)
+				}
+			}
+			_ = prevURL
+			_ = prevFilePath
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
@@ -913,13 +1043,24 @@ func NewHandler(cfg Config) http.Handler {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "Artifact not found"})
 			return
 		}
+		sharedStorageKey, sharedFilePath := hasOtherArtifactUsingBlob(r.Context(), cfg.Repo, existing.ID, existing.StorageKey, existing.FilePath)
 		if err := cfg.Repo.DeleteArtifact(r.Context(), existing.ID); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		if err := mediaStore.Delete(r.Context(), existing.StorageKey, existing.FilePath); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
+		delKey := ""
+		if !sharedStorageKey {
+			delKey = existing.StorageKey
+		}
+		delPath := ""
+		if !sharedFilePath {
+			delPath = existing.FilePath
+		}
+		if delKey != "" || delPath != "" {
+			if err := mediaStore.Delete(r.Context(), delKey, delPath); err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+				return
+			}
 		}
 		b, _ := json.Marshal(map[string]string{"id": existing.ID})
 		broker.Publish("artifact.updated", string(b))
@@ -1441,7 +1582,9 @@ func NewHandler(cfg Config) http.Handler {
 			pdfBytes = compiled.PDFBytes
 		}
 		w.Header().Set("Content-Type", "application/pdf")
-		w.Header().Set("Content-Disposition", fmt.Sprintf(`inline; filename="%s.pdf"`, rv.Slug))
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{
+			"filename": sanitizeContentDispositionSlug(rv.Slug) + ".pdf",
+		}))
 		_, _ = w.Write(pdfBytes)
 	}))
 
@@ -2076,7 +2219,7 @@ func NewHandler(cfg Config) http.Handler {
 	}
 
 	mux.HandleFunc("OPTIONS /api/references", func(w http.ResponseWriter, r *http.Request) {
-		applyMeshCORS(w, r.Header.Get("Origin"))
+		applyMeshCORS(w, r.Header.Get("Origin"), cfg.Auth.DevBypassAuth)
 		w.WriteHeader(http.StatusNoContent)
 	})
 
@@ -2094,7 +2237,7 @@ func NewHandler(cfg Config) http.Handler {
 	}))
 
 	mux.HandleFunc("POST /api/references", func(w http.ResponseWriter, r *http.Request) {
-		applyMeshCORS(w, r.Header.Get("Origin"))
+		applyMeshCORS(w, r.Header.Get("Origin"), cfg.Auth.DevBypassAuth)
 		requireAuth(func(w http.ResponseWriter, r *http.Request) {
 			var in struct {
 				URL        string   `json:"url"`
@@ -2734,7 +2877,9 @@ func NewHandler(cfg Config) http.Handler {
 		if pubCfg.FleetEmitter == nil {
 			pubCfg.FleetEmitter = cfg.FleetEmitter
 		}
+		publishMu.Lock()
 		outcome, err := publish.PublishSite(r.Context(), pubCfg)
+		publishMu.Unlock()
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
@@ -2749,7 +2894,7 @@ func NewHandler(cfg Config) http.Handler {
 
 	mux.Handle("/", serveEmbeddedStudio(studioFS))
 
-	return mux
+	return csrfProtect(cfg, mux)
 }
 
 func sanitizeStudioNextPath(raw string) string {
@@ -2782,21 +2927,32 @@ func handleLogin(cfg Config) http.HandlerFunc {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
+		nonce, err := auth.RandomState()
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
 		pkce, err := auth.CreatePKCEPair()
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		pkceJSON, _ := json.Marshal(map[string]string{"state": state, "verifier": pkce.Verifier, "next": nextPath})
+		pkceJSON, _ := json.Marshal(map[string]string{
+			"state":    state,
+			"nonce":    nonce,
+			"verifier": pkce.Verifier,
+			"next":     nextPath,
+		})
 		http.SetCookie(w, &http.Cookie{
 			Name:     auth.PKCECookieName,
 			Value:    url.QueryEscape(string(pkceJSON)),
 			Path:     "/",
 			HttpOnly: true,
+			Secure:   isSecureRequest(r, cfg),
 			SameSite: http.SameSiteLaxMode,
 			MaxAge:   300,
 		})
-		target, err := auth.BuildAuthorizeURL(cfg.Auth, state, pkce.Challenge)
+		target, err := auth.BuildAuthorizeURLWithNonce(cfg.Auth, state, pkce.Challenge, nonce)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
@@ -2805,56 +2961,85 @@ func handleLogin(cfg Config) http.HandlerFunc {
 	}
 }
 
+func clearPKCECookie(w http.ResponseWriter, r *http.Request, cfg Config) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     auth.PKCECookieName,
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   isSecureRequest(r, cfg),
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   -1,
+	})
+}
+
 func handleCallback(cfg Config, verifier auth.TokenVerifier) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		code := r.URL.Query().Get("code")
 		state := r.URL.Query().Get("state")
 		pkceCookie, err := r.Cookie(auth.PKCECookieName)
 		if code == "" || state == "" || err != nil {
+			clearPKCECookie(w, r, cfg)
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Missing OIDC callback parameters"})
 			return
 		}
 		unescaped, _ := url.QueryUnescape(pkceCookie.Value)
 		var pkceData struct {
 			State    string `json:"state"`
+			Nonce    string `json:"nonce"`
 			Verifier string `json:"verifier"`
 			Next     string `json:"next"`
 		}
-		if err := json.Unmarshal([]byte(unescaped), &pkceData); err != nil || pkceData.State != state {
+		if err := json.Unmarshal([]byte(unescaped), &pkceData); err != nil || pkceData.State == "" ||
+			len(pkceData.State) != len(state) || subtle.ConstantTimeCompare([]byte(pkceData.State), []byte(state)) != 1 {
+			clearPKCECookie(w, r, cfg)
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid OIDC state"})
 			return
 		}
 		idToken, err := auth.ExchangeAuthorizationCode(r.Context(), cfg.Auth, code, pkceData.Verifier)
 		if err != nil {
+			clearPKCECookie(w, r, cfg)
 			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 			return
 		}
 		if verifier == nil {
+			clearPKCECookie(w, r, cfg)
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "OIDC verifier not configured"})
 			return
 		}
-		user, err := verifier.VerifyIDToken(r.Context(), idToken)
+		var user auth.SessionUser
+		if nv, ok := verifier.(auth.NonceTokenVerifier); ok {
+			user, err = nv.VerifyIDTokenWithNonce(r.Context(), idToken, pkceData.Nonce)
+		} else {
+			user, err = verifier.VerifyIDToken(r.Context(), idToken)
+			if err == nil && pkceData.Nonce != "" && user.Nonce != "" &&
+				(len(user.Nonce) != len(pkceData.Nonce) || subtle.ConstantTimeCompare([]byte(user.Nonce), []byte(pkceData.Nonce)) != 1) {
+				err = errors.New("id_token nonce mismatch")
+			}
+		}
 		if err != nil {
+			clearPKCECookie(w, r, cfg)
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
+			return
+		}
+		if !auth.IsUserAllowed(user, cfg.Auth) {
+			clearPKCECookie(w, r, cfg)
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "User not allowed"})
 			return
 		}
 		signed, err := auth.SignSessionCookie(user, cfg.Auth.SessionSecret)
 		if err != nil {
+			clearPKCECookie(w, r, cfg)
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		http.SetCookie(w, &http.Cookie{
-			Name:     auth.PKCECookieName,
-			Value:    "",
-			Path:     "/",
-			HttpOnly: true,
-			MaxAge:   -1,
-		})
+		clearPKCECookie(w, r, cfg)
 		http.SetCookie(w, &http.Cookie{
 			Name:     auth.SessionCookieName,
 			Value:    signed,
 			Path:     "/",
 			HttpOnly: true,
+			Secure:   isSecureRequest(r, cfg),
 			SameSite: http.SameSiteLaxMode,
 			MaxAge:   86400 * 7,
 		})
@@ -2891,19 +3076,48 @@ func serveEmbeddedStudio(studioFS fs.FS) http.Handler {
 	})
 }
 
-func applyMeshCORS(w http.ResponseWriter, origin string) {
-	allowed := "https://datbdo.com"
-	lower := strings.ToLower(origin)
-	if lower == "http://localhost:4321" || lower == "http://127.0.0.1:4321" ||
-		(strings.HasPrefix(lower, "https://") && (lower == "https://datbdo.com" || strings.HasSuffix(lower, ".datbdo.com"))) {
-		allowed = origin
+func parseAllowedMeshOrigin(origin string, devMode bool) (string, bool) {
+	trimmed := strings.TrimSpace(origin)
+	if trimmed == "" || strings.EqualFold(trimmed, "null") {
+		return "", false
 	}
-	w.Header().Set("Access-Control-Allow-Origin", allowed)
+	u, err := url.Parse(trimmed)
+	if err != nil || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return "", false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Hostname())
+	if host == "" {
+		return "", false
+	}
+	if scheme == "https" {
+		if u.Port() != "" {
+			return "", false
+		}
+		if host == "datbdo.com" || (strings.HasSuffix(host, ".datbdo.com") && len(host) > len(".datbdo.com") && !strings.HasPrefix(host, ".")) {
+			return trimmed, true
+		}
+		return "", false
+	}
+	if devMode && scheme == "http" {
+		if host == "localhost" || host == "127.0.0.1" {
+			return trimmed, true
+		}
+	}
+	return "", false
+}
+
+func applyMeshCORS(w http.ResponseWriter, origin string, devMode bool) {
+	w.Header().Add("Vary", "Origin")
+	allowedOrigin, ok := parseAllowedMeshOrigin(origin, devMode)
+	if !ok {
+		return
+	}
+	w.Header().Set("Access-Control-Allow-Origin", allowedOrigin)
 	w.Header().Set("Access-Control-Allow-Credentials", "true")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
 	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 	w.Header().Set("Access-Control-Allow-Private-Network", "true")
-	w.Header().Set("Vary", "Origin")
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -4161,7 +4375,7 @@ func deriveTitleFromFilename(filename string) string {
 
 func safeFileExt(filename, mimeType string) string {
 	ext := strings.ToLower(strings.TrimSpace(filepath.Ext(filename)))
-	if len(ext) > 1 && len(ext) <= 10 && ext[0] == '.' {
+	if len(ext) > 1 && len(ext) <= 10 && ext[0] == '.' && !isBlockedUploadExtension(filename) {
 		valid := true
 		for _, ch := range ext[1:] {
 			if (ch < 'a' || ch > 'z') && (ch < '0' || ch > '9') {
@@ -4269,7 +4483,9 @@ func persistCompiledResume(
 }
 
 func isLoopbackRequest(r *http.Request) bool {
-	if strings.TrimSpace(r.Header.Get("X-Forwarded-For")) != "" {
+	if strings.TrimSpace(r.Header.Get("X-Forwarded-For")) != "" ||
+		strings.TrimSpace(r.Header.Get("X-Forwarded-Host")) != "" ||
+		strings.TrimSpace(r.Header.Get("Forwarded")) != "" {
 		return false
 	}
 	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
@@ -4278,4 +4494,231 @@ func isLoopbackRequest(r *http.Request) bool {
 	}
 	addr, err := netip.ParseAddr(host)
 	return err == nil && addr.IsLoopback()
+}
+
+func isSecureRequest(r *http.Request, cfg Config) bool {
+	if !cfg.Auth.DevBypassAuth {
+		return true
+	}
+	if r.TLS != nil {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
+}
+
+func isLocalDevOrigin(origin string) bool {
+	u, err := url.Parse(strings.TrimSpace(origin))
+	if err != nil || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	if !strings.EqualFold(u.Scheme, "http") {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+}
+
+func isSameOriginStudio(r *http.Request, origin string, cfg Config) bool {
+	trimmed := strings.TrimSpace(origin)
+	if trimmed == "" || strings.EqualFold(trimmed, "null") {
+		return false
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return false
+	}
+	originHost := strings.ToLower(strings.TrimSpace(u.Host))
+	if originHost == "" {
+		return false
+	}
+	reqHost := strings.ToLower(strings.TrimSpace(r.Host))
+	if reqHost != "" && originHost == reqHost {
+		if r.TLS != nil || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") {
+			return scheme == "https"
+		}
+		return true
+	}
+	if redir := strings.TrimSpace(cfg.Auth.RedirectURI); redir != "" {
+		if ru, rErr := url.Parse(redir); rErr == nil && strings.EqualFold(ru.Scheme, scheme) && strings.EqualFold(ru.Host, originHost) {
+			return true
+		}
+	}
+	return false
+}
+
+func csrfProtect(cfg Config, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		default:
+			next.ServeHTTP(w, r)
+			return
+		}
+		p := r.URL.Path
+		protected := p == "/mcp" ||
+			p == "/auth/logout" ||
+			strings.HasPrefix(p, "/internal/") ||
+			strings.HasPrefix(p, "/api/")
+		if !protected {
+			next.ServeHTTP(w, r)
+			return
+		}
+		origin := strings.TrimSpace(r.Header.Get("Origin"))
+		if origin == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if p == "/api/references" {
+			if isSameOriginStudio(r, origin, cfg) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if _, ok := parseAllowedMeshOrigin(origin, cfg.Auth.DevBypassAuth); ok {
+				next.ServeHTTP(w, r)
+				return
+			}
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "cross-origin request rejected"})
+			return
+		}
+		if !isSameOriginStudio(r, origin, cfg) && (!cfg.Auth.DevBypassAuth || !isLocalDevOrigin(origin)) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "cross-origin request rejected"})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func isBlockedUploadExtension(filename string) bool {
+	switch strings.ToLower(strings.TrimSpace(filepath.Ext(filename))) {
+	case ".html", ".htm", ".js", ".mjs":
+		return true
+	default:
+		return false
+	}
+}
+
+func sniffArtifactMimeType(data []byte, filename string) (string, error) {
+	if isBlockedUploadExtension(filename) {
+		return "", errors.New("HTML and JavaScript uploads are not allowed")
+	}
+	detected := http.DetectContentType(data)
+	base := strings.ToLower(strings.TrimSpace(strings.Split(detected, ";")[0]))
+	switch base {
+	case "text/html", "application/javascript", "text/javascript", "application/ecmascript":
+		return "", errors.New("HTML and JavaScript uploads are not allowed")
+	}
+	trimmedBytes := bytes.TrimLeft(data, " \t\r\n")
+	if bytes.HasPrefix(trimmedBytes, []byte("%PDF-")) {
+		return "application/pdf", nil
+	}
+	if len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP" {
+		return "image/webp", nil
+	}
+	if media.IsHEIC(data, "", "") {
+		return media.DetectContentType(data, filename, ""), nil
+	}
+	if base == "application/octet-stream" {
+		switch strings.ToLower(strings.TrimSpace(filepath.Ext(filename))) {
+		case ".heic", ".heif", ".hif":
+			return media.DetectContentType(data, filename, ""), nil
+		}
+	}
+	if (base == "text/xml" || base == "application/xml" || base == "text/plain") && isLikelySVGBytes(data) {
+		return "image/svg+xml", nil
+	}
+	return base, nil
+}
+
+func isLikelySVGBytes(data []byte) bool {
+	sample := data
+	if len(sample) > 8192 {
+		sample = sample[:8192]
+	}
+	lower := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(string(sample), "\xef\xbb\xbf")))
+	if strings.Contains(lower, "<!doctype html") || strings.Contains(lower, "<html") {
+		return false
+	}
+	return strings.Contains(lower, "<svg")
+}
+
+func isHEICBytesOrSafeFallback(data []byte, filename, sniffedMime string) bool {
+	if media.IsHEIC(data, "", "") {
+		return true
+	}
+	if strings.HasPrefix(strings.ToLower(sniffedMime), "image/heic") || strings.HasPrefix(strings.ToLower(sniffedMime), "image/heif") {
+		return true
+	}
+	if sniffedMime == "application/octet-stream" && media.IsHEIC(data, filename, "") {
+		return true
+	}
+	return false
+}
+
+func isSafeInlineArtifactType(contentType string) bool {
+	base := strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
+	switch base {
+	case "image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf":
+		return true
+	default:
+		return false
+	}
+}
+
+func hasOtherArtifactUsingBlob(ctx context.Context, repo *store.Repository, excludeID, storageKey, filePath string) (sharedKey, sharedPath bool) {
+	if repo == nil || (storageKey == "" && filePath == "") {
+		return false, false
+	}
+	arts, err := repo.ListArtifacts(ctx, "")
+	if err != nil {
+		// Fail safe: avoid deleting potentially shared blobs if listing fails.
+		return storageKey != "", filePath != ""
+	}
+	for _, art := range arts {
+		if art.ID == excludeID {
+			continue
+		}
+		if storageKey != "" && art.StorageKey == storageKey {
+			sharedKey = true
+		}
+		if filePath != "" && art.FilePath == filePath {
+			sharedPath = true
+		}
+		if sharedKey && sharedPath {
+			break
+		}
+	}
+	return sharedKey, sharedPath
+}
+
+func sanitizeContentDispositionSlug(slug string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(slug) {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.' {
+			b.WriteRune(r)
+		}
+	}
+	clean := strings.Trim(b.String(), ".")
+	if clean == "" {
+		return "resume"
+	}
+	return clean
+}
+
+func splitCSVList(raw string) []string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	parts := strings.Split(trimmed, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if item := strings.TrimSpace(p); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
 }

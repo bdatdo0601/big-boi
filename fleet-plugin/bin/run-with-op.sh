@@ -14,7 +14,7 @@ TOKEN_FILE="${BIGBOI_OP_TOKEN_FILE:-${HOME}/.fleet/op-service-account.token}"
 
 if [[ -z "${OP_SERVICE_ACCOUNT_TOKEN:-}" && -f "${TOKEN_FILE}" ]]; then
   OP_SERVICE_ACCOUNT_TOKEN="$(tr -d '\r\n' < "${TOKEN_FILE}")"
-  export OP_SERVICE_ACCOUNT_TOKEN
+  export -- OP_SERVICE_ACCOUNT_TOKEN
 fi
 
 strip_quotes() {
@@ -42,6 +42,10 @@ if [[ -f "${CONFIG_FILE}" ]]; then
 
     key="${line%%=*}"
     key="${key%"${key##*[![:space:]]}"}"
+    if [[ ! "${key}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+      echo "Error: invalid environment key '${key}' in ${CONFIG_FILE}" >&2
+      exit 1
+    fi
     raw_val="${line#*=}"
     raw_val="${raw_val#"${raw_val%%[![:space:]]*}"}"
     val="$(strip_quotes "${raw_val}")"
@@ -52,16 +56,16 @@ if [[ -f "${CONFIG_FILE}" ]]; then
         exit 1
       fi
       resolved="$(op read --no-newline "${val}")"
-      export "${key}=${resolved}"
+      export -- "${key}=${resolved}"
     elif [[ "${val}" == op-optional://* ]]; then
       if command -v op >/dev/null 2>&1; then
         op_ref="op://${val#op-optional://}"
         if resolved="$(op read --no-newline "${op_ref}" 2>/dev/null)" && [[ -n "${resolved}" ]]; then
-          export "${key}=${resolved}"
+          export -- "${key}=${resolved}"
         fi
       fi
     elif [[ -n "${val}" ]]; then
-      export "${key}=${val}"
+      export -- "${key}=${val}"
     fi
   done < "${CONFIG_FILE}"
 fi

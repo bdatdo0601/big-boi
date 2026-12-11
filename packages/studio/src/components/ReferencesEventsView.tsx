@@ -19,6 +19,8 @@ import {
   patchReference,
 } from "../api/client.js";
 import type { Reference } from "../api/schema.js";
+import { safeHttpUrl } from "../lib/safeUrl.js";
+import { AlertBanner } from "./ui.js";
 
 export interface ReferencesEventsViewProps {
   readonly references: readonly Reference[];
@@ -59,37 +61,54 @@ export function ReferencesEventsView(props: ReferencesEventsViewProps) {
   const [filterMode, setFilterMode] = useState<"all" | "private" | "public" | "untagged">("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string>("");
+  const [saving, setSaving] = useState(false);
   const [busyBatch, setBusyBatch] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [editingTagsId, setEditingTagsId] = useState<string | null>(null);
   const [editingTagsDraft, setEditingTagsDraft] = useState("");
 
   async function handleSaveReference() {
-    if (url.trim().length === 0 && note.trim().length === 0) {
+    if (saving || (url.trim().length === 0 && note.trim().length === 0)) {
       return;
     }
 
-    const saved = await createReference({
-      url: url.trim().length > 0 ? url.trim() : undefined,
-      note: note.trim().length > 0 ? note.trim() : undefined,
-      tags: parseTagInput(tagsText),
-      visibility,
-    });
+    setSaving(true);
+    setErrorMessage("");
+    setStatusMessage(null);
 
-    setUrl("");
-    setNote("");
-    setTagsText("");
-    setVisibility("private");
-    setStatusMessage(
-      saved.tags.length > 0
-        ? `Saved "${saved.title}" (${saved.tags.map((t) => `#${t}`).join(" ")})`
-        : `Saved "${saved.title}"`,
-    );
-    await props.onRefresh();
+    try {
+      const saved = await createReference({
+        url: url.trim().length > 0 ? url.trim() : undefined,
+        note: note.trim().length > 0 ? note.trim() : undefined,
+        tags: parseTagInput(tagsText),
+        visibility,
+      });
+
+      setUrl("");
+      setNote("");
+      setTagsText("");
+      setVisibility("private");
+      setStatusMessage(
+        saved.tags.length > 0
+          ? `Saved "${saved.title}" (${saved.tags.map((t) => `#${t}`).join(" ")})`
+          : `Saved "${saved.title}"`,
+      );
+      await props.onRefresh();
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function handleEnrichUntagged() {
+    if (busyBatch) {
+      return;
+    }
+
     setBusyBatch(true);
+    setErrorMessage("");
 
     try {
       const res = await enrichUntaggedReferences();
@@ -97,13 +116,20 @@ export function ReferencesEventsView(props: ReferencesEventsViewProps) {
         `Auto-tag backfill: ${String(res.updated)} updated, ${String(res.skipped)} skipped, ${String(res.failed)} failed`,
       );
       await props.onRefresh();
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : String(error));
     } finally {
       setBusyBatch(false);
     }
   }
 
   async function handleEnrichOne(id: string) {
+    if (busyId !== null) {
+      return;
+    }
+
     setBusyId(id);
+    setErrorMessage("");
 
     try {
       const res = await enrichReference(id);
@@ -113,31 +139,87 @@ export function ReferencesEventsView(props: ReferencesEventsViewProps) {
           : `No new metadata found for "${res.reference.title}"`,
       );
       await props.onRefresh();
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : String(error));
     } finally {
       setBusyId(null);
     }
   }
 
   async function handleSaveEditedTags(id: string) {
+    if (busyId !== null) {
+      return;
+    }
+
     setBusyId(id);
+    setErrorMessage("");
 
     try {
       await patchReference(id, { tags: parseTagInput(editingTagsDraft) });
       setEditingTagsId(null);
       setEditingTagsDraft("");
       await props.onRefresh();
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleToggleVisibility(ref: Reference) {
+    if (busyId !== null) {
+      return;
+    }
+
+    setBusyId(ref.id);
+    setErrorMessage("");
+
+    try {
+      await patchReference(ref.id, {
+        visibility: ref.visibility === "public" ? "private" : "public",
+      });
+      await props.onRefresh();
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleToggleReadState(ref: Reference) {
+    if (busyId !== null) {
+      return;
+    }
+
+    setBusyId(ref.id);
+    setErrorMessage("");
+
+    try {
+      await patchReference(ref.id, {
+        readState: ref.readState === "archived" ? "unread" : "archived",
+      });
+      await props.onRefresh();
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : String(error));
     } finally {
       setBusyId(null);
     }
   }
 
   async function handleDelete(ref: Reference) {
+    if (busyId !== null) {
+      return;
+    }
+
     setBusyId(ref.id);
+    setErrorMessage("");
 
     try {
       await deleteReference(ref.id);
       setStatusMessage(`Deleted "${ref.title}"`);
       await props.onRefresh();
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : String(error));
     } finally {
       setBusyId(null);
     }
@@ -246,8 +328,9 @@ export function ReferencesEventsView(props: ReferencesEventsViewProps) {
         </button>
         <button
           type="button"
+          disabled={saving}
           onClick={() => void handleSaveReference()}
-          className="inline-flex cursor-pointer items-center justify-center rounded bg-primary px-2 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 sm:col-span-1"
+          className="inline-flex cursor-pointer items-center justify-center rounded bg-primary px-2 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50 sm:col-span-1"
           aria-label="Save reference"
         >
           <BookmarkPlus className="h-4 w-4" />
@@ -264,6 +347,8 @@ export function ReferencesEventsView(props: ReferencesEventsViewProps) {
           className="w-full rounded border border-border bg-background/60 py-1.5 pr-3 pl-8 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
         />
       </div>
+
+      {errorMessage.length > 0 && <AlertBanner variant="danger">{errorMessage}</AlertBanner>}
 
       {statusMessage !== null && (
         <p className="rounded border border-border bg-popover px-3 py-1.5 text-xs text-popover-foreground">
@@ -296,17 +381,26 @@ export function ReferencesEventsView(props: ReferencesEventsViewProps) {
                     </span>
                   )}
                 </div>
-                {ref.url !== undefined && (
-                  <a
-                    href={ref.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    title={ref.url}
-                    className="block max-w-full truncate text-primary hover:underline"
-                  >
-                    {ref.url}
-                  </a>
-                )}
+                {ref.url !== undefined &&
+                  (() => {
+                    const safeUrl = safeHttpUrl(ref.url);
+
+                    return safeUrl !== null ? (
+                      <a
+                        href={safeUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        title={safeUrl}
+                        className="block max-w-full truncate text-primary hover:underline"
+                      >
+                        {ref.url}
+                      </a>
+                    ) : (
+                      <span className="block max-w-full truncate text-muted-foreground">
+                        {ref.url}
+                      </span>
+                    );
+                  })()}
                 {ref.description !== undefined && ref.description.length > 0 && (
                   <p className="line-clamp-2 break-words text-muted-foreground [overflow-wrap:anywhere]">
                     {ref.description}
@@ -383,12 +477,8 @@ export function ReferencesEventsView(props: ReferencesEventsViewProps) {
                 <button
                   type="button"
                   disabled={isBusy}
-                  onClick={() =>
-                    void patchReference(ref.id, {
-                      visibility: ref.visibility === "public" ? "private" : "public",
-                    }).then(props.onRefresh)
-                  }
-                  className="inline-flex cursor-pointer items-center gap-1 rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground hover:border-primary"
+                  onClick={() => void handleToggleVisibility(ref)}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground hover:border-primary disabled:opacity-50"
                 >
                   <Eye className="h-3 w-3" />
                   {ref.visibility}
@@ -396,12 +486,8 @@ export function ReferencesEventsView(props: ReferencesEventsViewProps) {
                 <button
                   type="button"
                   disabled={isBusy}
-                  onClick={() =>
-                    void patchReference(ref.id, {
-                      readState: ref.readState === "archived" ? "unread" : "archived",
-                    }).then(props.onRefresh)
-                  }
-                  className="cursor-pointer rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground hover:border-primary"
+                  onClick={() => void handleToggleReadState(ref)}
+                  className="cursor-pointer rounded border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground hover:border-primary disabled:opacity-50"
                 >
                   {ref.readState}
                 </button>

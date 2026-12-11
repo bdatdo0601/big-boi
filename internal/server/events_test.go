@@ -33,6 +33,13 @@ type spyAppSyncPublisher struct {
 	notified chan struct{}
 }
 
+func newLocalJSONPost(path, body string) *http.Request {
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	req.RemoteAddr = "127.0.0.1:12345"
+	req.Header.Set("Content-Type", "application/json")
+	return req
+}
+
 func (s *spyAppSyncPublisher) Publish(_ context.Context, channel string, event any) error {
 	s.mu.Lock()
 	s.channels = append(s.channels, channel)
@@ -122,14 +129,14 @@ func TestEventPipelineRoutesRulesAppSyncAndBlueskyPull(t *testing.T) {
 
 	// 2. Receive matching public event -> stored as public + live-published to AppSync.
 	recPub := httptest.NewRecorder()
-	h.ServeHTTP(recPub, httptest.NewRequest(http.MethodPost, "/internal/fleet-events", strings.NewReader(`{
+	h.ServeHTTP(recPub, newLocalJSONPost("/internal/fleet-events", `{
 		"id":101,
 		"type":"bluesky.post",
 		"source":"bluesky",
 		"title":"Hello from Bluesky",
 		"created_at":"2026-12-10T09:00:00Z",
 		"payload":{"url":"https://bsky.app/profile/example.bsky.social/post/3kpost1"}
-	}`)))
+	}`))
 	if recPub.Code != http.StatusOK || !strings.Contains(recPub.Body.String(), `"livePublished":true`) {
 		t.Fatalf("expected livePublished auto_public response, got %d %s", recPub.Code, recPub.Body.String())
 	}
@@ -139,14 +146,14 @@ func TestEventPipelineRoutesRulesAppSyncAndBlueskyPull(t *testing.T) {
 
 	// 3. Receive private repo release -> stored in private_review (not public, no AppSync).
 	recPriv := httptest.NewRecorder()
-	h.ServeHTTP(recPriv, httptest.NewRequest(http.MethodPost, "/internal/fleet-events", strings.NewReader(`{
+	h.ServeHTTP(recPriv, newLocalJSONPost("/internal/fleet-events", `{
 		"id":102,
 		"type":"github.release.published",
 		"source":"github",
 		"title":"Private Tool v0.1.0",
 		"created_at":"2026-12-10T09:05:00Z",
 		"payload":{"repo":"example-user/private-tool","repo_private":true}
-	}`)))
+	}`))
 	if recPriv.Code != http.StatusOK || !strings.Contains(recPriv.Body.String(), `"action":"private_review"`) {
 		t.Fatalf("expected private_review response, got %d %s", recPriv.Code, recPriv.Body.String())
 	}
@@ -176,7 +183,7 @@ func TestEventPipelineRoutesRulesAppSyncAndBlueskyPull(t *testing.T) {
 
 	// 5. Pull Bluesky plugin_pull endpoint.
 	recBsky := httptest.NewRecorder()
-	h.ServeHTTP(recBsky, httptest.NewRequest(http.MethodPost, "/internal/pull/bluesky", strings.NewReader(`{}`)))
+	h.ServeHTTP(recBsky, newLocalJSONPost("/internal/pull/bluesky", `{}`))
 	if recBsky.Code != http.StatusOK {
 		t.Fatalf("POST /internal/pull/bluesky failed: %d %s", recBsky.Code, recBsky.Body.String())
 	}
@@ -316,7 +323,7 @@ func TestEventPipelineRoutesRulesAppSyncAndBlueskyPull(t *testing.T) {
 	}
 
 	recBskyEv := httptest.NewRecorder()
-	h.ServeHTTP(recBskyEv, httptest.NewRequest(http.MethodPost, "/internal/fleet-events", strings.NewReader(`{
+	h.ServeHTTP(recBskyEv, newLocalJSONPost("/internal/fleet-events", `{
 		"id":205,
 		"type":"bluesky.post",
 		"source":"bluesky",
@@ -324,7 +331,7 @@ func TestEventPipelineRoutesRulesAppSyncAndBlueskyPull(t *testing.T) {
 		"summary":"Thinking out loud on Bluesky — full thread text",
 		"created_at":"2026-12-10T11:00:00Z",
 		"payload":{"url":"https://bsky.app/profile/example.bsky.social/post/3kthought"}
-	}`)))
+	}`))
 	if recBskyEv.Code != http.StatusOK || !strings.Contains(recBskyEv.Body.String(), `"promotedPostId":"post-evt-`) {
 		t.Fatalf("expected auto-promoted thought post ID from bluesky rule, got %d %s", recBskyEv.Code, recBskyEv.Body.String())
 	}
@@ -496,7 +503,7 @@ func TestStreamWebhookLiveS3SyncProxyAndBlueskyDiagnostics(t *testing.T) {
 		}
 	}`
 	recUpsert := httptest.NewRecorder()
-	h.ServeHTTP(recUpsert, httptest.NewRequest(http.MethodPost, "/internal/fleet-events", strings.NewReader(upsertBody)))
+	h.ServeHTTP(recUpsert, newLocalJSONPost("/internal/fleet-events", upsertBody))
 	if recUpsert.Code != http.StatusOK || !strings.Contains(recUpsert.Body.String(), `"livePublished":true`) {
 		t.Fatalf("stream upsert failed: %d %s", recUpsert.Code, recUpsert.Body.String())
 	}
@@ -522,14 +529,14 @@ func TestStreamWebhookLiveS3SyncProxyAndBlueskyDiagnostics(t *testing.T) {
 
 	// Re-promote and delete via StreamWebhookPayload op="delete" -> emits public.event and then public.event.removed.
 	recReup := httptest.NewRecorder()
-	h.ServeHTTP(recReup, httptest.NewRequest(http.MethodPost, "/internal/fleet-events", strings.NewReader(upsertBody)))
+	h.ServeHTTP(recReup, newLocalJSONPost("/internal/fleet-events", upsertBody))
 	if recReup.Code != http.StatusOK {
 		t.Fatalf("re-upsert failed: %d", recReup.Code)
 	}
 	appSyncSpy.waitCount(t, 3)
 
 	recDel := httptest.NewRecorder()
-	h.ServeHTTP(recDel, httptest.NewRequest(http.MethodPost, "/internal/fleet-events", strings.NewReader(`{"op":"delete","plugin":"big-boi","item_id":"stream-digest-1"}`)))
+	h.ServeHTTP(recDel, newLocalJSONPost("/internal/fleet-events", `{"op":"delete","plugin":"big-boi","item_id":"stream-digest-1"}`))
 	if recDel.Code != http.StatusOK || !strings.Contains(recDel.Body.String(), `"deleted":true`) {
 		t.Fatalf("stream delete failed: %d %s", recDel.Code, recDel.Body.String())
 	}
@@ -611,7 +618,7 @@ func TestStreamWebhookPromoteThoughtTag(t *testing.T) {
 		}
 	}`
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/internal/fleet-events", strings.NewReader(payload)))
+	h.ServeHTTP(rec, newLocalJSONPost("/internal/fleet-events", payload))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"promotedPostId":"post-evt-`) {
 		t.Fatalf("expected auto-promoted thought from promote:thought tag, got %d %s", rec.Code, rec.Body.String())
 	}
@@ -1093,7 +1100,7 @@ func TestSocialMediaEnrichOnPromoteAndSyncEndpoint(t *testing.T) {
 		}
 	}`
 	recPromote := httptest.NewRecorder()
-	h.ServeHTTP(recPromote, httptest.NewRequest(http.MethodPost, "/internal/fleet-events", strings.NewReader(streamPayload)))
+	h.ServeHTTP(recPromote, newLocalJSONPost("/internal/fleet-events", streamPayload))
 	if recPromote.Code != http.StatusOK {
 		t.Fatalf("stream webhook promote failed: %d %s", recPromote.Code, recPromote.Body.String())
 	}
@@ -1287,7 +1294,7 @@ func TestXTimelinePullDiagnosticsAndThoughtPromotion(t *testing.T) {
 	}
 
 	recInternalPull := httptest.NewRecorder()
-	h.ServeHTTP(recInternalPull, httptest.NewRequest(http.MethodPost, "/internal/pull/x", strings.NewReader(`{}`)))
+	h.ServeHTTP(recInternalPull, newLocalJSONPost("/internal/pull/x", `{}`))
 	if recInternalPull.Code != http.StatusOK || !strings.Contains(recInternalPull.Body.String(), `"type":"x.post"`) {
 		t.Fatalf("POST /internal/pull/x failed: %d %s", recInternalPull.Code, recInternalPull.Body.String())
 	}
@@ -1343,7 +1350,7 @@ func TestXTimelinePullDiagnosticsAndThoughtPromotion(t *testing.T) {
 		}
 	}`
 	recStream := httptest.NewRecorder()
-	h.ServeHTTP(recStream, httptest.NewRequest(http.MethodPost, "/internal/fleet-events", strings.NewReader(streamPayload)))
+	h.ServeHTTP(recStream, newLocalJSONPost("/internal/fleet-events", streamPayload))
 	if recStream.Code != http.StatusOK || !strings.Contains(recStream.Body.String(), `"promotedPostId":"post-evt-`) {
 		t.Fatalf("expected auto-promoted X thought, got %d %s", recStream.Code, recStream.Body.String())
 	}
@@ -1430,7 +1437,7 @@ func TestXStreamCanonicalTimestampAndRepairOrder(t *testing.T) {
 		}
 	}`
 	recStream := httptest.NewRecorder()
-	h.ServeHTTP(recStream, httptest.NewRequest(http.MethodPost, "/internal/fleet-events", strings.NewReader(streamPayload)))
+	h.ServeHTTP(recStream, newLocalJSONPost("/internal/fleet-events", streamPayload))
 	if recStream.Code != http.StatusOK {
 		t.Fatalf("POST /internal/fleet-events failed: %d %s", recStream.Code, recStream.Body.String())
 	}

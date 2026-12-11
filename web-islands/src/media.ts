@@ -4,7 +4,17 @@ import {
   isSearchShortcutKey,
   queryAllHtml,
   queryHtml,
+  safeMediaUrl,
 } from "./dom.js";
+
+let activeMediaController: AbortController | null = null;
+
+export function cleanupMediaIsland(): void {
+  if (activeMediaController !== null) {
+    activeMediaController.abort();
+    activeMediaController = null;
+  }
+}
 
 export interface MediaFilterCriteria {
   readonly status: string;
@@ -482,13 +492,25 @@ function cloneThoughtNodes(card: HTMLElement): Node[] {
 }
 
 export function initMediaIsland(): void {
+  cleanupMediaIsland();
   const root = queryHtml("[data-media-view]");
 
   if (root === null || root.dataset["wired"] === "true") {
     return;
   }
 
+  const controller = new AbortController();
+  activeMediaController = controller;
+  const { signal } = controller;
+
   root.dataset["wired"] = "true";
+  signal.addEventListener(
+    "abort",
+    () => {
+      delete root.dataset["wired"];
+    },
+    { once: true },
+  );
   const cards = queryAllHtml("[data-media-card]", root);
   const toolbar = queryHtml("[data-media-toolbar]", root);
   const filtersToggle = queryHtml("[data-media-filters-toggle]", root);
@@ -535,6 +557,8 @@ export function initMediaIsland(): void {
     showTimer = 0;
     hideTimer = 0;
   };
+
+  signal.addEventListener("abort", clearTimers, { once: true });
 
   const hideBubble = (): void => {
     clearTimers();
@@ -667,9 +691,10 @@ export function initMediaIsland(): void {
 
     if (modalPosterEl instanceof HTMLImageElement) {
       const posterUrl = card.dataset["posterUrl"] ?? "";
+      const safePoster = safeMediaUrl(posterUrl);
 
-      if (posterUrl.length > 0) {
-        modalPosterEl.src = posterUrl;
+      if (safePoster !== null) {
+        modalPosterEl.src = safePoster;
         modalPosterEl.alt = `${card.dataset["title"] ?? "Media"} poster`;
         modalPosterEl.classList.remove("hidden");
       } else {
@@ -1242,12 +1267,7 @@ export function initMediaIsland(): void {
   }
 
   const onViewportChange = (): void => {
-    if (!root.isConnected) {
-      window.removeEventListener("resize", onViewportChange);
-      window.removeEventListener("orientationchange", onViewportChange);
-      window.removeEventListener("scroll", onScrollDismiss, true);
-      window.removeEventListener("keydown", onKeyDown);
-
+    if (!root.isConnected || signal.aborted) {
       return;
     }
 
@@ -1260,9 +1280,7 @@ export function initMediaIsland(): void {
   };
 
   const onScrollDismiss = (): void => {
-    if (!root.isConnected) {
-      window.removeEventListener("scroll", onScrollDismiss, true);
-
+    if (!root.isConnected || signal.aborted) {
       return;
     }
 
@@ -1271,9 +1289,7 @@ export function initMediaIsland(): void {
   };
 
   const onKeyDown = (e: KeyboardEvent): void => {
-    if (!root.isConnected) {
-      window.removeEventListener("keydown", onKeyDown);
-
+    if (!root.isConnected || signal.aborted) {
       return;
     }
 
@@ -1324,10 +1340,10 @@ export function initMediaIsland(): void {
     }
   };
 
-  window.addEventListener("resize", onViewportChange);
-  window.addEventListener("orientationchange", onViewportChange);
-  window.addEventListener("scroll", onScrollDismiss, true);
-  window.addEventListener("keydown", onKeyDown);
+  window.addEventListener("resize", onViewportChange, { signal });
+  window.addEventListener("orientationchange", onViewportChange, { signal });
+  window.addEventListener("scroll", onScrollDismiss, { capture: true, signal });
+  window.addEventListener("keydown", onKeyDown, { signal });
 
   syncFilterIndicators();
   syncFloatingTrigger();

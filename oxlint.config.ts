@@ -1,7 +1,7 @@
 import { defineConfig } from "oxlint";
 
 export default defineConfig({
-  plugins: ["eslint", "typescript", "oxc", "unicorn", "promise", "node", "vitest"],
+  plugins: ["eslint", "typescript", "oxc", "unicorn", "promise", "node", "vitest", "react"],
   ignorePatterns: [
     ".agent/**",
     ".agents/**",
@@ -19,11 +19,7 @@ export default defineConfig({
     "dist-release/**",
     "dist-site/**",
     "**/cdk.out/**",
-    "**/.next/**",
-    "big-cdk/**",
     "bigger-brain/**",
-    "commons/**",
-    "temp/**",
     "internal/render/assets/**",
     "internal/render/data/**",
     "internal/render/static/**",
@@ -44,6 +40,8 @@ export default defineConfig({
     "eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
     "eslint/eqeqeq": "error",
     "oxc/no-accumulating-spread": "error",
+    "react-hooks/rules-of-hooks": "error",
+    "react-hooks/exhaustive-deps": "error",
 
     "anti-slop/no-array-filter-map": "error",
     "anti-slop/no-reduce-accumulator-copy": "error",

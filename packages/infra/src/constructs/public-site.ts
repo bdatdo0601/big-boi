@@ -8,10 +8,24 @@ import * as route53 from "aws-cdk-lib/aws-route53";
 import * as targets from "aws-cdk-lib/aws-route53-targets";
 import * as s3 from "aws-cdk-lib/aws-s3";
 import { Construct } from "constructs";
+import { z } from "zod";
 
 import type { InfraConfig } from "../config.js";
 
 const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
+
+const PolicyStatementProbeSchema = z.object({
+  Effect: z.string().optional(),
+  Principal: z
+    .object({
+      Service: z.union([z.string(), z.array(z.string())]).optional(),
+    })
+    .optional(),
+});
+
+const PolicyDocumentProbeSchema = z.object({
+  Statement: z.array(PolicyStatementProbeSchema),
+});
 
 export interface PublicSiteConstructProps {
   readonly config: InfraConfig;
@@ -103,6 +117,15 @@ export class PublicSiteConstruct extends Construct {
             override: true,
           },
         },
+        customHeadersBehavior: {
+          customHeaders: [
+            {
+              header: "Permissions-Policy",
+              value: "camera=(), microphone=(), geolocation=()",
+              override: true,
+            },
+          ],
+        },
       },
     );
 
@@ -189,13 +212,13 @@ export class PublicSiteConstruct extends Construct {
         ],
       },
       additionalBehaviors: {
-        "/_astro/*": {
+        "/assets/*": {
           origin: s3Origin,
           viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
           cachePolicy: immutableAssetCachePolicy,
           responseHeadersPolicy: securityHeadersPolicy,
         },
-        "/assets/*": {
+        "/images/*": {
           origin: s3Origin,
           viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
           cachePolicy: immutableAssetCachePolicy,
@@ -214,7 +237,20 @@ export class PublicSiteConstruct extends Construct {
           responseHeadersPolicy: securityHeadersPolicy,
         },
       },
+      // SiteBucket uses least-privilege OAC (s3:GetObject only, without s3:ListBucket) so
+      // /assets/, /images/, and /data/ cannot expose S3 XML directory listings. Missing S3
+      // keys therefore return 403 AccessDenied, which we map to /404.html (HTTP 404).
+      // Note: CloudFront CustomErrorResponses are distribution-wide. The /api/interest/*
+      // Lambda Function URL returns 401 (not 403) for auth errors, so 403 -> /404.html does
+      // not affect API auth failures; however, distribution-wide 404 -> /404.html also
+      // catches Lambda 404s (e.g. unpublished feeds or unknown /api/ingest/* routes).
       errorResponses: [
+        {
+          httpStatus: 403,
+          responseHttpStatus: 404,
+          responsePagePath: "/404.html",
+          ttl: cdk.Duration.minutes(1),
+        },
         {
           httpStatus: 404,
           responseHttpStatus: 404,
@@ -223,6 +259,8 @@ export class PublicSiteConstruct extends Construct {
         },
       ],
     });
+
+    this.restrictMediaBucketOacToPublicPrefix();
 
     if (hostedZone !== undefined) {
       const target = route53.RecordTarget.fromAlias(
@@ -253,5 +291,49 @@ export class PublicSiteConstruct extends Construct {
         });
       }
     }
+  }
+  private restrictMediaBucketOacToPublicPrefix(): void {
+    const cfnPolicy = this.mediaBucket.policy?.node.defaultChild;
+
+    if (this.mediaBucket.policy === undefined || !(cfnPolicy instanceof s3.CfnBucketPolicy)) {
+      throw new Error("Expected MediaBucket to have a CfnBucketPolicy for OAC restriction");
+    }
+
+    const resolvedDoc = PolicyDocumentProbeSchema.parse(
+      cdk.Stack.of(this).resolve(this.mediaBucket.policy.document),
+    );
+
+    const oacIndices: number[] = [];
+
+    for (let i = 0; i < resolvedDoc.Statement.length; i += 1) {
+      const stmt = resolvedDoc.Statement[i];
+
+      if (stmt === undefined) {
+        continue;
+      }
+
+      const servicePrincipal = stmt.Principal?.Service;
+
+      const isCloudFrontService =
+        servicePrincipal === "cloudfront.amazonaws.com" ||
+        (Array.isArray(servicePrincipal) && servicePrincipal.includes("cloudfront.amazonaws.com"));
+
+      if (stmt.Effect === "Allow" && isCloudFrontService) {
+        oacIndices.push(i);
+      }
+    }
+
+    if (oacIndices.length !== 1 || oacIndices[0] === undefined) {
+      throw new Error(
+        `Expected exactly 1 CloudFront OAC policy statement on MediaBucket, found ${String(oacIndices.length)}`,
+      );
+    }
+
+    // S3BucketOrigin.withOriginAccessControl defaults to /* even with originPath: "/public".
+    // Restrict the synthesized OAC statement strictly to /public/* so CloudFront cannot read private/*.
+    cfnPolicy.addPropertyOverride(
+      `PolicyDocument.Statement.${String(oacIndices[0])}.Resource`,
+      cdk.Fn.join("", [this.mediaBucket.bucketArn, "/public/*"]),
+    );
   }
 }

@@ -1,44 +1,177 @@
-import { z } from "zod";
-
 import {
   escapeHtml,
   isEditableTarget,
   isSearchShortcutKey,
   queryAllHtml,
   queryHtml,
+  safeHref,
 } from "./dom.js";
+import {
+  type JsonRecord,
+  type JsonValue,
+  getOwnField,
+  isJsonArray,
+  isJsonRecord,
+  isUnknownJsonRecord,
+  readNumberWithDefault,
+  readRequiredString,
+  readStringArrayWithDefault,
+  readStringWithDefault,
+} from "./validate.js";
 
 const DOCS_VIEW_MODE_KEY = "bigboi:docsViewMode";
 
-const DocLinkRefSchema = z.object({
-  id: z.string(),
-  slug: z.string(),
-  title: z.string(),
-  category: z.string().default("root"),
-  excerpt: z.string().optional().default(""),
-});
+export interface DocLinkItem {
+  readonly id: string;
+  readonly slug: string;
+  readonly title: string;
+  readonly category: string;
+  readonly excerpt: string;
+}
 
-const DocPageEntrySchema = z.object({
-  id: z.string(),
-  slug: z.string(),
-  title: z.string(),
-  category: z.string().default("root"),
-  tags: z.array(z.string()).default([]),
-  updatedAt: z.string().default(""),
-  readingTimeMinutes: z.number().default(1),
-  html: z.string().default(""),
-  outgoingLinks: z.array(DocLinkRefSchema).default([]),
-  backlinks: z.array(DocLinkRefSchema).default([]),
-});
+export interface DocPageItem {
+  readonly id: string;
+  readonly slug: string;
+  readonly title: string;
+  readonly category: string;
+  readonly tags: readonly string[];
+  readonly updatedAt: string;
+  readonly readingTimeMinutes: number;
+  readonly html: string;
+  readonly outgoingLinks: readonly DocLinkItem[];
+  readonly backlinks: readonly DocLinkItem[];
+}
 
-const DocsPagesPayloadSchema = z.object({
-  generatedAt: z.string().default(""),
-  pages: z.array(DocPageEntrySchema).default([]),
-});
+export interface DocsPagesPayload {
+  readonly generatedAt: string;
+  readonly pages: readonly DocPageItem[];
+}
 
-export type DocLinkItem = z.infer<typeof DocLinkRefSchema>;
+function parseDocLinkRef(value: JsonValue): DocLinkItem | null {
+  if (!isJsonRecord(value)) {
+    return null;
+  }
 
-export type DocPageItem = z.infer<typeof DocPageEntrySchema>;
+  const id = readRequiredString(value, "id");
+  const slug = readRequiredString(value, "slug");
+  const title = readRequiredString(value, "title");
+  const category = readStringWithDefault(value, "category", "root");
+  const excerpt = readStringWithDefault(value, "excerpt", "");
+
+  if (id === null || slug === null || title === null || !category.ok || !excerpt.ok) {
+    return null;
+  }
+
+  return {
+    id,
+    slug,
+    title,
+    category: category.value,
+    excerpt: excerpt.value,
+  };
+}
+
+function parseDocLinkList(record: JsonRecord, key: string): readonly DocLinkItem[] | null {
+  const raw = getOwnField(record, key);
+
+  if (raw === undefined) {
+    return [];
+  }
+
+  if (!isJsonArray(raw)) {
+    return null;
+  }
+
+  const out: DocLinkItem[] = [];
+
+  for (const item of raw) {
+    const parsed = parseDocLinkRef(item);
+
+    if (parsed === null) {
+      return null;
+    }
+
+    out.push(parsed);
+  }
+
+  return out;
+}
+
+export function parseDocPageItem(record: JsonRecord): DocPageItem | null {
+  const id = readRequiredString(record, "id");
+  const slug = readRequiredString(record, "slug");
+  const title = readRequiredString(record, "title");
+  const category = readStringWithDefault(record, "category", "root");
+  const tags = readStringArrayWithDefault(record, "tags");
+  const updatedAt = readStringWithDefault(record, "updatedAt", "");
+  const readingTimeMinutes = readNumberWithDefault(record, "readingTimeMinutes", 1);
+  const html = readStringWithDefault(record, "html", "");
+  const outgoingLinks = parseDocLinkList(record, "outgoingLinks");
+  const backlinks = parseDocLinkList(record, "backlinks");
+
+  if (
+    id === null ||
+    slug === null ||
+    title === null ||
+    !category.ok ||
+    !tags.ok ||
+    !updatedAt.ok ||
+    !readingTimeMinutes.ok ||
+    !html.ok ||
+    outgoingLinks === null ||
+    backlinks === null
+  ) {
+    return null;
+  }
+
+  return {
+    id,
+    slug,
+    title,
+    category: category.value,
+    tags: tags.value,
+    updatedAt: updatedAt.value,
+    readingTimeMinutes: readingTimeMinutes.value,
+    html: html.value,
+    outgoingLinks,
+    backlinks,
+  };
+}
+
+export function parseDocsPagesPayload(record: JsonRecord): DocsPagesPayload | null {
+  const generatedAt = readStringWithDefault(record, "generatedAt", "");
+  const rawPages = getOwnField(record, "pages");
+
+  if (!generatedAt.ok) {
+    return null;
+  }
+
+  if (rawPages === undefined) {
+    return { generatedAt: generatedAt.value, pages: [] };
+  }
+
+  if (!isJsonArray(rawPages)) {
+    return null;
+  }
+
+  const pages: DocPageItem[] = [];
+
+  for (const item of rawPages) {
+    if (!isJsonRecord(item)) {
+      return null;
+    }
+
+    const parsed = parseDocPageItem(item);
+
+    if (parsed === null) {
+      return null;
+    }
+
+    pages.push(parsed);
+  }
+
+  return { generatedAt: generatedAt.value, pages };
+}
 
 let cachedPagesPromise: Promise<DocPageItem[]> | null = null;
 let cachedPagesList: DocPageItem[] | null = null;
@@ -249,15 +382,16 @@ async function fetchDocsPages(): Promise<DocPageItem[]> {
     }
 
     const rawJson: unknown = await res.json();
-    const parsed = DocsPagesPayloadSchema.safeParse(rawJson);
+    const parsed = isUnknownJsonRecord(rawJson) ? parseDocsPagesPayload(rawJson) : null;
 
-    if (!parsed.success) {
+    if (parsed === null) {
       return [];
     }
 
-    cachedPagesList = parsed.data.pages;
+    const pagesList = [...parsed.pages];
+    cachedPagesList = pagesList;
 
-    return parsed.data.pages;
+    return pagesList;
   } catch {
     cachedPagesPromise = null;
 
@@ -305,8 +439,14 @@ function writeStoredDocsViewMode(mode: "single" | "stack"): void {
 }
 
 function navigateToDoc(slug: string): void {
+  const target = safeHref(`/docs/${slug}`);
+
+  if (target === null) {
+    return;
+  }
+
   const link = document.createElement("a");
-  link.href = `/docs/${slug}`;
+  link.href = target;
   link.style.display = "none";
   document.body.appendChild(link);
   link.click();
@@ -792,10 +932,9 @@ export function initDocsIsland(): void {
       }
 
       const detail: unknown = ev.detail;
-      const slugSchema = z.object({ slug: z.string() });
-      const parsed = slugSchema.safeParse(detail);
+      const slug = isUnknownJsonRecord(detail) ? readRequiredString(detail, "slug") : null;
 
-      if (!parsed.success || parsed.data.slug === "") {
+      if (slug === null || slug === "") {
         return;
       }
 
@@ -803,7 +942,7 @@ export function initDocsIsland(): void {
 
       if (isDetailPage && mode === "stack") {
         ev.preventDefault();
-        openOrFocusInStack(stackSlugs.length - 1, parsed.data.slug);
+        openOrFocusInStack(stackSlugs.length - 1, slug);
       }
     },
     { signal },

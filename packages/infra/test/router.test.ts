@@ -134,4 +134,31 @@ describe("CloudFront subdomain router", () => {
       },
     });
   });
+
+  it("rewrites dotted content slugs to clean index.html while keeping static files intact", () => {
+    const docsVersion = invokeRouter("datbdo.com", "/docs/v2.0");
+    const docsSubdomainVersion = invokeRouter("docs.datbdo.com", "/v2.0");
+    const blogGoRelease = invokeRouter("blogs.datbdo.com", "/go-1.24");
+    const staticWebmanifest = invokeRouter("datbdo.com", "/site.webmanifest");
+
+    expect("uri" in docsVersion && docsVersion.uri).toBe("/docs/v2.0/index.html");
+    expect("uri" in docsSubdomainVersion && docsSubdomainVersion.uri).toBe("/docs/v2.0/index.html");
+    expect("uri" in blogGoRelease && blogGoRelease.uri).toBe("/blogs/go-1.24/index.html");
+    expect("uri" in staticWebmanifest && staticWebmanifest.uri).toBe("/site.webmanifest");
+  });
+
+  it("strips :443 and :80 port suffixes from Host header before subdomain routing", () => {
+    const wwwWithPort = invokeRouter("WWW.DATBDO.COM:443", "/blogs/hello");
+    const docsWithPort = invokeRouter("docs.datbdo.com:443", "/v2.0");
+    const blogsWithPort = invokeRouter("blogs.datbdo.com:80", "/go-1.24");
+
+    expect(wwwWithPort).toMatchObject({
+      statusCode: 301,
+      headers: {
+        location: { value: "https://datbdo.com/blogs/hello" },
+      },
+    });
+    expect("uri" in docsWithPort && docsWithPort.uri).toBe("/docs/v2.0/index.html");
+    expect("uri" in blogsWithPort && blogsWithPort.uri).toBe("/blogs/go-1.24/index.html");
+  });
 });

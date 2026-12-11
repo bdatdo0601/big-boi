@@ -115,6 +115,41 @@ type SearchIndexEntry struct {
 	Tags    []string `json:"tags,omitempty"`
 }
 
+// PublicPostEntry is the sanitized public DTO emitted to /data/posts.json.
+type PublicPostEntry struct {
+	ID             string            `json:"id"`
+	Slug           string            `json:"slug"`
+	Title          string            `json:"title"`
+	Kind           string            `json:"kind"`
+	Source         string            `json:"source"`
+	Status         string            `json:"status"`
+	Published      bool              `json:"published"`
+	Summary        string            `json:"summary,omitempty"`
+	Tags           []string          `json:"tags,omitempty"`
+	Body           string            `json:"body"`
+	CoverAssetKey  string            `json:"coverAssetKey,omitempty"`
+	MediaAssetKeys []string          `json:"mediaAssetKeys,omitempty"`
+	EmbedStatus    string            `json:"embedStatus,omitempty"`
+	ExternalURL    string            `json:"externalUrl,omitempty"`
+	SocialMeta     *model.SocialMeta `json:"socialMeta,omitempty"`
+	PublishedAt    string            `json:"publishedAt,omitempty"`
+	UpdatedAt      string            `json:"updatedAt"`
+	GiscusEnabled  bool              `json:"giscusEnabled"`
+}
+
+// PublicDocEntry is the sanitized public DTO emitted to /data/docs.json.
+type PublicDocEntry struct {
+	ID        string   `json:"id"`
+	Slug      string   `json:"slug"`
+	Title     string   `json:"title"`
+	Category  string   `json:"category"`
+	Tags      []string `json:"tags,omitempty"`
+	Published bool     `json:"published"`
+	Body      string   `json:"body"`
+	UpdatedAt string   `json:"updatedAt,omitempty"`
+	Links     []string `json:"links,omitempty"`
+}
+
 type buildManifest struct {
 	Version string            `json:"version"`
 	Hashes  map[string]string `json:"hashes"`
@@ -199,6 +234,11 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 	if err != nil {
 		return BuildReport{}, err
 	}
+	for _, p := range posts {
+		if err := validateSingleSegmentSlug(p.Slug); err != nil {
+			return BuildReport{}, fmt.Errorf("invalid post slug %q: %w", p.Slug, err)
+		}
+	}
 	allDocs, err := b.repo.ListDocs(ctx)
 	if err != nil {
 		return BuildReport{}, err
@@ -206,6 +246,9 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 	docs := make([]model.Doc, 0, len(allDocs))
 	for _, d := range allDocs {
 		if d.Published {
+			if err := validateNestedSlug(d.Slug); err != nil {
+				return BuildReport{}, fmt.Errorf("invalid doc slug %q: %w", d.Slug, err)
+			}
 			docs = append(docs, d)
 		}
 	}
@@ -341,6 +384,13 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 	variants, err := b.repo.ListResumeVariants(ctx)
 	if err != nil {
 		return BuildReport{}, err
+	}
+	for _, rv := range variants {
+		if rv.Visibility == "public" || rv.IsPublicDefault {
+			if err := validateSingleSegmentSlug(rv.Slug); err != nil {
+				return BuildReport{}, fmt.Errorf("invalid resume variant slug %q: %w", rv.Slug, err)
+			}
+		}
 	}
 
 	renderedPosts := make([]templates.RenderedPost, 0, len(posts))
@@ -527,13 +577,16 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 		})
 	}
 
+	var report BuildReport
+	report.OutDir = outDir
+
 	hasResumePDF := false
 	if defaultResumeVariant != nil && defaultResumeVariant.PDFAssetKey != "" {
 		if art, aErr := b.repo.GetArtifactByKey(ctx, defaultResumeVariant.PDFAssetKey); aErr == nil && art != nil {
 			if rawPDF, rErr := readArtifactBytes(ctx, opts.MediaStore, *art); rErr == nil && len(rawPDF) > 0 {
 				hasResumePDF = true
-				if err := writeHashedFile(outDir, "resume.pdf", rawPDF, prevManifest, &nextManifest); err != nil {
-					return BuildReport{}, err
+				if err := writeHashedFile(outDir, "resume.pdf", rawPDF, prevManifest, &nextManifest, &report); err != nil {
+					return report, err
 				}
 			}
 		}
@@ -548,6 +601,8 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 				hasResumePDF = true
 				nextManifest.Hashes["resume.pdf"] = prevManifest.Hashes["resume.pdf"]
 				nextManifest.Hashes["resume.pdf:input"] = resumeInputHash
+				report.TotalRoutes++
+				report.SkippedFiles++
 			}
 		}
 		if !hasResumePDF {
@@ -556,12 +611,12 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 				if errors.Is(cErr, exec.ErrNotFound) || errors.Is(cErr, os.ErrNotExist) {
 					log.Printf("skipping /resume.pdf generation: %v", cErr)
 				} else {
-					return BuildReport{}, fmt.Errorf("compile default resume pdf: %w", cErr)
+					return report, fmt.Errorf("compile default resume pdf: %w", cErr)
 				}
 			} else if len(compiled.PDFBytes) > 0 {
 				hasResumePDF = true
-				if err := writeHashedFile(outDir, "resume.pdf", compiled.PDFBytes, prevManifest, &nextManifest); err != nil {
-					return BuildReport{}, err
+				if err := writeHashedFile(outDir, "resume.pdf", compiled.PDFBytes, prevManifest, &nextManifest, &report); err != nil {
+					return report, err
 				}
 				nextManifest.Hashes["resume.pdf:input"] = resumeInputHash
 			}
@@ -578,15 +633,12 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 		if art, aErr := b.repo.GetArtifactByKey(ctx, rv.PDFAssetKey); aErr == nil && art != nil {
 			if rawPDF, rErr := readArtifactBytes(ctx, opts.MediaStore, *art); rErr == nil && len(rawPDF) > 0 {
 				rel := filepath.ToSlash(filepath.Join("resume", rv.Slug+".pdf"))
-				if err := writeHashedFile(outDir, rel, rawPDF, prevManifest, &nextManifest); err != nil {
-					return BuildReport{}, err
+				if err := writeHashedFile(outDir, rel, rawPDF, prevManifest, &nextManifest, &report); err != nil {
+					return report, err
 				}
 			}
 		}
 	}
-
-	var report BuildReport
-	report.OutDir = outDir
 
 	recordWrite := func(relPath string, data []byte, hashInput string) error {
 		report.TotalRoutes++
@@ -746,8 +798,8 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 	jsonFiles := map[string]any{
 		"data/portfolio.json":     publicPortfolio,
 		"data/resume.json":        resumeDoc,
-		"data/posts.json":         posts,
-		"data/docs.json":          docs,
+		"data/posts.json":         toPublicPosts(posts),
+		"data/docs.json":          toPublicDocs(docs),
 		"data/docs-pages.json":    DocsPagesPayload{GeneratedAt: docsTS, Pages: docsPages},
 		"data/graph.json":         graph,
 		"data/references.json":    publicRefs,
@@ -824,7 +876,11 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 		if rErr != nil {
 			continue
 		}
-		rel := "assets/" + filepath.Base(art.FilePath)
+		base := filepath.Base(art.FilePath)
+		if base == "" || base == "." || base == ".." || base == "/" {
+			continue
+		}
+		rel := "assets/" + base
 		if err := recordWrite(rel, raw, sha256HexBytes(raw)); err != nil {
 			return report, err
 		}
@@ -900,9 +956,23 @@ func copyEmbeddedFS(
 	})
 }
 
-func writeHashedFile(outDir, relPath string, data []byte, prev buildManifest, next *buildManifest) error {
-	_, err := writeRouteHashed(outDir, relPath, data, sha256HexBytes(data), prev, next)
-	return err
+func writeHashedFile(outDir, relPath string, data []byte, prev buildManifest, next *buildManifest, report *BuildReport) error {
+	if report != nil {
+		report.TotalRoutes++
+	}
+	written, err := writeRouteHashed(outDir, relPath, data, sha256HexBytes(data), prev, next)
+	if err != nil {
+		return err
+	}
+	if report != nil {
+		if written {
+			report.RenderedFiles++
+			report.ChangedPaths = append(report.ChangedPaths, "/"+strings.TrimPrefix(relPath, "/"))
+		} else {
+			report.SkippedFiles++
+		}
+	}
+	return nil
 }
 
 func writeRouteHashed(
@@ -912,9 +982,12 @@ func writeRouteHashed(
 	prev buildManifest,
 	next *buildManifest,
 ) (bool, error) {
+	target, err := resolveSafeOutPath(outDir, relPath)
+	if err != nil {
+		return false, err
+	}
 	sum := sha256HexBytes([]byte(hashInput))
 	next.Hashes[relPath] = sum
-	target := filepath.Join(outDir, filepath.FromSlash(relPath))
 	if prev.Hashes[relPath] == sum {
 		if _, err := os.Stat(target); err == nil {
 			return false, nil
@@ -927,6 +1000,87 @@ func writeRouteHashed(
 		return false, err
 	}
 	return true, nil
+}
+
+func validateSingleSegmentSlug(slug string) error {
+	if slug == "" || strings.TrimSpace(slug) != slug {
+		return errors.New("slug must be non-empty without leading/trailing whitespace")
+	}
+	if slug == "." || strings.Contains(slug, "..") || strings.ContainsAny(slug, `/\`) || strings.ContainsRune(slug, 0) {
+		return errors.New("slug contains disallowed path characters")
+	}
+	return nil
+}
+
+func validateNestedSlug(slug string) error {
+	if slug == "" || strings.TrimSpace(slug) != slug {
+		return errors.New("slug must be non-empty without leading/trailing whitespace")
+	}
+	if strings.HasPrefix(slug, "/") || strings.HasSuffix(slug, "/") ||
+		strings.Contains(slug, "..") || strings.ContainsRune(slug, '\\') || strings.ContainsRune(slug, 0) {
+		return errors.New("slug contains disallowed path traversal or separator")
+	}
+	for _, seg := range strings.Split(slug, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return errors.New("slug contains empty or relative path segment")
+		}
+	}
+	return nil
+}
+
+func resolveSafeOutPath(outDir, relPath string) (string, error) {
+	cleanOut := filepath.Clean(outDir)
+	target := filepath.Clean(filepath.Join(cleanOut, filepath.FromSlash(relPath)))
+	rel, err := filepath.Rel(cleanOut, target)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("output path %q escapes outDir", relPath)
+	}
+	return target, nil
+}
+
+func toPublicPosts(posts []model.Post) []PublicPostEntry {
+	out := make([]PublicPostEntry, 0, len(posts))
+	for _, p := range posts {
+		out = append(out, PublicPostEntry{
+			ID:             p.ID,
+			Slug:           p.Slug,
+			Title:          p.Title,
+			Kind:           p.Kind,
+			Source:         p.Source,
+			Status:         p.Status,
+			Published:      p.Published,
+			Summary:        p.Summary,
+			Tags:           p.Tags,
+			Body:           p.Body,
+			CoverAssetKey:  p.CoverAssetKey,
+			MediaAssetKeys: p.MediaAssetKeys,
+			EmbedStatus:    p.EmbedStatus,
+			ExternalURL:    p.ExternalURL,
+			SocialMeta:     p.SocialMeta,
+			PublishedAt:    p.PublishedAt,
+			UpdatedAt:      p.UpdatedAt,
+			GiscusEnabled:  p.GiscusEnabled,
+		})
+	}
+	return out
+}
+
+func toPublicDocs(docs []model.Doc) []PublicDocEntry {
+	out := make([]PublicDocEntry, 0, len(docs))
+	for _, d := range docs {
+		out = append(out, PublicDocEntry{
+			ID:        d.ID,
+			Slug:      d.Slug,
+			Title:     d.Title,
+			Category:  d.Category,
+			Tags:      d.Tags,
+			Published: d.Published,
+			Body:      d.Body,
+			UpdatedAt: d.UpdatedAt,
+			Links:     d.Links,
+		})
+	}
+	return out
 }
 
 func loadBuildManifest(path string) buildManifest {

@@ -1,32 +1,128 @@
-import { z } from "zod";
+import { escapeHtml, queryAllHtml, queryHtml, safeHref } from "./dom.js";
+import {
+  type JsonRecord,
+  type JsonValue,
+  getOwnField,
+  isJsonArray,
+  isJsonRecord,
+  isUnknownJsonRecord,
+  readRequiredString,
+  readStringArrayWithDefault,
+  readStringWithDefault,
+} from "./validate.js";
 
-import { escapeHtml, queryAllHtml, queryHtml } from "./dom.js";
+export interface DocGraphNode {
+  readonly id: string;
+  readonly slug: string;
+  readonly title: string;
+  readonly section: string;
+  readonly tags: readonly string[];
+  readonly updatedAt: string;
+}
 
-const DocGraphNodeSchema = z.object({
-  id: z.string(),
-  slug: z.string(),
-  title: z.string(),
-  section: z.string().default("root"),
-  tags: z.array(z.string()).default([]),
-  updatedAt: z.string().default(""),
-});
+export interface DocGraphEdge {
+  readonly source: string;
+  readonly target: string;
+}
 
-const DocGraphEdgeSchema = z.object({
-  source: z.string(),
-  target: z.string(),
-});
+export interface DocGraphPayload {
+  readonly generatedAt: string;
+  readonly nodes: readonly DocGraphNode[];
+  readonly edges: readonly DocGraphEdge[];
+}
 
-const DocGraphPayloadSchema = z.object({
-  generatedAt: z.string().default(""),
-  nodes: z.array(DocGraphNodeSchema).default([]),
-  edges: z.array(DocGraphEdgeSchema).default([]),
-});
+function parseDocGraphNode(value: JsonValue): DocGraphNode | null {
+  if (!isJsonRecord(value)) {
+    return null;
+  }
 
-export type DocGraphNode = z.infer<typeof DocGraphNodeSchema>;
+  const id = readRequiredString(value, "id");
+  const slug = readRequiredString(value, "slug");
+  const title = readRequiredString(value, "title");
+  const section = readStringWithDefault(value, "section", "root");
+  const tags = readStringArrayWithDefault(value, "tags");
+  const updatedAt = readStringWithDefault(value, "updatedAt", "");
 
-export type DocGraphEdge = z.infer<typeof DocGraphEdgeSchema>;
+  if (id === null || slug === null || title === null || !section.ok || !tags.ok || !updatedAt.ok) {
+    return null;
+  }
 
-export type DocGraphPayload = z.infer<typeof DocGraphPayloadSchema>;
+  return {
+    id,
+    slug,
+    title,
+    section: section.value,
+    tags: tags.value,
+    updatedAt: updatedAt.value,
+  };
+}
+
+function parseDocGraphEdge(value: JsonValue): DocGraphEdge | null {
+  if (!isJsonRecord(value)) {
+    return null;
+  }
+
+  const source = readRequiredString(value, "source");
+  const target = readRequiredString(value, "target");
+
+  if (source === null || target === null) {
+    return null;
+  }
+
+  return { source, target };
+}
+
+export function parseDocGraphPayload(record: JsonRecord): DocGraphPayload | null {
+  const generatedAt = readStringWithDefault(record, "generatedAt", "");
+  const rawNodes = getOwnField(record, "nodes");
+  const rawEdges = getOwnField(record, "edges");
+
+  if (!generatedAt.ok) {
+    return null;
+  }
+
+  const nodes: DocGraphNode[] = [];
+
+  if (rawNodes !== undefined) {
+    if (!isJsonArray(rawNodes)) {
+      return null;
+    }
+
+    for (const item of rawNodes) {
+      const node = parseDocGraphNode(item);
+
+      if (node === null) {
+        return null;
+      }
+
+      nodes.push(node);
+    }
+  }
+
+  const edges: DocGraphEdge[] = [];
+
+  if (rawEdges !== undefined) {
+    if (!isJsonArray(rawEdges)) {
+      return null;
+    }
+
+    for (const item of rawEdges) {
+      const edge = parseDocGraphEdge(item);
+
+      if (edge === null) {
+        return null;
+      }
+
+      edges.push(edge);
+    }
+  }
+
+  return {
+    generatedAt: generatedAt.value,
+    nodes,
+    edges,
+  };
+}
 
 export interface ForceNode {
   readonly id: string;
@@ -324,8 +420,14 @@ function dispatchDocOpen(slug: string): void {
   const shouldNavigate = document.dispatchEvent(event);
 
   if (shouldNavigate) {
+    const target = safeHref(`/docs/${slug}`);
+
+    if (target === null) {
+      return;
+    }
+
     const link = document.createElement("a");
-    link.href = `/docs/${slug}`;
+    link.href = target;
     link.style.display = "none";
     document.body.appendChild(link);
     link.click();
@@ -365,10 +467,9 @@ function wireInteractiveGraphCard(card: HTMLElement, signal: AbortSignal): void 
 
   try {
     const rawUnknown: unknown = JSON.parse(rawText);
-    const validated = DocGraphPayloadSchema.safeParse(rawUnknown);
 
-    if (validated.success) {
-      parsedPayload = validated.data;
+    if (isUnknownJsonRecord(rawUnknown)) {
+      parsedPayload = parseDocGraphPayload(rawUnknown);
     }
   } catch {
     parsedPayload = null;
@@ -392,7 +493,7 @@ function wireInteractiveGraphCard(card: HTMLElement, signal: AbortSignal): void 
 
   let palette = readThemePalette();
   let viewNodes: ForceNode[] = [];
-  let viewEdges: DocGraphEdge[] = [];
+  let viewEdges: readonly DocGraphEdge[] = [];
   let zoom = 1;
   let panX = 0;
   let panY = 0;

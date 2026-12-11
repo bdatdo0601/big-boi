@@ -255,3 +255,61 @@ func TestLocalObjectStoreLifecycleAndGC(t *testing.T) {
 		t.Fatalf("expected deleted file gone, err=%v", err)
 	}
 }
+
+func TestObjectStoreFallbackPathTraversalAndSymlinkBlocked(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	storeDir := filepath.Join(root, "media")
+	outsideDir := filepath.Join(root, "outside")
+	if err := os.MkdirAll(storeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outsideDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	secretFile := filepath.Join(outsideDir, "secret.txt")
+	if err := os.WriteFile(secretFile, []byte("top-secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Symlink inside storeDir pointing outside storeDir.
+	symlinkInside := filepath.Join(storeDir, "escape.txt")
+	if err := os.Symlink(secretFile, symlinkInside); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+
+	// Valid fallback file inside storeDir.
+	insideFile := filepath.Join(storeDir, "legit.png")
+	if err := os.WriteFile(insideFile, []byte("png-ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	localStore := NewLocalObjectStore(storeDir)
+	if _, _, err := localStore.Get(ctx, "", secretFile); err == nil {
+		t.Fatal("expected LocalObjectStore.Get to reject fallbackFilePath outside BaseDir")
+	}
+	if _, _, err := localStore.Get(ctx, "", filepath.Join(storeDir, "..", "outside", "secret.txt")); err == nil {
+		t.Fatal("expected LocalObjectStore.Get to reject .. traversal")
+	}
+	if _, _, err := localStore.Get(ctx, "", symlinkInside); err == nil {
+		t.Fatal("expected LocalObjectStore.Get to reject symlink escaping BaseDir")
+	}
+	if raw, _, err := localStore.Get(ctx, "", insideFile); err != nil || string(raw) != "png-ok" {
+		t.Fatalf("expected LocalObjectStore.Get inside BaseDir to succeed, got %q err=%v", string(raw), err)
+	}
+
+	s3Store := &S3ObjectStore{
+		Client:   newFakeMediaS3(),
+		Bucket:   "test-bucket",
+		CacheDir: storeDir,
+	}
+	if _, _, err := s3Store.Get(ctx, "", secretFile); err == nil {
+		t.Fatal("expected S3ObjectStore.Get to reject fallbackFilePath outside CacheDir")
+	}
+	if _, _, err := s3Store.Get(ctx, "", symlinkInside); err == nil {
+		t.Fatal("expected S3ObjectStore.Get to reject symlink escaping CacheDir")
+	}
+	if raw, _, err := s3Store.Get(ctx, "", insideFile); err != nil || string(raw) != "png-ok" {
+		t.Fatalf("expected S3ObjectStore.Get inside CacheDir to succeed, got %q err=%v", string(raw), err)
+	}
+}
