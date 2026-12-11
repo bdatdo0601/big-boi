@@ -1,4 +1,19 @@
-import { ImagePlus, Plus, RefreshCw, Save, Send, Trash2, Upload } from "lucide-react";
+import {
+  Bookmark,
+  ExternalLink,
+  Eye,
+  Heart,
+  ImagePlus,
+  MessageCircle,
+  Plus,
+  Quote,
+  RefreshCw,
+  Repeat2,
+  Save,
+  Send,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -9,6 +24,7 @@ import {
   IMAGE_FILE_ACCEPT,
   resolvePostBadge,
   syncObsidianVault,
+  syncSocialMedia,
   updatePost,
   uploadArtifact,
 } from "../api/client.js";
@@ -44,6 +60,7 @@ export function BlogEditorView(props: BlogEditorViewProps) {
   const [sourceFilter, setSourceFilter] = useState<string>("all");
   const [saving, setSaving] = useState(false);
   const [syncingVault, setSyncingVault] = useState(false);
+  const [syncingSocial, setSyncingSocial] = useState(false);
   const [imagePickerOpen, setImagePickerOpen] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [imageError, setImageError] = useState("");
@@ -211,6 +228,23 @@ export function BlogEditorView(props: BlogEditorViewProps) {
       );
     } finally {
       setSyncingVault(false);
+    }
+  }
+
+  async function handleSyncSocial() {
+    setSyncingSocial(true);
+    setPostError("");
+
+    try {
+      const res = await syncSocialMedia();
+      await props.onRefresh();
+      props.onToast?.(
+        `Social sync complete (${String(res.metaUpdated ?? 0)} metadata updated, ${String(res.enriched)} media enriched, ${String(res.postsRepaired ?? 0)} timestamps repaired).`,
+      );
+    } catch (error) {
+      setPostError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSyncingSocial(false);
     }
   }
 
@@ -458,6 +492,132 @@ export function BlogEditorView(props: BlogEditorViewProps) {
             </div>
 
             {postError.length > 0 && <AlertBanner variant="danger">{postError}</AlertBanner>}
+
+            {(selectedPost.frontmatter.source === "x" ||
+              selectedPost.frontmatter.source === "bluesky") && (
+              <div className="space-y-2 rounded-lg border border-border bg-popover/70 p-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <span className="font-bold text-foreground">
+                      {formatSourceFilterLabel(selectedPost.frontmatter.source)}
+                    </span>
+                    {selectedPost.frontmatter.socialMeta?.authorName !== undefined &&
+                      selectedPost.frontmatter.socialMeta.authorName.length > 0 && (
+                        <span className="font-semibold text-foreground">
+                          {selectedPost.frontmatter.socialMeta.authorName}
+                        </span>
+                      )}
+                    {selectedPost.frontmatter.socialMeta?.authorHandle !== undefined &&
+                      selectedPost.frontmatter.socialMeta.authorHandle.length > 0 && (
+                        <span className="text-muted-foreground">
+                          @{selectedPost.frontmatter.socialMeta.authorHandle}
+                        </span>
+                      )}
+                    {selectedPost.frontmatter.socialMeta?.language !== undefined &&
+                      selectedPost.frontmatter.socialMeta.language.length > 0 && (
+                        <span className="rounded border border-border px-1.5 py-0.5 text-[10px] font-bold uppercase text-muted-foreground">
+                          {selectedPost.frontmatter.socialMeta.language}
+                        </span>
+                      )}
+                    {selectedPost.frontmatter.socialMeta?.edited === true && (
+                      <span className="rounded border border-border px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                        Edited
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {selectedPost.frontmatter.externalUrl !== undefined &&
+                      selectedPost.frontmatter.externalUrl.length > 0 && (
+                        <a
+                          href={selectedPost.frontmatter.externalUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="btn btn-sm"
+                        >
+                          <ExternalLink className="h-3 w-3" />
+                          Open
+                        </a>
+                      )}
+                    <button
+                      type="button"
+                      disabled={syncingSocial}
+                      onClick={() => void handleSyncSocial()}
+                      className="btn btn-sm"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${syncingSocial ? "animate-spin" : ""}`} />
+                      Refresh Social Data
+                    </button>
+                  </div>
+                </div>
+
+                {selectedPost.frontmatter.socialMeta !== undefined ? (
+                  <>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      <span className="badge badge-info inline-flex items-center gap-1">
+                        <MessageCircle className="h-3 w-3" />
+                        {String(selectedPost.frontmatter.socialMeta.replies ?? 0)} replies
+                      </span>
+                      <span className="badge badge-ok inline-flex items-center gap-1">
+                        <Repeat2 className="h-3 w-3" />
+                        {String(selectedPost.frontmatter.socialMeta.reposts ?? 0)} reposts
+                      </span>
+                      <span className="badge badge-danger inline-flex items-center gap-1">
+                        <Heart className="h-3 w-3" />
+                        {String(selectedPost.frontmatter.socialMeta.likes ?? 0)} likes
+                      </span>
+                      {(selectedPost.frontmatter.socialMeta.quotes ?? 0) > 0 && (
+                        <span className="badge badge-neutral inline-flex items-center gap-1">
+                          <Quote className="h-3 w-3" />
+                          {String(selectedPost.frontmatter.socialMeta.quotes)} quotes
+                        </span>
+                      )}
+                      {(selectedPost.frontmatter.socialMeta.bookmarks ?? 0) > 0 && (
+                        <span className="badge badge-warn inline-flex items-center gap-1">
+                          <Bookmark className="h-3 w-3" />
+                          {String(selectedPost.frontmatter.socialMeta.bookmarks)} bookmarks
+                        </span>
+                      )}
+                      {(selectedPost.frontmatter.socialMeta.views ?? 0) > 0 && (
+                        <span className="badge badge-neutral inline-flex items-center gap-1">
+                          <Eye className="h-3 w-3" />
+                          {String(selectedPost.frontmatter.socialMeta.views)} views
+                        </span>
+                      )}
+                    </div>
+                    {selectedPost.frontmatter.socialMeta.linkCard !== undefined && (
+                      <p className="truncate text-[11px] text-muted-foreground">
+                        Link card:{" "}
+                        <span className="font-semibold text-foreground">
+                          {selectedPost.frontmatter.socialMeta.linkCard.title ??
+                            selectedPost.frontmatter.socialMeta.linkCard.url}
+                        </span>
+                        {selectedPost.frontmatter.socialMeta.linkCard.domain !== undefined &&
+                          selectedPost.frontmatter.socialMeta.linkCard.domain.length > 0 &&
+                          ` (${selectedPost.frontmatter.socialMeta.linkCard.domain})`}
+                      </p>
+                    )}
+                    {selectedPost.frontmatter.socialMeta.quote !== undefined && (
+                      <p className="truncate text-[11px] text-muted-foreground">
+                        Quoted{" "}
+                        {selectedPost.frontmatter.socialMeta.quote.authorHandle !== undefined &&
+                        selectedPost.frontmatter.socialMeta.quote.authorHandle.length > 0
+                          ? `@${selectedPost.frontmatter.socialMeta.quote.authorHandle}`
+                          : "post"}
+                        :{" "}
+                        <span className="text-foreground">
+                          {selectedPost.frontmatter.socialMeta.quote.text ?? ""}
+                        </span>
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-[11px] text-muted-foreground">
+                    Reactions and author metadata not synced yet. Click Refresh Social Data to fetch
+                    them.
+                  </p>
+                )}
+              </div>
+            )}
 
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <input

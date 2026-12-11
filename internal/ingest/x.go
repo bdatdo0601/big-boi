@@ -38,15 +38,65 @@ type XPullConfig struct {
 	HTTPClient *http.Client
 }
 
+type xSyndicationBindingValue struct {
+	Type        string `json:"type"`
+	StringValue string `json:"string_value"`
+	ImageValue  struct {
+		URL string `json:"url"`
+	} `json:"image_value"`
+}
+
+type xSyndicationCard struct {
+	Name          string                              `json:"name"`
+	URL           string                              `json:"url"`
+	BindingValues map[string]xSyndicationBindingValue `json:"binding_values"`
+}
+
+type xSyndicationQuotedTweet struct {
+	IDStr     string `json:"id_str"`
+	Text      string `json:"text"`
+	CreatedAt string `json:"created_at"`
+	User      struct {
+		Name       string `json:"name"`
+		ScreenName string `json:"screen_name"`
+	} `json:"user"`
+}
+
 type xSyndicationResult struct {
-	TypeName     string `json:"__typename"`
+	TypeName          string `json:"__typename"`
+	FavoriteCount     int    `json:"favorite_count"`
+	ConversationCount int    `json:"conversation_count"`
+	RetweetCount      int    `json:"retweet_count"`
+	QuoteCount        int    `json:"quote_count"`
+	BookmarkCount     int    `json:"bookmark_count"`
+	Views             *struct {
+		Count string `json:"count"`
+	} `json:"views"`
+	Lang     string `json:"lang"`
+	IsEdited bool   `json:"isEdited"`
+	User     struct {
+		Name                 string `json:"name"`
+		ScreenName           string `json:"screen_name"`
+		ProfileImageURLHTTPS string `json:"profile_image_url_https"`
+		Verified             bool   `json:"verified"`
+		IsBlueVerified       bool   `json:"is_blue_verified"`
+	} `json:"user"`
 	MediaDetails []struct {
 		Type          string `json:"type"`
 		MediaURLHTTPS string `json:"media_url_https"`
+		ExtAltText    string `json:"ext_alt_text"`
 	} `json:"mediaDetails"`
 	Photos []struct {
 		URL string `json:"url"`
 	} `json:"photos"`
+	Card        *xSyndicationCard        `json:"card"`
+	QuotedTweet *xSyndicationQuotedTweet `json:"quoted_tweet"`
+}
+
+// XPostDetails contains extracted media URLs and rich social metadata for an X post.
+type XPostDetails struct {
+	ImageURLs []string
+	Meta      *model.SocialMeta
 }
 
 // ExtractTweetID extracts the numeric status ID from an x.com or twitter.com status URL.
@@ -152,6 +202,16 @@ func ComputeSyndicationToken(tweetID string) string {
 
 // FetchXPostImages fetches attached photo URLs for a single X/Twitter status URL.
 func FetchXPostImages(ctx context.Context, cfg XPullConfig, postURL string) ([]string, error) {
+	details, err := FetchXPostDetails(ctx, cfg, postURL)
+	if err != nil || details == nil {
+		return nil, err
+	}
+	return details.ImageURLs, nil
+}
+
+// FetchXPostDetails fetches attached photo URLs, reaction counts, author info, link cards,
+// and quoted tweets for a single X/Twitter status URL.
+func FetchXPostDetails(ctx context.Context, cfg XPullConfig, postURL string) (*XPostDetails, error) {
 	tweetID := ExtractTweetID(postURL)
 	if tweetID == "" {
 		return nil, nil
@@ -203,7 +263,9 @@ func FetchXPostImages(ctx context.Context, cfg XPullConfig, postURL string) ([]s
 
 	seen := make(map[string]bool)
 	var out []string
-	addURL := func(raw string) {
+	var alts []string
+	hasAnyAlt := false
+	addURL := func(raw, alt string) {
 		trimmed := strings.TrimSpace(raw)
 		if !strings.HasPrefix(trimmed, "http://") && !strings.HasPrefix(trimmed, "https://") {
 			return
@@ -211,17 +273,137 @@ func FetchXPostImages(ctx context.Context, cfg XPullConfig, postURL string) ([]s
 		if !seen[trimmed] {
 			seen[trimmed] = true
 			out = append(out, trimmed)
+			cleanAlt := strings.TrimSpace(alt)
+			if cleanAlt != "" {
+				hasAnyAlt = true
+			}
+			alts = append(alts, cleanAlt)
 		}
 	}
 	for _, md := range parsed.MediaDetails {
 		if strings.EqualFold(strings.TrimSpace(md.Type), "photo") {
-			addURL(md.MediaURLHTTPS)
+			addURL(md.MediaURLHTTPS, md.ExtAltText)
 		}
 	}
 	for _, ph := range parsed.Photos {
-		addURL(ph.URL)
+		addURL(ph.URL, "")
 	}
-	return out, nil
+
+	views := 0
+	if parsed.Views != nil {
+		if v, vErr := strconv.Atoi(strings.TrimSpace(parsed.Views.Count)); vErr == nil && v > 0 {
+			views = v
+		}
+	}
+	meta := &model.SocialMeta{
+		AuthorName:      strings.TrimSpace(parsed.User.Name),
+		AuthorHandle:    strings.TrimPrefix(strings.TrimSpace(parsed.User.ScreenName), "@"),
+		AuthorAvatarURL: strings.TrimSpace(parsed.User.ProfileImageURLHTTPS),
+		Verified:        parsed.User.Verified || parsed.User.IsBlueVerified,
+		Likes:           max(0, parsed.FavoriteCount),
+		Reposts:         max(0, parsed.RetweetCount),
+		Replies:         max(0, parsed.ConversationCount),
+		Quotes:          max(0, parsed.QuoteCount),
+		Bookmarks:       max(0, parsed.BookmarkCount),
+		Views:           views,
+		Language:        strings.TrimSpace(parsed.Lang),
+		Edited:          parsed.IsEdited,
+		LinkCard:        extractXLinkCard(parsed.Card),
+		Quote:           extractXQuotedTweet(parsed.QuotedTweet),
+		SyncedAt:        time.Now().UTC().Format(time.RFC3339),
+	}
+	if hasAnyAlt {
+		meta.MediaAlts = alts
+	}
+	return &XPostDetails{
+		ImageURLs: out,
+		Meta:      meta,
+	}, nil
+}
+
+func extractXLinkCard(card *xSyndicationCard) *model.SocialLinkCard {
+	if card == nil {
+		return nil
+	}
+	bindingStr := func(keys ...string) string {
+		for _, k := range keys {
+			if bv, ok := card.BindingValues[k]; ok {
+				if v := strings.TrimSpace(bv.StringValue); v != "" {
+					return v
+				}
+			}
+		}
+		return ""
+	}
+	bindingImg := func(keys ...string) string {
+		for _, k := range keys {
+			if bv, ok := card.BindingValues[k]; ok {
+				if v := strings.TrimSpace(bv.ImageValue.URL); v != "" && (strings.HasPrefix(v, "http://") || strings.HasPrefix(v, "https://")) {
+					return v
+				}
+			}
+		}
+		return ""
+	}
+
+	targetURL := cmp.Or(bindingStr("card_url"), strings.TrimSpace(card.URL))
+	if !strings.HasPrefix(targetURL, "http://") && !strings.HasPrefix(targetURL, "https://") {
+		return nil
+	}
+	title := bindingStr("title")
+	desc := bindingStr("description")
+	domain := bindingStr("domain", "vanity_url")
+	if domain == "" {
+		if u, err := url.Parse(targetURL); err == nil {
+			domain = strings.TrimPrefix(strings.ToLower(u.Host), "www.")
+		}
+	}
+	imgURL := bindingImg(
+		"summary_photo_image_large",
+		"photo_image_full_size_large",
+		"thumbnail_image_large",
+		"summary_photo_image",
+		"thumbnail_image",
+		"summary_photo_image_original",
+	)
+	if title == "" && desc == "" && domain == "" {
+		return nil
+	}
+	return &model.SocialLinkCard{
+		URL:         targetURL,
+		Title:       title,
+		Description: desc,
+		Domain:      domain,
+		ImageURL:    imgURL,
+	}
+}
+
+func extractXQuotedTweet(qt *xSyndicationQuotedTweet) *model.SocialQuote {
+	if qt == nil {
+		return nil
+	}
+	text := strings.TrimSpace(html.UnescapeString(qt.Text))
+	handle := strings.TrimPrefix(strings.TrimSpace(qt.User.ScreenName), "@")
+	name := strings.TrimSpace(qt.User.Name)
+	idStr := strings.TrimSpace(qt.IDStr)
+	if text == "" && handle == "" && name == "" {
+		return nil
+	}
+	qtURL := ""
+	if idStr != "" {
+		if handle != "" {
+			qtURL = fmt.Sprintf("https://x.com/%s/status/%s", url.PathEscape(handle), url.PathEscape(idStr))
+		} else {
+			qtURL = fmt.Sprintf("https://x.com/i/web/status/%s", url.PathEscape(idStr))
+		}
+	}
+	return &model.SocialQuote{
+		AuthorName:   name,
+		AuthorHandle: handle,
+		Text:         text,
+		URL:          qtURL,
+		CreatedAt:    strings.TrimSpace(qt.CreatedAt),
+	}
 }
 
 // XTimelinePullRequest holds optional cursor and identity parameters for Fleet plugin_pull.
@@ -700,11 +882,22 @@ type xTimelineResponse struct {
 	} `json:"meta"`
 }
 
+type xTweetPublicMetrics struct {
+	RetweetCount    int `json:"retweet_count"`
+	ReplyCount      int `json:"reply_count"`
+	LikeCount       int `json:"like_count"`
+	QuoteCount      int `json:"quote_count"`
+	BookmarkCount   int `json:"bookmark_count"`
+	ImpressionCount int `json:"impression_count"`
+}
+
 type xTweet struct {
 	ID              string `json:"id"`
 	Text            string `json:"text"`
 	CreatedAt       string `json:"created_at"`
+	Lang            string `json:"lang"`
 	InReplyToUserID string `json:"in_reply_to_user_id"`
+	PublicMetrics   *xTweetPublicMetrics `json:"public_metrics"`
 	ReferencedTweets []struct {
 		Type string `json:"type"`
 		ID   string `json:"id"`
@@ -813,7 +1006,7 @@ func PullXTimeline(ctx context.Context, cfg XTimelinePullConfig, req XTimelinePu
 	if isASCIIDigits(cursor) {
 		q.Set("since_id", cursor)
 	}
-	q.Set("tweet.fields", "created_at,entities,attachments,referenced_tweets,note_tweet,in_reply_to_user_id")
+	q.Set("tweet.fields", "created_at,entities,attachments,referenced_tweets,note_tweet,in_reply_to_user_id,public_metrics,lang")
 	q.Set("expansions", "attachments.media_keys")
 	q.Set("media.fields", "type,url,preview_image_url,alt_text")
 
@@ -1163,6 +1356,12 @@ func toXFleetPullItem(tw xTweet, username string, mediaByKey map[string]xMedia) 
 	}
 	if len(images) > 0 {
 		payload["images"] = images
+	}
+	if lang := strings.TrimSpace(tw.Lang); lang != "" {
+		payload["lang"] = lang
+	}
+	if tw.PublicMetrics != nil {
+		payload["public_metrics"] = tw.PublicMetrics
 	}
 
 	return FleetPullItem{

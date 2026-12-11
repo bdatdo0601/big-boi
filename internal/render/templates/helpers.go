@@ -792,6 +792,82 @@ func ExtractSocialHandle(source, externalURL string) string {
 	return ""
 }
 
+// FormatCompactCount formats engagement counts cleanly (e.g. 42, 1.2K, 2.4M).
+func FormatCompactCount(n int) string {
+	if n < 0 {
+		n = 0
+	}
+	if n < 1000 {
+		return strconv.Itoa(n)
+	}
+	if n < 1_000_000 {
+		val := float64(n) / 1000.0
+		if val >= 10 || n%1000 < 50 {
+			return fmt.Sprintf("%.0fK", val)
+		}
+		return fmt.Sprintf("%.1fK", val)
+	}
+	val := float64(n) / 1_000_000.0
+	if val >= 10 || n%1_000_000 < 50_000 {
+		return fmt.Sprintf("%.0fM", val)
+	}
+	return fmt.Sprintf("%.1fM", val)
+}
+
+// SocialAuthorInfo resolves the author name, @handle, avatar URL, and verified status for a social post.
+func SocialAuthorInfo(p model.Post) (name, handle, avatar string, verified bool) {
+	if p.SocialMeta != nil {
+		name = strings.TrimSpace(p.SocialMeta.AuthorName)
+		if h := strings.TrimPrefix(strings.TrimSpace(p.SocialMeta.AuthorHandle), "@"); h != "" {
+			handle = "@" + h
+		}
+		avatar = strings.TrimSpace(p.SocialMeta.AuthorAvatarURL)
+		verified = p.SocialMeta.Verified
+	}
+	if handle == "" {
+		handle = ExtractSocialHandle(p.Source, p.ExternalURL)
+	}
+	return name, handle, avatar, verified
+}
+
+// SocialMediaAlt returns image alt text for idx when present in SocialMeta, falling back to post title.
+func SocialMediaAlt(rp RenderedPost, idx int) string {
+	if rp.Post.SocialMeta != nil && idx >= 0 && idx < len(rp.Post.SocialMeta.MediaAlts) {
+		if alt := strings.TrimSpace(rp.Post.SocialMeta.MediaAlts[idx]); alt != "" {
+			return alt
+		}
+	}
+	return rp.Post.Title
+}
+
+// SocialLinkDomain extracts a clean domain label for a SocialLinkCard.
+func SocialLinkDomain(card model.SocialLinkCard) string {
+	if d := strings.TrimSpace(card.Domain); d != "" {
+		return d
+	}
+	u, err := url.Parse(strings.TrimSpace(card.URL))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimPrefix(strings.ToLower(u.Host), "www.")
+}
+
+// HasSocialReactionsBar reports whether a social post has synced reactions or metadata to render.
+func HasSocialReactionsBar(p model.Post) bool {
+	if p.SocialMeta == nil {
+		return false
+	}
+	src := strings.ToLower(strings.TrimSpace(p.Source))
+	if src != "x" && src != "twitter" && src != "bluesky" {
+		return false
+	}
+	m := p.SocialMeta
+	if m.SyncedAt != "" {
+		return true
+	}
+	return m.Likes > 0 || m.Reposts > 0 || m.Replies > 0 || m.Quotes > 0 || m.Bookmarks > 0 || m.Views > 0
+}
+
 func siteCSSHref(cfg SiteConfig) string {
 	if cfg.SiteCSSPath != "" {
 		return cfg.SiteCSSPath

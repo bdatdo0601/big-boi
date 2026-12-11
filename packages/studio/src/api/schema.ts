@@ -31,6 +31,47 @@ export const EvidenceItemSchema = z.object({
   date: z.string().optional(),
 });
 
+export const SocialLinkCardSchema = z.object({
+  url: z.string().min(1),
+  title: z.string().optional(),
+  description: z.string().optional(),
+  domain: z.string().optional(),
+  imageUrl: z.string().optional(),
+});
+
+export type SocialLinkCard = z.infer<typeof SocialLinkCardSchema>;
+
+export const SocialQuoteSchema = z.object({
+  authorName: z.string().optional(),
+  authorHandle: z.string().optional(),
+  text: z.string().optional(),
+  url: z.string().optional(),
+  createdAt: z.string().optional(),
+});
+
+export type SocialQuote = z.infer<typeof SocialQuoteSchema>;
+
+export const SocialMetaSchema = z.object({
+  authorName: z.string().optional(),
+  authorHandle: z.string().optional(),
+  authorAvatarUrl: z.string().optional(),
+  verified: z.boolean().optional(),
+  likes: z.number().int().min(0).optional(),
+  reposts: z.number().int().min(0).optional(),
+  replies: z.number().int().min(0).optional(),
+  quotes: z.number().int().min(0).optional(),
+  bookmarks: z.number().int().min(0).optional(),
+  views: z.number().int().min(0).optional(),
+  language: z.string().optional(),
+  edited: z.boolean().optional(),
+  mediaAlts: z.array(z.string()).optional(),
+  linkCard: SocialLinkCardSchema.optional(),
+  quote: SocialQuoteSchema.optional(),
+  syncedAt: z.string().optional(),
+});
+
+export type SocialMeta = z.infer<typeof SocialMetaSchema>;
+
 export const PostFrontmatterSchema = z.object({
   id: z.string().min(1),
   title: z.string().min(1),
@@ -55,6 +96,7 @@ export const PostFrontmatterSchema = z.object({
   mediaAssetKeys: z.array(z.string()).default([]),
   embedStatus: z.string().optional(),
   externalUrl: z.string().optional(),
+  socialMeta: SocialMetaSchema.optional(),
   publishedAt: z.string().optional(),
   updatedAt: z.string().min(1),
   giscusEnabled: z.boolean().default(true),

@@ -1593,11 +1593,16 @@ func NewHandler(cfg Config) http.Handler {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
+		metaReport, mErr := enricher.BackfillSocialMetadata(r.Context(), 0)
+		if mErr != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": mErr.Error()})
+			return
+		}
 		if tsReport.EventsRepaired > 0 {
 			broker.Publish("event.projected", "{}")
 			scheduleLiveEventsSync()
 		}
-		if tsReport.PostsRepaired > 0 || report.Enriched > 0 {
+		if tsReport.PostsRepaired > 0 || report.Enriched > 0 || metaReport.Updated > 0 {
 			broker.Publish("post.updated", "{}")
 			schedulePublish("social.media_backfilled")
 		}
@@ -1608,6 +1613,7 @@ func NewHandler(cfg Config) http.Handler {
 			"failed":         report.Failed,
 			"postsRepaired":  tsReport.PostsRepaired,
 			"eventsRepaired": tsReport.EventsRepaired,
+			"metaUpdated":    metaReport.Updated,
 		})
 	}))
 

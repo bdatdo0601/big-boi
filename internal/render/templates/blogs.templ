@@ -1,8 +1,11 @@
 package templates
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
+
+	"github.com/bdatdo0601/big-boi/internal/model"
 )
 
 templ MediaCarousel(rp RenderedPost, variant string) {
@@ -20,7 +23,7 @@ templ MediaCarousel(rp RenderedPost, variant string) {
 			} else {
 				<img
 					src={ rp.MediaURLs[0] }
-					alt={ rp.Post.Title }
+					alt={ SocialMediaAlt(rp, 0) }
 					loading="lazy"
 					decoding="async"
 					draggable="false"
@@ -52,7 +55,7 @@ templ MediaCarousel(rp RenderedPost, variant string) {
 							} else if idx == 0 {
 								<img
 									src={ mediaURL }
-									alt={ fmt.Sprintf("%s (%d/%d)", rp.Post.Title, idx+1, len(rp.MediaURLs)) }
+									alt={ SocialMediaAlt(rp, idx) }
 									loading="eager"
 									decoding="async"
 									draggable="false"
@@ -61,7 +64,7 @@ templ MediaCarousel(rp RenderedPost, variant string) {
 							} else {
 								<img
 									src={ mediaURL }
-									alt={ fmt.Sprintf("%s (%d/%d)", rp.Post.Title, idx+1, len(rp.MediaURLs)) }
+									alt={ SocialMediaAlt(rp, idx) }
 									loading="lazy"
 									decoding="async"
 									draggable="false"
@@ -212,16 +215,7 @@ templ BlogsPage(posts []RenderedPost, cfg SiteConfig) {
 										<time class="font-medium">{ rp.FormattedDate }</time>
 									</div>
 								} else if socialPlatform(rp.Post.Source) == "bluesky" || socialPlatform(rp.Post.Source) == "x" {
-									<div class="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-										<span class={ "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-semibold " + sourceBadgeClass(rp.Post.Source) }>
-											@BrandIcon(rp.Post.Source, "h-3.5 w-3.5 shrink-0")
-											<span>{ FormatSourceLabel(rp.Post.Source) }</span>
-											if handle := ExtractSocialHandle(rp.Post.Source, rp.Post.ExternalURL); handle != "" {
-												<span class="opacity-75">· { handle }</span>
-											}
-										</span>
-										<time class="font-medium">{ rp.FormattedDate }</time>
-									</div>
+									@SocialAuthorHeader(rp)
 								}
 								if rp.IGShortcode != "" && rp.Post.EmbedStatus != "deactivated" {
 									<div class="mb-3 overflow-hidden rounded-lg border border-border bg-white shadow-sm">
@@ -256,6 +250,44 @@ templ BlogsPage(posts []RenderedPost, cfg SiteConfig) {
 													<span class="rounded-full bg-secondary px-2.5 py-0.5 text-xs font-semibold text-secondary-foreground">{ tag }</span>
 												}
 											</div>
+										}
+									</div>
+								} else if socialPlatform(rp.Post.Source) == "bluesky" || socialPlatform(rp.Post.Source) == "x" {
+									<div class="space-y-3">
+										<a href={ templ.SafeURL(cardHref(rp)) } target="_blank" rel="noreferrer" class="block space-y-2 transition-colors hover:text-primary">
+											if headline, body := socialCardBodyText(rp); headline != "" || body != "" {
+												if headline != "" {
+													<h4 class="break-words text-base font-bold leading-snug text-foreground sm:text-lg [overflow-wrap:anywhere]">{ headline }</h4>
+												}
+												if body != "" {
+													<p class="whitespace-pre-line break-words text-sm leading-relaxed text-foreground/95 [overflow-wrap:anywhere]">
+														{ body }
+													</p>
+												}
+											} else {
+												<h4 class="break-words text-base font-bold leading-snug text-foreground sm:text-lg [overflow-wrap:anywhere]">{ rp.Post.Title }</h4>
+											}
+										</a>
+										if rp.Post.SocialMeta != nil && rp.Post.SocialMeta.LinkCard != nil {
+											@SocialLinkCardView(*rp.Post.SocialMeta.LinkCard)
+										}
+										if rp.Post.SocialMeta != nil && rp.Post.SocialMeta.Quote != nil {
+											@SocialQuoteCardView(*rp.Post.SocialMeta.Quote)
+										}
+										if len(rp.Post.Tags) > 0 {
+											<div class="flex flex-wrap gap-1.5">
+												for _, tag := range rp.Post.Tags {
+													<span class="rounded-full bg-secondary px-2.5 py-0.5 text-xs font-semibold text-secondary-foreground">{ tag }</span>
+												}
+											</div>
+										}
+										if HasSocialReactionsBar(rp.Post) {
+											@SocialReactionsBar(rp.Post, true)
+										} else if actionLabel := cardActionLabel(rp); actionLabel != "" {
+											<a href={ templ.SafeURL(cardHref(rp)) } target="_blank" rel="noreferrer" class="inline-flex items-center gap-1.5 pt-1 text-sm font-bold text-primary hover:underline">
+												<span>{ actionLabel }</span>
+												@UIcon("external-link", "h-3.5 w-3.5 shrink-0")
+											</a>
 										}
 									</div>
 								} else if isExternalCardLink(rp) {
@@ -432,21 +464,25 @@ templ BlogPostPage(rp RenderedPost, cfg SiteConfig) {
 				</div>
 			</div>
 			<header class={ blogDetailHeaderClass(rp) }>
-				<div class="flex flex-wrap items-center gap-2 text-xs font-semibold text-muted-foreground">
-					<span class={ "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 " + sourceBadgeClass(rp.Post.Source) }>
-						@BrandIcon(rp.Post.Source, "h-3.5 w-3.5 shrink-0")
-						<span>{ FormatSourceLabel(rp.Post.Source) }</span>
-						if handle := ExtractSocialHandle(rp.Post.Source, rp.Post.ExternalURL); handle != "" {
-							<span class="opacity-75">· { handle }</span>
+				if socialPlatform(rp.Post.Source) == "bluesky" || socialPlatform(rp.Post.Source) == "x" {
+					@SocialAuthorHeader(rp)
+				} else {
+					<div class="flex flex-wrap items-center gap-2 text-xs font-semibold text-muted-foreground">
+						<span class={ "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 " + sourceBadgeClass(rp.Post.Source) }>
+							@BrandIcon(rp.Post.Source, "h-3.5 w-3.5 shrink-0")
+							<span>{ FormatSourceLabel(rp.Post.Source) }</span>
+							if handle := ExtractSocialHandle(rp.Post.Source, rp.Post.ExternalURL); handle != "" {
+								<span class="opacity-75">· { handle }</span>
+							}
+						</span>
+						if rp.FormattedDate != "" {
+							<span>· { rp.FormattedDate }</span>
 						}
-					</span>
-					if rp.FormattedDate != "" {
-						<span>· { rp.FormattedDate }</span>
-					}
-					if !isInstagramArchivePost(rp) || rp.WordCount > 25 {
-						<span>· { fmt.Sprintf("%d min read · %d words", rp.ReadingTimeMinutes, rp.WordCount) }</span>
-					}
-				</div>
+						if !isInstagramArchivePost(rp) || rp.WordCount > 25 {
+							<span>· { fmt.Sprintf("%d min read · %d words", rp.ReadingTimeMinutes, rp.WordCount) }</span>
+						}
+					</div>
+				}
 				<h1 class="fn-heading break-words text-2xl font-bold leading-tight tracking-tight text-foreground sm:text-4xl [overflow-wrap:anywhere]">{ rp.Post.Title }</h1>
 				if len(rp.Post.Tags) > 0 {
 					<div class="flex flex-wrap gap-2">
@@ -466,6 +502,9 @@ templ BlogPostPage(rp RenderedPost, cfg SiteConfig) {
 						</a>
 					</div>
 				}
+				if HasSocialReactionsBar(rp.Post) {
+					@SocialReactionsBar(rp.Post, false)
+				}
 			</header>
 			if rp.IGShortcode != "" && rp.Post.EmbedStatus != "deactivated" {
 				<div class="mx-auto w-full max-w-[540px] overflow-hidden rounded-lg border border-border bg-white shadow-sm">
@@ -479,6 +518,16 @@ templ BlogPostPage(rp RenderedPost, cfg SiteConfig) {
 			if strings.TrimSpace(rp.HTML) != "" && !(isInstagramArchivePost(rp) && strings.TrimSpace(rp.Post.Body) == strings.TrimSpace(rp.Post.Title)) {
 				<div class="prose-content max-w-none break-words rounded-2xl border border-border/60 bg-popover/80 p-5 shadow-md sm:p-8 [overflow-wrap:anywhere]">
 					@templ.Raw(rp.HTML)
+				</div>
+			}
+			if rp.Post.SocialMeta != nil && (rp.Post.SocialMeta.LinkCard != nil || rp.Post.SocialMeta.Quote != nil) {
+				<div class="space-y-3">
+					if rp.Post.SocialMeta.LinkCard != nil {
+						@SocialLinkCardView(*rp.Post.SocialMeta.LinkCard)
+					}
+					if rp.Post.SocialMeta.Quote != nil {
+						@SocialQuoteCardView(*rp.Post.SocialMeta.Quote)
+					}
 				</div>
 			}
 			if rp.Post.GiscusEnabled {
@@ -662,5 +711,215 @@ func externalActionLabel(rp RenderedPost) string {
 		return "Go to Notion"
 	default:
 		return "View Original"
+	}
+}
+
+func socialCardBodyText(rp RenderedPost) (string, string) {
+	title := strings.TrimSpace(rp.Post.Title)
+	full := strings.TrimSpace(cmp.Or(rp.Post.Body, rp.Post.Summary))
+	if full == "" {
+		return title, ""
+	}
+	normTitle := strings.TrimSuffix(strings.Join(strings.Fields(title), " "), "...")
+	normFull := strings.Join(strings.Fields(full), " ")
+	if full == title || (normTitle != "" && strings.HasPrefix(normFull, normTitle)) {
+		return "", truncateRunesSafe(full, 360)
+	}
+	return title, truncateRunesSafe(full, 240)
+}
+
+func reactionPillClass(kind string, count int) string {
+	if count <= 0 {
+		return "social-reaction-pill"
+	}
+	switch kind {
+	case "like":
+		return "social-reaction-pill social-reaction-pill-like"
+	case "repost":
+		return "social-reaction-pill social-reaction-pill-repost"
+	case "reply":
+		return "social-reaction-pill social-reaction-pill-reply"
+	case "quote":
+		return "social-reaction-pill social-reaction-pill-quote"
+	case "bookmark":
+		return "social-reaction-pill social-reaction-pill-bookmark"
+	default:
+		return "social-reaction-pill"
+	}
+}
+
+templ SocialAuthorHeader(rp RenderedPost) {
+	if name, handle, avatar, verified := SocialAuthorInfo(rp.Post); name != "" || avatar != "" {
+		<div class="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+			<div class="flex min-w-0 items-center gap-2">
+				if avatar != "" {
+					<img
+						src={ avatar }
+						alt={ cmp.Or(name, handle, FormatSourceLabel(rp.Post.Source)) }
+						loading="lazy"
+						decoding="async"
+						referrerpolicy="no-referrer"
+						class="h-8 w-8 shrink-0 rounded-full border border-border/70 object-cover"
+					/>
+				}
+				<div class="min-w-0 leading-tight">
+					if name != "" {
+						<div class="flex items-center gap-1">
+							<span class="truncate font-bold text-foreground">{ name }</span>
+							if verified {
+								<span class="inline-flex shrink-0 text-primary" title="Verified">
+									@UIcon("badge-check", "h-3.5 w-3.5")
+								</span>
+							}
+						</div>
+					}
+					if handle != "" {
+						<p class="truncate text-[11px] text-muted-foreground">{ handle }</p>
+					}
+				</div>
+			</div>
+			<div class="flex shrink-0 items-center gap-1.5">
+				<span class={ "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-semibold " + sourceBadgeClass(rp.Post.Source) }>
+					@BrandIcon(rp.Post.Source, "h-3 w-3 shrink-0")
+					<span>{ FormatSourceLabel(rp.Post.Source) }</span>
+				</span>
+				if rp.Post.SocialMeta != nil && rp.Post.SocialMeta.Edited {
+					<span class="rounded border border-border/70 px-1.5 py-0.5 text-[10px] font-semibold">Edited</span>
+				}
+				if rp.FormattedDate != "" {
+					<time class="font-medium">{ rp.FormattedDate }</time>
+				}
+			</div>
+		</div>
+	} else {
+		<div class="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+			<span class={ "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-semibold " + sourceBadgeClass(rp.Post.Source) }>
+				@BrandIcon(rp.Post.Source, "h-3.5 w-3.5 shrink-0")
+				<span>{ FormatSourceLabel(rp.Post.Source) }</span>
+				if handle != "" {
+					<span class="opacity-75">· { handle }</span>
+				}
+			</span>
+			if rp.FormattedDate != "" {
+				<time class="font-medium">{ rp.FormattedDate }</time>
+			}
+		</div>
+	}
+}
+
+templ SocialLinkCardView(card model.SocialLinkCard) {
+	<a href={ templ.SafeURL(card.URL) } target="_blank" rel="noreferrer" class="social-link-card">
+		if card.ImageURL != "" {
+			<img
+				src={ card.ImageURL }
+				alt={ cmp.Or(card.Title, SocialLinkDomain(card), "Link preview") }
+				loading="lazy"
+				decoding="async"
+				referrerpolicy="no-referrer"
+				class="max-h-44 w-full border-b border-border/60 object-cover"
+			/>
+		}
+		<div class="space-y-1 p-3">
+			if domain := SocialLinkDomain(card); domain != "" {
+				<div class="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground">
+					@UIcon("globe", "h-3 w-3 shrink-0")
+					<span class="truncate">{ domain }</span>
+				</div>
+			}
+			if card.Title != "" {
+				<p class="line-clamp-2 text-xs font-bold leading-snug text-foreground sm:text-sm">{ card.Title }</p>
+			}
+			if card.Description != "" {
+				<p class="line-clamp-2 text-xs leading-relaxed text-muted-foreground">{ card.Description }</p>
+			}
+		</div>
+	</a>
+}
+
+templ SocialQuoteCardView(q model.SocialQuote) {
+	if q.URL != "" {
+		<a href={ templ.SafeURL(q.URL) } target="_blank" rel="noreferrer" class="social-quote-card">
+			@socialQuoteBody(q)
+		</a>
+	} else {
+		<div class="social-quote-card">
+			@socialQuoteBody(q)
+		</div>
+	}
+}
+
+templ socialQuoteBody(q model.SocialQuote) {
+	<div class="space-y-1.5">
+		<div class="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+			@UIcon("quote", "h-3 w-3 shrink-0 text-primary")
+			if q.AuthorName != "" {
+				<span class="font-bold text-foreground">{ q.AuthorName }</span>
+			}
+			if q.AuthorHandle != "" {
+				<span>{ "@" + strings.TrimPrefix(q.AuthorHandle, "@") }</span>
+			}
+			if q.CreatedAt != "" {
+				<span>· { FormatReadableDate(q.CreatedAt) }</span>
+			}
+		</div>
+		if q.Text != "" {
+			<p class="line-clamp-4 whitespace-pre-line break-words text-xs leading-relaxed text-foreground/90 [overflow-wrap:anywhere]">{ q.Text }</p>
+		}
+	</div>
+}
+
+templ SocialReactionsBar(p model.Post, showActionLink bool) {
+	if m := p.SocialMeta; m != nil {
+		<div class="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-2.5 text-xs">
+			<div class="flex flex-wrap items-center gap-1.5">
+				if m.Replies > 0 || m.SyncedAt != "" {
+					<span class={ reactionPillClass("reply", m.Replies) } title="Replies">
+						@UIcon("message-circle", "h-3 w-3 shrink-0")
+						<span>{ FormatCompactCount(m.Replies) }</span>
+					</span>
+				}
+				if m.Reposts > 0 || (socialPlatform(p.Source) == "bluesky" && m.SyncedAt != "") {
+					<span class={ reactionPillClass("repost", m.Reposts) } title="Reposts">
+						@UIcon("repeat", "h-3 w-3 shrink-0")
+						<span>{ FormatCompactCount(m.Reposts) }</span>
+					</span>
+				}
+				if m.Likes > 0 || m.SyncedAt != "" {
+					<span class={ reactionPillClass("like", m.Likes) } title="Likes">
+						@UIcon("heart", "h-3 w-3 shrink-0")
+						<span>{ FormatCompactCount(m.Likes) }</span>
+					</span>
+				}
+				if m.Quotes > 0 {
+					<span class={ reactionPillClass("quote", m.Quotes) } title="Quotes">
+						@UIcon("quote", "h-3 w-3 shrink-0")
+						<span>{ FormatCompactCount(m.Quotes) }</span>
+					</span>
+				}
+				if m.Bookmarks > 0 {
+					<span class={ reactionPillClass("bookmark", m.Bookmarks) } title="Bookmarks">
+						@UIcon("bookmark", "h-3 w-3 shrink-0")
+						<span>{ FormatCompactCount(m.Bookmarks) }</span>
+					</span>
+				}
+				if m.Views > 0 {
+					<span class={ reactionPillClass("views", m.Views) } title="Views">
+						@UIcon("eye", "h-3 w-3 shrink-0")
+						<span>{ FormatCompactCount(m.Views) }</span>
+					</span>
+				}
+			</div>
+			<div class="flex items-center gap-2">
+				if m.Language != "" {
+					<span class="rounded border border-border/60 bg-background/60 px-1.5 py-0.5 text-[10px] font-bold uppercase text-muted-foreground">{ m.Language }</span>
+				}
+				if showActionLink && p.ExternalURL != "" {
+					<a href={ templ.SafeURL(p.ExternalURL) } target="_blank" rel="noreferrer" class="inline-flex items-center gap-1 font-bold text-primary hover:underline">
+						<span>{ externalActionLabel(RenderedPost{Post: p}) }</span>
+						@UIcon("external-link", "h-3 w-3 shrink-0")
+					</a>
+				}
+			</div>
+		</div>
 	}
 }

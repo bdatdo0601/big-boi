@@ -258,6 +258,24 @@ export async function deletePost(id: string): Promise<void> {
   );
 }
 
+export const SocialMediaSyncReportSchema = z.object({
+  checked: z.number().int().min(0),
+  enriched: z.number().int().min(0),
+  noMedia: z.number().int().min(0),
+  failed: z.number().int().min(0),
+  postsRepaired: z.number().int().min(0).optional(),
+  eventsRepaired: z.number().int().min(0).optional(),
+  metaUpdated: z.number().int().min(0).optional(),
+});
+
+export type SocialMediaSyncReport = z.infer<typeof SocialMediaSyncReportSchema>;
+
+export async function syncSocialMedia(): Promise<SocialMediaSyncReport> {
+  return fetchJson("/api/posts/sync-social-media", SocialMediaSyncReportSchema, {
+    method: "POST",
+  });
+}
+
 export async function syncObsidianVault(options?: {
   readonly retryMissingPosters?: boolean;
 }): Promise<ObsidianSyncResult> {

@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"image"
@@ -11,6 +12,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"reflect"
 	"strings"
 	"time"
 
@@ -41,13 +43,24 @@ type SocialMediaBackfillReport struct {
 	Failed   int `json:"failed"`
 }
 
-// IsSocialMediaEnrichable reports whether post is an eligible Bluesky/X post needing media lookup.
-func IsSocialMediaEnrichable(post model.Post) bool {
+// SocialMetadataBackfillReport summarizes one BackfillSocialMetadata pass.
+type SocialMetadataBackfillReport struct {
+	Checked int `json:"checked"`
+	Updated int `json:"updated"`
+	Failed  int `json:"failed"`
+}
+
+func isSocialMediaPost(post model.Post) bool {
 	src := strings.ToLower(strings.TrimSpace(post.Source))
 	if src != "bluesky" && src != "x" && src != "twitter" {
 		return false
 	}
-	if strings.TrimSpace(post.ExternalURL) == "" {
+	return strings.TrimSpace(post.ExternalURL) != ""
+}
+
+// IsSocialMediaEnrichable reports whether post is an eligible Bluesky/X post needing media lookup.
+func IsSocialMediaEnrichable(post model.Post) bool {
+	if !isSocialMediaPost(post) {
 		return false
 	}
 	if len(post.MediaAssetKeys) > 0 {
@@ -56,36 +69,92 @@ func IsSocialMediaEnrichable(post model.Post) bool {
 	return post.EmbedStatus != "resolved" && post.EmbedStatus != "no_media"
 }
 
-// PopulatePostMedia fetches remote Bluesky/X image URLs for post, mirrors them as artifacts when possible,
-// and updates post fields in memory. It returns true if post was modified.
+func (e *SocialMediaEnricher) fetchSocialDetails(ctx context.Context, post model.Post) ([]string, *model.SocialMeta, error) {
+	client := e.client()
+	switch strings.ToLower(strings.TrimSpace(post.Source)) {
+	case "bluesky":
+		details, err := FetchBlueskyPostDetails(ctx, BlueskyPullConfig{
+			BaseURL:    e.BlueskyBaseURL,
+			HTTPClient: client,
+		}, post.ExternalURL)
+		if err != nil || details == nil {
+			return nil, nil, err
+		}
+		return details.ImageURLs, details.Meta, nil
+	case "x", "twitter":
+		details, err := FetchXPostDetails(ctx, XPullConfig{
+			BaseURL:    e.XBaseURL,
+			HTTPClient: client,
+		}, post.ExternalURL)
+		if err != nil || details == nil {
+			return nil, nil, err
+		}
+		return details.ImageURLs, details.Meta, nil
+	default:
+		return nil, nil, nil
+	}
+}
+
+func mergeSocialMeta(existing, incoming *model.SocialMeta) *model.SocialMeta {
+	if incoming == nil {
+		return existing
+	}
+	if existing == nil {
+		cp := *incoming
+		return &cp
+	}
+	merged := *incoming
+	merged.AuthorName = cmp.Or(incoming.AuthorName, existing.AuthorName)
+	merged.AuthorHandle = cmp.Or(incoming.AuthorHandle, existing.AuthorHandle)
+	merged.AuthorAvatarURL = cmp.Or(incoming.AuthorAvatarURL, existing.AuthorAvatarURL)
+	merged.Verified = incoming.Verified || existing.Verified
+	merged.Language = cmp.Or(incoming.Language, existing.Language)
+	merged.Edited = incoming.Edited || existing.Edited
+	if len(merged.MediaAlts) == 0 && len(existing.MediaAlts) > 0 {
+		merged.MediaAlts = append([]string(nil), existing.MediaAlts...)
+	}
+	if merged.LinkCard == nil && existing.LinkCard != nil {
+		cardCopy := *existing.LinkCard
+		merged.LinkCard = &cardCopy
+	}
+	if merged.Quote == nil && existing.Quote != nil {
+		quoteCopy := *existing.Quote
+		merged.Quote = &quoteCopy
+	}
+	return &merged
+}
+
+func socialMetaContentEqual(a, b *model.SocialMeta) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	ac := *a
+	bc := *b
+	ac.SyncedAt = ""
+	bc.SyncedAt = ""
+	return reflect.DeepEqual(ac, bc)
+}
+
+// PopulatePostMedia fetches remote Bluesky/X image URLs and social metadata for post, mirrors images
+// as artifacts when possible, and updates post fields in memory. It returns true if post was modified.
 func (e *SocialMediaEnricher) PopulatePostMedia(ctx context.Context, post *model.Post) (bool, error) {
 	if e == nil || post == nil || !IsSocialMediaEnrichable(*post) {
 		return false, nil
 	}
 
-	client := e.client()
-	var (
-		imageURLs []string
-		err       error
-	)
-	switch strings.ToLower(strings.TrimSpace(post.Source)) {
-	case "bluesky":
-		imageURLs, err = FetchBlueskyPostImages(ctx, BlueskyPullConfig{
-			BaseURL:    e.BlueskyBaseURL,
-			HTTPClient: client,
-		}, post.ExternalURL)
-	case "x", "twitter":
-		imageURLs, err = FetchXPostImages(ctx, XPullConfig{
-			BaseURL:    e.XBaseURL,
-			HTTPClient: client,
-		}, post.ExternalURL)
-	}
+	imageURLs, meta, err := e.fetchSocialDetails(ctx, *post)
 	if err != nil {
 		return false, err
+	}
+	if meta != nil {
+		post.SocialMeta = mergeSocialMeta(post.SocialMeta, meta)
 	}
 
 	if len(imageURLs) == 0 {
 		post.EmbedStatus = "no_media"
+		if meta != nil {
+			post.HasUnpublishedChanges = true
+		}
 		return true, nil
 	}
 
@@ -174,6 +243,59 @@ func (e *SocialMediaEnricher) BackfillSocialPostMedia(ctx context.Context) (Soci
 		} else if updated.EmbedStatus == "no_media" {
 			report.NoMedia++
 		}
+	}
+	return report, nil
+}
+
+// BackfillSocialMetadata refreshes reactions, author details, link cards, and quotes for Bluesky/X posts.
+// When minAge > 0, posts synced more recently than minAge are skipped.
+func (e *SocialMediaEnricher) BackfillSocialMetadata(ctx context.Context, minAge time.Duration) (SocialMetadataBackfillReport, error) {
+	var report SocialMetadataBackfillReport
+	if e == nil || e.Repo == nil {
+		return report, nil
+	}
+	posts, err := e.Repo.ListPosts(ctx, false)
+	if err != nil {
+		return report, err
+	}
+	now := time.Now().UTC()
+	for _, p := range posts {
+		if ctx.Err() != nil {
+			return report, ctx.Err()
+		}
+		if !isSocialMediaPost(p) {
+			continue
+		}
+		if minAge > 0 && p.SocialMeta != nil && strings.TrimSpace(p.SocialMeta.SyncedAt) != "" {
+			if syncedAt, sErr := time.Parse(time.RFC3339, strings.TrimSpace(p.SocialMeta.SyncedAt)); sErr == nil {
+				if now.Sub(syncedAt.UTC()) < minAge {
+					continue
+				}
+			}
+		}
+		report.Checked++
+		_, incomingMeta, err := e.fetchSocialDetails(ctx, p)
+		if err != nil {
+			report.Failed++
+			log.Printf("social metadata backfill warning (post=%s source=%s): %v", p.ID, p.Source, err)
+			continue
+		}
+		if incomingMeta == nil {
+			continue
+		}
+		merged := mergeSocialMeta(p.SocialMeta, incomingMeta)
+		if p.SocialMeta != nil && socialMetaContentEqual(p.SocialMeta, merged) {
+			continue
+		}
+		p.SocialMeta = merged
+		p.UpdatedAt = now.Format(time.RFC3339)
+		p.HasUnpublishedChanges = true
+		if _, uErr := e.Repo.UpsertPost(ctx, p); uErr != nil {
+			report.Failed++
+			log.Printf("social metadata save warning (post=%s source=%s): %v", p.ID, p.Source, uErr)
+			continue
+		}
+		report.Updated++
 	}
 	return report, nil
 }

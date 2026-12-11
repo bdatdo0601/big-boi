@@ -1,29 +1,68 @@
 // Package model defines domain types, public projections, and Studio DTOs for Big Boi.
 package model
 
+// SocialLinkCard stores an embedded external link preview card from X or Bluesky.
+type SocialLinkCard struct {
+	URL         string `json:"url"`
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+	Domain      string `json:"domain,omitempty"`
+	ImageURL    string `json:"imageUrl,omitempty"`
+}
+
+// SocialQuote stores an embedded quoted post/tweet from X or Bluesky.
+type SocialQuote struct {
+	AuthorName   string `json:"authorName,omitempty"`
+	AuthorHandle string `json:"authorHandle,omitempty"`
+	Text         string `json:"text,omitempty"`
+	URL          string `json:"url,omitempty"`
+	CreatedAt    string `json:"createdAt,omitempty"`
+}
+
+// SocialMeta stores engagement reactions and rich platform details fetched from X or Bluesky.
+type SocialMeta struct {
+	AuthorName      string          `json:"authorName,omitempty"`
+	AuthorHandle    string          `json:"authorHandle,omitempty"`
+	AuthorAvatarURL string          `json:"authorAvatarUrl,omitempty"`
+	Verified        bool            `json:"verified,omitempty"`
+	Likes           int             `json:"likes,omitempty"`
+	Reposts         int             `json:"reposts,omitempty"`
+	Replies         int             `json:"replies,omitempty"`
+	Quotes          int             `json:"quotes,omitempty"`
+	Bookmarks       int             `json:"bookmarks,omitempty"`
+	Views           int             `json:"views,omitempty"`
+	Language        string          `json:"language,omitempty"`
+	Edited          bool            `json:"edited,omitempty"`
+	MediaAlts       []string        `json:"mediaAlts,omitempty"`
+	LinkCard        *SocialLinkCard `json:"linkCard,omitempty"`
+	Quote           *SocialQuote    `json:"quote,omitempty"`
+	SyncedAt        string          `json:"syncedAt,omitempty"`
+}
+
 // Post is stored in the Fleet Plugin Store "posts" collection.
 type Post struct {
-	ID                    string   `json:"id"`
-	Slug                  string   `json:"slug"`
-	Title                 string   `json:"title"`
-	Kind                  string   `json:"kind"`
-	Source                string   `json:"source"`
-	Status                string   `json:"status"`
-	Published             bool     `json:"published"`
-	Summary               string   `json:"summary,omitempty"`
-	Tags                  []string `json:"tags,omitempty"`
-	Body                  string   `json:"body"`
-	CoverAssetKey         string   `json:"coverAssetKey,omitempty"`
-	MediaAssetKeys        []string `json:"mediaAssetKeys,omitempty"`
-	EmbedStatus           string   `json:"embedStatus,omitempty"`
-	ExternalURL           string   `json:"externalUrl,omitempty"`
-	PublishedAt           string   `json:"publishedAt,omitempty"`
-	UpdatedAt             string   `json:"updatedAt"`
-	GiscusEnabled         bool     `json:"giscusEnabled"`
-	SourceFilePath        string   `json:"sourceFilePath,omitempty"`
-	SourceEventID         string   `json:"sourceEventId,omitempty"`
-	ContentHash           string   `json:"contentHash,omitempty"`
-	HasUnpublishedChanges bool     `json:"hasUnpublishedChanges"`
+	ID                    string      `json:"id"`
+	Slug                  string      `json:"slug"`
+	Title                 string      `json:"title"`
+	Kind                  string      `json:"kind"`
+	Source                string      `json:"source"`
+	Status                string      `json:"status"`
+	Published             bool        `json:"published"`
+	Summary               string      `json:"summary,omitempty"`
+	Tags                  []string    `json:"tags,omitempty"`
+	Body                  string      `json:"body"`
+	CoverAssetKey         string      `json:"coverAssetKey,omitempty"`
+	MediaAssetKeys        []string    `json:"mediaAssetKeys,omitempty"`
+	EmbedStatus           string      `json:"embedStatus,omitempty"`
+	ExternalURL           string      `json:"externalUrl,omitempty"`
+	SocialMeta            *SocialMeta `json:"socialMeta,omitempty"`
+	PublishedAt           string      `json:"publishedAt,omitempty"`
+	UpdatedAt             string      `json:"updatedAt"`
+	GiscusEnabled         bool        `json:"giscusEnabled"`
+	SourceFilePath        string      `json:"sourceFilePath,omitempty"`
+	SourceEventID         string      `json:"sourceEventId,omitempty"`
+	ContentHash           string      `json:"contentHash,omitempty"`
+	HasUnpublishedChanges bool        `json:"hasUnpublishedChanges"`
 }
 
 // Doc is stored in the Fleet Plugin Store "docs" collection.

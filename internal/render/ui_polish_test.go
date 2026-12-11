@@ -499,3 +499,143 @@ func TestExperienceCardAndCollapsibleSearchLayouts(t *testing.T) {
 		}
 	}
 }
+
+func TestSocialReactionsLinkCardsAndQuotesRendering(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	if err := store.SeedLocalStoreIfEmpty(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, p := range []model.Post{
+		{
+			ID:          "p-x-rich",
+			Slug:        "x-rich-post",
+			Title:       "Rich X thought...",
+			Kind:        "thought",
+			Source:      "x",
+			Status:      "published",
+			Published:   true,
+			Summary:     "Rich X thought with reactions, link preview, and quote.",
+			Body:        "Rich X thought with reactions, link preview, and quote.",
+			ExternalURL: "https://x.com/sampleuser/status/1885594574334103911",
+			SocialMeta: &model.SocialMeta{
+				AuthorName:      "Sample User",
+				AuthorHandle:    "sampleuser",
+				AuthorAvatarURL: "https://example.com/avatar-x.jpg",
+				Verified:        true,
+				Likes:           1250,
+				Reposts:         42,
+				Replies:         7,
+				Quotes:          3,
+				Bookmarks:       15,
+				Views:           48200,
+				Language:        "en",
+				Edited:          true,
+				LinkCard: &model.SocialLinkCard{
+					URL:         "https://example.com/launch",
+					Title:       "Example Launch Post",
+					Description: "Shipping deterministic builds",
+					Domain:      "example.com",
+				},
+				Quote: &model.SocialQuote{
+					AuthorName:   "Quoted Author",
+					AuthorHandle: "quoteduser",
+					Text:         "Great release notes!",
+					URL:          "https://x.com/quoteduser/status/1700000000000000001",
+					CreatedAt:    "2025-01-31T12:00:00Z",
+				},
+				SyncedAt: "2026-12-11T15:00:00Z",
+			},
+			PublishedAt: "2025-02-01T07:42:33Z",
+			UpdatedAt:   "2026-12-11T15:00:00Z",
+		},
+		{
+			ID:          "p-bsky-rich",
+			Slug:        "bsky-rich-post",
+			Title:       "Rich Bluesky post",
+			Kind:        "thought",
+			Source:      "bluesky",
+			Status:      "published",
+			Published:   true,
+			Summary:     "Rich Bluesky post with reactions",
+			Body:        "Rich Bluesky post with reactions",
+			ExternalURL: "https://bsky.app/profile/sampleuser.bsky.social/post/3n4ehxoojus26",
+			SocialMeta: &model.SocialMeta{
+				AuthorName:   "Sample User",
+				AuthorHandle: "sampleuser.bsky.social",
+				Likes:        19,
+				Reposts:      4,
+				Replies:      2,
+				SyncedAt:     "2026-12-11T15:00:00Z",
+			},
+			PublishedAt: "2026-12-11T03:42:30Z",
+			UpdatedAt:   "2026-12-11T15:00:00Z",
+		},
+	} {
+		if _, err := repo.UpsertPost(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	outDir := filepath.Join(t.TempDir(), "out")
+	if _, err := NewBuilder(repo).Build(ctx, BuildOptions{
+		OutDir: outDir,
+		Config: templates.SiteConfig{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	blogsBytes, err := os.ReadFile(filepath.Join(outDir, "blogs", "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	blogsHTML := string(blogsBytes)
+	for _, want := range []string{
+		"Sample User",
+		"@sampleuser",
+		"@sampleuser.bsky.social",
+		"social-reaction-pill-like",
+		"social-reaction-pill-repost",
+		"social-reaction-pill-reply",
+		"social-reaction-pill-quote",
+		"social-reaction-pill-bookmark",
+		"1.2K",
+		"48K",
+		"social-link-card",
+		"Example Launch Post",
+		"example.com",
+		"social-quote-card",
+		"Quoted Author",
+		"@quoteduser",
+		"Great release notes!",
+		"Edited",
+		"View on X",
+		"View on Bluesky",
+	} {
+		if !strings.Contains(blogsHTML, want) {
+			t.Fatalf("blogs/index.html missing %q", want)
+		}
+	}
+
+	detailBytes, err := os.ReadFile(filepath.Join(outDir, "blogs", "x-rich-post", "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	detailHTML := string(detailBytes)
+	for _, want := range []string{
+		"social-detail-x",
+		"social-reaction-pill-like",
+		"Example Launch Post",
+		"Great release notes!",
+	} {
+		if !strings.Contains(detailHTML, want) {
+			t.Fatalf("blogs/x-rich-post/index.html missing %q", want)
+		}
+	}
+}

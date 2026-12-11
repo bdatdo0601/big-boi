@@ -944,6 +944,109 @@ html.is-animating .transition-fade {
   border-color: rgba(231, 233, 234, 0.28);
 }
 
+.social-reaction-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  border-radius: 9999px;
+  border: 1px solid var(--border);
+  background-color: color-mix(in srgb, var(--surface-alt) 85%, transparent);
+  padding: 0.15rem 0.5rem;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.social-reaction-pill-like {
+  color: #e11d48;
+  border-color: rgba(225, 29, 72, 0.28);
+  background-color: rgba(225, 29, 72, 0.08);
+}
+
+.dark .social-reaction-pill-like {
+  color: #fb7185;
+  border-color: rgba(251, 113, 133, 0.32);
+  background-color: rgba(251, 113, 133, 0.12);
+}
+
+.social-reaction-pill-repost {
+  color: #059669;
+  border-color: rgba(5, 150, 105, 0.28);
+  background-color: rgba(5, 150, 105, 0.08);
+}
+
+.dark .social-reaction-pill-repost {
+  color: #34d399;
+  border-color: rgba(52, 211, 153, 0.32);
+  background-color: rgba(52, 211, 153, 0.12);
+}
+
+.social-reaction-pill-reply {
+  color: #0284c7;
+  border-color: rgba(2, 132, 199, 0.28);
+  background-color: rgba(2, 132, 199, 0.08);
+}
+
+.dark .social-reaction-pill-reply {
+  color: #38bdf8;
+  border-color: rgba(56, 189, 248, 0.32);
+  background-color: rgba(56, 189, 248, 0.12);
+}
+
+.social-reaction-pill-quote {
+  color: #7c3aed;
+  border-color: rgba(124, 58, 237, 0.28);
+  background-color: rgba(124, 58, 237, 0.08);
+}
+
+.dark .social-reaction-pill-quote {
+  color: #a78bfa;
+  border-color: rgba(167, 139, 250, 0.32);
+  background-color: rgba(167, 139, 250, 0.12);
+}
+
+.social-reaction-pill-bookmark {
+  color: #d97706;
+  border-color: rgba(217, 119, 6, 0.28);
+  background-color: rgba(217, 119, 6, 0.08);
+}
+
+.dark .social-reaction-pill-bookmark {
+  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.32);
+  background-color: rgba(251, 191, 36, 0.12);
+}
+
+.social-link-card {
+  display: block;
+  overflow: hidden;
+  border-radius: 0.75rem;
+  border: 1px solid var(--border);
+  background-color: color-mix(in srgb, var(--surface-alt) 85%, transparent);
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease;
+}
+
+.social-link-card:hover {
+  border-color: var(--accent);
+}
+
+.social-quote-card {
+  display: block;
+  border-radius: 0.75rem;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  background-color: color-mix(in srgb, var(--surface-alt) 75%, transparent);
+  padding: 0.65rem 0.8rem;
+  transition: border-color 150ms ease;
+}
+
+.social-quote-card:hover {
+  border-color: var(--accent);
+}
+
 @media print {
   @page {
     size: letter portrait;

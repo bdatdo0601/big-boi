@@ -39,6 +39,52 @@
     },
     "embedStatus": { "type": "string" },
     "externalUrl": { "type": "string", "minLength": 1 },
+    "socialMeta": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "authorName": { "type": "string" },
+        "authorHandle": { "type": "string" },
+        "authorAvatarUrl": { "type": "string" },
+        "verified": { "type": "boolean" },
+        "likes": { "type": "integer", "minimum": 0 },
+        "reposts": { "type": "integer", "minimum": 0 },
+        "replies": { "type": "integer", "minimum": 0 },
+        "quotes": { "type": "integer", "minimum": 0 },
+        "bookmarks": { "type": "integer", "minimum": 0 },
+        "views": { "type": "integer", "minimum": 0 },
+        "language": { "type": "string" },
+        "edited": { "type": "boolean" },
+        "mediaAlts": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "linkCard": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["url"],
+          "properties": {
+            "url": { "type": "string", "minLength": 1 },
+            "title": { "type": "string" },
+            "description": { "type": "string" },
+            "domain": { "type": "string" },
+            "imageUrl": { "type": "string" }
+          }
+        },
+        "quote": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "authorName": { "type": "string" },
+            "authorHandle": { "type": "string" },
+            "text": { "type": "string" },
+            "url": { "type": "string" },
+            "createdAt": { "type": "string" }
+          }
+        },
+        "syncedAt": { "type": "string" }
+      }
+    },
     "publishedAt": { "type": "string", "minLength": 1 },
     "updatedAt": { "type": "string", "minLength": 1 },
     "giscusEnabled": { "type": "boolean" },

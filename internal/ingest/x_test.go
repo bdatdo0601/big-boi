@@ -498,3 +498,86 @@ func TestDecodeXSnowflakeTimestamp(t *testing.T) {
 		}
 	}
 }
+
+func TestFetchXPostDetailsRichMetadata(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/tweet-result" {
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"__typename": "Tweet",
+			"favorite_count": 42,
+			"conversation_count": 5,
+			"retweet_count": 7,
+			"quote_count": 3,
+			"bookmark_count": 11,
+			"views": {"count": "12500"},
+			"lang": "en",
+			"isEdited": true,
+			"user": {
+				"name": "Sample User",
+				"screen_name": "sampleuser",
+				"profile_image_url_https": "https://pbs.twimg.com/profile_images/sample/avatar.jpg",
+				"verified": false,
+				"is_blue_verified": true
+			},
+			"mediaDetails": [
+				{
+					"type": "photo",
+					"media_url_https": "https://pbs.twimg.com/media/sample1.jpg",
+					"ext_alt_text": "Terminal screenshot showing build pass"
+				}
+			],
+			"card": {
+				"name": "summary_large_image",
+				"url": "https://t.co/short",
+				"binding_values": {
+					"card_url": {"type": "STRING", "string_value": "https://example.com/posts/release"},
+					"title": {"type": "STRING", "string_value": "Example Release Notes"},
+					"description": {"type": "STRING", "string_value": "Fast incremental static builds"},
+					"domain": {"type": "STRING", "string_value": "example.com"},
+					"summary_photo_image_large": {"type": "IMAGE", "image_value": {"url": "https://example.com/og.png"}}
+				}
+			},
+			"quoted_tweet": {
+				"id_str": "1700000000000000001",
+				"text": "Quoted insight &amp; details",
+				"created_at": "2024-09-01T10:00:00.000Z",
+				"user": {"name": "Quote Author", "screen_name": "quoteauthor"}
+			}
+		}`))
+	}))
+	defer srv.Close()
+
+	details, err := FetchXPostDetails(
+		context.Background(),
+		XPullConfig{BaseURL: srv.URL, HTTPClient: srv.Client()},
+		"https://x.com/sampleuser/status/1885594574334103911",
+	)
+	if err != nil {
+		t.Fatalf("FetchXPostDetails failed: %v", err)
+	}
+	if details == nil || len(details.ImageURLs) != 1 || details.ImageURLs[0] != "https://pbs.twimg.com/media/sample1.jpg" {
+		t.Fatalf("unexpected ImageURLs: %+v", details)
+	}
+	m := details.Meta
+	if m == nil {
+		t.Fatalf("expected non-nil Meta")
+	}
+	if m.AuthorName != "Sample User" || m.AuthorHandle != "sampleuser" || !m.Verified || !m.Edited || m.Language != "en" {
+		t.Fatalf("unexpected author/flags meta: %+v", m)
+	}
+	if m.Likes != 42 || m.Replies != 5 || m.Reposts != 7 || m.Quotes != 3 || m.Bookmarks != 11 || m.Views != 12500 {
+		t.Fatalf("unexpected reaction counts: %+v", m)
+	}
+	if len(m.MediaAlts) != 1 || m.MediaAlts[0] != "Terminal screenshot showing build pass" {
+		t.Fatalf("unexpected mediaAlts: %+v", m.MediaAlts)
+	}
+	if m.LinkCard == nil || m.LinkCard.Title != "Example Release Notes" || m.LinkCard.Domain != "example.com" || m.LinkCard.ImageURL != "https://example.com/og.png" {
+		t.Fatalf("unexpected linkCard: %+v", m.LinkCard)
+	}
+	if m.Quote == nil || m.Quote.AuthorHandle != "quoteauthor" || m.Quote.Text != "Quoted insight & details" || m.Quote.URL != "https://x.com/quoteauthor/status/1700000000000000001" {
+		t.Fatalf("unexpected quote: %+v", m.Quote)
+	}
+}

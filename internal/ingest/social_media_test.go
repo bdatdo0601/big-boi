@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bdatdo0601/big-boi/internal/media"
 	"github.com/bdatdo0601/big-boi/internal/model"
@@ -308,5 +309,99 @@ func TestResolveAndRepairSocialTimestamps(t *testing.T) {
 	rep2, err := RepairSocialTimestamps(ctx, repo)
 	if err != nil || rep2.PostsRepaired != 0 || rep2.EventsRepaired != 0 {
 		t.Fatalf("expected idempotent repair #2 (0/0), got %+v err=%v", rep2, err)
+	}
+}
+
+func TestBackfillSocialMetadataAndSkipUnchanged(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/x/tweet-result":
+			_, _ = w.Write([]byte(`{
+				"__typename": "Tweet",
+				"favorite_count": 15,
+				"conversation_count": 2,
+				"retweet_count": 3,
+				"lang": "en",
+				"user": {"name": "Sample User", "screen_name": "sampleuser"}
+			}`))
+		case "/bsky/xrpc/app.bsky.feed.getPostThread":
+			_, _ = w.Write([]byte(`{
+				"thread": {
+					"post": {
+						"likeCount": 8,
+						"repostCount": 1,
+						"author": {"handle": "sampleuser.bsky.social", "displayName": "Sample User"}
+					}
+				}
+			}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	// Already media-resolved posts should still get SocialMeta backfilled.
+	for _, p := range []model.Post{
+		{
+			ID: "p-x-meta", Slug: "x-meta", Title: "X Meta", Kind: "thought", Source: "x",
+			Status: "published", Published: true, Body: "X Meta", EmbedStatus: "no_media",
+			ExternalURL: "https://x.com/sampleuser/status/1885594574334103911",
+			PublishedAt: "2025-02-01T07:42:33Z", UpdatedAt: "2025-02-01T07:42:33Z",
+		},
+		{
+			ID: "p-bsky-meta", Slug: "bsky-meta", Title: "Bsky Meta", Kind: "thought", Source: "bluesky",
+			Status: "published", Published: true, Body: "Bsky Meta", EmbedStatus: "no_media",
+			ExternalURL: "https://bsky.app/profile/sampleuser.bsky.social/post/3n4ehxoojus26",
+			PublishedAt: "2026-12-11T03:42:30Z", UpdatedAt: "2026-12-11T03:42:30Z",
+		},
+	} {
+		if _, err := repo.UpsertPost(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	enricher := &SocialMediaEnricher{
+		Repo:           repo,
+		HTTPClient:     srv.Client(),
+		XBaseURL:       srv.URL + "/x",
+		BlueskyBaseURL: srv.URL + "/bsky",
+	}
+
+	rep1, err := enricher.BackfillSocialMetadata(ctx, 0)
+	if err != nil {
+		t.Fatalf("BackfillSocialMetadata #1 failed: %v", err)
+	}
+	if rep1.Checked != 2 || rep1.Updated != 2 || rep1.Failed != 0 {
+		t.Fatalf("unexpected BackfillSocialMetadata #1 report: %+v", rep1)
+	}
+
+	xPost, _ := repo.GetPost(ctx, "p-x-meta")
+	if xPost == nil || xPost.SocialMeta == nil || xPost.SocialMeta.Likes != 15 || xPost.SocialMeta.Reposts != 3 {
+		t.Fatalf("expected updated X SocialMeta, got %+v", xPost)
+	}
+	bskyPost, _ := repo.GetPost(ctx, "p-bsky-meta")
+	if bskyPost == nil || bskyPost.SocialMeta == nil || bskyPost.SocialMeta.Likes != 8 || bskyPost.SocialMeta.AuthorName != "Sample User" {
+		t.Fatalf("expected updated Bluesky SocialMeta, got %+v", bskyPost)
+	}
+
+	// Second pass with minAge=6h skips recently synced posts without HTTP requests.
+	rep2, err := enricher.BackfillSocialMetadata(ctx, 6*time.Hour)
+	if err != nil || rep2.Checked != 0 || rep2.Updated != 0 {
+		t.Fatalf("expected minAge to skip recently synced posts, got %+v err=%v", rep2, err)
+	}
+
+	// Force pass (minAge=0) with identical payload reports Checked=2, Updated=0.
+	rep3, err := enricher.BackfillSocialMetadata(ctx, 0)
+	if err != nil || rep3.Checked != 2 || rep3.Updated != 0 {
+		t.Fatalf("expected unchanged metadata to skip writes (Updated=0), got %+v err=%v", rep3, err)
 	}
 }

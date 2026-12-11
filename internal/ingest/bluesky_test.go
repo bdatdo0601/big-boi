@@ -261,3 +261,92 @@ func TestDecodeBlueskyTIDTimestamp(t *testing.T) {
 		t.Fatalf("expected synthetic non-TID rkey to return false")
 	}
 }
+
+func TestFetchBlueskyPostDetailsRichMetadata(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/xrpc/app.bsky.feed.getPostThread" {
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"thread": {
+				"post": {
+					"uri": "at://did:plc:sample/app.bsky.feed.post/3n4ehxoojus26",
+					"likeCount": 19,
+					"repostCount": 4,
+					"replyCount": 2,
+					"quoteCount": 1,
+					"bookmarkCount": 6,
+					"author": {
+						"handle": "sampleuser.bsky.social",
+						"displayName": "Sample User",
+						"avatar": "https://cdn.bsky.app/img/avatar/sample.jpg"
+					},
+					"record": {
+						"text": "Checking out Bluesky embeds",
+						"createdAt": "2026-12-11T03:42:30Z",
+						"langs": ["en"]
+					},
+					"embed": {
+						"$type": "app.bsky.embed.recordWithMedia#view",
+						"media": {
+							"$type": "app.bsky.embed.images#view",
+							"images": [
+								{
+									"fullsize": "https://cdn.bsky.app/img/feed_fullsize/photo1.jpg",
+									"alt": "Sunset over skyline"
+								}
+							],
+							"external": {
+								"uri": "https://example.com/article",
+								"title": "Sample External Article",
+								"description": "External summary",
+								"thumb": "https://cdn.bsky.app/img/thumb.jpg"
+							}
+						},
+						"record": {
+							"record": {
+								"$type": "app.bsky.embed.record#viewRecord",
+								"uri": "at://did:plc:quoted/app.bsky.feed.post/3kquoted12345",
+								"author": {"handle": "other.bsky.social", "displayName": "Other User"},
+								"value": {"text": "Original Bluesky thought", "createdAt": "2026-12-10T10:00:00Z"}
+							}
+						}
+					}
+				}
+			}
+		}`))
+	}))
+	defer srv.Close()
+
+	details, err := FetchBlueskyPostDetails(
+		context.Background(),
+		BlueskyPullConfig{BaseURL: srv.URL, HTTPClient: srv.Client()},
+		"https://bsky.app/profile/sampleuser.bsky.social/post/3n4ehxoojus26",
+	)
+	if err != nil {
+		t.Fatalf("FetchBlueskyPostDetails failed: %v", err)
+	}
+	if details == nil || len(details.ImageURLs) != 1 || details.ImageURLs[0] != "https://cdn.bsky.app/img/feed_fullsize/photo1.jpg" {
+		t.Fatalf("unexpected ImageURLs: %+v", details)
+	}
+	m := details.Meta
+	if m == nil {
+		t.Fatalf("expected non-nil Meta")
+	}
+	if m.AuthorName != "Sample User" || m.AuthorHandle != "sampleuser.bsky.social" || m.AuthorAvatarURL == "" || m.Language != "en" {
+		t.Fatalf("unexpected author/lang meta: %+v", m)
+	}
+	if m.Likes != 19 || m.Reposts != 4 || m.Replies != 2 || m.Quotes != 1 || m.Bookmarks != 6 {
+		t.Fatalf("unexpected reaction counts: %+v", m)
+	}
+	if len(m.MediaAlts) != 1 || m.MediaAlts[0] != "Sunset over skyline" {
+		t.Fatalf("unexpected mediaAlts: %+v", m.MediaAlts)
+	}
+	if m.LinkCard == nil || m.LinkCard.Title != "Sample External Article" || m.LinkCard.Domain != "example.com" {
+		t.Fatalf("unexpected linkCard: %+v", m.LinkCard)
+	}
+	if m.Quote == nil || m.Quote.AuthorHandle != "other.bsky.social" || m.Quote.Text != "Original Bluesky thought" {
+		t.Fatalf("unexpected quote: %+v", m.Quote)
+	}
+}

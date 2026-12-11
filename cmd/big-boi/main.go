@@ -405,7 +405,14 @@ func runServe(args []string) error {
 				log.Printf("social media startup backfill: checked=%d enriched=%d noMedia=%d failed=%d",
 					report.Checked, report.Enriched, report.NoMedia, report.Failed)
 			}
-			if report.Enriched > 0 {
+			metaReport, mErr := socialMediaEnricher.BackfillSocialMetadata(syncCtx, 6*time.Hour)
+			if mErr != nil {
+				log.Printf("social metadata startup backfill warning: %v", mErr)
+			} else if metaReport.Checked > 0 || metaReport.Updated > 0 || metaReport.Failed > 0 {
+				log.Printf("social metadata startup backfill: checked=%d updated=%d failed=%d",
+					metaReport.Checked, metaReport.Updated, metaReport.Failed)
+			}
+			if report.Enriched > 0 || metaReport.Updated > 0 {
 				sseBroker.Publish("post.updated", "{}")
 				if *local {
 					if _, bErr := render.NewBuilder(repo).Build(ctx, render.BuildOptions{
@@ -418,8 +425,10 @@ func runServe(args []string) error {
 					}); bErr != nil {
 						log.Printf("local rebuild after social media backfill warning: %v", bErr)
 					}
-				} else {
+				} else if report.Enriched > 0 {
 					autoPub.Schedule("social.media_backfilled")
+				} else {
+					autoPub.Schedule("social.meta_backfilled")
 				}
 			}
 		}()

@@ -65,18 +65,50 @@ type bskyFeedReason struct {
 }
 
 type bskyPostView struct {
-	URI       string             `json:"uri"`
-	CID       string             `json:"cid"`
-	IndexedAt string             `json:"indexedAt"`
-	Author    bskyAuthorView     `json:"author"`
-	Record    bskyPostRecord     `json:"record"`
-	Embed     *bskyPostEmbedView `json:"embed,omitempty"`
+	URI           string             `json:"uri"`
+	CID           string             `json:"cid"`
+	IndexedAt     string             `json:"indexedAt"`
+	Author        bskyAuthorView     `json:"author"`
+	Record        bskyPostRecord     `json:"record"`
+	Embed         *bskyPostEmbedView `json:"embed,omitempty"`
+	LikeCount     int                `json:"likeCount"`
+	RepostCount   int                `json:"repostCount"`
+	ReplyCount    int                `json:"replyCount"`
+	QuoteCount    int                `json:"quoteCount"`
+	BookmarkCount int                `json:"bookmarkCount"`
+}
+
+type bskyEmbedExternalView struct {
+	URI         string `json:"uri"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	Thumb       string `json:"thumb"`
+}
+
+type bskyEmbedRecordAuthor struct {
+	Handle      string `json:"handle"`
+	DisplayName string `json:"displayName"`
+}
+
+type bskyEmbedRecordValue struct {
+	Text      string `json:"text"`
+	CreatedAt string `json:"createdAt"`
+}
+
+type bskyEmbedRecordNode struct {
+	Type   string                `json:"$type"`
+	URI    string                `json:"uri"`
+	Author bskyEmbedRecordAuthor `json:"author"`
+	Value  bskyEmbedRecordValue  `json:"value"`
+	Record *bskyEmbedRecordNode  `json:"record,omitempty"`
 }
 
 type bskyPostEmbedView struct {
-	Type   string               `json:"$type"`
-	Images []bskyEmbedImageView `json:"images,omitempty"`
-	Media  *bskyPostEmbedView   `json:"media,omitempty"`
+	Type     string                 `json:"$type"`
+	Images   []bskyEmbedImageView   `json:"images,omitempty"`
+	Media    *bskyPostEmbedView     `json:"media,omitempty"`
+	External *bskyEmbedExternalView `json:"external,omitempty"`
+	Record   *bskyEmbedRecordNode   `json:"record,omitempty"`
 }
 
 type bskyEmbedImageView struct {
@@ -94,11 +126,19 @@ type bskyPostThreadResponse struct {
 type bskyAuthorView struct {
 	Handle      string `json:"handle"`
 	DisplayName string `json:"displayName"`
+	Avatar      string `json:"avatar"`
 }
 
 type bskyPostRecord struct {
-	Text      string `json:"text"`
-	CreatedAt string `json:"createdAt"`
+	Text      string   `json:"text"`
+	CreatedAt string   `json:"createdAt"`
+	Langs     []string `json:"langs,omitempty"`
+}
+
+// BlueskyPostDetails contains extracted media URLs and rich social metadata for a Bluesky post.
+type BlueskyPostDetails struct {
+	ImageURLs []string
+	Meta      *model.SocialMeta
 }
 
 // PullBlueskyFeed fetches recent Bluesky posts newer than req.Cursor for the configured handle.
@@ -270,6 +310,21 @@ func toFleetPullItem(post bskyPostView, fallbackHandle string, ts time.Time) Fle
 	if images := extractBlueskyEmbedImageURLs(post.Embed); len(images) > 0 {
 		payload["images"] = images
 	}
+	if post.LikeCount > 0 {
+		payload["likes"] = post.LikeCount
+	}
+	if post.RepostCount > 0 {
+		payload["reposts"] = post.RepostCount
+	}
+	if post.ReplyCount > 0 {
+		payload["replies"] = post.ReplyCount
+	}
+	if post.QuoteCount > 0 {
+		payload["quotes"] = post.QuoteCount
+	}
+	if post.BookmarkCount > 0 {
+		payload["bookmarks"] = post.BookmarkCount
+	}
 	return FleetPullItem{
 		Type:       "bluesky.post",
 		DedupeKey:  extID,
@@ -300,12 +355,14 @@ func buildBlueskyPostURL(handle, uri string) string {
 	return fmt.Sprintf("https://bsky.app/profile/%s/post/%s", url.PathEscape(handle), url.PathEscape(rkey))
 }
 
-func extractBlueskyEmbedImageURLs(embed *bskyPostEmbedView) []string {
+func extractBlueskyEmbedImages(embed *bskyPostEmbedView) ([]string, []string, bool) {
 	if embed == nil {
-		return nil
+		return nil, nil, false
 	}
 	seen := make(map[string]bool)
 	var out []string
+	var alts []string
+	hasAnyAlt := false
 	var walk func(node *bskyPostEmbedView)
 	walk = func(node *bskyPostEmbedView) {
 		if node == nil {
@@ -322,6 +379,11 @@ func extractBlueskyEmbedImageURLs(embed *bskyPostEmbedView) []string {
 			if !seen[raw] {
 				seen[raw] = true
 				out = append(out, raw)
+				cleanAlt := strings.TrimSpace(img.Alt)
+				if cleanAlt != "" {
+					hasAnyAlt = true
+				}
+				alts = append(alts, cleanAlt)
 			}
 		}
 		if node.Media != nil {
@@ -329,7 +391,99 @@ func extractBlueskyEmbedImageURLs(embed *bskyPostEmbedView) []string {
 		}
 	}
 	walk(embed)
-	return out
+	return out, alts, hasAnyAlt
+}
+
+func extractBlueskyEmbedImageURLs(embed *bskyPostEmbedView) []string {
+	urls, _, _ := extractBlueskyEmbedImages(embed)
+	return urls
+}
+
+func extractBlueskyLinkCard(embed *bskyPostEmbedView) *model.SocialLinkCard {
+	if embed == nil {
+		return nil
+	}
+	ext := embed.External
+	if ext == nil && embed.Media != nil {
+		ext = embed.Media.External
+	}
+	if ext == nil {
+		return nil
+	}
+	targetURL := strings.TrimSpace(ext.URI)
+	if !strings.HasPrefix(targetURL, "http://") && !strings.HasPrefix(targetURL, "https://") {
+		return nil
+	}
+	domain := ""
+	if u, err := url.Parse(targetURL); err == nil {
+		domain = strings.TrimPrefix(strings.ToLower(u.Host), "www.")
+	}
+	thumb := strings.TrimSpace(ext.Thumb)
+	if !strings.HasPrefix(thumb, "http://") && !strings.HasPrefix(thumb, "https://") {
+		thumb = ""
+	}
+	return &model.SocialLinkCard{
+		URL:         targetURL,
+		Title:       strings.TrimSpace(ext.Title),
+		Description: strings.TrimSpace(ext.Description),
+		Domain:      domain,
+		ImageURL:    thumb,
+	}
+}
+
+func extractBlueskyQuote(embed *bskyPostEmbedView) *model.SocialQuote {
+	if embed == nil || embed.Record == nil {
+		return nil
+	}
+	rec := embed.Record
+	if rec.Record != nil {
+		rec = rec.Record
+	}
+	text := strings.TrimSpace(rec.Value.Text)
+	handle := strings.TrimPrefix(strings.TrimSpace(rec.Author.Handle), "@")
+	name := strings.TrimSpace(rec.Author.DisplayName)
+	if text == "" && handle == "" && name == "" {
+		return nil
+	}
+	return &model.SocialQuote{
+		AuthorName:   name,
+		AuthorHandle: handle,
+		Text:         text,
+		URL:          buildBlueskyPostURL(handle, rec.URI),
+		CreatedAt:    strings.TrimSpace(rec.Value.CreatedAt),
+	}
+}
+
+func extractBlueskyMeta(post bskyPostView, alts []string, hasAnyAlt bool) *model.SocialMeta {
+	lang := ""
+	for _, l := range post.Record.Langs {
+		if trimmed := strings.TrimSpace(l); trimmed != "" {
+			lang = trimmed
+			break
+		}
+	}
+	avatar := strings.TrimSpace(post.Author.Avatar)
+	if !strings.HasPrefix(avatar, "http://") && !strings.HasPrefix(avatar, "https://") {
+		avatar = ""
+	}
+	meta := &model.SocialMeta{
+		AuthorName:      strings.TrimSpace(post.Author.DisplayName),
+		AuthorHandle:    strings.TrimPrefix(strings.TrimSpace(post.Author.Handle), "@"),
+		AuthorAvatarURL: avatar,
+		Likes:           max(0, post.LikeCount),
+		Reposts:         max(0, post.RepostCount),
+		Replies:         max(0, post.ReplyCount),
+		Quotes:          max(0, post.QuoteCount),
+		Bookmarks:       max(0, post.BookmarkCount),
+		Language:        lang,
+		LinkCard:        extractBlueskyLinkCard(post.Embed),
+		Quote:           extractBlueskyQuote(post.Embed),
+		SyncedAt:        time.Now().UTC().Format(time.RFC3339),
+	}
+	if hasAnyAlt {
+		meta.MediaAlts = alts
+	}
+	return meta
 }
 
 // ParseBlueskyPostATURI converts a bsky.app post URL or AT URI into a canonical AT URI.
@@ -411,6 +565,16 @@ func ExtractBlueskyPostTimestamp(postURL string) (time.Time, bool) {
 
 // FetchBlueskyPostImages fetches image URLs attached to a single Bluesky post.
 func FetchBlueskyPostImages(ctx context.Context, cfg BlueskyPullConfig, postURL string) ([]string, error) {
+	details, err := FetchBlueskyPostDetails(ctx, cfg, postURL)
+	if err != nil || details == nil {
+		return nil, err
+	}
+	return details.ImageURLs, nil
+}
+
+// FetchBlueskyPostDetails fetches attached image URLs, reaction counts, author details,
+// link cards, and quoted posts for a single Bluesky post.
+func FetchBlueskyPostDetails(ctx context.Context, cfg BlueskyPullConfig, postURL string) (*BlueskyPostDetails, error) {
 	atURI, ok := ParseBlueskyPostATURI(postURL)
 	if !ok {
 		return nil, nil
@@ -452,5 +616,9 @@ func FetchBlueskyPostImages(ctx context.Context, cfg BlueskyPullConfig, postURL 
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&parsed); err != nil {
 		return nil, fmt.Errorf("decode bluesky post thread: %w", err)
 	}
-	return extractBlueskyEmbedImageURLs(parsed.Thread.Post.Embed), nil
+	urls, alts, hasAnyAlt := extractBlueskyEmbedImages(parsed.Thread.Post.Embed)
+	return &BlueskyPostDetails{
+		ImageURLs: urls,
+		Meta:      extractBlueskyMeta(parsed.Thread.Post, alts, hasAnyAlt),
+	}, nil
 }

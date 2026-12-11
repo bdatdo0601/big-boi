@@ -14,6 +14,7 @@ import {
   FleetStreamReplaySchema,
   FleetStreamResponseSchema,
   MediaReviewSchema,
+  PostDocumentSchema,
   PosterOptionSchema,
   PosterSearchResponseSchema,
   PublishStatusSchema,
@@ -24,6 +25,7 @@ import {
   XPullResultSchema,
   type PostDocument,
 } from "../src/api/schema.js";
+import { SocialMediaSyncReportSchema } from "../src/api/client.js";
 import { RULE_PRESETS } from "../src/lib/eventRules.js";
 
 function makePost(overrides: {
@@ -350,5 +352,64 @@ describe("Studio client helpers", () => {
 
     expect(res.options).toHaveLength(1);
     expect(res.options[0]?.title).toBe("Andor");
+  });
+
+  it("parses PostDocumentSchema with socialMeta and SocialMediaSyncReportSchema", () => {
+    const post = PostDocumentSchema.parse({
+      frontmatter: {
+        id: "post-x-1",
+        title: "Sample X thought",
+        slug: "sample-x-thought",
+        kind: "thought",
+        source: "x",
+        status: "published",
+        publish: true,
+        tags: ["x"],
+        externalUrl: "https://x.com/sampleuser/status/1885594574334103911",
+        socialMeta: {
+          authorName: "Sample User",
+          authorHandle: "sampleuser",
+          verified: true,
+          likes: 42,
+          reposts: 7,
+          replies: 5,
+          quotes: 3,
+          bookmarks: 11,
+          views: 12500,
+          language: "en",
+          edited: false,
+          linkCard: {
+            url: "https://example.com/release",
+            title: "Example Release",
+            domain: "example.com",
+          },
+          quote: {
+            authorName: "Quote Author",
+            authorHandle: "quoteauthor",
+            text: "Quoted thought",
+          },
+          syncedAt: "2026-12-11T15:00:00Z",
+        },
+        updatedAt: "2026-12-11T15:00:00Z",
+      },
+      bodyMdx: "Sample X thought",
+      contentHash: "abc123",
+    });
+
+    expect(post.frontmatter.socialMeta?.likes).toBe(42);
+    expect(post.frontmatter.socialMeta?.linkCard?.domain).toBe("example.com");
+    expect(post.frontmatter.socialMeta?.quote?.authorHandle).toBe("quoteauthor");
+
+    const syncReport = SocialMediaSyncReportSchema.parse({
+      checked: 10,
+      enriched: 2,
+      noMedia: 8,
+      failed: 0,
+      postsRepaired: 0,
+      eventsRepaired: 0,
+      metaUpdated: 9,
+    });
+
+    expect(syncReport.metaUpdated).toBe(9);
   });
 });
