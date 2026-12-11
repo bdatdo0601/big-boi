@@ -255,22 +255,29 @@ templ InterestPage(stream model.MergedFeedStream, cfg SiteConfig) {
 		CurrentPath: "/interest",
 		EmbedJSON:   BuildEmbedJSON("interest", stream.Config.Title, "/interest", "", stream.Config.Description),
 	}, cfg) {
+		{{ sources := UniqueInterestSources(stream.Items) }}
 		<div class="space-y-6">
-			<header class="flex flex-wrap items-center justify-between gap-3">
-				<div>
+			<header class="flex flex-wrap items-start justify-between gap-4">
+				<div class="space-y-2">
 					<h1 class="fn-heading text-4xl font-bold text-foreground">{ stream.Config.Title }</h1>
 					if stream.Config.Description != "" {
 						<p class="text-base text-muted-foreground">{ stream.Config.Description }</p>
 					}
+					<p class="font-mono text-xs text-muted-foreground">
+						{ fmt.Sprintf("%d items · %d sources", len(stream.Items), len(sources)) }
+					</p>
 				</div>
 				<div class="flex flex-wrap items-center gap-2">
-					<a href="/interest/rss.xml" class="btn btn-sm">
+					<a href="/interest/rss.xml" data-no-swup class="btn btn-sm btn-primary">
 						@UIcon("rss", "h-4 w-4 shrink-0")
 						<span>RSS 2.0</span>
 					</a>
-					<a href="/interest/feed.json" class="btn btn-sm">
+					<a href="/interest/feed.json" data-no-swup class="btn btn-sm">
 						<span>JSON Feed</span>
 					</a>
+					<button type="button" data-copy-rss-url="/interest/rss.xml" class="btn btn-sm">
+						<span>Copy RSS URL</span>
+					</button>
 				</div>
 			</header>
 			if len(stream.Items) == 0 {
@@ -278,59 +285,97 @@ templ InterestPage(stream model.MergedFeedStream, cfg SiteConfig) {
 					No public items in this stream yet.
 				</div>
 			} else {
-				<div class="space-y-3">
-					for _, it := range stream.Items {
-						<article class="ui-card space-y-2 p-4 sm:p-5">
-							<div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-								<div class="flex flex-wrap items-center gap-2">
-									<span class="rounded-md border border-border-subtle bg-surface-alt px-2 py-0.5 font-mono font-semibold text-primary">
-										{ it.SourceName }
-									</span>
-									if it.Kind != "" {
-										<span class="badge badge-neutral">{ it.Kind }</span>
-									}
-									<span>{ shortDate(it.PublishedAt) }</span>
-								</div>
-								if it.Author != "" {
-									<span>by { it.Author }</span>
+				<div data-interest-view class="space-y-4">
+					<div class="ui-card space-y-3 p-4">
+						<div class="relative">
+							<span class="pointer-events-none absolute inset-y-0 left-3 flex items-center text-muted-foreground">
+								@UIcon("search", "h-4 w-4")
+							</span>
+							<input
+								data-interest-search
+								type="search"
+								placeholder="Search articles, releases, and subreddits..."
+								class="w-full rounded-lg border border-border/80 bg-background/80 py-1.5 pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+							/>
+						</div>
+						if len(sources) > 1 {
+							<div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter stream items by source">
+								<button
+									type="button"
+									data-interest-filter="all"
+									aria-pressed="true"
+									class="cursor-pointer rounded-full border border-primary bg-primary px-3 py-1 text-xs font-semibold text-primary-foreground shadow-sm transition-colors"
+								>
+									All ({ fmt.Sprintf("%d", len(stream.Items)) })
+								</button>
+								for _, srcName := range sources {
+									<button
+										type="button"
+										data-interest-filter={ srcName }
+										aria-pressed="false"
+										class="cursor-pointer rounded-full border border-border bg-surface px-3 py-1 text-xs font-semibold text-foreground transition-colors hover:border-primary hover:text-primary"
+									>
+										{ srcName }
+									</button>
 								}
 							</div>
-							<h2 class="text-base font-bold text-foreground sm:text-lg">
-								if it.URL != "" {
-									<a
-										href={ templ.SafeURL(it.URL) }
-										target="_blank"
-										rel="noreferrer"
-										class="inline-flex items-center gap-1.5 hover:text-primary hover:underline"
-									>
-										<span>{ it.Title }</span>
-										@UIcon("external-link", "h-3.5 w-3.5 shrink-0")
-									</a>
-								} else {
-									<span>{ it.Title }</span>
-								}
-							</h2>
-							if it.Summary != "" {
-								<p class="text-sm leading-relaxed text-muted-foreground">{ it.Summary }</p>
-							}
-							if len(it.Tags) > 0 {
-								<div class="flex flex-wrap gap-1.5">
-									for _, tag := range it.Tags {
-										<span class="badge badge-neutral">{ tag }</span>
+						}
+					</div>
+					<div data-interest-empty class="ui-card hidden p-6 text-sm text-muted-foreground">
+						No items match your current filter.
+					</div>
+					<div class="space-y-3">
+						for _, it := range stream.Items {
+							<article
+								data-interest-card
+								data-interest-source={ it.SourceName }
+								data-interest-search-text={ strings.ToLower(it.Title + " " + it.Summary + " " + it.SourceName + " " + strings.Join(it.Tags, " ")) }
+								class="ui-card space-y-2 p-4 sm:p-5"
+							>
+								<div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+									<div class="flex flex-wrap items-center gap-2">
+										<span class="rounded-md border border-border-subtle bg-surface-alt px-2 py-0.5 font-mono font-semibold text-primary">
+											{ it.SourceName }
+										</span>
+										if it.Kind != "" {
+											<span class="badge badge-neutral">{ it.Kind }</span>
+										}
+										<span>{ FormatReadableDate(it.PublishedAt) }</span>
+									</div>
+									if it.Author != "" {
+										<span>by { it.Author }</span>
 									}
 								</div>
-							}
-						</article>
-					}
+								<h2 class="text-base font-bold text-foreground sm:text-lg">
+									if it.URL != "" {
+										<a
+											href={ templ.SafeURL(it.URL) }
+											target="_blank"
+											rel="noreferrer"
+											class="inline-flex items-center gap-1.5 hover:text-primary hover:underline"
+										>
+											<span>{ it.Title }</span>
+											@UIcon("external-link", "h-3.5 w-3.5 shrink-0")
+										</a>
+									} else {
+										<span>{ it.Title }</span>
+									}
+								</h2>
+								if it.Summary != "" {
+									<p class="text-sm leading-relaxed text-muted-foreground">{ it.Summary }</p>
+								}
+								if len(it.Tags) > 0 {
+									<div class="flex flex-wrap gap-1.5">
+										for _, tag := range it.Tags {
+											<span class="badge badge-neutral">{ tag }</span>
+										}
+									</div>
+								}
+							</article>
+						}
+					</div>
 				</div>
 			}
 		</div>
 	}
-}
-
-func shortDate(iso string) string {
-	if len(iso) >= 10 {
-		return iso[:10]
-	}
-	return iso
 }

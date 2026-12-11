@@ -26,12 +26,13 @@ type interestFeedURLs struct {
 }
 
 type interestStatePayload struct {
-	Config          model.InterestConfig   `json:"config"`
-	Sources         []model.FeedSource     `json:"sources"`
-	Items           []model.FeedItem       `json:"items"`
-	MergedItems     []model.MergedFeedItem `json:"mergedItems"`
-	TokenConfigured bool                   `json:"tokenConfigured"`
-	FeedURLs        interestFeedURLs       `json:"feedUrls"`
+	Config           model.InterestConfig   `json:"config"`
+	Sources          []model.FeedSource     `json:"sources"`
+	Items            []model.FeedItem       `json:"items"`
+	MergedItems      []model.MergedFeedItem `json:"mergedItems"`
+	TokenConfigured  bool                   `json:"tokenConfigured"`
+	RedditConfigured bool                   `json:"redditConfigured"`
+	FeedURLs         interestFeedURLs       `json:"feedUrls"`
 }
 
 func registerInterestRoutes(
@@ -47,6 +48,7 @@ func registerInterestRoutes(
 		poller = &interest.Poller{
 			Repo:       cfg.Repo,
 			HTTPClient: cfg.HTTPClient,
+			HostPace:   time.Second,
 		}
 	}
 	tokenStore := cfg.InterestTokens
@@ -84,11 +86,12 @@ func registerInterestRoutes(
 			merged = []model.MergedFeedItem{}
 		}
 		return interestStatePayload{
-			Config:          stream.Config,
-			Sources:         sources,
-			Items:           items,
-			MergedItems:     merged,
-			TokenConfigured: tokenConfigured,
+			Config:           stream.Config,
+			Sources:          sources,
+			Items:            items,
+			MergedItems:      merged,
+			TokenConfigured:  tokenConfigured,
+			RedditConfigured: poller.RedditClient != nil && poller.RedditClient.Configured(),
 			FeedURLs: interestFeedURLs{
 				PrivateRSS:  publicOrigin + "/api/interest/rss.xml",
 				PrivateJSON: publicOrigin + "/api/interest/feed.json",
@@ -143,47 +146,91 @@ func registerInterestRoutes(
 
 	mux.HandleFunc("POST /api/interest/sources", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Name    string   `json:"name"`
-			URL     string   `json:"url"`
-			Enabled *bool    `json:"enabled"`
-			Tags    []string `json:"tags"`
+			Name            string   `json:"name"`
+			URL             string   `json:"url"`
+			Enabled         *bool    `json:"enabled"`
+			Kind            string   `json:"kind"`
+			Subreddits      []string `json:"subreddits"`
+			RedditSort      string   `json:"redditSort"`
+			RedditTimeframe string   `json:"redditTimeframe"`
+			RedditLimit     int      `json:"redditLimit"`
+			Tags            []string `json:"tags"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
 			return
 		}
-		cleanURL := strings.TrimSpace(req.URL)
-		if err := interest.ValidateFeedURL(cleanURL, poller.AllowPrivateHosts); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
+		kind := strings.ToLower(strings.TrimSpace(req.Kind))
+		if kind == "" {
+			kind = "rss"
 		}
-		id := interest.DeterministicSourceID(cleanURL)
-		if existing, err := cfg.Repo.GetFeedSource(r.Context(), id); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		if kind != "rss" && kind != "reddit" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "kind must be rss or reddit"})
 			return
-		} else if existing != nil {
-			writeJSON(w, http.StatusConflict, map[string]string{"error": "feed source already exists"})
-			return
-		}
-		name := strings.TrimSpace(req.Name)
-		if name == "" {
-			if u, uErr := url.Parse(cleanURL); uErr == nil && u.Hostname() != "" {
-				name = u.Hostname()
-			} else {
-				name = cleanURL
-			}
 		}
 		enabled := true
 		if req.Enabled != nil {
 			enabled = *req.Enabled
 		}
-		saved, err := cfg.Repo.UpsertFeedSource(r.Context(), model.FeedSource{
-			ID:      id,
-			Name:    name,
-			URL:     cleanURL,
-			Enabled: enabled,
-			Tags:    normalizeInterestTags(req.Tags),
-		})
+
+		var srcDoc model.FeedSource
+		if kind == "reddit" {
+			subs, sErr := interest.NormalizeSubreddits(req.Subreddits)
+			if sErr != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": sErr.Error()})
+				return
+			}
+			limit := req.RedditLimit
+			if limit < 1 {
+				limit = 5
+			} else if limit > 50 {
+				limit = 50
+			}
+			srcDoc = model.FeedSource{
+				ID:              "src-reddit-" + randHex(4),
+				Name:            cmp.Or(strings.TrimSpace(req.Name), "Reddit"),
+				URL:             interest.RedditSourceURL(subs),
+				Enabled:         enabled,
+				Kind:            "reddit",
+				Subreddits:      subs,
+				RedditSort:      interest.NormalizeRedditSort(req.RedditSort),
+				RedditTimeframe: interest.NormalizeRedditTimeframe(req.RedditTimeframe),
+				RedditLimit:     limit,
+				Tags:            normalizeInterestTags(req.Tags),
+			}
+		} else {
+			cleanURL := strings.TrimSpace(req.URL)
+			if err := interest.ValidateFeedURL(cleanURL, poller.AllowPrivateHosts); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
+			id := interest.DeterministicSourceID(cleanURL)
+			if existing, err := cfg.Repo.GetFeedSource(r.Context(), id); err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+				return
+			} else if existing != nil {
+				writeJSON(w, http.StatusConflict, map[string]string{"error": "feed source already exists"})
+				return
+			}
+			name := strings.TrimSpace(req.Name)
+			if name == "" {
+				if u, uErr := url.Parse(cleanURL); uErr == nil && u.Hostname() != "" {
+					name = u.Hostname()
+				} else {
+					name = cleanURL
+				}
+			}
+			srcDoc = model.FeedSource{
+				ID:      id,
+				Name:    name,
+				URL:     cleanURL,
+				Enabled: enabled,
+				Kind:    "rss",
+				Tags:    normalizeInterestTags(req.Tags),
+			}
+		}
+
+		saved, err := cfg.Repo.UpsertFeedSource(r.Context(), srcDoc)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
@@ -224,10 +271,14 @@ func registerInterestRoutes(
 			return
 		}
 		var patch struct {
-			Name    *string  `json:"name"`
-			URL     *string  `json:"url"`
-			Enabled *bool    `json:"enabled"`
-			Tags    []string `json:"tags"`
+			Name            *string  `json:"name"`
+			URL             *string  `json:"url"`
+			Enabled         *bool    `json:"enabled"`
+			Subreddits      []string `json:"subreddits"`
+			RedditSort      *string  `json:"redditSort"`
+			RedditTimeframe *string  `json:"redditTimeframe"`
+			RedditLimit     *int     `json:"redditLimit"`
+			Tags            []string `json:"tags"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&patch); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
@@ -236,7 +287,32 @@ func registerInterestRoutes(
 		if patch.Name != nil && strings.TrimSpace(*patch.Name) != "" {
 			existing.Name = strings.TrimSpace(*patch.Name)
 		}
-		if patch.URL != nil {
+		if existing.Kind == "reddit" {
+			if patch.Subreddits != nil {
+				subs, sErr := interest.NormalizeSubreddits(patch.Subreddits)
+				if sErr != nil {
+					writeJSON(w, http.StatusBadRequest, map[string]string{"error": sErr.Error()})
+					return
+				}
+				existing.Subreddits = subs
+				existing.URL = interest.RedditSourceURL(subs)
+			}
+			if patch.RedditSort != nil {
+				existing.RedditSort = interest.NormalizeRedditSort(*patch.RedditSort)
+			}
+			if patch.RedditTimeframe != nil {
+				existing.RedditTimeframe = interest.NormalizeRedditTimeframe(*patch.RedditTimeframe)
+			}
+			if patch.RedditLimit != nil {
+				limit := *patch.RedditLimit
+				if limit < 1 {
+					limit = 1
+				} else if limit > 50 {
+					limit = 50
+				}
+				existing.RedditLimit = limit
+			}
+		} else if patch.URL != nil {
 			cleanURL := strings.TrimSpace(*patch.URL)
 			if err := interest.ValidateFeedURL(cleanURL, poller.AllowPrivateHosts); err != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})

@@ -902,6 +902,13 @@ func TestBuilderInterestVisibilityGate(t *testing.T) {
 			t.Fatalf("expected %s to not exist in private mode, err=%v", rel, err)
 		}
 	}
+	homePrivateBytes, err := os.ReadFile(filepath.Join(outDir, "index.html"))
+	if err != nil {
+		t.Fatalf("read private index.html: %v", err)
+	}
+	if strings.Contains(string(homePrivateBytes), `href="/interest"`) {
+		t.Fatalf("expected private mode index.html to omit /interest nav link")
+	}
 
 	// Switch to public: emits RSS, JSON Feed, and HTML reader with only public items.
 	if _, err := repo.SaveInterestConfig(ctx, model.InterestConfig{
@@ -937,6 +944,16 @@ func TestBuilderInterestVisibilityGate(t *testing.T) {
 	}
 	if !strings.Contains(string(htmlBytes), "Public Release v2.1") || strings.Contains(string(htmlBytes), "Top Secret Private Event") {
 		t.Fatalf("unexpected public interest HTML contents")
+	}
+	if !strings.Contains(string(htmlBytes), "data-interest-view") || !strings.Contains(string(htmlBytes), "data-copy-rss-url") {
+		t.Fatalf("expected interactive filter and copy controls in interest/index.html")
+	}
+	homePublicBytes, err := os.ReadFile(filepath.Join(outDir, "index.html"))
+	if err != nil {
+		t.Fatalf("read public index.html: %v", err)
+	}
+	if !strings.Contains(string(homePublicBytes), `href="/interest"`) {
+		t.Fatalf("expected public mode index.html to include /interest nav link")
 	}
 
 	// Second build with advanced Now should be an incremental no-op.

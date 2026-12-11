@@ -1062,6 +1062,14 @@ export const FeedSourceSchema = z.object({
   name: z.string().min(1),
   url: z.string().min(1),
   enabled: z.boolean(),
+  kind: z.enum(["rss", "reddit"]).optional().default("rss"),
+  subreddits: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? []),
+  redditSort: z.enum(["hot", "top", "new", "rising"]).optional(),
+  redditTimeframe: z.enum(["hour", "day", "week", "month", "year", "all"]).optional(),
+  redditLimit: z.number().int().optional(),
   tags: z
     .array(z.string())
     .nullish()
@@ -1145,6 +1153,7 @@ export const InterestStateResponseSchema = z.object({
     .nullish()
     .transform((val) => val ?? []),
   tokenConfigured: z.boolean(),
+  redditConfigured: z.boolean().optional().default(false),
   feedUrls: InterestFeedURLsSchema,
 });
 

@@ -520,7 +520,13 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 	if err != nil {
 		return BuildReport{}, fmt.Errorf("read embedded app.js: %w", err)
 	}
+	interestCfg, err := b.repo.GetInterestConfig(ctx)
+	if err != nil {
+		return BuildReport{}, err
+	}
+
 	siteCfg := opts.Config
+	siteCfg.InterestPublic = interestCfg.Visibility == "public"
 	if siteCfg.SiteCSSPath == "" {
 		siteCfg.SiteCSSPath = "/" + siteCSSRel
 	}
@@ -595,10 +601,6 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 	}
 
 	// Optional public Interest Stream (only emitted when visibility == "public").
-	interestCfg, err := b.repo.GetInterestConfig(ctx)
-	if err != nil {
-		return report, err
-	}
 	if interestCfg.Visibility == "public" {
 		fallbackTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 		stream, sErr := interest.BuildMergedStream(ctx, b.repo, interest.BuildOptions{

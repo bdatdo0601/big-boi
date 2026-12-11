@@ -10,6 +10,27 @@
     "name": { "type": "string", "minLength": 1 },
     "url": { "type": "string", "minLength": 1 },
     "enabled": { "type": "boolean" },
+    "kind": {
+      "type": "string",
+      "enum": ["rss", "reddit"]
+    },
+    "subreddits": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "redditSort": {
+      "type": "string",
+      "enum": ["hot", "top", "new", "rising"]
+    },
+    "redditTimeframe": {
+      "type": "string",
+      "enum": ["hour", "day", "week", "month", "year", "all"]
+    },
+    "redditLimit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 50
+    },
     "tags": {
       "type": "array",
       "items": { "type": "string", "minLength": 1 }

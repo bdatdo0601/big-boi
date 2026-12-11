@@ -104,6 +104,16 @@ templ SiteHeader(currentPath string, cfg SiteConfig) {
 							{ item.Label }
 						</a>
 					}
+					if cfg.InterestPublic {
+						<a
+							href="/interest"
+							data-nav-path="/interest"
+							data-nav-variant="top"
+							class="pb-0.5 text-muted-foreground transition-colors hover:text-primary"
+						>
+							Interest
+						</a>
+					}
 				</nav>
 				@FleetMeshPill(cfg)
 			</div>
@@ -163,6 +173,16 @@ templ SiteHeader(currentPath string, cfg SiteConfig) {
 							class="block rounded-lg px-3 py-2 text-base font-medium text-foreground transition-colors hover:bg-muted/50"
 						>
 							{ item.Label }
+						</a>
+					}
+					if cfg.InterestPublic {
+						<a
+							href="/interest"
+							data-nav-path="/interest"
+							data-nav-variant="drawer"
+							class="block rounded-lg px-3 py-2 text-base font-medium text-foreground transition-colors hover:bg-muted/50"
+						>
+							Interest
 						</a>
 					}
 				</div>

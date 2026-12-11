@@ -69,4 +69,48 @@ describe("Interest stream Studio schemas", () => {
     expect(rotated.token).toBe("abc123secret");
     expect(rotated.jsonUrl).toContain("limit=15");
   });
+
+  it("parses Reddit OAuth feed sources and redditConfigured flag", () => {
+    const parsed = InterestStateResponseSchema.parse({
+      config: {
+        id: "default",
+        title: "Interest Stream",
+        visibility: "private",
+        maxItems: 50,
+        pollIntervalMinutes: 15,
+        updatedAt: "2026-12-11T12:00:00Z",
+      },
+      sources: [
+        {
+          id: "src-reddit-abc",
+          name: "Reddit Tech",
+          url: "https://www.reddit.com/r/trmnl+golang",
+          enabled: true,
+          kind: "reddit",
+          subreddits: ["trmnl", "golang"],
+          redditSort: "top",
+          redditTimeframe: "day",
+          redditLimit: 5,
+          tags: ["builder"],
+          createdAt: "2026-12-11T12:00:00Z",
+          updatedAt: "2026-12-11T12:00:00Z",
+        },
+      ],
+      items: [],
+      mergedItems: [],
+      tokenConfigured: true,
+      redditConfigured: true,
+      feedUrls: {
+        privateRss: "https://datbdo.com/api/interest/rss.xml",
+        privateJson: "https://datbdo.com/api/interest/feed.json",
+        publicRss: "https://datbdo.com/interest/rss.xml",
+        publicJson: "https://datbdo.com/interest/feed.json",
+        publicPage: "https://datbdo.com/interest/",
+      },
+    });
+
+    expect(parsed.redditConfigured).toBe(true);
+    expect(parsed.sources[0]?.kind).toBe("reddit");
+    expect(parsed.sources[0]?.subreddits).toEqual(["trmnl", "golang"]);
+  });
 });

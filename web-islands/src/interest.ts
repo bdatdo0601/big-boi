@@ -1,0 +1,114 @@
+import { queryAllHtml, queryHtml } from "./dom.js";
+
+const ACTIVE_PILL_CLASSES =
+  "cursor-pointer rounded-full border border-primary bg-primary px-3 py-1 text-xs font-semibold text-primary-foreground shadow-sm transition-colors";
+
+const INACTIVE_PILL_CLASSES =
+  "cursor-pointer rounded-full border border-border bg-surface px-3 py-1 text-xs font-semibold text-foreground transition-colors hover:border-primary hover:text-primary";
+
+export function interestCardMatches(
+  source: string,
+  searchText: string,
+  activeSource: string,
+  query: string,
+): boolean {
+  if (activeSource !== "all" && activeSource !== "" && source !== activeSource) {
+    return false;
+  }
+
+  const trimmedQuery = query.trim().toLowerCase();
+
+  if (trimmedQuery.length > 0 && !searchText.toLowerCase().includes(trimmedQuery)) {
+    return false;
+  }
+
+  return true;
+}
+
+export function initInterestIsland(): void {
+  const copyBtn = queryHtml("[data-copy-rss-url]");
+
+  if (copyBtn !== null && copyBtn.dataset["wired"] !== "true") {
+    copyBtn.dataset["wired"] = "true";
+    copyBtn.addEventListener("click", () => {
+      const target = copyBtn.dataset["copyRssUrl"] ?? "/interest/rss.xml";
+      const fullUrl = new URL(target, window.location.origin).toString();
+
+      void navigator.clipboard.writeText(fullUrl).then(
+        () => {
+          const original = copyBtn.textContent ?? "Copy RSS URL";
+
+          copyBtn.textContent = "Copied!";
+          window.setTimeout(() => {
+            copyBtn.textContent = original;
+          }, 1800);
+        },
+        (err) => {
+          console.warn("Failed to copy RSS URL", err);
+        },
+      );
+    });
+  }
+
+  const root = queryHtml("[data-interest-view]");
+
+  if (root === null || root.dataset["wired"] === "true") {
+    return;
+  }
+
+  root.dataset["wired"] = "true";
+
+  const buttons = queryAllHtml("[data-interest-filter]", root);
+  const searchEl = queryHtml("[data-interest-search]", root);
+  const emptyState = queryHtml("[data-interest-empty]", root);
+  const cards = queryAllHtml("[data-interest-card]", root);
+
+  if (cards.length === 0) {
+    return;
+  }
+
+  let activeSource = "all";
+  let activeQuery = "";
+
+  const applyFilters = (): void => {
+    for (const btn of buttons) {
+      const btnSource = btn.dataset["interestFilter"] ?? "";
+      const active = btnSource === activeSource;
+
+      btn.className = active ? ACTIVE_PILL_CLASSES : INACTIVE_PILL_CLASSES;
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    }
+
+    let visibleCount = 0;
+
+    for (const card of cards) {
+      const cardSource = card.dataset["interestSource"] ?? "";
+      const cardSearch = card.dataset["interestSearchText"] ?? "";
+      const visible = interestCardMatches(cardSource, cardSearch, activeSource, activeQuery);
+
+      card.classList.toggle("hidden", !visible);
+
+      if (visible) {
+        visibleCount += 1;
+      }
+    }
+
+    if (emptyState !== null) {
+      emptyState.classList.toggle("hidden", visibleCount > 0);
+    }
+  };
+
+  for (const btn of buttons) {
+    btn.addEventListener("click", () => {
+      activeSource = btn.dataset["interestFilter"] ?? "all";
+      applyFilters();
+    });
+  }
+
+  if (searchEl instanceof HTMLInputElement) {
+    searchEl.addEventListener("input", () => {
+      activeQuery = searchEl.value;
+      applyFilters();
+    });
+  }
+}

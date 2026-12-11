@@ -401,7 +401,17 @@ func runServe(args []string) error {
 	if putter, ok := s3Sync.(interest.ObjectPutter); ok && putter != nil && backupBucket != "" && backupBucket != "UNCONFIGURED" {
 		interestSyncer = interest.NewPrivateFeedSyncer(repo, putter, backupBucket, fleetEventsFetcher, publicSiteOrigin)
 	}
-	interestPoller := &interest.Poller{Repo: repo}
+	redditClient := interest.NewRedditClient(interest.RedditConfig{
+		ClientID:     os.Getenv("BIGBOI_REDDIT_CLIENT_ID"),
+		ClientSecret: os.Getenv("BIGBOI_REDDIT_CLIENT_SECRET"),
+		Username:     os.Getenv("BIGBOI_REDDIT_USERNAME"),
+		RefreshToken: os.Getenv("BIGBOI_REDDIT_REFRESH_TOKEN"),
+	})
+	interestPoller := &interest.Poller{
+		Repo:         repo,
+		RedditClient: redditClient,
+		HostPace:     time.Second,
+	}
 
 	devBypass := *local || os.Getenv("BIGBOI_DEV_BYPASS_AUTH") == "true"
 	handler := server.NewHandler(server.Config{

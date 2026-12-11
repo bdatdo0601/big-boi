@@ -5,6 +5,7 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  Pencil,
   Plus,
   RefreshCw,
   Rss,
@@ -25,6 +26,7 @@ import {
   updateInterestConfig,
 } from "../api/client.js";
 import type {
+  FeedSource,
   InterestConfig,
   InterestStateResponse,
   InterestTokenRotateResponse,
@@ -37,6 +39,53 @@ export interface InterestStreamViewProps {
   readonly onStateChange: (next: InterestStateResponse) => void;
   readonly onRefresh: () => Promise<void>;
   readonly onToast: (message: string) => void;
+}
+
+function splitSubreddits(raw: string): string[] {
+  const out: string[] = [];
+
+  for (const part of raw.split(/[\s,+]+/)) {
+    const trimmed = part
+      .trim()
+      .replace(/^\/?r\//i, "")
+      .replace(/\/+$/, "");
+
+    if (trimmed.length > 0) {
+      out.push(trimmed);
+    }
+  }
+
+  return out;
+}
+
+type RedditSortMode = "hot" | "top" | "new" | "rising";
+
+type RedditTimeframeMode = "hour" | "day" | "week" | "month" | "year" | "all";
+
+function parseRedditSort(raw: string): RedditSortMode {
+  switch (raw) {
+    case "hot":
+    case "top":
+    case "new":
+    case "rising":
+      return raw;
+    default:
+      return "top";
+  }
+}
+
+function parseRedditTimeframe(raw: string): RedditTimeframeMode {
+  switch (raw) {
+    case "hour":
+    case "day":
+    case "week":
+    case "month":
+    case "year":
+    case "all":
+      return raw;
+    default:
+      return "day";
+  }
 }
 
 function splitCsv(raw: string): string[] {
@@ -87,9 +136,20 @@ export function InterestStreamView(props: InterestStreamViewProps) {
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [showMuted, setShowMuted] = useState(false);
 
+  const [newMode, setNewMode] = useState<"rss" | "reddit">("rss");
   const [newName, setNewName] = useState("");
   const [newUrl, setNewUrl] = useState("");
+  const [newSubreddits, setNewSubreddits] = useState("");
+  const [newRedditSort, setNewRedditSort] = useState<RedditSortMode>("top");
+  const [newRedditTimeframe, setNewRedditTimeframe] = useState<RedditTimeframeMode>("day");
+  const [newRedditLimit, setNewRedditLimit] = useState(5);
   const [newTags, setNewTags] = useState("");
+
+  const [editingSourceId, setEditingSourceId] = useState<string | null>(null);
+  const [editSubreddits, setEditSubreddits] = useState("");
+  const [editRedditSort, setEditRedditSort] = useState<RedditSortMode>("top");
+  const [editRedditTimeframe, setEditRedditTimeframe] = useState<RedditTimeframeMode>("day");
+  const [editRedditLimit, setEditRedditLimit] = useState(5);
 
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [localError, setLocalError] = useState("");
@@ -113,25 +173,23 @@ export function InterestStreamView(props: InterestStreamViewProps) {
 
   const sourceOptions = useMemo(() => {
     const seen = new Set<string>();
-    const options: Array<{ readonly id: string; readonly label: string }> = [];
+    const options: string[] = [];
 
     if (props.state === null) {
       return options;
     }
 
-    for (const src of props.state.sources) {
-      if (!seen.has(src.id)) {
-        seen.add(src.id);
-        options.push({ id: src.id, label: src.name });
+    for (const item of props.state.mergedItems) {
+      if (!seen.has(item.sourceName)) {
+        seen.add(item.sourceName);
+        options.push(item.sourceName);
       }
     }
 
-    for (const item of props.state.mergedItems) {
-      const key = item.sourceId ?? item.origin;
-
-      if (!seen.has(key)) {
-        seen.add(key);
-        options.push({ id: key, label: item.sourceName });
+    for (const src of props.state.sources) {
+      if (src.kind !== "reddit" && !seen.has(src.name)) {
+        seen.add(src.name);
+        options.push(src.name);
       }
     }
 
@@ -186,9 +244,7 @@ export function InterestStreamView(props: InterestStreamViewProps) {
         continue;
       }
 
-      const itemSourceKey = item.sourceId ?? item.origin;
-
-      if (sourceFilter !== "all" && itemSourceKey !== sourceFilter) {
+      if (sourceFilter !== "all" && item.sourceName !== sourceFilter) {
         continue;
       }
 
@@ -231,6 +287,42 @@ export function InterestStreamView(props: InterestStreamViewProps) {
   }
 
   async function handleAddSource(): Promise<void> {
+    if (newMode === "reddit") {
+      const subs = splitSubreddits(newSubreddits);
+
+      if (subs.length === 0) {
+        setLocalError("Enter at least one subreddit name.");
+
+        return;
+      }
+
+      setBusyAction("add-source");
+      setLocalError("");
+
+      try {
+        await createFeedSource({
+          name: newName.trim().length > 0 ? newName.trim() : "Reddit",
+          kind: "reddit",
+          subreddits: subs,
+          redditSort: newRedditSort,
+          redditTimeframe: newRedditTimeframe,
+          redditLimit: newRedditLimit,
+          tags: splitCsv(newTags),
+        });
+        setNewName("");
+        setNewSubreddits("");
+        setNewTags("");
+        await props.onRefresh();
+        props.onToast("Reddit OAuth source added.");
+      } catch (err) {
+        setLocalError(err instanceof Error ? err.message : "Failed to add Reddit source");
+      } finally {
+        setBusyAction(null);
+      }
+
+      return;
+    }
+
     if (newUrl.trim().length === 0) {
       setLocalError("Feed URL is required.");
 
@@ -243,6 +335,7 @@ export function InterestStreamView(props: InterestStreamViewProps) {
     try {
       await createFeedSource({
         name: newName.trim(),
+        kind: "rss",
         url: newUrl.trim(),
         tags: splitCsv(newTags),
       });
@@ -253,6 +346,46 @@ export function InterestStreamView(props: InterestStreamViewProps) {
       props.onToast("Feed source added and polled.");
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : "Failed to add feed source");
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  function startEditingRedditSource(src: FeedSource): void {
+    setEditingSourceId(src.id);
+    setEditSubreddits(src.subreddits.join(", "));
+    setEditRedditSort(parseRedditSort(src.redditSort ?? "top"));
+    setEditRedditTimeframe(parseRedditTimeframe(src.redditTimeframe ?? "day"));
+    setEditRedditLimit(src.redditLimit ?? 5);
+  }
+
+  async function handleSaveRedditEdit(id: string): Promise<void> {
+    const subs = splitSubreddits(editSubreddits);
+
+    if (subs.length === 0) {
+      setLocalError("Enter at least one subreddit name.");
+
+      return;
+    }
+
+    setBusyAction(`edit-${id}`);
+    setLocalError("");
+
+    try {
+      await patchFeedSource(id, {
+        subreddits: subs,
+        redditSort: editRedditSort,
+        redditTimeframe: editRedditTimeframe,
+        redditLimit: editRedditLimit,
+      });
+
+      const next = await refreshInterestStream(id);
+
+      props.onStateChange(next);
+      setEditingSourceId(null);
+      props.onToast("Updated subreddits and refreshed.");
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to update Reddit source");
     } finally {
       setBusyAction(null);
     }
@@ -430,9 +563,9 @@ export function InterestStreamView(props: InterestStreamViewProps) {
               className="rounded border border-border bg-popover px-2 py-1 text-xs text-popover-foreground"
             >
               <option value="all">All sources</option>
-              {sourceOptions.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  {opt.label}
+              {sourceOptions.map((name) => (
+                <option key={name} value={name}>
+                  {name}
                 </option>
               ))}
             </select>
@@ -690,21 +823,104 @@ export function InterestStreamView(props: InterestStreamViewProps) {
           </section>
 
           <section className="space-y-3 rounded-lg border border-border bg-card p-4 shadow-md">
-            <h3 className="text-sm font-bold text-primary">External RSS Sources</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-primary">Sources</h3>
+              <Badge variant={props.state.redditConfigured ? "ok" : "neutral"}>
+                {props.state.redditConfigured ? "Reddit OAuth Ready" : "Reddit OAuth Off"}
+              </Badge>
+            </div>
+
+            <div className="flex gap-1.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setNewMode("rss")}
+                className={`btn btn-sm flex-1 justify-center${newMode === "rss" ? " btn-primary" : ""}`}
+              >
+                RSS / Atom URL
+              </button>
+              <button
+                type="button"
+                onClick={() => setNewMode("reddit")}
+                className={`btn btn-sm flex-1 justify-center${newMode === "reddit" ? " btn-primary" : ""}`}
+              >
+                Reddit Subreddits
+              </button>
+            </div>
+
+            {newMode === "reddit" && !props.state.redditConfigured && (
+              <AlertBanner variant="warn" className="text-[11px]">
+                Set <code>BIGBOI_REDDIT_CLIENT_ID</code>, <code>BIGBOI_REDDIT_CLIENT_SECRET</code>,
+                and <code>BIGBOI_REDDIT_USERNAME</code> to poll <code>oauth.reddit.com</code>.
+              </AlertBanner>
+            )}
 
             <div className="space-y-2 rounded border border-border bg-popover/40 p-2.5 text-xs">
               <input
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
-                placeholder="Display name (e.g. Hacker News)"
+                placeholder={
+                  newMode === "reddit"
+                    ? "Group name (e.g. Reddit Tech)"
+                    : "Display name (e.g. Hacker News)"
+                }
                 className="w-full rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground"
               />
-              <input
-                value={newUrl}
-                onChange={(e) => setNewUrl(e.target.value)}
-                placeholder="https://example.com/rss.xml"
-                className="w-full rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground"
-              />
+              {newMode === "rss" ? (
+                <input
+                  value={newUrl}
+                  onChange={(e) => setNewUrl(e.target.value)}
+                  placeholder="https://example.com/rss.xml"
+                  className="w-full rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground"
+                />
+              ) : (
+                <div className="space-y-2">
+                  <textarea
+                    rows={2}
+                    value={newSubreddits}
+                    onChange={(e) => setNewSubreddits(e.target.value)}
+                    placeholder="Subreddits: trmnl, selfhosted, golang, anime, todayilearned"
+                    className="w-full rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground"
+                  />
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <select
+                      aria-label="Reddit sort"
+                      value={newRedditSort}
+                      onChange={(e) => setNewRedditSort(parseRedditSort(e.target.value))}
+                      className="rounded border border-border bg-popover px-2 py-1 text-xs text-popover-foreground"
+                    >
+                      <option value="top">Top</option>
+                      <option value="hot">Hot</option>
+                      <option value="new">New</option>
+                      <option value="rising">Rising</option>
+                    </select>
+                    <select
+                      aria-label="Reddit timeframe"
+                      disabled={newRedditSort !== "top"}
+                      value={newRedditTimeframe}
+                      onChange={(e) => setNewRedditTimeframe(parseRedditTimeframe(e.target.value))}
+                      className="rounded border border-border bg-popover px-2 py-1 text-xs text-popover-foreground disabled:opacity-50"
+                    >
+                      <option value="day">Day</option>
+                      <option value="week">Week</option>
+                      <option value="month">Month</option>
+                      <option value="hour">Hour</option>
+                    </select>
+                    <input
+                      type="number"
+                      min={1}
+                      max={25}
+                      aria-label="Posts per subreddit"
+                      value={newRedditLimit}
+                      onChange={(e) =>
+                        setNewRedditLimit(
+                          Math.min(25, Math.max(1, Number.parseInt(e.target.value, 10) || 5)),
+                        )
+                      }
+                      className="rounded border border-border bg-popover px-2 py-1 text-xs text-popover-foreground"
+                    />
+                  </div>
+                </div>
+              )}
               <div className="flex gap-2">
                 <input
                   value={newTags}
@@ -724,14 +940,14 @@ export function InterestStreamView(props: InterestStreamViewProps) {
               </div>
             </div>
 
-            <div className="max-h-72 space-y-2 overflow-y-auto">
+            <div className="max-h-80 space-y-2 overflow-y-auto">
               {props.state.sources.length === 0 ? (
-                <p className="text-xs text-muted-foreground">No external RSS sources added yet.</p>
+                <p className="text-xs text-muted-foreground">No external sources added yet.</p>
               ) : (
                 props.state.sources.map((src) => (
                   <div
                     key={src.id}
-                    className="space-y-1 rounded border border-border bg-background/60 p-2.5 text-xs"
+                    className="space-y-1.5 rounded border border-border bg-background/60 p-2.5 text-xs"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <label className="inline-flex min-w-0 cursor-pointer items-center gap-2 font-semibold text-foreground">
@@ -744,8 +960,24 @@ export function InterestStreamView(props: InterestStreamViewProps) {
                         <span className="truncate">{src.name}</span>
                       </label>
                       <div className="flex shrink-0 items-center gap-1">
+                        {src.kind === "reddit" && <Badge variant="info">Reddit</Badge>}
                         {src.lastItemCount !== undefined && (
                           <Badge variant="neutral">{String(src.lastItemCount)}</Badge>
+                        )}
+                        {src.kind === "reddit" && (
+                          <button
+                            type="button"
+                            title="Edit subreddits"
+                            disabled={busyAction !== null}
+                            onClick={() =>
+                              editingSourceId === src.id
+                                ? setEditingSourceId(null)
+                                : startEditingRedditSource(src)
+                            }
+                            className="btn btn-sm"
+                          >
+                            <Pencil className="h-3 w-3" />
+                          </button>
                         )}
                         <button
                           type="button"
@@ -767,9 +999,95 @@ export function InterestStreamView(props: InterestStreamViewProps) {
                         </button>
                       </div>
                     </div>
-                    <p className="truncate font-mono text-[11px] text-muted-foreground">
-                      {src.url}
-                    </p>
+
+                    {src.kind === "reddit" ? (
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap gap-1">
+                          {src.subreddits.map((sub) => (
+                            <Badge key={sub} variant="neutral">
+                              {`r/${sub}`}
+                            </Badge>
+                          ))}
+                        </div>
+                        <p className="text-[11px] text-muted-foreground">
+                          {`${src.redditSort ?? "top"}${
+                            (src.redditSort ?? "top") === "top"
+                              ? ` (${src.redditTimeframe ?? "day"})`
+                              : ""
+                          } · ${String(src.redditLimit ?? 5)} / subreddit`}
+                        </p>
+                      </div>
+                    ) : (
+                      <p className="truncate font-mono text-[11px] text-muted-foreground">
+                        {src.url}
+                      </p>
+                    )}
+
+                    {src.kind === "reddit" && editingSourceId === src.id && (
+                      <div className="space-y-1.5 rounded border border-border bg-popover/60 p-2">
+                        <textarea
+                          rows={2}
+                          value={editSubreddits}
+                          onChange={(e) => setEditSubreddits(e.target.value)}
+                          className="w-full rounded border border-border bg-popover px-2 py-1 text-xs text-popover-foreground"
+                        />
+                        <div className="grid grid-cols-3 gap-1">
+                          <select
+                            value={editRedditSort}
+                            onChange={(e) => setEditRedditSort(parseRedditSort(e.target.value))}
+                            className="rounded border border-border bg-popover px-1.5 py-1 text-xs text-popover-foreground"
+                          >
+                            <option value="top">Top</option>
+                            <option value="hot">Hot</option>
+                            <option value="new">New</option>
+                            <option value="rising">Rising</option>
+                          </select>
+                          <select
+                            disabled={editRedditSort !== "top"}
+                            value={editRedditTimeframe}
+                            onChange={(e) =>
+                              setEditRedditTimeframe(parseRedditTimeframe(e.target.value))
+                            }
+                            className="rounded border border-border bg-popover px-1.5 py-1 text-xs text-popover-foreground disabled:opacity-50"
+                          >
+                            <option value="day">Day</option>
+                            <option value="week">Week</option>
+                            <option value="month">Month</option>
+                            <option value="hour">Hour</option>
+                          </select>
+                          <input
+                            type="number"
+                            min={1}
+                            max={25}
+                            value={editRedditLimit}
+                            onChange={(e) =>
+                              setEditRedditLimit(
+                                Math.min(25, Math.max(1, Number.parseInt(e.target.value, 10) || 5)),
+                              )
+                            }
+                            className="rounded border border-border bg-popover px-1.5 py-1 text-xs text-popover-foreground"
+                          />
+                        </div>
+                        <div className="flex justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setEditingSourceId(null)}
+                            className="btn btn-sm"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyAction === `edit-${src.id}`}
+                            onClick={() => void handleSaveRedditEdit(src.id)}
+                            className="btn btn-sm btn-primary"
+                          >
+                            Save &amp; Poll
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
                     {src.lastError !== undefined && src.lastError.length > 0 && (
                       <AlertBanner variant="danger" className="py-1 text-[11px]">
                         {src.lastError}

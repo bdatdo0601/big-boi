@@ -13,6 +13,7 @@ import {
   parseEventTimestampMs,
 } from "../src/events.js";
 import { eventIconSvg, uiIconSvg } from "../src/icons.js";
+import { interestCardMatches } from "../src/interest.js";
 import {
   computeBubblePosition,
   countActiveMediaFilters,
@@ -295,5 +296,12 @@ describe("web-islands utilities", () => {
     expect(changelogCardMatchesCategory("feat,fix", "fix")).toBe(true);
     expect(changelogCardMatchesCategory("feat,fix", "perf")).toBe(false);
     expect(changelogCardMatchesCategory("", "feat")).toBe(false);
+  });
+
+  it("matches public interest stream cards by source and search query", () => {
+    expect(interestCardMatches("r/golang", "go 1.27 release notes", "all", "")).toBe(true);
+    expect(interestCardMatches("r/golang", "go 1.27 release notes", "r/golang", "1.27")).toBe(true);
+    expect(interestCardMatches("r/golang", "go 1.27 release notes", "r/trmnl", "")).toBe(false);
+    expect(interestCardMatches("r/golang", "go 1.27 release notes", "all", "rust")).toBe(false);
   });
 });

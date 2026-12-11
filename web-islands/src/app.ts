@@ -5,6 +5,7 @@ import { initChangelogsIsland } from "./changelogs.js";
 import { initEventsIsland } from "./events.js";
 import { initGraphIsland } from "./graph.js";
 import { initHeader } from "./header.js";
+import { initInterestIsland } from "./interest.js";
 import { initMediaIsland } from "./media.js";
 import { initMeshBanner, postCurrentEmbedContext } from "./mesh.js";
 import { initReferencesIsland } from "./references.js";
@@ -20,6 +21,7 @@ function initPageIslands(): void {
   initMediaIsland();
   initReferencesIsland();
   initEventsIsland();
+  initInterestIsland();
   initGraphIsland();
   initShareAndComments();
   initMeshBanner();
