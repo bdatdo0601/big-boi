@@ -70,6 +70,28 @@ describe("Studio integrations client", () => {
             JSON.stringify({
               providers: [
                 {
+                  id: "gsuite",
+                  name: "Google Workspace",
+                  description: "GSuite + Maps + Flights integration",
+                  category: "domain",
+                  mcpServer: "big-boi-gsuite",
+                  skillName: "big-boi-gsuite",
+                  eventSource: "pull:gsuite",
+                  eventTransport: "pull",
+                  supportsOAuth: true,
+                  oauthConfigured: true,
+                  readOnly: false,
+                  statusSummary: "0/0 enabled",
+                  googleExtras: {
+                    mapsConfigured: true,
+                    mapsMcpUrl: "https://mapstools.googleapis.com/mcp",
+                    mapsKeySource: "op",
+                    flightsFound: true,
+                    flightsBinPath: "/Users/datdo/.local/bin/fli-mcp",
+                  },
+                  accounts: [],
+                },
+                {
                   id: "github",
                   name: "GitHub",
                   description: "GitHub integration",
@@ -225,9 +247,12 @@ describe("Studio integrations client", () => {
   it("lists grouped providers, adds a second account, tests, toggles, and deletes", async () => {
     const initial = await getIntegrations(baseUrl);
 
-    expect(initial.length).toBe(1);
-    expect(initial[0]?.mcpServer).toBe("big-boi-github");
-    expect(initial[0]?.skillName).toBe("big-boi-github");
+    expect(initial.length).toBe(2);
+    expect(initial[0]?.id).toBe("gsuite");
+    expect(initial[0]?.googleExtras?.mapsConfigured).toBe(true);
+    expect(initial[0]?.googleExtras?.flightsFound).toBe(true);
+    expect(initial[1]?.mcpServer).toBe("big-boi-github");
+    expect(initial[1]?.skillName).toBe("big-boi-github");
 
     const added = await upsertIntegrationAccount(
       "github",
@@ -256,7 +281,7 @@ describe("Studio integrations client", () => {
 
     const after = await getIntegrations(baseUrl);
 
-    expect(after[0]?.accounts.length).toBe(1);
+    expect(after[1]?.accounts.length).toBe(1);
     expect(buildGSuiteOAuthStartUrl("work", "Work Email")).toBe(
       "/api/integrations/gsuite/oauth/start?accountId=work&label=Work+Email",
     );

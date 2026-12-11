@@ -29,8 +29,9 @@ type IntegrationProviderSummary struct {
 	ReadOnly        bool                            `json:"readOnly"`
 	StatusSummary   string                          `json:"statusSummary"`
 	StudioTab       string                          `json:"studioTab,omitempty"`
-	CLIStatus       *integrations.DoorDashCLIStatus `json:"cliStatus,omitempty"`
-	Accounts        []integrations.PublicAccount    `json:"accounts"`
+	CLIStatus       *integrations.DoorDashCLIStatus   `json:"cliStatus,omitempty"`
+	GoogleExtras    *integrations.GSuiteExtrasStatus  `json:"googleExtras,omitempty"`
+	Accounts        []integrations.PublicAccount      `json:"accounts"`
 }
 
 func registerIntegrationRoutes(
@@ -47,6 +48,10 @@ func registerIntegrationRoutes(
 			GoogleClientID:       cmp.Or(strings.TrimSpace(cfg.GoogleClientID), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_CLIENT_ID"))),
 			GoogleClientSecret:   cmp.Or(strings.TrimSpace(cfg.GoogleClientSecret), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_CLIENT_SECRET"))),
 			GoogleRedirectURI:    cmp.Or(strings.TrimSpace(cfg.GoogleRedirectURI), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_REDIRECT_URI")), "https://bigboi.fleet.datbdo.com/api/integrations/gsuite/oauth/callback"),
+			GoogleMapsAPIKey:     cmp.Or(strings.TrimSpace(cfg.GoogleMapsAPIKey), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_MAPS_API_KEY")), strings.TrimSpace(os.Getenv("GOOGLE_MAPS_API_KEY"))),
+			GoogleMapsMCPURL:     cmp.Or(strings.TrimSpace(cfg.GoogleMapsMCPURL), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_MAPS_MCP_URL"))),
+			GoogleMapsOPRef:      cmp.Or(strings.TrimSpace(cfg.GoogleMapsOPRef), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_MAPS_OP_REF"))),
+			GoogleFlightsMCPBin:  cmp.Or(strings.TrimSpace(cfg.GoogleFlightsMCPBin), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_FLIGHTS_MCP_BIN")), strings.TrimSpace(os.Getenv("FLI_MCP_BIN"))),
 			GitHubClientID:       cmp.Or(strings.TrimSpace(cfg.GitHubClientID), strings.TrimSpace(os.Getenv("BIGBOI_GITHUB_CLIENT_ID"))),
 			GitHubClientSecret:   cmp.Or(strings.TrimSpace(cfg.GitHubClientSecret), strings.TrimSpace(os.Getenv("BIGBOI_GITHUB_CLIENT_SECRET"))),
 			GitHubRedirectURI:    cmp.Or(strings.TrimSpace(cfg.GitHubRedirectURI), strings.TrimSpace(os.Getenv("BIGBOI_GITHUB_REDIRECT_URI")), "https://bigboi.fleet.datbdo.com/api/integrations/github/oauth/callback"),
@@ -404,6 +409,7 @@ func buildIntegrationSummaries(
 	ddClient *integrations.DoorDashClient,
 ) []IntegrationProviderSummary {
 	gsAccounts := store.ListPublic(integrations.ProviderGSuite)
+	gsExtras := gsClient.ExtrasStatus(r.Context())
 	ghAccounts := store.ListPublic(integrations.ProviderGitHub)
 	ddAccounts := store.ListPublic(integrations.ProviderDoorDash)
 	ddStatus := ddClient.CLIStatus(r.Context())
@@ -424,7 +430,7 @@ func buildIntegrationSummaries(
 		{
 			ID:              "gsuite",
 			Name:            "Google Workspace",
-			Description:     "Personal Gmail & Calendar OAuth accounts, assistant tools, and inbox polling.",
+			Description:     "Personal Gmail & Calendar OAuth accounts, Google Maps & Google Flights MCP tools, and inbox polling.",
 			Category:        "domain",
 			MCPServer:       "big-boi-gsuite",
 			SkillName:       "big-boi-gsuite",
@@ -433,6 +439,7 @@ func buildIntegrationSummaries(
 			SupportsOAuth:   true,
 			OAuthConfigured: gsClient.OAuthConfigured(),
 			StatusSummary:   summarizeAccountCount(gsAccounts, "OAuth account"),
+			GoogleExtras:    &gsExtras,
 			Accounts:        gsAccounts,
 		},
 		{

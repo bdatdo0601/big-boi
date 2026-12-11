@@ -373,6 +373,7 @@ export function IntegrationsView(props: IntegrationsViewProps) {
         {domainProviders.map((prov) => {
           const isAdding = openAddProvider === prov.id;
           const cli = prov.cliStatus;
+          const googleExtras = prov.googleExtras;
 
           return (
             <section
@@ -392,6 +393,20 @@ export function IntegrationsView(props: IntegrationsViewProps) {
                     {prov.mcpServer && <Badge variant="info">MCP: {prov.mcpServer}</Badge>}
                     {prov.skillName && <Badge variant="neutral">Skill: {prov.skillName}</Badge>}
                     {prov.eventSource && <Badge variant="neutral">Event: {prov.eventSource}</Badge>}
+                    {googleExtras && (
+                      <>
+                        <Badge variant={googleExtras.mapsConfigured ? "ok" : "neutral"}>
+                          {googleExtras.mapsConfigured
+                            ? "Google Maps ready"
+                            : "Google Maps unconfigured"}
+                        </Badge>
+                        <Badge variant={googleExtras.flightsFound ? "ok" : "neutral"}>
+                          {googleExtras.flightsFound
+                            ? "Google Flights (fli-mcp) ready"
+                            : "fli-mcp missing"}
+                        </Badge>
+                      </>
+                    )}
                     {cli && (
                       <>
                         <Badge variant={cli.cliFound ? "ok" : "neutral"}>

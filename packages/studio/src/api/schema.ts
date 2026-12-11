@@ -1279,6 +1279,16 @@ export const IntegrationCLIStatusSchema = z.object({
 
 export type IntegrationCLIStatus = z.infer<typeof IntegrationCLIStatusSchema>;
 
+export const GSuiteExtrasStatusSchema = z.object({
+  mapsConfigured: z.boolean(),
+  mapsMcpUrl: z.string().optional(),
+  mapsKeySource: z.string().optional(),
+  flightsFound: z.boolean(),
+  flightsBinPath: z.string().optional(),
+});
+
+export type GSuiteExtrasStatus = z.infer<typeof GSuiteExtrasStatusSchema>;
+
 export const IntegrationProviderSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -1294,6 +1304,7 @@ export const IntegrationProviderSchema = z.object({
   statusSummary: z.string(),
   studioTab: z.string().optional(),
   cliStatus: IntegrationCLIStatusSchema.optional(),
+  googleExtras: GSuiteExtrasStatusSchema.optional(),
   accounts: z
     .array(IntegrationAccountSchema)
     .nullish()

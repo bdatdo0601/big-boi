@@ -35,17 +35,22 @@ const (
 
 // GSuiteClient provides multi-account Google OAuth, Gmail/Calendar APIs, pull sync, and MCP serving.
 type GSuiteClient struct {
-	Store           *Store
-	AuthURL         string
-	TokenURL        string
-	UserInfoURL     string
-	GmailBaseURL    string
-	CalendarBaseURL string
-	HTTPClient      *http.Client
-	SessionSecret   string
-	pkceMu          sync.Mutex
-	pkcePending     map[string]pendingGSuiteOAuth
-	nowFn           func() time.Time
+	Store                       *Store
+	AuthURL                     string
+	TokenURL                    string
+	UserInfoURL                 string
+	GmailBaseURL                string
+	CalendarBaseURL             string
+	MapsMCPURL                  string
+	HTTPClient                  *http.Client
+	OPReadFn                    OPReadFn
+	DisableDefaultFlightsLookup bool
+	SessionSecret               string
+	pkceMu                      sync.Mutex
+	pkcePending                 map[string]pendingGSuiteOAuth
+	mapsProxy                   *googleMapsHTTPProxy
+	flightsProxy                *googleFlightsStdioProxy
+	nowFn                       func() time.Time
 }
 
 type pendingGSuiteOAuth struct {
@@ -64,9 +69,12 @@ func NewGSuiteClient(store *Store, sessionSecret string, httpClient *http.Client
 		UserInfoURL:     defaultGoogleUserInfoURL,
 		GmailBaseURL:    defaultGmailBaseURL,
 		CalendarBaseURL: defaultCalendarBaseURL,
+		MapsMCPURL:      defaultGoogleMapsMCPURL,
 		HTTPClient:      httpClient,
 		SessionSecret:   sessionSecret,
 		pkcePending:     make(map[string]pendingGSuiteOAuth),
+		mapsProxy:       &googleMapsHTTPProxy{},
+		flightsProxy:    &googleFlightsStdioProxy{},
 		nowFn:           time.Now,
 	}
 }
@@ -719,9 +727,9 @@ func (c *GSuiteClient) PullEvents(ctx context.Context, cursor string) (PullRespo
 	return out, nil
 }
 
-// MCPHandler serves the Streamable HTTP MCP server for Google Workspace (big-boi-gsuite).
+// MCPHandler serves the Streamable HTTP MCP server for Google Workspace, Maps, and Flights (big-boi-gsuite).
 func (c *GSuiteClient) MCPHandler() http.Handler {
-	return newMCPHTTPHandler("big-boi-gsuite", gsuiteToolCatalog(), c.callMCPTool)
+	return newDynamicMCPHTTPHandler("big-boi-gsuite", c.listMCPTools, c.dispatchMCPTool)
 }
 
 func gsuiteToolCatalog() []mcpToolDefinition {

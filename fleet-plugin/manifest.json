@@ -271,6 +271,20 @@
         "description": "Optional Google Workspace OAuth 2.0 Client Secret for GSuite token exchange"
       },
       {
+        "env": "BIGBOI_GOOGLE_MAPS_API_KEY",
+        "field": "google_maps_api_key",
+        "required": false,
+        "concealed": true,
+        "description": "Optional Google Maps API key for Google Maps MCP tools (defaults to op://FleetAgent/GoogleMaps/credential on lighthouse)"
+      },
+      {
+        "env": "BIGBOI_GOOGLE_FLIGHTS_MCP_BIN",
+        "field": "google_flights_mcp_bin",
+        "required": false,
+        "concealed": false,
+        "description": "Optional path to fli-mcp binary for Google Flights MCP tools (defaults to PATH or ~/.local/bin/fli-mcp)"
+      },
+      {
         "env": "BIGBOI_GITHUB_CLIENT_ID",
         "field": "github_client_id",
         "required": false,
