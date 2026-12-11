@@ -72,6 +72,14 @@ func resolvePostMedia(p model.Post, artifactURLByKey map[string]string) ([]strin
 	} else {
 		addKey(p.CoverAssetKey)
 	}
+	if len(mediaURLs) == 0 {
+		switch strings.ToLower(strings.TrimSpace(p.Source)) {
+		case "bluesky", "x", "twitter":
+			for _, imgURL := range templates.ExtractImageURLs(p.Body) {
+				addKey(imgURL)
+			}
+		}
+	}
 
 	resolveKey := func(raw string) string {
 		trimmed := strings.TrimSpace(raw)

@@ -99,9 +99,10 @@ type Config struct {
 	ObsidianDocsDir    string
 	DataDir            string
 	MediaDir           string
-	MediaStore         media.ObjectStore
-	PosterFetcher      content.PosterFetcher
-	SyncMutex          *sync.Mutex
+	MediaStore          media.ObjectStore
+	PosterFetcher       content.PosterFetcher
+	SocialMediaEnricher *ingest.SocialMediaEnricher
+	SyncMutex           *sync.Mutex
 	FleetUIURL         string
 	BlueskyHandle      string
 	BlueskyBaseURL     string
@@ -296,7 +297,7 @@ func NewHandler(cfg Config) http.Handler {
 		}
 		promotedPostID := saved.PromotedPostID
 		if eval.PromoteToThought {
-			if promotedPost, updatedEvt, pErr := promoteEventToThought(r.Context(), cfg.Repo, broker, saved); pErr == nil {
+			if promotedPost, updatedEvt, pErr := promoteEventToThought(r.Context(), cfg.Repo, broker, cfg.SocialMediaEnricher, saved); pErr == nil {
 				saved = updatedEvt
 				promotedPostID = promotedPost.ID
 			} else {
@@ -1464,6 +1465,28 @@ func NewHandler(cfg Config) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": existing.ID})
 	}))
 
+	mux.HandleFunc("POST /api/posts/sync-social-media", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		enricher := cfg.SocialMediaEnricher
+		if enricher == nil {
+			enricher = &ingest.SocialMediaEnricher{
+				Repo:           cfg.Repo,
+				MediaStore:     mediaStore,
+				HTTPClient:     cfg.HTTPClient,
+				BlueskyBaseURL: cfg.BlueskyBaseURL,
+			}
+		}
+		report, err := enricher.BackfillSocialPostMedia(r.Context())
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if report.Enriched > 0 {
+			broker.Publish("post.updated", "{}")
+			schedulePublish("social.media_backfilled")
+		}
+		writeJSON(w, http.StatusOK, report)
+	}))
+
 	mux.HandleFunc("POST /api/obsidian/sync", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			RetryMissingPosters bool `json:"retryMissingPosters"`
@@ -2058,7 +2081,7 @@ func NewHandler(cfg Config) http.Handler {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "event not found"})
 			return
 		}
-		post, updatedEvt, err := promoteEventToThought(r.Context(), cfg.Repo, broker, *existing)
+		post, updatedEvt, err := promoteEventToThought(r.Context(), cfg.Repo, broker, cfg.SocialMediaEnricher, *existing)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
@@ -2099,7 +2122,7 @@ func NewHandler(cfg Config) http.Handler {
 		}
 		resp := map[string]any{"rule": saved}
 		if r.URL.Query().Get("reapply") == "true" {
-			summary, rErr := reapplyEventRules(r.Context(), cfg.Repo, broker, cfg.PublishConfig.AppSync)
+			summary, rErr := reapplyEventRules(r.Context(), cfg.Repo, broker, cfg.PublishConfig.AppSync, cfg.SocialMediaEnricher)
 			if rErr != nil {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": rErr.Error()})
 				return
@@ -2119,7 +2142,7 @@ func NewHandler(cfg Config) http.Handler {
 	}))
 
 	mux.HandleFunc("POST /api/event-rules/reapply", requireAuth(func(w http.ResponseWriter, r *http.Request) {
-		summary, err := reapplyEventRules(r.Context(), cfg.Repo, broker, cfg.PublishConfig.AppSync)
+		summary, err := reapplyEventRules(r.Context(), cfg.Repo, broker, cfg.PublishConfig.AppSync, cfg.SocialMediaEnricher)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
@@ -2221,7 +2244,7 @@ func NewHandler(cfg Config) http.Handler {
 		}
 		resp := map[string]any{"rule": saved}
 		if r.URL.Query().Get("reapply") == "true" {
-			summary, rErr := reapplyEventRules(r.Context(), cfg.Repo, broker, cfg.PublishConfig.AppSync)
+			summary, rErr := reapplyEventRules(r.Context(), cfg.Repo, broker, cfg.PublishConfig.AppSync, cfg.SocialMediaEnricher)
 			if rErr != nil {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": rErr.Error()})
 				return
@@ -2248,7 +2271,7 @@ func NewHandler(cfg Config) http.Handler {
 		}
 		resp := map[string]any{"deleted": true, "id": id}
 		if r.URL.Query().Get("reapply") == "true" {
-			summary, rErr := reapplyEventRules(r.Context(), cfg.Repo, broker, cfg.PublishConfig.AppSync)
+			summary, rErr := reapplyEventRules(r.Context(), cfg.Repo, broker, cfg.PublishConfig.AppSync, cfg.SocialMediaEnricher)
 			if rErr != nil {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": rErr.Error()})
 				return
@@ -2587,7 +2610,7 @@ type eventMutationOp struct {
 	upsert   *model.Event
 }
 
-func reapplyEventRules(ctx context.Context, repo *store.Repository, broker *SSEBroker, appSync publish.AppSyncPublisher) (reapplySummary, error) {
+func reapplyEventRules(ctx context.Context, repo *store.Repository, broker *SSEBroker, appSync publish.AppSyncPublisher, enricher *ingest.SocialMediaEnricher) (reapplySummary, error) {
 	var (
 		evts     []model.Event
 		rules    []model.EventRule
@@ -2683,7 +2706,7 @@ func reapplyEventRules(ctx context.Context, repo *store.Repository, broker *SSEB
 		return summary, err
 	}
 	for _, cand := range thoughtCandidates {
-		if _, updatedEvt, pErr := promoteEventToThought(ctx, repo, broker, cand.evt); pErr == nil {
+		if _, updatedEvt, pErr := promoteEventToThought(ctx, repo, broker, enricher, cand.evt); pErr == nil {
 			summary.Events[cand.summaryIdx] = updatedEvt
 			summary.ThoughtsPromoted++
 			changed = true
@@ -2701,7 +2724,7 @@ func reapplyEventRules(ctx context.Context, repo *store.Repository, broker *SSEB
 	return summary, nil
 }
 
-func promoteEventToThought(ctx context.Context, repo *store.Repository, broker *SSEBroker, evt model.Event) (model.Post, model.Event, error) {
+func promoteEventToThought(ctx context.Context, repo *store.Repository, broker *SSEBroker, enricher *ingest.SocialMediaEnricher, evt model.Event) (model.Post, model.Event, error) {
 	nowISO := time.Now().UTC().Format(time.RFC3339)
 	postID := "post-evt-" + store.SHA256Hex(evt.ID)[:12]
 	existingPost, err := repo.GetPost(ctx, postID)
@@ -2711,6 +2734,8 @@ func promoteEventToThought(ctx context.Context, repo *store.Repository, broker *
 
 	slug := content.Slugify(evt.Title) + "-" + store.SHA256Hex(evt.ID)[:6]
 	publishedAt := cmp.Or(strings.TrimSpace(evt.Timestamp), nowISO)
+	var coverAssetKey, embedStatus string
+	var mediaAssetKeys []string
 	if existingPost != nil {
 		if existingPost.Slug != "" {
 			slug = existingPost.Slug
@@ -2718,6 +2743,9 @@ func promoteEventToThought(ctx context.Context, repo *store.Repository, broker *
 		if existingPost.PublishedAt != "" {
 			publishedAt = existingPost.PublishedAt
 		}
+		coverAssetKey = existingPost.CoverAssetKey
+		mediaAssetKeys = append([]string(nil), existingPost.MediaAssetKeys...)
+		embedStatus = existingPost.EmbedStatus
 	}
 
 	title := cmp.Or(strings.TrimSpace(evt.Title), "Thought")
@@ -2736,6 +2764,9 @@ func promoteEventToThought(ctx context.Context, repo *store.Repository, broker *
 		Summary:               strings.TrimSpace(evt.Summary),
 		Tags:                  evt.Tags,
 		Body:                  body,
+		CoverAssetKey:         coverAssetKey,
+		MediaAssetKeys:        mediaAssetKeys,
+		EmbedStatus:           embedStatus,
 		ExternalURL:           strings.TrimSpace(evt.URL),
 		PublishedAt:           publishedAt,
 		UpdatedAt:             nowISO,
@@ -2743,6 +2774,13 @@ func promoteEventToThought(ctx context.Context, repo *store.Repository, broker *
 		SourceEventID:         evt.ID,
 		ContentHash:           store.SHA256Hex(title + "\n" + strings.TrimSpace(evt.Summary) + "\n" + body),
 		HasUnpublishedChanges: true,
+	}
+	if enricher != nil && ingest.IsSocialMediaEnrichable(post) {
+		enrichCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		if _, eErr := enricher.PopulatePostMedia(enrichCtx, &post); eErr != nil {
+			log.Printf("social media enrich warning (post=%s source=%s): %v", post.ID, post.Source, eErr)
+		}
+		cancel()
 	}
 	savedPost, err := repo.UpsertPost(ctx, post)
 	if err != nil {
@@ -3151,7 +3189,7 @@ func handleStreamWebhookEnvelope(
 		return
 	}
 	if shouldPromoteThought && saved.PromotedPostID == "" {
-		if promotedPost, updatedEvt, pErr := promoteEventToThought(r.Context(), cfg.Repo, broker, saved); pErr == nil {
+		if promotedPost, updatedEvt, pErr := promoteEventToThought(r.Context(), cfg.Repo, broker, cfg.SocialMediaEnricher, saved); pErr == nil {
 			saved = updatedEvt
 			promotedPostID = promotedPost.ID
 		} else {

@@ -179,6 +179,17 @@ templ BlogsPage(posts []RenderedPost, cfg SiteConfig) {
 										</div>
 										<time class="font-medium">{ rp.FormattedDate }</time>
 									</div>
+								} else if socialPlatform(rp.Post.Source) == "bluesky" || socialPlatform(rp.Post.Source) == "x" {
+									<div class="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+										<span class={ "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-semibold " + sourceBadgeClass(rp.Post.Source) }>
+											@BrandIcon(rp.Post.Source, "h-3.5 w-3.5 shrink-0")
+											<span>{ FormatSourceLabel(rp.Post.Source) }</span>
+											if handle := ExtractSocialHandle(rp.Post.Source, rp.Post.ExternalURL); handle != "" {
+												<span class="opacity-75">· { handle }</span>
+											}
+										</span>
+										<time class="font-medium">{ rp.FormattedDate }</time>
+									</div>
 								}
 								if rp.IGShortcode != "" && rp.Post.EmbedStatus != "deactivated" {
 									<div class="mb-3 overflow-hidden rounded-lg border border-border bg-white shadow-sm">
@@ -217,7 +228,7 @@ templ BlogsPage(posts []RenderedPost, cfg SiteConfig) {
 									</div>
 								} else if isExternalCardLink(rp) {
 									<a href={ templ.SafeURL(cardHref(rp)) } target="_blank" rel="noreferrer" class="block space-y-3">
-										if socialPlatform(rp.Post.Source) != "instagram" {
+										if socialPlatform(rp.Post.Source) == "" {
 											<div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
 												<span class={ "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-semibold " + sourceBadgeClass(rp.Post.Source) }>
 													@BrandIcon(rp.Post.Source, "h-3.5 w-3.5 shrink-0")
@@ -260,7 +271,7 @@ templ BlogsPage(posts []RenderedPost, cfg SiteConfig) {
 									</a>
 								} else {
 									<a href={ templ.SafeURL(cardHref(rp)) } class="block space-y-3">
-										if socialPlatform(rp.Post.Source) != "instagram" {
+										if socialPlatform(rp.Post.Source) == "" {
 											<div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
 												<span class={ "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-semibold " + sourceBadgeClass(rp.Post.Source) }>
 													@BrandIcon(rp.Post.Source, "h-3.5 w-3.5 shrink-0")

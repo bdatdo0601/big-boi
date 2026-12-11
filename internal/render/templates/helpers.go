@@ -487,6 +487,28 @@ func ExtractThumbnailURL(body string) string {
 	return ""
 }
 
+// ExtractImageURLs finds all distinct markdown image URLs in body, preserving order.
+func ExtractImageURLs(body string) []string {
+	matches := mdImgRe.FindAllStringSubmatch(body, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(matches))
+	out := make([]string, 0, len(matches))
+	for _, m := range matches {
+		if len(m) < 2 {
+			continue
+		}
+		u := strings.TrimSpace(m[1])
+		if u == "" || seen[u] {
+			continue
+		}
+		seen[u] = true
+		out = append(out, u)
+	}
+	return out
+}
+
 // ExtractInstagramShortcode returns the post/reel code for Instagram embeds.
 func ExtractInstagramShortcode(rawURL string) string {
 	m := igCodeRe.FindStringSubmatch(rawURL)

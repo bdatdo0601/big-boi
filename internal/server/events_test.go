@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +19,7 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/auth"
 	"github.com/bdatdo0601/big-boi/internal/fleetassistant"
 	"github.com/bdatdo0601/big-boi/internal/ingest"
+	"github.com/bdatdo0601/big-boi/internal/media"
 	"github.com/bdatdo0601/big-boi/internal/model"
 	"github.com/bdatdo0601/big-boi/internal/publish"
 	"github.com/bdatdo0601/big-boi/internal/store"
@@ -1002,5 +1006,154 @@ func TestFleetBusEventsProxy(t *testing.T) {
 	}
 	if !onlineBody.Available || len(onlineBody.Events) != 1 || onlineBody.Events[0]["type"] != "github.push" {
 		t.Fatalf("unexpected online response: %+v", onlineBody)
+	}
+}
+
+func makeServerTestPNG(t *testing.T, c color.RGBA) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	img.Set(0, 0, c)
+	img.Set(1, 1, c)
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestSocialMediaEnrichOnPromoteAndSyncEndpoint(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	mediaStore := media.NewLocalObjectStore(t.TempDir())
+
+	pngBytes1 := makeServerTestPNG(t, color.RGBA{R: 255, A: 255})
+	pngBytes2 := makeServerTestPNG(t, color.RGBA{B: 255, A: 255})
+
+	var srvURL string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/bsky/xrpc/app.bsky.feed.getPostThread":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"thread":{"post":{"embed":{"$type":"app.bsky.embed.images#view","images":[{"fullsize":"` + srvURL + `/cdn/bsky1"},{"fullsize":"` + srvURL + `/cdn/bsky2"}]}}}}`))
+		case "/x/tweet-result":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"__typename":"Tweet","mediaDetails":[{"type":"photo","media_url_https":"` + srvURL + `/cdn/x1.png"}]}`))
+		case "/cdn/bsky1", "/cdn/x1.png":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(pngBytes1)
+		case "/cdn/bsky2":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(pngBytes2)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	srvURL = srv.URL
+
+	enricher := &ingest.SocialMediaEnricher{
+		Repo:           repo,
+		MediaStore:     mediaStore,
+		HTTPClient:     srv.Client(),
+		BlueskyBaseURL: srv.URL + "/bsky",
+		XBaseURL:       srv.URL + "/x",
+	}
+
+	h := NewHandler(Config{
+		Repo:                repo,
+		MediaStore:          mediaStore,
+		SocialMediaEnricher: enricher,
+		Auth: auth.Config{
+			SessionSecret: "test-secret",
+			DevBypassAuth: true,
+		},
+	})
+
+	// 1. Stream webhook promote:thought populates MediaAssetKeys + CoverAssetKey for Bluesky post.
+	streamPayload := `{
+		"op": "upsert",
+		"plugin": "big-boi",
+		"stream_item": {
+			"id": "stream-bsky-imgs",
+			"kind": "post",
+			"rawType": "bluesky.post",
+			"source": "bluesky",
+			"title": "Spooky trip",
+			"summary": "Spooky trip with frens",
+			"url": "https://bsky.app/profile/datbdo.bsky.social/post/3n4ehxoojus26",
+			"tags": ["bluesky", "promote:thought"],
+			"timestamp": "2026-12-10T12:20:00Z"
+		}
+	}`
+	recPromote := httptest.NewRecorder()
+	h.ServeHTTP(recPromote, httptest.NewRequest(http.MethodPost, "/internal/fleet-events", strings.NewReader(streamPayload)))
+	if recPromote.Code != http.StatusOK {
+		t.Fatalf("stream webhook promote failed: %d %s", recPromote.Code, recPromote.Body.String())
+	}
+	var promoteResp struct {
+		PromotedPostID string `json:"promotedPostId"`
+	}
+	if err := json.Unmarshal(recPromote.Body.Bytes(), &promoteResp); err != nil || promoteResp.PromotedPostID == "" {
+		t.Fatalf("expected promotedPostId, got %s err=%v", recPromote.Body.String(), err)
+	}
+	promotedPost, err := repo.GetPost(ctx, promoteResp.PromotedPostID)
+	if err != nil || promotedPost == nil {
+		t.Fatalf("GetPost(%s): %v", promoteResp.PromotedPostID, err)
+	}
+	if len(promotedPost.MediaAssetKeys) != 2 || promotedPost.CoverAssetKey == "" || promotedPost.EmbedStatus != "resolved" {
+		t.Fatalf("expected enriched Bluesky media on promoted post, got %+v", promotedPost)
+	}
+
+	// Re-promoting the same event preserves existing media fields.
+	recRepromote := httptest.NewRecorder()
+	h.ServeHTTP(recRepromote, httptest.NewRequest(http.MethodPost, "/api/events/stream-bsky-imgs/promote-thought", nil))
+	if recRepromote.Code != http.StatusOK {
+		t.Fatalf("re-promote failed: %d %s", recRepromote.Code, recRepromote.Body.String())
+	}
+	afterRepromote, err := repo.GetPost(ctx, promoteResp.PromotedPostID)
+	if err != nil || afterRepromote == nil {
+		t.Fatalf("GetPost after re-promote: %v", err)
+	}
+	if len(afterRepromote.MediaAssetKeys) != 2 || afterRepromote.CoverAssetKey != promotedPost.CoverAssetKey || afterRepromote.EmbedStatus != "resolved" {
+		t.Fatalf("re-promote wiped or altered media: %+v", afterRepromote)
+	}
+
+	// 2. Existing X post without media is backfilled by POST /api/posts/sync-social-media.
+	if _, err := repo.UpsertPost(ctx, model.Post{
+		ID:          "post-x-legacy",
+		Slug:        "x-legacy-photo",
+		Title:       "Comic Con",
+		Kind:        "thought",
+		Source:      "x",
+		Status:      "published",
+		Published:   true,
+		Body:        "At comic con",
+		ExternalURL: "https://x.com/datbacdo/status/1579127649900761088",
+		PublishedAt: "2026-12-10T11:00:00Z",
+		UpdatedAt:   "2026-12-10T11:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	recSync := httptest.NewRecorder()
+	h.ServeHTTP(recSync, httptest.NewRequest(http.MethodPost, "/api/posts/sync-social-media", nil))
+	if recSync.Code != http.StatusOK {
+		t.Fatalf("POST /api/posts/sync-social-media failed: %d %s", recSync.Code, recSync.Body.String())
+	}
+	var report ingest.SocialMediaBackfillReport
+	if err := json.Unmarshal(recSync.Body.Bytes(), &report); err != nil {
+		t.Fatalf("decode sync report: %v", err)
+	}
+	if report.Checked != 1 || report.Enriched != 1 || report.Failed != 0 {
+		t.Fatalf("unexpected sync report: %+v", report)
+	}
+	xPost, err := repo.GetPost(ctx, "post-x-legacy")
+	if err != nil || xPost == nil || len(xPost.MediaAssetKeys) != 1 || xPost.EmbedStatus != "resolved" {
+		t.Fatalf("expected X post enriched by sync endpoint, got %+v err=%v", xPost, err)
 	}
 }

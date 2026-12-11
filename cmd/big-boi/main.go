@@ -192,6 +192,11 @@ func runServe(args []string) error {
 		MediaStore: mediaStore,
 		Repo:       repo,
 	}
+	socialMediaEnricher := &ingest.SocialMediaEnricher{
+		Repo:           repo,
+		MediaStore:     mediaStore,
+		BlueskyBaseURL: os.Getenv("BIGBOI_BLUESKY_BASE_URL"),
+	}
 	log.Printf("obsidian sync config: drafts=%t media=%t docs=%t tmdbConfigured=%t",
 		draftsDir != "", mediaVaultDir != "", docsDir != "", strings.TrimSpace(os.Getenv("BIGBOI_TMDB_API_KEY")) != "")
 	obsidianSyncMu := &sync.Mutex{}
@@ -335,9 +340,10 @@ func runServe(args []string) error {
 		ObsidianDocsDir:    docsDir,
 		DataDir:            dataDir,
 		MediaDir:           mediaDir,
-		MediaStore:         mediaStore,
-		PosterFetcher:      posterFetcher,
-		SyncMutex:          obsidianSyncMu,
+		MediaStore:          mediaStore,
+		PosterFetcher:       posterFetcher,
+		SocialMediaEnricher: socialMediaEnricher,
+		SyncMutex:           obsidianSyncMu,
 		SSEBroker:          sseBroker,
 		FleetUIURL:         envOrDefault("FLEET_UI_URL", "https://fleet.datbdo.com"),
 		BlueskyHandle:      os.Getenv("BIGBOI_BLUESKY_HANDLE"),
@@ -361,6 +367,40 @@ func runServe(args []string) error {
 
 	var wg sync.WaitGroup
 	errCh := make(chan error, 2)
+
+	if os.Getenv("BIGBOI_DISABLE_SOCIAL_MEDIA_SYNC") != "true" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			syncCtx, syncCancel := context.WithTimeout(ctx, 2*time.Minute)
+			defer syncCancel()
+			report, sErr := socialMediaEnricher.BackfillSocialPostMedia(syncCtx)
+			if sErr != nil {
+				log.Printf("social media startup backfill warning: %v", sErr)
+				return
+			}
+			if report.Checked > 0 || report.Enriched > 0 || report.Failed > 0 {
+				log.Printf("social media startup backfill: checked=%d enriched=%d noMedia=%d failed=%d",
+					report.Checked, report.Enriched, report.NoMedia, report.Failed)
+			}
+			if report.Enriched > 0 {
+				sseBroker.Publish("post.updated", "{}")
+				if *local {
+					if _, bErr := render.NewBuilder(repo).Build(ctx, render.BuildOptions{
+						OutDir:      outDir,
+						CacheDir:    cacheDir,
+						Config:      siteCfg,
+						TypstRunner: typstRunner,
+						MediaStore:  mediaStore,
+					}); bErr != nil {
+						log.Printf("local rebuild after social media backfill warning: %v", bErr)
+					}
+				} else {
+					autoPub.Schedule("social.media_backfilled")
+				}
+			}
+		}()
+	}
 
 	if draftsDir != "" || mediaVaultDir != "" || docsDir != "" {
 		wg.Add(1)

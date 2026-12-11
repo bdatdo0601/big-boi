@@ -112,3 +112,131 @@ func TestPullBlueskyFeedEmptyHandleAndPortfolioExtract(t *testing.T) {
 		t.Fatalf("expected example.bsky.social, got %q", got)
 	}
 }
+
+func TestPullBlueskyFeedExtractsEmbedImages(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"feed": [
+				{
+					"post": {
+						"uri": "at://did:plc:abc/app.bsky.feed.post/imgpost",
+						"cid": "cidImg",
+						"indexedAt": "2026-12-10T11:00:00Z",
+						"author": {"handle": "example.bsky.social"},
+						"record": {"text": "Photo post", "createdAt": "2026-12-10T11:00:00Z"},
+						"embed": {
+							"$type": "app.bsky.embed.images#view",
+							"images": [
+								{"thumb": "https://cdn.bsky.app/thumb1", "fullsize": "https://cdn.bsky.app/full1"},
+								{"thumb": "https://cdn.bsky.app/thumb2", "fullsize": ""}
+							]
+						}
+					}
+				},
+				{
+					"post": {
+						"uri": "at://did:plc:abc/app.bsky.feed.post/rwmpost",
+						"cid": "cidRwm",
+						"indexedAt": "2026-12-10T10:30:00Z",
+						"author": {"handle": "example.bsky.social"},
+						"record": {"text": "Quote with media", "createdAt": "2026-12-10T10:30:00Z"},
+						"embed": {
+							"$type": "app.bsky.embed.recordWithMedia#view",
+							"media": {
+								"$type": "app.bsky.embed.images#view",
+								"images": [
+									{"thumb": "https://cdn.bsky.app/rwm-thumb", "fullsize": "https://cdn.bsky.app/rwm-full"},
+									{"thumb": "https://cdn.bsky.app/rwm-thumb", "fullsize": "https://cdn.bsky.app/rwm-full"}
+								]
+							}
+						}
+					}
+				}
+			]
+		}`))
+	}))
+	defer srv.Close()
+
+	res, err := PullBlueskyFeed(context.Background(), BlueskyPullConfig{
+		BaseURL:    srv.URL,
+		Handle:     "example.bsky.social",
+		HTTPClient: srv.Client(),
+	}, BlueskyPullRequest{})
+	if err != nil {
+		t.Fatalf("PullBlueskyFeed failed: %v", err)
+	}
+	if len(res.Events) != 2 {
+		t.Fatalf("expected 2 events, got %d", len(res.Events))
+	}
+	imgs0, ok0 := res.Events[0].Payload["images"].([]string)
+	if !ok0 || len(imgs0) != 2 || imgs0[0] != "https://cdn.bsky.app/full1" || imgs0[1] != "https://cdn.bsky.app/thumb2" {
+		t.Fatalf("unexpected images on event 0: %#v", res.Events[0].Payload["images"])
+	}
+	imgs1, ok1 := res.Events[1].Payload["images"].([]string)
+	if !ok1 || len(imgs1) != 1 || imgs1[0] != "https://cdn.bsky.app/rwm-full" {
+		t.Fatalf("unexpected deduplicated recordWithMedia images: %#v", res.Events[1].Payload["images"])
+	}
+}
+
+func TestParseBlueskyPostATURIAndFetchImages(t *testing.T) {
+	cases := []struct {
+		in     string
+		want   string
+		wantOK bool
+	}{
+		{"https://bsky.app/profile/datbdo.bsky.social/post/3n4ehxoojus26", "at://datbdo.bsky.social/app.bsky.feed.post/3n4ehxoojus26", true},
+		{"https://www.bsky.app/profile/@datbdo.bsky.social/post/3n4ehxoojus26/?foo=1#bar", "at://datbdo.bsky.social/app.bsky.feed.post/3n4ehxoojus26", true},
+		{"at://did:plc:pg5/app.bsky.feed.post/3n4ehxoojus26", "at://did:plc:pg5/app.bsky.feed.post/3n4ehxoojus26", true},
+		{"https://x.com/user/status/123", "", false},
+		{"not-a-url", "", false},
+	}
+	for _, tc := range cases {
+		got, ok := ParseBlueskyPostATURI(tc.in)
+		if ok != tc.wantOK || got != tc.want {
+			t.Fatalf("ParseBlueskyPostATURI(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.want, tc.wantOK)
+		}
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/xrpc/app.bsky.feed.getPostThread" {
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+		uri := r.URL.Query().Get("uri")
+		switch uri {
+		case "at://datbdo.bsky.social/app.bsky.feed.post/multi":
+			_, _ = w.Write([]byte(`{"thread":{"post":{"uri":"at://did:plc:x/app.bsky.feed.post/multi","embed":{"$type":"app.bsky.embed.images#view","images":[{"fullsize":"https://cdn.bsky.app/1"},{"fullsize":"https://cdn.bsky.app/2"},{"fullsize":"https://cdn.bsky.app/3"}]}}}}`))
+		case "at://datbdo.bsky.social/app.bsky.feed.post/single":
+			_, _ = w.Write([]byte(`{"thread":{"post":{"uri":"at://did:plc:x/app.bsky.feed.post/single","embed":{"$type":"app.bsky.embed.images#view","images":[{"fullsize":"https://cdn.bsky.app/only"}]}}}}`))
+		case "at://datbdo.bsky.social/app.bsky.feed.post/textonly":
+			_, _ = w.Write([]byte(`{"thread":{"post":{"uri":"at://did:plc:x/app.bsky.feed.post/textonly"}}}`))
+		case "at://datbdo.bsky.social/app.bsky.feed.post/missing":
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+
+	cfg := BlueskyPullConfig{BaseURL: srv.URL, HTTPClient: srv.Client()}
+
+	multi, err := FetchBlueskyPostImages(context.Background(), cfg, "https://bsky.app/profile/datbdo.bsky.social/post/multi")
+	if err != nil || len(multi) != 3 {
+		t.Fatalf("expected 3 images, got %+v err=%v", multi, err)
+	}
+	single, err := FetchBlueskyPostImages(context.Background(), cfg, "https://bsky.app/profile/datbdo.bsky.social/post/single")
+	if err != nil || len(single) != 1 || single[0] != "https://cdn.bsky.app/only" {
+		t.Fatalf("expected 1 image, got %+v err=%v", single, err)
+	}
+	none, err := FetchBlueskyPostImages(context.Background(), cfg, "https://bsky.app/profile/datbdo.bsky.social/post/textonly")
+	if err != nil || len(none) != 0 {
+		t.Fatalf("expected 0 images, got %+v err=%v", none, err)
+	}
+	missing, err := FetchBlueskyPostImages(context.Background(), cfg, "https://bsky.app/profile/datbdo.bsky.social/post/missing")
+	if err != nil || missing != nil {
+		t.Fatalf("expected nil, nil for 404, got %+v err=%v", missing, err)
+	}
+	if _, err := FetchBlueskyPostImages(context.Background(), cfg, "https://bsky.app/profile/datbdo.bsky.social/post/boom"); err == nil {
+		t.Fatalf("expected error on HTTP 500")
+	}
+}

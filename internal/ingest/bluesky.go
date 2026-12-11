@@ -65,11 +65,30 @@ type bskyFeedReason struct {
 }
 
 type bskyPostView struct {
-	URI       string         `json:"uri"`
-	CID       string         `json:"cid"`
-	IndexedAt string         `json:"indexedAt"`
-	Author    bskyAuthorView `json:"author"`
-	Record    bskyPostRecord `json:"record"`
+	URI       string             `json:"uri"`
+	CID       string             `json:"cid"`
+	IndexedAt string             `json:"indexedAt"`
+	Author    bskyAuthorView     `json:"author"`
+	Record    bskyPostRecord     `json:"record"`
+	Embed     *bskyPostEmbedView `json:"embed,omitempty"`
+}
+
+type bskyPostEmbedView struct {
+	Type   string               `json:"$type"`
+	Images []bskyEmbedImageView `json:"images,omitempty"`
+	Media  *bskyPostEmbedView   `json:"media,omitempty"`
+}
+
+type bskyEmbedImageView struct {
+	Thumb    string `json:"thumb"`
+	Fullsize string `json:"fullsize"`
+	Alt      string `json:"alt,omitempty"`
+}
+
+type bskyPostThreadResponse struct {
+	Thread struct {
+		Post bskyPostView `json:"post"`
+	} `json:"thread"`
 }
 
 type bskyAuthorView struct {
@@ -248,6 +267,9 @@ func toFleetPullItem(post bskyPostView, fallbackHandle string, ts time.Time) Fle
 	if tsStr != "" {
 		payload["timestamp"] = tsStr
 	}
+	if images := extractBlueskyEmbedImageURLs(post.Embed); len(images) > 0 {
+		payload["images"] = images
+	}
 	return FleetPullItem{
 		Type:       "bluesky.post",
 		DedupeKey:  extID,
@@ -276,4 +298,116 @@ func buildBlueskyPostURL(handle, uri string) string {
 		return ""
 	}
 	return fmt.Sprintf("https://bsky.app/profile/%s/post/%s", url.PathEscape(handle), url.PathEscape(rkey))
+}
+
+func extractBlueskyEmbedImageURLs(embed *bskyPostEmbedView) []string {
+	if embed == nil {
+		return nil
+	}
+	seen := make(map[string]bool)
+	var out []string
+	var walk func(node *bskyPostEmbedView)
+	walk = func(node *bskyPostEmbedView) {
+		if node == nil {
+			return
+		}
+		for _, img := range node.Images {
+			raw := strings.TrimSpace(img.Fullsize)
+			if raw == "" {
+				raw = strings.TrimSpace(img.Thumb)
+			}
+			if !strings.HasPrefix(raw, "http://") && !strings.HasPrefix(raw, "https://") {
+				continue
+			}
+			if !seen[raw] {
+				seen[raw] = true
+				out = append(out, raw)
+			}
+		}
+		if node.Media != nil {
+			walk(node.Media)
+		}
+	}
+	walk(embed)
+	return out
+}
+
+// ParseBlueskyPostATURI converts a bsky.app post URL or AT URI into a canonical AT URI.
+func ParseBlueskyPostATURI(rawURL string) (string, bool) {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return "", false
+	}
+	if strings.HasPrefix(trimmed, "at://") {
+		rest := strings.TrimPrefix(trimmed, "at://")
+		parts := strings.Split(strings.Trim(rest, "/"), "/")
+		if len(parts) == 3 && parts[0] != "" && parts[1] == "app.bsky.feed.post" && parts[2] != "" {
+			return "at://" + parts[0] + "/app.bsky.feed.post/" + parts[2], true
+		}
+		return "", false
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Host == "" {
+		return "", false
+	}
+	host := strings.ToLower(strings.TrimPrefix(u.Host, "www."))
+	if host != "bsky.app" {
+		return "", false
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if len(parts) < 4 || parts[0] != "profile" || parts[1] == "" || parts[2] != "post" || parts[3] == "" {
+		return "", false
+	}
+	actor := strings.TrimPrefix(parts[1], "@")
+	rkey := parts[3]
+	if actor == "" || rkey == "" {
+		return "", false
+	}
+	return "at://" + actor + "/app.bsky.feed.post/" + rkey, true
+}
+
+// FetchBlueskyPostImages fetches image URLs attached to a single Bluesky post.
+func FetchBlueskyPostImages(ctx context.Context, cfg BlueskyPullConfig, postURL string) ([]string, error) {
+	atURI, ok := ParseBlueskyPostATURI(postURL)
+	if !ok {
+		return nil, nil
+	}
+	baseURL := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
+	if baseURL == "" {
+		baseURL = defaultBlueskyBaseURL
+	}
+	endpoint := fmt.Sprintf(
+		"%s/xrpc/app.bsky.feed.getPostThread?uri=%s&depth=0",
+		baseURL,
+		url.QueryEscape(atURI),
+	)
+	client := cfg.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: 10 * time.Second}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusNotFound {
+		return nil, nil
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, fmt.Errorf("bluesky post lookup HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(bodyBytes)))
+	}
+
+	var parsed bskyPostThreadResponse
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&parsed); err != nil {
+		return nil, fmt.Errorf("decode bluesky post thread: %w", err)
+	}
+	return extractBlueskyEmbedImageURLs(parsed.Thread.Post.Embed), nil
 }
