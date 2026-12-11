@@ -35,6 +35,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.16 // indirect
 	github.com/aws/aws-sdk-go-v2/service/internal/s3shared v1.20.16 // indirect
 	github.com/aws/aws-sdk-go-v2/service/signin v1.15.0 // indirect
+	github.com/aws/aws-sdk-go-v2/service/ssm v1.85.1 // indirect
 	github.com/aws/aws-sdk-go-v2/service/sso v1.40.0 // indirect
 	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.45.0 // indirect
 	github.com/aws/aws-sdk-go-v2/service/sts v1.56.0 // indirect

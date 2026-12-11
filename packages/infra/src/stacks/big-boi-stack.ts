@@ -31,9 +31,9 @@ export class BigBoiPublicStack extends cdk.Stack {
       eventApi: this.realtimeEvents.eventApi,
     });
 
-    this.publicSite.addIngestBehavior(
-      new origins.FunctionUrlOrigin(this.ingestAndBackup.ingestFunctionUrl),
-    );
+    const ingestOrigin = new origins.FunctionUrlOrigin(this.ingestAndBackup.ingestFunctionUrl);
+    this.publicSite.addIngestBehavior(ingestOrigin);
+    this.publicSite.addInterestFeedBehavior(ingestOrigin);
 
     new cdk.CfnOutput(this, "PublicSiteBucketName", {
       value: this.publicSite.siteBucket.bucketName,
@@ -81,6 +81,10 @@ export class BigBoiPublicStack extends cdk.Stack {
 
     new cdk.CfnOutput(this, "BackupBucketName", {
       value: this.ingestAndBackup.backupBucket.bucketName,
+    });
+
+    new cdk.CfnOutput(this, "InterestFeedTokensParamName", {
+      value: this.ingestAndBackup.interestFeedTokensParameter.parameterName,
     });
 
     new cdk.CfnOutput(this, "LighthousePublisherPolicyArn", {

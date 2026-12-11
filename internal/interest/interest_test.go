@@ -1,0 +1,542 @@
+package interest
+
+import (
+	"context"
+	"encoding/json"
+	"encoding/xml"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/ssm"
+	ssmtypes "github.com/aws/aws-sdk-go-v2/service/ssm/types"
+	"github.com/bdatdo0601/big-boi/internal/model"
+	"github.com/bdatdo0601/big-boi/internal/store"
+)
+
+func openTestRepo(t *testing.T) *store.Repository {
+	t.Helper()
+	ls, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatalf("open local store: %v", err)
+	}
+	t.Cleanup(func() { _ = ls.Close() })
+	return store.NewRepository(ls)
+}
+
+func TestParseFeedFormatsAndSanitization(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+
+	t.Run("RSS 2.0", func(t *testing.T) {
+		raw := `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+  <channel>
+    <title>Go Weekly</title>
+    <item>
+      <title>Go 1.27 &amp; Fast Builds</title>
+      <link>https://example.com/go?id=42&amp;utm_source=rss&amp;fbclid=abc</link>
+      <guid>go-127</guid>
+      <pubDate>Fri, 11 Dec 2026 10:00:00 +0000</pubDate>
+      <dc:creator>Gopher</dc:creator>
+      <category>golang</category>
+      <description><![CDATA[<p>Hello <b>world</b> &amp; friends!</p><script>evil()</script>]]></description>
+    </item>
+  </channel>
+</rss>`
+		parsed, err := ParseFeed([]byte(raw), "https://example.com/feed.xml", now)
+		if err != nil {
+			t.Fatalf("parse rss: %v", err)
+		}
+		if parsed.Title != "Go Weekly" || len(parsed.Items) != 1 {
+			t.Fatalf("unexpected parsed rss: %+v", parsed)
+		}
+		it := parsed.Items[0]
+		if it.Title != "Go 1.27 & Fast Builds" {
+			t.Fatalf("unexpected title: %q", it.Title)
+		}
+		if it.URL != "https://example.com/go?id=42" {
+			t.Fatalf("expected UTM stripped URL, got %q", it.URL)
+		}
+		if strings.Contains(it.Summary, "<") || strings.Contains(it.Summary, "evil") {
+			t.Fatalf("expected sanitized summary, got %q", it.Summary)
+		}
+		if !strings.Contains(it.Summary, "Hello world & friends!") {
+			t.Fatalf("unexpected summary: %q", it.Summary)
+		}
+		if it.Author != "Gopher" || it.PublishedAt != "2026-12-11T10:00:00Z" {
+			t.Fatalf("unexpected author/date: %+v", it)
+		}
+	})
+
+	t.Run("Atom 1.0", func(t *testing.T) {
+		raw := `<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>TRMNL Changelog</title>
+  <entry>
+    <id>tag:trmnl,2026:1</id>
+    <title>New Firmware</title>
+    <link rel="self" href="https://usetrmnl.com/feed.atom"/>
+    <link rel="alternate" href="/blog/fw?utm_medium=feed"/>
+    <published>2026-12-11T09:30:00Z</published>
+    <summary type="html">&lt;div&gt;Battery &lt;em&gt;life&lt;/em&gt; improved.&lt;/div&gt;</summary>
+    <author><name>Ryan</name></author>
+    <category term="hardware"/>
+  </entry>
+</feed>`
+		parsed, err := ParseFeed([]byte(raw), "https://usetrmnl.com/feed.atom", now)
+		if err != nil {
+			t.Fatalf("parse atom: %v", err)
+		}
+		if len(parsed.Items) != 1 {
+			t.Fatalf("expected 1 atom item, got %d", len(parsed.Items))
+		}
+		it := parsed.Items[0]
+		if it.URL != "https://usetrmnl.com/blog/fw" {
+			t.Fatalf("expected resolved canonical URL, got %q", it.URL)
+		}
+		if it.Summary != "Battery life improved." {
+			t.Fatalf("unexpected atom summary: %q", it.Summary)
+		}
+		if it.Author != "Ryan" || len(it.Tags) != 1 || it.Tags[0] != "hardware" {
+			t.Fatalf("unexpected atom metadata: %+v", it)
+		}
+	})
+
+	t.Run("JSON Feed 1.1", func(t *testing.T) {
+		raw := `{
+			"version": "https://jsonfeed.org/version/1.1",
+			"title": "Daring Feed",
+			"items": [{
+				"id": "jf-1",
+				"url": "https://daring.example/post?utm_campaign=x",
+				"title": "Short Post",
+				"content_html": "<p>Clean text</p>",
+				"date_published": "2026-12-11T08:00:00Z",
+				"authors": [{"name": "John"}],
+				"tags": ["apple", "Apple"]
+			}]
+		}`
+		parsed, err := ParseFeed([]byte(raw), "https://daring.example/feed.json", now)
+		if err != nil {
+			t.Fatalf("parse json feed: %v", err)
+		}
+		if len(parsed.Items) != 1 {
+			t.Fatalf("expected 1 json item, got %d", len(parsed.Items))
+		}
+		it := parsed.Items[0]
+		if it.URL != "https://daring.example/post" || it.Summary != "Clean text" || len(it.Tags) != 1 {
+			t.Fatalf("unexpected json feed item: %+v", it)
+		}
+	})
+}
+
+func TestValidateFeedURL(t *testing.T) {
+	if err := ValidateFeedURL("https://news.ycombinator.com/rss", false); err != nil {
+		t.Fatalf("expected valid public URL, got %v", err)
+	}
+	for _, bad := range []string{
+		"",
+		"ftp://example.com/rss",
+		"http://localhost:8080/rss",
+		"http://127.0.0.1/rss",
+		"http://192.168.1.10/rss",
+		"http://10.0.0.5/rss",
+		"http://mybox.local/rss",
+	} {
+		if err := ValidateFeedURL(bad, false); err == nil {
+			t.Fatalf("expected ValidateFeedURL(%q, false) to fail", bad)
+		}
+	}
+	if err := ValidateFeedURL("http://127.0.0.1:8080/rss", true); err != nil {
+		t.Fatalf("expected AllowPrivateHosts=true to permit loopback, got %v", err)
+	}
+}
+
+func TestPollerConditionalGetAndPreservesFlags(t *testing.T) {
+	ctx := context.Background()
+	repo := openTestRepo(t)
+
+	var mu sync.Mutex
+	mode := "initial"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		curMode := mode
+		mu.Unlock()
+		if curMode == "304" {
+			if r.Header.Get("If-None-Match") != `"v1"` {
+				t.Errorf("expected If-None-Match header, got %q", r.Header.Get("If-None-Match"))
+			}
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		if curMode == "error" {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("ETag", `"v1"`)
+		w.Header().Set("Last-Modified", "Fri, 11 Dec 2026 10:00:00 GMT")
+		_, _ = w.Write([]byte(`<?xml version="1.0"?>
+<rss version="2.0"><channel><title>Test</title>
+  <item><guid>g1</guid><title>Item 1</title><link>https://a.test/1</link><pubDate>Fri, 11 Dec 2026 10:00:00 +0000</pubDate></item>
+  <item><guid>g2</guid><title>Item 2</title><link>https://a.test/2</link><pubDate>Fri, 11 Dec 2026 09:00:00 +0000</pubDate></item>
+</channel></rss>`))
+	}))
+	defer srv.Close()
+
+	src, err := repo.UpsertFeedSource(ctx, model.FeedSource{
+		ID:      DeterministicSourceID(srv.URL),
+		Name:    "Test Feed",
+		URL:     srv.URL,
+		Enabled: true,
+		Tags:    []string{"tech"},
+	})
+	if err != nil {
+		t.Fatalf("upsert source: %v", err)
+	}
+
+	poller := &Poller{
+		Repo:              repo,
+		AllowPrivateHosts: true,
+		Now:               func() time.Time { return time.Date(2026, 12, 11, 11, 0, 0, 0, time.UTC) },
+	}
+	res1, err := poller.PollSource(ctx, src)
+	if err != nil {
+		t.Fatalf("poll initial: %v", err)
+	}
+	if res1.Upserted != 2 || res1.NotModified {
+		t.Fatalf("unexpected initial poll result: %+v", res1)
+	}
+
+	// Mute item 1 and mark item 2 read.
+	id1 := DeterministicItemID(src.ID, "g1")
+	it1, _ := repo.GetFeedItem(ctx, id1)
+	it1.Muted = true
+	it1.Read = true
+	if _, err := repo.UpsertFeedItem(ctx, *it1); err != nil {
+		t.Fatalf("mute item: %v", err)
+	}
+
+	// Poll again with 200 OK -> muted/read flags must survive.
+	updatedSrc, _ := repo.GetFeedSource(ctx, src.ID)
+	if _, err := poller.PollSource(ctx, *updatedSrc); err != nil {
+		t.Fatalf("poll repeat: %v", err)
+	}
+	it1After, _ := repo.GetFeedItem(ctx, id1)
+	if !it1After.Muted || !it1After.Read {
+		t.Fatalf("expected muted/read flags preserved, got %+v", it1After)
+	}
+
+	// Poll with 304 Not Modified.
+	mu.Lock()
+	mode = "304"
+	mu.Unlock()
+	res304, err := poller.PollSource(ctx, *updatedSrc)
+	if err != nil || !res304.NotModified {
+		t.Fatalf("expected 304 not modified, got res=%+v err=%v", res304, err)
+	}
+
+	// Poll with HTTP 502 error -> persisted in source.LastError.
+	mu.Lock()
+	mode = "error"
+	mu.Unlock()
+	if _, err := poller.PollSource(ctx, *updatedSrc); err == nil {
+		t.Fatal("expected error on 502")
+	}
+	errSrc, _ := repo.GetFeedSource(ctx, src.ID)
+	if !strings.Contains(errSrc.LastError, "502") {
+		t.Fatalf("expected LastError to mention 502, got %q", errSrc.LastError)
+	}
+}
+
+type fakeFleetFetcher struct {
+	items []FleetBusEventItem
+}
+
+func (f fakeFleetFetcher) ListFleetEvents(_ context.Context, _ int) ([]FleetBusEventItem, error) {
+	return f.items, nil
+}
+
+func TestBuildMergedStreamAndRenders(t *testing.T) {
+	ctx := context.Background()
+	repo := openTestRepo(t)
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+
+	_, err := repo.SaveInterestConfig(ctx, model.InterestConfig{
+		Title:                 "Dat's Stream",
+		Visibility:            "private",
+		MaxItems:              50,
+		PollIntervalMinutes:   15,
+		IncludeStoredEvents:   true,
+		IncludeFleetBusEvents: true,
+		IncludePosts:          true,
+		IncludeReferences:     true,
+	})
+	if err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+
+	src, _ := repo.UpsertFeedSource(ctx, model.FeedSource{
+		ID:      "src-hn",
+		Name:    "HN",
+		URL:     "https://hn.example/rss",
+		Enabled: true,
+	})
+	_, _ = repo.UpsertFeedItem(ctx, model.FeedItem{
+		ID:          "fi-visible",
+		SourceID:    src.ID,
+		SourceName:  "HN",
+		GUID:        "hn-1",
+		Title:       "Visible RSS Story",
+		URL:         "https://hn.example/1?utm_source=hn",
+		Summary:     "Interesting read",
+		PublishedAt: "2026-12-11T11:30:00Z",
+		FetchedAt:   "2026-12-11T11:35:00Z",
+	})
+	_, _ = repo.UpsertFeedItem(ctx, model.FeedItem{
+		ID:          "fi-muted",
+		SourceID:    src.ID,
+		SourceName:  "HN",
+		GUID:        "hn-2",
+		Title:       "Muted Story",
+		PublishedAt: "2026-12-11T11:45:00Z",
+		FetchedAt:   "2026-12-11T11:45:00Z",
+		Muted:       true,
+	})
+
+	_, _ = repo.UpsertEvent(ctx, model.Event{
+		ID:           "evt-priv",
+		Kind:         "code",
+		Source:       "GitHub",
+		Title:        "Private Repo PR",
+		Public:       false,
+		FleetEventID: 101,
+		Timestamp:    "2026-12-11T11:40:00Z",
+	})
+	_, _ = repo.UpsertEvent(ctx, model.Event{
+		ID:         "evt-dismissed",
+		Kind:       "code",
+		Source:     "GitHub",
+		Title:      "Dismissed Event",
+		Public:     true,
+		RuleAction: "dismissed",
+		Timestamp:  "2026-12-11T11:50:00Z",
+	})
+	_, _ = repo.UpsertEvent(ctx, model.Event{
+		ID:        "evt-pub",
+		Kind:      "release",
+		Source:    "GitHub",
+		Title:     "Public Release",
+		Public:    true,
+		Timestamp: "2026-12-11T11:20:00Z",
+	})
+
+	_, _ = repo.UpsertPost(ctx, model.Post{
+		ID:          "p-1",
+		Slug:        "hello-world",
+		Title:       "Hello World Post",
+		Published:   true,
+		PublishedAt: "2026-12-11T10:00:00Z",
+		UpdatedAt:   "2026-12-11T10:00:00Z",
+		Body:        "Body text",
+	})
+
+	_, _ = repo.UpsertReference(ctx, model.Reference{
+		ID:         "ref-priv",
+		Title:      "Private Ref",
+		URL:        "https://priv.example",
+		Visibility: "private",
+		CreatedAt:  "2026-12-11T09:00:00Z",
+		UpdatedAt:  "2026-12-11T09:00:00Z",
+	})
+
+	fetcher := fakeFleetFetcher{
+		items: []FleetBusEventItem{
+			{ID: 101, Type: "github.pr.merged", Source: "fleet", Title: "Duplicate 101", CreatedAt: "2026-12-11T11:40:00Z"},
+			{ID: 102, Type: "agent.finished", Source: "fleet", Title: "Agent Run Done", CreatedAt: "2026-12-11T11:55:00Z"},
+		},
+	}
+
+	privStream, err := BuildMergedStream(ctx, repo, BuildOptions{
+		FleetFetcher: fetcher,
+		Now:          now,
+	})
+	if err != nil {
+		t.Fatalf("build private merged stream: %v", err)
+	}
+	if len(privStream.Items) != 6 {
+		t.Fatalf("expected 6 merged items in private mode (RSS + priv evt + pub evt + fleet 102 + post + priv ref), got %d: %+v", len(privStream.Items), privStream.Items)
+	}
+	if privStream.Items[0].ID != "fleet-102" {
+		t.Fatalf("expected newest item fleet-102 first, got %s", privStream.Items[0].ID)
+	}
+
+	// Render RSS and JSON Feed with limit=2.
+	rssBytes, err := RenderRSSXML(privStream, "https://datbdo.com/api/interest/rss.xml", 2)
+	if err != nil {
+		t.Fatalf("render rss: %v", err)
+	}
+	var parsedRSS struct {
+		Channel struct {
+			Items []struct {
+				Title string `xml:"title"`
+			} `xml:"item"`
+		} `xml:"channel"`
+	}
+	if err := xml.Unmarshal(rssBytes, &parsedRSS); err != nil {
+		t.Fatalf("unmarshal rendered rss: %v", err)
+	}
+	if len(parsedRSS.Channel.Items) != 2 {
+		t.Fatalf("expected 2 RSS items with limit=2, got %d", len(parsedRSS.Channel.Items))
+	}
+
+	jsonBytes, err := RenderJSONFeed(privStream, "https://datbdo.com/api/interest/feed.json", 2)
+	if err != nil {
+		t.Fatalf("render json feed: %v", err)
+	}
+	var parsedJF JSONFeedDocument
+	if err := json.Unmarshal(jsonBytes, &parsedJF); err != nil {
+		t.Fatalf("unmarshal json feed: %v", err)
+	}
+	if parsedJF.Count != 2 || len(parsedJF.Items) != 2 {
+		t.Fatalf("expected 2 JSON feed items, got %+v", parsedJF)
+	}
+
+	// ForcePublicOnly must strip private events, Fleet bus events, and private references.
+	pubStream, err := BuildMergedStream(ctx, repo, BuildOptions{
+		ForcePublicOnly: true,
+		FleetFetcher:    fetcher,
+		Now:             now,
+	})
+	if err != nil {
+		t.Fatalf("build public stream: %v", err)
+	}
+	if len(pubStream.Items) != 3 {
+		t.Fatalf("expected 3 public items (RSS + pub evt + post), got %d: %+v", len(pubStream.Items), pubStream.Items)
+	}
+}
+
+type fakeSSM struct {
+	mu     sync.Mutex
+	values map[string]string
+}
+
+func (f *fakeSSM) GetParameter(_ context.Context, in *ssm.GetParameterInput, _ ...func(*ssm.Options)) (*ssm.GetParameterOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	val, ok := f.values[aws.ToString(in.Name)]
+	if !ok {
+		return nil, &ssmtypes.ParameterNotFound{Message: aws.String("not found")}
+	}
+	return &ssm.GetParameterOutput{Parameter: &ssmtypes.Parameter{Value: aws.String(val)}}, nil
+}
+
+func (f *fakeSSM) PutParameter(_ context.Context, in *ssm.PutParameterInput, _ ...func(*ssm.Options)) (*ssm.PutParameterOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.values[aws.ToString(in.Name)] = aws.ToString(in.Value)
+	return &ssm.PutParameterOutput{}, nil
+}
+
+type fakeObjectPutter struct {
+	mu      sync.Mutex
+	uploads []string
+	objects map[string][]byte
+}
+
+func (f *fakeObjectPutter) PutObject(_ context.Context, _, key, _, _ string, data []byte) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.uploads = append(f.uploads, key)
+	f.objects[key] = append([]byte{}, data...)
+	return nil
+}
+
+func TestTokensAndSyncDeduplication(t *testing.T) {
+	ctx := context.Background()
+
+	localTok := NewLocalTokenStore(t.TempDir())
+	if toks, err := localTok.GetTokens(ctx); err != nil || len(toks) != 0 {
+		t.Fatalf("expected empty local tokens initially, got %v err=%v", toks, err)
+	}
+	tok, err := localTok.RotateToken(ctx)
+	if err != nil || len(tok) < 32 {
+		t.Fatalf("rotate local token: %v", err)
+	}
+	if ok, _ := localTok.Validate(ctx, tok); !ok {
+		t.Fatal("expected rotated local token to validate")
+	}
+	if ok, _ := localTok.Validate(ctx, "wrong-token"); ok {
+		t.Fatal("expected wrong token to fail validation")
+	}
+
+	ssmClient := &fakeSSM{values: map[string]string{"/big-boi/prod/interest-feed-tokens": "UNCONFIGURED"}}
+	ssmStore := &SSMTokenStore{
+		Client:    ssmClient,
+		ParamName: "/big-boi/prod/interest-feed-tokens",
+	}
+	if toks, err := ssmStore.GetTokens(ctx); err != nil || len(toks) != 0 {
+		t.Fatalf("expected UNCONFIGURED marker to yield empty tokens, got %v err=%v", toks, err)
+	}
+	rotated, err := ssmStore.RotateToken(ctx)
+	if err != nil {
+		t.Fatalf("rotate ssm token: %v", err)
+	}
+	if ok, err := ssmStore.Validate(ctx, rotated); err != nil || !ok {
+		t.Fatalf("expected ssm rotated token to validate, err=%v", err)
+	}
+
+	// Test PrivateFeedSyncer deduping identical content across timestamps.
+	repo := openTestRepo(t)
+	_, _ = repo.UpsertEvent(ctx, model.Event{
+		ID:        "evt-1",
+		Kind:      "code",
+		Source:    "GitHub",
+		Title:     "Merged PR",
+		Public:    true,
+		Timestamp: "2026-12-11T10:00:00Z",
+	})
+	putter := &fakeObjectPutter{objects: make(map[string][]byte)}
+	tick := 0
+	syncer := NewPrivateFeedSyncer(repo, putter, "big-private-backup-prod", nil, "https://datbdo.com")
+	syncer.nowFn = func() time.Time {
+		tick++
+		return time.Date(2026, 12, 11, 12, tick, 0, 0, time.UTC)
+	}
+
+	res1, err := syncer.SyncNow(ctx)
+	if err != nil {
+		t.Fatalf("first sync: %v", err)
+	}
+	if !res1.UploadedRSS || !res1.UploadedJSON || res1.ItemCount != 1 {
+		t.Fatalf("expected initial upload of both feeds, got %+v", res1)
+	}
+	res2, err := syncer.SyncNow(ctx)
+	if err != nil {
+		t.Fatalf("second sync: %v", err)
+	}
+	if res2.UploadedRSS || res2.UploadedJSON {
+		t.Fatalf("expected second sync with identical items to skip uploads, got %+v", res2)
+	}
+	if len(putter.uploads) != 2 {
+		t.Fatalf("expected 2 total puts, got %d (%v)", len(putter.uploads), putter.uploads)
+	}
+
+	// Adding another item should trigger a fresh upload.
+	_, _ = repo.UpsertEvent(ctx, model.Event{
+		ID:        "evt-2",
+		Kind:      "release",
+		Source:    "GitHub",
+		Title:     fmt.Sprintf("Release %d", 2),
+		Public:    true,
+		Timestamp: "2026-12-11T11:00:00Z",
+	})
+	res3, err := syncer.SyncNow(ctx)
+	if err != nil || !res3.UploadedRSS || !res3.UploadedJSON {
+		t.Fatalf("expected third sync after mutation to upload, got res=%+v err=%v", res3, err)
+	}
+}

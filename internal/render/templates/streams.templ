@@ -248,6 +248,86 @@ templ ReferencesPage(refs []model.PublicReference, cfg SiteConfig) {
 	}
 }
 
+templ InterestPage(stream model.MergedFeedStream, cfg SiteConfig) {
+	@Layout(PageMeta{
+		Title:       stream.Config.Title + " — Dat Do",
+		Description: stream.Config.Description,
+		CurrentPath: "/interest",
+		EmbedJSON:   BuildEmbedJSON("interest", stream.Config.Title, "/interest", "", stream.Config.Description),
+	}, cfg) {
+		<div class="space-y-6">
+			<header class="flex flex-wrap items-center justify-between gap-3">
+				<div>
+					<h1 class="fn-heading text-4xl font-bold text-foreground">{ stream.Config.Title }</h1>
+					if stream.Config.Description != "" {
+						<p class="text-base text-muted-foreground">{ stream.Config.Description }</p>
+					}
+				</div>
+				<div class="flex flex-wrap items-center gap-2">
+					<a href="/interest/rss.xml" class="btn btn-sm">
+						@UIcon("rss", "h-4 w-4 shrink-0")
+						<span>RSS 2.0</span>
+					</a>
+					<a href="/interest/feed.json" class="btn btn-sm">
+						<span>JSON Feed</span>
+					</a>
+				</div>
+			</header>
+			if len(stream.Items) == 0 {
+				<div class="ui-card p-6 text-sm text-muted-foreground">
+					No public items in this stream yet.
+				</div>
+			} else {
+				<div class="space-y-3">
+					for _, it := range stream.Items {
+						<article class="ui-card space-y-2 p-4 sm:p-5">
+							<div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+								<div class="flex flex-wrap items-center gap-2">
+									<span class="rounded-md border border-border-subtle bg-surface-alt px-2 py-0.5 font-mono font-semibold text-primary">
+										{ it.SourceName }
+									</span>
+									if it.Kind != "" {
+										<span class="badge badge-neutral">{ it.Kind }</span>
+									}
+									<span>{ shortDate(it.PublishedAt) }</span>
+								</div>
+								if it.Author != "" {
+									<span>by { it.Author }</span>
+								}
+							</div>
+							<h2 class="text-base font-bold text-foreground sm:text-lg">
+								if it.URL != "" {
+									<a
+										href={ templ.SafeURL(it.URL) }
+										target="_blank"
+										rel="noreferrer"
+										class="inline-flex items-center gap-1.5 hover:text-primary hover:underline"
+									>
+										<span>{ it.Title }</span>
+										@UIcon("external-link", "h-3.5 w-3.5 shrink-0")
+									</a>
+								} else {
+									<span>{ it.Title }</span>
+								}
+							</h2>
+							if it.Summary != "" {
+								<p class="text-sm leading-relaxed text-muted-foreground">{ it.Summary }</p>
+							}
+							if len(it.Tags) > 0 {
+								<div class="flex flex-wrap gap-1.5">
+									for _, tag := range it.Tags {
+										<span class="badge badge-neutral">{ tag }</span>
+									}
+								</div>
+							}
+						</article>
+					}
+				</div>
+			}
+		</div>
+	}
+}
+
 func shortDate(iso string) string {
 	if len(iso) >= 10 {
 		return iso[:10]

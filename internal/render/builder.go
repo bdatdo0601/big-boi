@@ -21,6 +21,7 @@ import (
 
 	"github.com/a-h/templ"
 	"github.com/bdatdo0601/big-boi/internal/content"
+	"github.com/bdatdo0601/big-boi/internal/interest"
 	"github.com/bdatdo0601/big-boi/internal/media"
 	"github.com/bdatdo0601/big-boi/internal/model"
 	"github.com/bdatdo0601/big-boi/internal/render/templates"
@@ -593,6 +594,42 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 		return report, err
 	}
 
+	// Optional public Interest Stream (only emitted when visibility == "public").
+	interestCfg, err := b.repo.GetInterestConfig(ctx)
+	if err != nil {
+		return report, err
+	}
+	if interestCfg.Visibility == "public" {
+		fallbackTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		stream, sErr := interest.BuildMergedStream(ctx, b.repo, interest.BuildOptions{
+			ForcePublicOnly: true,
+			FeedBaseURL:     "https://datbdo.com",
+			Now:             fallbackTime,
+		})
+		if sErr != nil {
+			return report, sErr
+		}
+		detTime := latestInterestStreamTime(stream, fallbackTime)
+		stream.GeneratedAt = detTime.UTC().Format(time.RFC3339)
+		interestRSS, rErr := interest.RenderRSSXML(stream, "https://datbdo.com/interest/rss.xml", 0)
+		if rErr != nil {
+			return report, rErr
+		}
+		if err := recordWrite("interest/rss.xml", interestRSS, string(interestRSS)); err != nil {
+			return report, err
+		}
+		interestJSON, jErr := interest.RenderJSONFeed(stream, "https://datbdo.com/interest/feed.json", 0)
+		if jErr != nil {
+			return report, jErr
+		}
+		if err := recordWrite("interest/feed.json", interestJSON, string(interestJSON)); err != nil {
+			return report, err
+		}
+		if err := renderTemplRoute("interest/index.html", []any{stream, siteCfg}, templates.InterestPage(stream, siteCfg)); err != nil {
+			return report, err
+		}
+	}
+
 	// JSON data endpoints.
 	searchIndex := buildSearchIndex(posts, docs, publicRefs, publicMedia)
 	jsonFiles := map[string]any{
@@ -891,6 +928,27 @@ func latestEventTimestamp(evts []model.PublicEvent, fallback string) string {
 		vals = append(vals, e.Timestamp)
 	}
 	return latestTimestamp(fallback, vals...)
+}
+
+func latestInterestStreamTime(stream model.MergedFeedStream, fallback time.Time) time.Time {
+	vals := make([]string, 0, len(stream.Items)+1)
+	if stream.Config.UpdatedAt != "" {
+		vals = append(vals, stream.Config.UpdatedAt)
+	}
+	for _, it := range stream.Items {
+		if it.PublishedAt != "" {
+			vals = append(vals, it.PublishedAt)
+		}
+	}
+	ts := latestTimestamp("", vals...)
+	if ts == "" {
+		return fallback
+	}
+	parsed, err := time.Parse(time.RFC3339, ts)
+	if err != nil {
+		return fallback
+	}
+	return parsed.UTC()
 }
 
 func latestPostTime(posts []model.Post, fallback time.Time) time.Time {

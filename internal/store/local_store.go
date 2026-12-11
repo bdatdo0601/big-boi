@@ -100,6 +100,21 @@ var defaultLocalCollections = map[string]localCollectionSpec{
 		SearchFields: []string{"title", "mediaType", "genres", "tags", "body"},
 		FilterFields: []string{"status", "mediaType", "consumed", "started"},
 	},
+	CollectionInterestConfig: {
+		Schema:       "interest_config.schema.json",
+		SearchFields: []string{"title", "description"},
+		FilterFields: []string{"visibility"},
+	},
+	CollectionFeedSources: {
+		Schema:       "feed_source.schema.json",
+		SearchFields: []string{"name", "url", "tags"},
+		FilterFields: []string{"enabled"},
+	},
+	CollectionFeedItems: {
+		Schema:       "feed_item.schema.json",
+		SearchFields: []string{"title", "summary", "sourceName", "tags"},
+		FilterFields: []string{"sourceId", "muted", "read"},
+	},
 }
 
 type compiledLocalCollection struct {

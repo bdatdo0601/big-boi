@@ -4,16 +4,16 @@
     "repo": "bdatdo0601/big-boi",
     "series": "v2",
     "version": "v2 · 2026-12-11",
-    "title": "8 updates — 7 features, 1 fix",
-    "bodyMarkdown": "### Features\n\n* **render,infra:** remove /portfolio route and display all portfolio content on landing page ([1d99e90](https://github.com/bdatdo0601/big-boi/commit/1d99e9099ded50c694959145908033de59a8e6bc))\n* **ingest,render,studio:** display X and Bluesky reactions, link cards, quotes, and author details ([a2918cf](https://github.com/bdatdo0601/big-boi/commit/a2918cf096c9f9e4bbe811b9b4cc5e89cacf9d0b))\n* **ingest,events,studio:** switch X timeline auth from OAuth 1.0a to OAuth 2.0 PKCE ([d127ba7](https://github.com/bdatdo0601/big-boi/commit/d127ba71e20fafc6019bdf72715ea915c20f5576))\n* **ingest,events,studio:** add X own-timeline puller and event-to-thought wiring ([792f5f4](https://github.com/bdatdo0601/big-boi/commit/792f5f4376f437890f7e83b2b623572cff6085e4))\n* **media,studio,render:** support HEIC image upload and display for gallery and artifacts ([68d8fe3](https://github.com/bdatdo0601/big-boi/commit/68d8fe31abe1fb48435c603755ceb9d8751408c6))\n* **ui:** wrap experience bullets, unbox blogs, and add collapsible search/filters ([fc3609b](https://github.com/bdatdo0601/big-boi/commit/fc3609bed58234b041cbe62b796332fea62c310e))\n* **ingest,render:** display Bluesky and X post photos in Instagram-style carousel ([2d7b7c0](https://github.com/bdatdo0601/big-boi/commit/2d7b7c041027fba50ed7b86c2507e7adfe4015f1))\n\n### Bug Fixes\n\n* **ingest,store,events,studio:** enforce reverse-chronological ordering, Studio source filter, and develop push DoD ([fbdc857](https://github.com/bdatdo0601/big-boi/commit/fbdc857dd98f7a66b73e5e0ff66923218c0daf13))",
-    "releaseUrl": "https://github.com/bdatdo0601/big-boi/compare/5292b4a25f229e4e760a3c3f54b3d53bd0c7bed9...1d99e9099ded50c694959145908033de59a8e6bc",
-    "compareUrl": "https://github.com/bdatdo0601/big-boi/compare/5292b4a25f229e4e760a3c3f54b3d53bd0c7bed9...1d99e9099ded50c694959145908033de59a8e6bc",
-    "publishedAt": "2026-12-11T16:13:03Z",
+    "title": "9 updates — 8 features, 1 fix",
+    "bodyMarkdown": "### Features\n\n* **changelog,render,ci:** automate git changelog embedding, release notes, and /changelogs UI ([aea4800](https://github.com/bdatdo0601/big-boi/commit/aea48007ac856cdbcdd68f485091841b5d8e7c9d))\n* **render,infra:** remove /portfolio route and display all portfolio content on landing page ([1d99e90](https://github.com/bdatdo0601/big-boi/commit/1d99e9099ded50c694959145908033de59a8e6bc))\n* **ingest,render,studio:** display X and Bluesky reactions, link cards, quotes, and author details ([a2918cf](https://github.com/bdatdo0601/big-boi/commit/a2918cf096c9f9e4bbe811b9b4cc5e89cacf9d0b))\n* **ingest,events,studio:** switch X timeline auth from OAuth 1.0a to OAuth 2.0 PKCE ([d127ba7](https://github.com/bdatdo0601/big-boi/commit/d127ba71e20fafc6019bdf72715ea915c20f5576))\n* **ingest,events,studio:** add X own-timeline puller and event-to-thought wiring ([792f5f4](https://github.com/bdatdo0601/big-boi/commit/792f5f4376f437890f7e83b2b623572cff6085e4))\n* **media,studio,render:** support HEIC image upload and display for gallery and artifacts ([68d8fe3](https://github.com/bdatdo0601/big-boi/commit/68d8fe31abe1fb48435c603755ceb9d8751408c6))\n* **ui:** wrap experience bullets, unbox blogs, and add collapsible search/filters ([fc3609b](https://github.com/bdatdo0601/big-boi/commit/fc3609bed58234b041cbe62b796332fea62c310e))\n* **ingest,render:** display Bluesky and X post photos in Instagram-style carousel ([2d7b7c0](https://github.com/bdatdo0601/big-boi/commit/2d7b7c041027fba50ed7b86c2507e7adfe4015f1))\n\n### Bug Fixes\n\n* **ingest,store,events,studio:** enforce reverse-chronological ordering, Studio source filter, and develop push DoD ([fbdc857](https://github.com/bdatdo0601/big-boi/commit/fbdc857dd98f7a66b73e5e0ff66923218c0daf13))",
+    "releaseUrl": "https://github.com/bdatdo0601/big-boi/compare/5292b4a25f229e4e760a3c3f54b3d53bd0c7bed9...aea48007ac856cdbcdd68f485091841b5d8e7c9d",
+    "compareUrl": "https://github.com/bdatdo0601/big-boi/compare/5292b4a25f229e4e760a3c3f54b3d53bd0c7bed9...aea48007ac856cdbcdd68f485091841b5d8e7c9d",
+    "publishedAt": "2026-12-11T16:32:40Z",
     "categories": [
       "feat",
       "fix"
     ],
-    "commitCount": 8
+    "commitCount": 9
   },
   {
     "id": "v2-2026-12-10",

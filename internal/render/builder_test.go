@@ -855,3 +855,100 @@ func TestBuilderRendersEmbeddedChangelogsAndBuildVersion(t *testing.T) {
 		t.Fatalf("expected incremental no-op on Build #2, got %+v", rep2)
 	}
 }
+
+func TestBuilderInterestVisibilityGate(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	if err := store.SeedLocalStoreIfEmpty(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+
+	_, _ = repo.UpsertEvent(ctx, model.Event{
+		ID:        "evt-secret",
+		Kind:      "code",
+		Source:    "GitHub",
+		Title:     "Top Secret Private Event",
+		Public:    false,
+		Timestamp: "2026-12-11T10:00:00Z",
+	})
+	_, _ = repo.UpsertEvent(ctx, model.Event{
+		ID:        "evt-open",
+		Kind:      "release",
+		Source:    "GitHub",
+		Title:     "Public Release v2.1",
+		Public:    true,
+		Timestamp: "2026-12-11T11:00:00Z",
+	})
+
+	outDir := filepath.Join(t.TempDir(), "site")
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+	builder := NewBuilder(repo)
+
+	// Default config is private: must NOT emit any /interest/* files.
+	if _, err := builder.Build(ctx, BuildOptions{
+		OutDir:   outDir,
+		CacheDir: cacheDir,
+		Now:      time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("Build private: %v", err)
+	}
+	for _, rel := range []string{"interest/rss.xml", "interest/feed.json", "interest/index.html"} {
+		if _, err := os.Stat(filepath.Join(outDir, rel)); !os.IsNotExist(err) {
+			t.Fatalf("expected %s to not exist in private mode, err=%v", rel, err)
+		}
+	}
+
+	// Switch to public: emits RSS, JSON Feed, and HTML reader with only public items.
+	if _, err := repo.SaveInterestConfig(ctx, model.InterestConfig{
+		Title:               "Public Interest",
+		Visibility:          "public",
+		MaxItems:            50,
+		PollIntervalMinutes: 15,
+		IncludeStoredEvents: true,
+	}); err != nil {
+		t.Fatalf("save public interest config: %v", err)
+	}
+	if _, err := builder.Build(ctx, BuildOptions{
+		OutDir:   outDir,
+		CacheDir: cacheDir,
+		Now:      time.Date(2026, 12, 11, 12, 1, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("Build public: %v", err)
+	}
+
+	rssBytes, err := os.ReadFile(filepath.Join(outDir, "interest/rss.xml"))
+	if err != nil {
+		t.Fatalf("read interest/rss.xml: %v", err)
+	}
+	if !strings.Contains(string(rssBytes), "Public Release v2.1") || strings.Contains(string(rssBytes), "Top Secret Private Event") {
+		t.Fatalf("unexpected public RSS contents:\n%s", string(rssBytes))
+	}
+	if _, err := os.ReadFile(filepath.Join(outDir, "interest/feed.json")); err != nil {
+		t.Fatalf("read interest/feed.json: %v", err)
+	}
+	htmlBytes, err := os.ReadFile(filepath.Join(outDir, "interest/index.html"))
+	if err != nil {
+		t.Fatalf("read interest/index.html: %v", err)
+	}
+	if !strings.Contains(string(htmlBytes), "Public Release v2.1") || strings.Contains(string(htmlBytes), "Top Secret Private Event") {
+		t.Fatalf("unexpected public interest HTML contents")
+	}
+
+	// Second build with advanced Now should be an incremental no-op.
+	repNoOp, err := builder.Build(ctx, BuildOptions{
+		OutDir:   outDir,
+		CacheDir: cacheDir,
+		Now:      time.Date(2026, 12, 11, 12, 10, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("Build public repeat: %v", err)
+	}
+	if repNoOp.RenderedFiles != 0 {
+		t.Fatalf("expected incremental no-op when Now advances, got %+v", repNoOp)
+	}
+}

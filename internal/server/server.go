@@ -31,6 +31,7 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/content"
 	"github.com/bdatdo0601/big-boi/internal/fleetassistant"
 	"github.com/bdatdo0601/big-boi/internal/ingest"
+	"github.com/bdatdo0601/big-boi/internal/interest"
 	"github.com/bdatdo0601/big-boi/internal/mcp"
 	"github.com/bdatdo0601/big-boi/internal/media"
 	"github.com/bdatdo0601/big-boi/internal/model"
@@ -124,6 +125,11 @@ type Config struct {
 	TypstRunner        resume.TypstRunner
 	FleetAssistant     *fleetassistant.Client
 	ResumeAgent        resume.TailorAgent
+	InterestPoller     *interest.Poller
+	InterestSyncer     *interest.PrivateFeedSyncer
+	InterestTokens     interest.TokenStore
+	FleetEventsFetcher interest.FleetEventsFetcher
+	PublicSiteOrigin   string
 	HTTPClient         *http.Client
 	SSEBroker          *SSEBroker
 	OnPublish          func(ctx context.Context)
@@ -213,13 +219,20 @@ func NewHandler(cfg Config) http.Handler {
 		OnStudioEvent:    broker.Publish,
 	})
 
+	scheduleInterestSync := func() {
+		if cfg.InterestSyncer != nil {
+			cfg.InterestSyncer.Schedule()
+		}
+	}
 	schedulePublish := func(reason string) {
+		scheduleInterestSync()
 		if cfg.AutoPublisher != nil {
 			cfg.AutoPublisher.Schedule(reason)
 		}
 	}
 	liveSyncer := newLiveEventsSyncer(cfg.Repo, cfg.PublishConfig.S3Sync, cfg.PublishConfig.SiteBucket)
 	scheduleLiveEventsSync := func() {
+		scheduleInterestSync()
 		if liveSyncer != nil {
 			liveSyncer.Schedule()
 		}
@@ -293,7 +306,7 @@ func NewHandler(cfg Config) http.Handler {
 			return
 		}
 		if op := strings.ToLower(strings.TrimSpace(env.Op)); op == "upsert" || op == "delete" {
-			handleStreamWebhookEnvelope(w, r, cfg, broker, schedulePublish, scheduleLiveEventsSync, env, op)
+			handleStreamWebhookEnvelope(w, r, cfg, broker, schedulePublish, scheduleLiveEventsSync, scheduleInterestSync, env, op)
 			return
 		}
 
@@ -335,6 +348,7 @@ func NewHandler(cfg Config) http.Handler {
 		}
 		b, _ := json.Marshal(saved)
 		broker.Publish("event.projected", string(b))
+		scheduleInterestSync()
 		livePublished := false
 		if saved.Public {
 			livePublished = publishLivePublicEvent(r.Context(), cfg.PublishConfig.AppSync, saved)
@@ -2016,6 +2030,7 @@ func NewHandler(cfg Config) http.Handler {
 		dto := saved.ToStudioReference()
 		b, _ := json.Marshal(dto)
 		broker.Publish("reference.saved", string(b))
+		scheduleInterestSync()
 		emitReferenceEvent(r.Context(), fleetEmitter, saved, "bigboi.reference.saved")
 		if saved.Visibility == "public" {
 			emitReferenceEvent(r.Context(), fleetEmitter, saved, "bigboi.reference.published")
@@ -2070,6 +2085,7 @@ func NewHandler(cfg Config) http.Handler {
 		dto := saved.ToStudioReference()
 		b, _ := json.Marshal(dto)
 		broker.Publish("reference.saved", string(b))
+		scheduleInterestSync()
 		if prevVis != "public" && saved.Visibility == "public" {
 			emitReferenceEvent(r.Context(), fleetEmitter, saved, "bigboi.reference.published")
 		}
@@ -2172,6 +2188,7 @@ func NewHandler(cfg Config) http.Handler {
 		}
 		b, _ := json.Marshal(saved)
 		broker.Publish("event.projected", string(b))
+		scheduleInterestSync()
 		livePublished := false
 		if saved.Public {
 			livePublished = publishLivePublicEvent(r.Context(), cfg.PublishConfig.AppSync, saved)
@@ -2422,6 +2439,7 @@ func NewHandler(cfg Config) http.Handler {
 	}))
 
 	registerFleetEventStreamAndBlueskyRoutes(mux, cfg, emitStore, xUserCache, xTokenStore, requireAuth)
+	registerInterestRoutes(mux, cfg, broker, schedulePublish, scheduleInterestSync, requireAuth)
 
 	mux.HandleFunc("GET /api/search", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		q := strings.TrimSpace(r.URL.Query().Get("q"))
@@ -3210,6 +3228,7 @@ func handleStreamWebhookEnvelope(
 	broker *SSEBroker,
 	schedulePublish func(string),
 	scheduleLiveEventsSync func(),
+	scheduleInterestSync func(),
 	env fleetStreamWebhookEnvelope,
 	op string,
 ) {
@@ -3228,6 +3247,9 @@ func handleStreamWebhookEnvelope(
 			return
 		}
 		broker.Publish("event.deleted", itemID)
+		if scheduleInterestSync != nil {
+			scheduleInterestSync()
+		}
 		removedLive := false
 		if existing != nil && existing.Public {
 			removedLive = publishLivePublicEventRemoved(r.Context(), cfg.PublishConfig.AppSync, itemID)

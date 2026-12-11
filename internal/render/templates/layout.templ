@@ -21,6 +21,10 @@ templ Layout(meta PageMeta, cfg SiteConfig) {
 			<meta name="theme-color" content="#0E161C" media="(prefers-color-scheme: dark)"/>
 			<link rel="manifest" href="/manifest.json"/>
 			<link rel="alternate" type="application/rss+xml" title="Big Boi RSS" href="/rss.xml"/>
+			if meta.CurrentPath == "/interest" {
+				<link rel="alternate" type="application/rss+xml" title="Interest Stream RSS" href="/interest/rss.xml"/>
+				<link rel="alternate" type="application/feed+json" title="Interest Stream JSON Feed" href="/interest/feed.json"/>
+			}
 			<link rel="stylesheet" href={ siteCSSHref(cfg) }/>
 			<script>
 				(function () {

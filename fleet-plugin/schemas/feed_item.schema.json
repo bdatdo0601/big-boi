@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://big-boi.local/schemas/feed_item.schema.json",
+  "title": "FeedItem",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "sourceId",
+    "sourceName",
+    "guid",
+    "title",
+    "publishedAt",
+    "fetchedAt",
+    "muted",
+    "read"
+  ],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "sourceId": { "type": "string", "minLength": 1 },
+    "sourceName": { "type": "string", "minLength": 1 },
+    "guid": { "type": "string", "minLength": 1 },
+    "title": { "type": "string", "minLength": 1 },
+    "url": { "type": "string" },
+    "summary": { "type": "string" },
+    "author": { "type": "string" },
+    "tags": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "publishedAt": { "type": "string", "minLength": 1 },
+    "fetchedAt": { "type": "string", "minLength": 1 },
+    "muted": { "type": "boolean" },
+    "read": { "type": "boolean" }
+  }
+}

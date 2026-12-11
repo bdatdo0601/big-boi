@@ -8,6 +8,7 @@ import {
   Lock,
   MessageSquare,
   Rocket,
+  Rss,
   ScrollText,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -15,6 +16,7 @@ import { z } from "zod";
 
 import {
   getAuthStatus,
+  getInterestState,
   getPortfolio,
   getPublishStatus,
   listArtifacts,
@@ -32,6 +34,7 @@ import {
   PublishStatusSchema,
   type Artifact,
   type CuratedEvent,
+  type InterestStateResponse,
   type MasterPortfolio,
   type MediaReview,
   type PostDocument,
@@ -45,12 +48,21 @@ import { BlogEditorView } from "./components/BlogEditorView.js";
 import { AlertBanner, Badge, tabBtnCls } from "./components/ui.js";
 import { EventCuratorView } from "./components/EventCuratorView.js";
 import { GalleryView } from "./components/GalleryView.js";
+import { InterestStreamView } from "./components/InterestStreamView.js";
 import { MediaView } from "./components/MediaView.js";
 import { PortfolioView } from "./components/PortfolioView.js";
 import { ReferencesEventsView } from "./components/ReferencesEventsView.js";
 import { ResumeStudioView } from "./components/ResumeStudioView.js";
 
-type StudioTab = "posts" | "media" | "gallery" | "portfolio" | "resumes" | "references" | "events";
+type StudioTab =
+  | "posts"
+  | "media"
+  | "gallery"
+  | "portfolio"
+  | "resumes"
+  | "references"
+  | "events"
+  | "interest";
 
 const EmbedContextEventSchema = z.object({
   type: z.literal("fleet:embed-context"),
@@ -135,6 +147,7 @@ export function App() {
   const [events, setEvents] = useState<PublicEvent[]>([]);
   const [curatedEvents, setCuratedEvents] = useState<CuratedEvent[]>([]);
   const [mediaReviews, setMediaReviews] = useState<MediaReview[]>([]);
+  const [interestState, setInterestState] = useState<InterestStateResponse | null>(null);
   const suppressEventsSseUntilRef = useRef<number>(0);
 
   const applyCuratedEventsUpdate = useCallback((nextCurated: CuratedEvent[]) => {
@@ -179,6 +192,12 @@ export function App() {
     setCuratedEvents(nextCuratedEvents);
   }, []);
 
+  const refreshInterestOnly = useCallback(async () => {
+    const nextInterest = await getInterestState();
+
+    setInterestState(nextInterest);
+  }, []);
+
   const refreshAll = useCallback(async () => {
     const [
       nextPosts,
@@ -189,6 +208,7 @@ export function App() {
       nextEvents,
       nextCuratedEvents,
       nextMedia,
+      nextInterest,
     ] = await Promise.all([
       listPosts(),
       getPortfolio(),
@@ -198,6 +218,7 @@ export function App() {
       listPublicEventsPreview(),
       listCuratedEvents(),
       listMediaReviews(),
+      getInterestState(),
     ]);
 
     setPosts(nextPosts);
@@ -208,6 +229,7 @@ export function App() {
     setEvents(nextEvents);
     setCuratedEvents(nextCuratedEvents);
     setMediaReviews(nextMedia);
+    setInterestState(nextInterest);
   }, []);
 
   useEffect(() => {
@@ -317,6 +339,7 @@ export function App() {
     });
     source.addEventListener("event.projected", handleEventsSse);
     source.addEventListener("event.deleted", handleEventsSse);
+    source.addEventListener("interest.updated", () => void refreshInterestOnly());
     source.onerror = () => setSseConnected(false);
 
     return () => {
@@ -326,7 +349,7 @@ export function App() {
 
       source.close();
     };
-  }, [auth, refreshAll, refreshEventsOnly]);
+  }, [auth, refreshAll, refreshEventsOnly, refreshInterestOnly]);
 
   useEffect(() => {
     if (!isAssistantEmbed) {
@@ -668,6 +691,17 @@ export function App() {
             Public Stream
             {events.length > 0 && <Badge variant="info">{String(events.length)}</Badge>}
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("interest")}
+            className={tabBtnCls(activeTab === "interest")}
+          >
+            <Rss className="h-3.5 w-3.5" />
+            Interest
+            {interestState !== null && interestState.mergedItems.length > 0 && (
+              <Badge variant="info">{String(interestState.mergedItems.length)}</Badge>
+            )}
+          </button>
         </div>
       </nav>
 
@@ -714,6 +748,14 @@ export function App() {
             onRefreshEvents={refreshEventsOnly}
             onPostPromoted={refreshAll}
             onLocalEventMutation={markLocalEventMutation}
+            onToast={setStatusBanner}
+          />
+        )}
+        {activeTab === "interest" && (
+          <InterestStreamView
+            state={interestState}
+            onStateChange={setInterestState}
+            onRefresh={refreshInterestOnly}
             onToast={setStatusBanner}
           />
         )}

@@ -22,6 +22,8 @@ import {
   FleetStreamPreviewSchema,
   FleetStreamReplaySchema,
   FleetStreamResponseSchema,
+  InterestStateResponseSchema,
+  InterestTokenRotateResponseSchema,
   OutboundUpdateResponseSchema,
   XDiagnosticsSchema,
   XPullResultSchema,
@@ -41,6 +43,9 @@ import {
   type FleetStreamPreview,
   type FleetStreamReplay,
   type FleetStreamResponse,
+  type InterestConfig,
+  type InterestStateResponse,
+  type InterestTokenRotateResponse,
   type MediaReview,
   type ObsidianSyncResult,
   type OutboundEventSpec,
@@ -980,4 +985,84 @@ export async function getPublishStatus(): Promise<PublishStatus> {
 
 export async function publishSiteNow(): Promise<PublishResult> {
   return fetchJson("/api/publish", PublishResultSchema, { method: "POST" });
+}
+
+export async function getInterestState(): Promise<InterestStateResponse> {
+  return fetchJson("/api/interest", InterestStateResponseSchema);
+}
+
+export async function updateInterestConfig(config: InterestConfig): Promise<InterestStateResponse> {
+  return fetchJson("/api/interest/config", InterestStateResponseSchema, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(config),
+  });
+}
+
+export interface CreateFeedSourceInput {
+  readonly name: string;
+  readonly url: string;
+  readonly tags: readonly string[];
+}
+
+export async function createFeedSource(input: CreateFeedSourceInput): Promise<void> {
+  await fetchJson("/api/interest/sources", z.looseObject({}), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+
+export interface PatchFeedSourceInput {
+  readonly name?: string;
+  readonly url?: string;
+  readonly enabled?: boolean;
+  readonly tags?: readonly string[];
+}
+
+export async function patchFeedSource(id: string, patch: PatchFeedSourceInput): Promise<void> {
+  await fetchJson(`/api/interest/sources/${encodeURIComponent(id)}`, z.looseObject({}), {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function deleteFeedSource(id: string): Promise<void> {
+  await fetchJson(`/api/interest/sources/${encodeURIComponent(id)}`, z.looseObject({}), {
+    method: "DELETE",
+  });
+}
+
+export async function refreshInterestStream(sourceId?: string): Promise<InterestStateResponse> {
+  const res = await fetchJson(
+    "/api/interest/refresh",
+    z.object({ state: InterestStateResponseSchema }),
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(sourceId !== undefined ? { sourceId } : {}),
+    },
+  );
+
+  return res.state;
+}
+
+export interface PatchFeedItemInput {
+  readonly muted?: boolean;
+  readonly read?: boolean;
+}
+
+export async function patchFeedItem(id: string, patch: PatchFeedItemInput): Promise<void> {
+  await fetchJson(`/api/interest/items/${encodeURIComponent(id)}`, z.looseObject({}), {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function rotateInterestToken(): Promise<InterestTokenRotateResponse> {
+  return fetchJson("/api/interest/token/rotate", InterestTokenRotateResponseSchema, {
+    method: "POST",
+  });
 }

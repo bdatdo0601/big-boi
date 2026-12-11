@@ -29,6 +29,7 @@ export class IngestAndBackupConstruct extends Construct {
   public readonly ingestDeadLetterQueue: sqs.Queue;
   public readonly ingestQueue: sqs.Queue;
   public readonly deviceTokensParameter: ssm.StringParameter;
+  public readonly interestFeedTokensParameter: ssm.StringParameter;
   public readonly ingestFunction: nodejs.NodejsFunction;
   public readonly ingestFunctionUrl: lambda.FunctionUrl;
   public readonly lighthousePublisherPolicy: iam.ManagedPolicy;
@@ -86,6 +87,17 @@ export class IngestAndBackupConstruct extends Construct {
       tier: ssm.ParameterTier.STANDARD,
     });
 
+    this.interestFeedTokensParameter = new ssm.StringParameter(
+      this,
+      "InterestFeedTokensParameter",
+      {
+        parameterName: `/big-boi/${config.stage}/interest-feed-tokens`,
+        stringValue: "UNCONFIGURED",
+        description: "Comma-separated revocable tokens for private Interest RSS/JSON feed access",
+        tier: ssm.ParameterTier.STANDARD,
+      },
+    );
+
     const ingestLogGroup = new logs.LogGroup(this, "IngestLambdaLogGroup", {
       logGroupName: `/aws/lambda/big-boi-ingest-${config.stage}`,
       retention: logs.RetentionDays.ONE_WEEK,
@@ -105,6 +117,7 @@ export class IngestAndBackupConstruct extends Construct {
         INGEST_QUEUE_URL: this.ingestQueue.queueUrl,
         BACKUP_BUCKET_NAME: this.backupBucket.bucketName,
         DEVICE_TOKENS_PARAM_NAME: this.deviceTokensParameter.parameterName,
+        INTEREST_FEED_TOKENS_PARAM_NAME: this.interestFeedTokensParameter.parameterName,
       },
       bundling: {
         format: nodejs.OutputFormat.ESM,
@@ -116,7 +129,9 @@ export class IngestAndBackupConstruct extends Construct {
 
     this.ingestQueue.grantSendMessages(this.ingestFunction);
     this.backupBucket.grantPut(this.ingestFunction, "ingest-tmp/*");
+    this.backupBucket.grantRead(this.ingestFunction, "private-feeds/*");
     this.deviceTokensParameter.grantRead(this.ingestFunction);
+    this.interestFeedTokensParameter.grantRead(this.ingestFunction);
 
     this.ingestFunctionUrl = this.ingestFunction.addFunctionUrl({
       authType: lambda.FunctionUrlAuthType.NONE,
@@ -176,6 +191,11 @@ export class IngestAndBackupConstruct extends Construct {
             "s3:PutObjectTagging",
           ],
           resources: [props.mediaBucket.bucketArn, props.mediaBucket.arnForObjects("*")],
+        }),
+        new iam.PolicyStatement({
+          sid: "ManageInterestFeedTokens",
+          actions: ["ssm:GetParameter", "ssm:PutParameter"],
+          resources: [this.interestFeedTokensParameter.parameterArn],
         }),
       ],
     });

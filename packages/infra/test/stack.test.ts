@@ -61,6 +61,10 @@ describe("BigBoiPublicStack", () => {
               "s3:PutObjectTagging",
             ]),
           }),
+          Match.objectLike({
+            Sid: "ManageInterestFeedTokens",
+            Action: ["ssm:GetParameter", "ssm:PutParameter"],
+          }),
         ]),
       },
     });
@@ -69,7 +73,21 @@ describe("BigBoiPublicStack", () => {
     template.resourceCountIs("AWS::SQS::Queue", 2);
     // 1 ingest Lambda + 1 CDK Custom::S3AutoDeleteObjects handler in staging
     template.resourceCountIs("AWS::Lambda::Function", 2);
-    template.resourceCountIs("AWS::SSM::Parameter", 1);
+    template.resourceCountIs("AWS::SSM::Parameter", 2);
+    template.hasOutput("InterestFeedTokensParamName", {
+      Value: {
+        Ref: Match.stringLikeRegexp("IngestAndBackupInterestFeedTokensParameter.*"),
+      },
+    });
+    template.hasResourceProperties("AWS::CloudFront::Distribution", {
+      DistributionConfig: {
+        CacheBehaviors: Match.arrayWith([
+          Match.objectLike({
+            PathPattern: "/api/interest/*",
+          }),
+        ]),
+      },
+    });
 
     template.hasResourceProperties("AWS::Lambda::Function", {
       Architectures: ["arm64"],

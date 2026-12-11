@@ -1032,3 +1032,128 @@ export const PublishStatusSchema = z.object({
 });
 
 export type PublishStatus = z.infer<typeof PublishStatusSchema>;
+
+export const InterestConfigSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  description: z.string().optional().default(""),
+  visibility: z.enum(["private", "public"]),
+  maxItems: z.number().int().min(10).max(200),
+  pollIntervalMinutes: z.number().int().min(5).max(1440),
+  includeStoredEvents: z.boolean().default(true),
+  includeFleetBusEvents: z.boolean().default(false),
+  eventTypes: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? []),
+  eventSources: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? []),
+  includePosts: z.boolean().default(false),
+  includeReferences: z.boolean().default(false),
+  updatedAt: z.string().min(1),
+});
+
+export type InterestConfig = z.infer<typeof InterestConfigSchema>;
+
+export const FeedSourceSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  url: z.string().min(1),
+  enabled: z.boolean(),
+  tags: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? []),
+  etag: z.string().optional(),
+  lastModified: z.string().optional(),
+  lastFetchedAt: z.string().optional(),
+  lastItemCount: z.number().int().optional(),
+  lastError: z.string().optional(),
+  createdAt: z.string().min(1),
+  updatedAt: z.string().min(1),
+});
+
+export type FeedSource = z.infer<typeof FeedSourceSchema>;
+
+export const FeedItemSchema = z.object({
+  id: z.string().min(1),
+  sourceId: z.string().min(1),
+  sourceName: z.string().min(1),
+  guid: z.string().min(1),
+  title: z.string().min(1),
+  url: z.string().optional(),
+  summary: z.string().optional(),
+  author: z.string().optional(),
+  tags: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? []),
+  publishedAt: z.string().min(1),
+  fetchedAt: z.string().min(1),
+  muted: z.boolean(),
+  read: z.boolean(),
+});
+
+export type FeedItem = z.infer<typeof FeedItemSchema>;
+
+export const MergedFeedItemSchema = z.object({
+  id: z.string().min(1),
+  guid: z.string().min(1),
+  origin: z.string().min(1),
+  kind: z.string().min(1),
+  sourceId: z.string().optional(),
+  sourceName: z.string().min(1),
+  title: z.string().min(1),
+  url: z.string().optional(),
+  summary: z.string().optional(),
+  author: z.string().optional(),
+  tags: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? []),
+  publishedAt: z.string().min(1),
+  read: z.boolean().optional().default(false),
+  muted: z.boolean().optional().default(false),
+});
+
+export type MergedFeedItem = z.infer<typeof MergedFeedItemSchema>;
+
+export const InterestFeedURLsSchema = z.object({
+  privateRss: z.string().min(1),
+  privateJson: z.string().min(1),
+  publicRss: z.string().min(1),
+  publicJson: z.string().min(1),
+  publicPage: z.string().min(1),
+});
+
+export type InterestFeedURLs = z.infer<typeof InterestFeedURLsSchema>;
+
+export const InterestStateResponseSchema = z.object({
+  config: InterestConfigSchema,
+  sources: z
+    .array(FeedSourceSchema)
+    .nullish()
+    .transform((val) => val ?? []),
+  items: z
+    .array(FeedItemSchema)
+    .nullish()
+    .transform((val) => val ?? []),
+  mergedItems: z
+    .array(MergedFeedItemSchema)
+    .nullish()
+    .transform((val) => val ?? []),
+  tokenConfigured: z.boolean(),
+  feedUrls: InterestFeedURLsSchema,
+});
+
+export type InterestStateResponse = z.infer<typeof InterestStateResponseSchema>;
+
+export const InterestTokenRotateResponseSchema = z.object({
+  token: z.string().min(1),
+  rssUrl: z.string().min(1),
+  jsonUrl: z.string().min(1),
+});
+
+export type InterestTokenRotateResponse = z.infer<typeof InterestTokenRotateResponseSchema>;

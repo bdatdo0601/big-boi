@@ -710,6 +710,201 @@ func (r *Repository) DeleteMediaReview(ctx context.Context, id string) error {
 	return r.store.Delete(ctx, CollectionMediaReviews, id)
 }
 
+const defaultInterestConfigID = "default"
+
+// GetInterestConfig returns the stored Interest Stream configuration, or defaults when uninitialized.
+func (r *Repository) GetInterestConfig(ctx context.Context) (model.InterestConfig, error) {
+	rec, err := r.store.Get(ctx, CollectionInterestConfig, defaultInterestConfigID)
+	if errors.Is(err, ErrNotFound) {
+		return model.DefaultInterestConfig(time.Now().UTC().Format(time.RFC3339)), nil
+	}
+	if err != nil {
+		return model.InterestConfig{}, err
+	}
+	cfg, err := decodeRecord[model.InterestConfig](rec)
+	if err != nil {
+		return model.InterestConfig{}, err
+	}
+	if cfg.ID == "" {
+		cfg.ID = defaultInterestConfigID
+	}
+	if cfg.Title == "" {
+		cfg.Title = "Interest Stream"
+	}
+	if cfg.Visibility == "" {
+		cfg.Visibility = "private"
+	}
+	if cfg.MaxItems < 10 {
+		cfg.MaxItems = 50
+	} else if cfg.MaxItems > 200 {
+		cfg.MaxItems = 200
+	}
+	if cfg.PollIntervalMinutes < 5 {
+		cfg.PollIntervalMinutes = 15
+	} else if cfg.PollIntervalMinutes > 1440 {
+		cfg.PollIntervalMinutes = 1440
+	}
+	return cfg, nil
+}
+
+// SaveInterestConfig validates and persists the Interest Stream configuration.
+func (r *Repository) SaveInterestConfig(ctx context.Context, cfg model.InterestConfig) (model.InterestConfig, error) {
+	cfg.ID = defaultInterestConfigID
+	if strings.TrimSpace(cfg.Title) == "" {
+		cfg.Title = "Interest Stream"
+	}
+	if cfg.Visibility != "public" {
+		cfg.Visibility = "private"
+	}
+	if cfg.MaxItems < 10 {
+		cfg.MaxItems = 10
+	} else if cfg.MaxItems > 200 {
+		cfg.MaxItems = 200
+	}
+	if cfg.PollIntervalMinutes < 5 {
+		cfg.PollIntervalMinutes = 5
+	} else if cfg.PollIntervalMinutes > 1440 {
+		cfg.PollIntervalMinutes = 1440
+	}
+	cfg.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	rec, err := r.store.Upsert(ctx, CollectionInterestConfig, cfg.ID, cfg)
+	if err != nil {
+		return model.InterestConfig{}, err
+	}
+	return decodeRecord[model.InterestConfig](rec)
+}
+
+// ListFeedSources returns all configured external RSS/Atom/JSON feed sources sorted by name.
+func (r *Repository) ListFeedSources(ctx context.Context) ([]model.FeedSource, error) {
+	recs, err := listAllRecords(ctx, r.store, CollectionFeedSources, nil)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]model.FeedSource, 0, len(recs))
+	for _, rec := range recs {
+		src, decErr := decodeRecord[model.FeedSource](rec)
+		if decErr != nil {
+			return nil, decErr
+		}
+		out = append(out, src)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		ni := strings.ToLower(out[i].Name)
+		nj := strings.ToLower(out[j].Name)
+		if ni != nj {
+			return ni < nj
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out, nil
+}
+
+// GetFeedSource fetches one feed source by ID.
+func (r *Repository) GetFeedSource(ctx context.Context, id string) (*model.FeedSource, error) {
+	rec, err := r.store.Get(ctx, CollectionFeedSources, id)
+	if errors.Is(err, ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	src, err := decodeRecord[model.FeedSource](rec)
+	if err != nil {
+		return nil, err
+	}
+	return &src, nil
+}
+
+// UpsertFeedSource persists one feed source record.
+func (r *Repository) UpsertFeedSource(ctx context.Context, src model.FeedSource) (model.FeedSource, error) {
+	now := time.Now().UTC().Format(time.RFC3339)
+	if strings.TrimSpace(src.CreatedAt) == "" {
+		src.CreatedAt = now
+	}
+	src.UpdatedAt = now
+	rec, err := r.store.Upsert(ctx, CollectionFeedSources, src.ID, src)
+	if err != nil {
+		return model.FeedSource{}, err
+	}
+	return decodeRecord[model.FeedSource](rec)
+}
+
+// DeleteFeedSource removes one feed source record by ID.
+func (r *Repository) DeleteFeedSource(ctx context.Context, id string) error {
+	return r.store.Delete(ctx, CollectionFeedSources, id)
+}
+
+// ListFeedItems returns cached feed items sorted newest-first, optionally filtered by sourceID.
+func (r *Repository) ListFeedItems(ctx context.Context, sourceID string) ([]model.FeedItem, error) {
+	var filters map[string]string
+	if strings.TrimSpace(sourceID) != "" {
+		filters = map[string]string{"sourceId": strings.TrimSpace(sourceID)}
+	}
+	recs, err := listAllRecords(ctx, r.store, CollectionFeedItems, filters)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]model.FeedItem, 0, len(recs))
+	for _, rec := range recs {
+		item, decErr := decodeRecord[model.FeedItem](rec)
+		if decErr != nil {
+			return nil, decErr
+		}
+		out = append(out, item)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if cmp := compareTimestampsDesc(out[i].PublishedAt, out[j].PublishedAt); cmp != 0 {
+			return cmp < 0
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out, nil
+}
+
+// GetFeedItem fetches one cached feed item by ID.
+func (r *Repository) GetFeedItem(ctx context.Context, id string) (*model.FeedItem, error) {
+	rec, err := r.store.Get(ctx, CollectionFeedItems, id)
+	if errors.Is(err, ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	item, err := decodeRecord[model.FeedItem](rec)
+	if err != nil {
+		return nil, err
+	}
+	return &item, nil
+}
+
+// UpsertFeedItem persists one cached feed item record.
+func (r *Repository) UpsertFeedItem(ctx context.Context, item model.FeedItem) (model.FeedItem, error) {
+	rec, err := r.store.Upsert(ctx, CollectionFeedItems, item.ID, item)
+	if err != nil {
+		return model.FeedItem{}, err
+	}
+	return decodeRecord[model.FeedItem](rec)
+}
+
+// DeleteFeedItem removes one cached feed item by ID.
+func (r *Repository) DeleteFeedItem(ctx context.Context, id string) error {
+	return r.store.Delete(ctx, CollectionFeedItems, id)
+}
+
+// DeleteFeedItemsBySource removes all cached feed items belonging to sourceID.
+func (r *Repository) DeleteFeedItemsBySource(ctx context.Context, sourceID string) error {
+	items, err := r.ListFeedItems(ctx, sourceID)
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		if delErr := r.store.Delete(ctx, CollectionFeedItems, item.ID); delErr != nil && !errors.Is(delErr, ErrNotFound) {
+			return delErr
+		}
+	}
+	return nil
+}
+
 // KnowledgeSearch searches across collections using the underlying FTS5 store.
 func (r *Repository) KnowledgeSearch(ctx context.Context, query string, limit int) ([]KnowledgeHit, error) {
 	trimmed := strings.TrimSpace(query)

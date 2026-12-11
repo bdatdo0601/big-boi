@@ -117,4 +117,21 @@ describe("CloudFront subdomain router", () => {
       },
     });
   });
+
+  it("rewrites public interest feed aliases and redirects /interest from subdomains", () => {
+    const rssAlias = invokeRouter("datbdo.com", "/interest/rss");
+    const jsonAlias = invokeRouter("datbdo.com", "/interest/json/");
+    const interestPage = invokeRouter("datbdo.com", "/interest");
+    const blogToInterest = invokeRouter("blogs.datbdo.com", "/interest/rss");
+
+    expect("uri" in rssAlias && rssAlias.uri).toBe("/interest/rss.xml");
+    expect("uri" in jsonAlias && jsonAlias.uri).toBe("/interest/feed.json");
+    expect("uri" in interestPage && interestPage.uri).toBe("/interest/index.html");
+    expect(blogToInterest).toMatchObject({
+      statusCode: 302,
+      headers: {
+        location: { value: "https://datbdo.com/interest/rss.xml" },
+      },
+    });
+  });
 });

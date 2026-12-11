@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://big-boi.local/schemas/feed_source.schema.json",
+  "title": "FeedSource",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "name", "url", "enabled", "createdAt", "updatedAt"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "name": { "type": "string", "minLength": 1 },
+    "url": { "type": "string", "minLength": 1 },
+    "enabled": { "type": "boolean" },
+    "tags": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "etag": { "type": "string" },
+    "lastModified": { "type": "string" },
+    "lastFetchedAt": { "type": "string" },
+    "lastItemCount": { "type": "integer", "minimum": 0 },
+    "lastError": { "type": "string" },
+    "createdAt": { "type": "string", "minLength": 1 },
+    "updatedAt": { "type": "string", "minLength": 1 }
+  }
+}

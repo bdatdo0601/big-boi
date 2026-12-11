@@ -24,6 +24,7 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/content"
 	"github.com/bdatdo0601/big-boi/internal/fleetassistant"
 	"github.com/bdatdo0601/big-boi/internal/ingest"
+	"github.com/bdatdo0601/big-boi/internal/interest"
 	"github.com/bdatdo0601/big-boi/internal/media"
 	"github.com/bdatdo0601/big-boi/internal/migrate"
 	"github.com/bdatdo0601/big-boi/internal/publish"
@@ -321,8 +322,9 @@ func runServe(args []string) error {
 	}
 
 	var (
-		assistantClient *fleetassistant.Client
-		resumeAgent     resume.TailorAgent
+		assistantClient    *fleetassistant.Client
+		resumeAgent        resume.TailorAgent
+		fleetEventsFetcher interest.FleetEventsFetcher
 	)
 	fleetAPIURL := strings.TrimSpace(os.Getenv("FLEET_API_URL"))
 	if !*local && fleetAPIURL == "" {
@@ -331,7 +333,37 @@ func runServe(args []string) error {
 	if fleetAPIURL != "" {
 		assistantClient = fleetassistant.NewClient(fleetAPIURL, "")
 		resumeAgent = resume.NewFleetAssistantTailorAgent(assistantClient, os.Getenv("BIGBOI_RESUME_ASSISTANT_CHANNEL"))
+		fleetEventsFetcher = interest.NewHTTPFleetEventsFetcher(fleetAPIURL, "")
 	}
+
+	publicSiteOrigin := strings.TrimSpace(os.Getenv("BIGBOI_PUBLIC_ORIGIN"))
+	if publicSiteOrigin == "" {
+		if *local {
+			publicSiteOrigin = "http://" + *host + ":" + *port
+		} else {
+			publicSiteOrigin = "https://datbdo.com"
+		}
+	}
+
+	var interestTokens interest.TokenStore
+	if !awsDisabled {
+		paramName := envOrDefault("BIGBOI_INTEREST_FEED_TOKENS_PARAM", "/big-boi/prod/interest-feed-tokens")
+		if ts, tErr := interest.NewSSMTokenStore(ctx, awsRegion, paramName, os.Getenv("BIGBOI_INTEREST_FEED_TOKENS")); tErr == nil {
+			interestTokens = ts
+		} else {
+			log.Printf("interest ssm token store init warning: %v", tErr)
+			interestTokens = interest.NewLocalTokenStore(dataDir)
+		}
+	} else {
+		interestTokens = interest.NewLocalTokenStore(dataDir)
+	}
+
+	backupBucket := envOrDefault("BIGBOI_BACKUP_BUCKET", "big-private-backup-prod")
+	var interestSyncer *interest.PrivateFeedSyncer
+	if putter, ok := s3Sync.(interest.ObjectPutter); ok && putter != nil && backupBucket != "" && backupBucket != "UNCONFIGURED" {
+		interestSyncer = interest.NewPrivateFeedSyncer(repo, putter, backupBucket, fleetEventsFetcher, publicSiteOrigin)
+	}
+	interestPoller := &interest.Poller{Repo: repo}
 
 	devBypass := *local || os.Getenv("BIGBOI_DEV_BYPASS_AUTH") == "true"
 	handler := server.NewHandler(server.Config{
@@ -377,18 +409,30 @@ func runServe(args []string) error {
 		TypstRunner:        typstRunner,
 		FleetAssistant:     assistantClient,
 		ResumeAgent:        resumeAgent,
+		InterestPoller:     interestPoller,
+		InterestSyncer:     interestSyncer,
+		InterestTokens:     interestTokens,
+		FleetEventsFetcher: fleetEventsFetcher,
+		PublicSiteOrigin:   publicSiteOrigin,
 	})
 
 	// Optional SQS ingest worker in production mode.
 	if !*local && os.Getenv("BIGBOI_DISABLE_SQS_WORKER") != "true" {
 		if queueURL := os.Getenv("BIGBOI_INGEST_QUEUE_URL"); queueURL != "" {
-			backupBucket := envOrDefault("BIGBOI_BACKUP_BUCKET", "big-private-backup-prod")
 			startSQSWorker(ctx, repo, mediaDir, awsRegion, queueURL, backupBucket, heicConverter, fleetEmitter, autoPub.Schedule)
 		}
 	}
 
 	var wg sync.WaitGroup
 	errCh := make(chan error, 2)
+
+	if os.Getenv("BIGBOI_DISABLE_INTEREST_POLLER") != "true" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			runInterestPollerLoop(ctx, repo, interestPoller, interestSyncer, sseBroker, autoPub.Schedule)
+		}()
+	}
 
 	if os.Getenv("BIGBOI_DISABLE_SOCIAL_MEDIA_SYNC") != "true" {
 		wg.Add(1)
@@ -1018,4 +1062,72 @@ func runObsidianSyncPass(
 
 func shouldScheduleStartupPublish(local, awsDisabled, autoPublishEnabled, autoPublishOnStartup bool, s3Sync publish.S3SyncClient) bool {
 	return !local && !awsDisabled && autoPublishEnabled && autoPublishOnStartup && s3Sync != nil
+}
+
+func runInterestPollerLoop(
+	ctx context.Context,
+	repo *store.Repository,
+	poller *interest.Poller,
+	syncer *interest.PrivateFeedSyncer,
+	broker *server.SSEBroker,
+	onPublicChange func(reason string),
+) {
+	startupTimer := time.NewTimer(5 * time.Second)
+	select {
+	case <-ctx.Done():
+		startupTimer.Stop()
+		return
+	case <-startupTimer.C:
+	}
+
+	runPass := func(pollExternal bool) {
+		passCtx, cancel := context.WithTimeout(ctx, 1*time.Minute)
+		defer cancel()
+
+		changed := false
+		if pollExternal && poller != nil {
+			res, err := poller.PollAll(passCtx)
+			if err != nil {
+				log.Printf("interest feed poll warning: %v", err)
+			} else if res.Changed {
+				changed = true
+			}
+		}
+		if syncer != nil {
+			if _, err := syncer.SyncNow(passCtx); err != nil {
+				log.Printf("interest private feed sync warning: %v", err)
+			}
+		}
+		if changed {
+			if broker != nil {
+				broker.Publish("interest.updated", `{"ok":true}`)
+			}
+			if cfg, err := repo.GetInterestConfig(passCtx); err == nil && cfg.Visibility == "public" && onPublicChange != nil {
+				onPublicChange("interest.poll")
+			}
+		}
+	}
+
+	runPass(true)
+	lastPoll := time.Now()
+
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			cfg, err := repo.GetInterestConfig(ctx)
+			intervalMin := 15
+			if err == nil && cfg.PollIntervalMinutes >= 5 {
+				intervalMin = cfg.PollIntervalMinutes
+			}
+			if time.Since(lastPoll) >= time.Duration(intervalMin)*time.Minute {
+				runPass(true)
+				lastPoll = time.Now()
+			}
+		}
+	}
 }

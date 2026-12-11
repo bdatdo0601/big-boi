@@ -487,6 +487,13 @@ func (e *HTTPFleetEventEmitter) Emit(ctx context.Context, evt FleetEventEnvelope
 }
 
 func inferContentType(key string) string {
+	lowerKey := strings.ToLower(key)
+	if strings.HasSuffix(lowerKey, "rss.xml") {
+		return "application/rss+xml; charset=utf-8"
+	}
+	if strings.HasSuffix(lowerKey, "feed.json") {
+		return "application/feed+json; charset=utf-8"
+	}
 	switch strings.ToLower(filepath.Ext(key)) {
 	case ".html":
 		return "text/html; charset=utf-8"

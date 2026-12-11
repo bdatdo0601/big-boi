@@ -17,6 +17,9 @@ const (
 	CollectionEventRules     = "event_rules"
 	CollectionArtifacts      = "artifacts"
 	CollectionMediaReviews   = "media_reviews"
+	CollectionInterestConfig = "interest_config"
+	CollectionFeedSources    = "feed_sources"
+	CollectionFeedItems      = "feed_items"
 )
 
 var (
