@@ -98,6 +98,41 @@ var catalogOutboundSpecs = []OutboundEventSpec{
 		Transport:   "pull",
 		Enabled:     true,
 	},
+	{
+		Type:        "bigboi.gsuite.email.received",
+		Label:       "Gmail Messages (Pull)",
+		Description: "Pulled every 5 minutes by Fleet from /internal/pull/gsuite across connected GSuite accounts.",
+		Transport:   "pull",
+		Enabled:     true,
+	},
+	{
+		Type:        "bigboi.gsuite.calendar.upcoming",
+		Label:       "Upcoming Calendar Events (Pull)",
+		Description: "Pulled every 5 minutes by Fleet from /internal/pull/gsuite across connected GSuite accounts.",
+		Transport:   "pull",
+		Enabled:     true,
+	},
+	{
+		Type:        "bigboi.github.pr.merged",
+		Label:       "GitHub Merged PRs",
+		Description: "Normalized from verified GitHub webhooks at /internal/webhooks/github.",
+		Transport:   "push",
+		Enabled:     true,
+	},
+	{
+		Type:        "bigboi.github.release",
+		Label:       "GitHub Releases",
+		Description: "Normalized from verified GitHub webhooks at /internal/webhooks/github.",
+		Transport:   "push",
+		Enabled:     true,
+	},
+	{
+		Type:        "bigboi.doordash.order.updated",
+		Label:       "DoorDash Order Updates (Pull)",
+		Description: "Pulled every 5 minutes by Fleet from /internal/pull/doordash.",
+		Transport:   "pull",
+		Enabled:     true,
+	},
 }
 
 var catalogKnownTypes = []KnownStreamEventType{
@@ -171,6 +206,26 @@ var catalogKnownTypes = []KnownStreamEventType{
 		DefaultDisplayLabel:  "Deployed",
 		DefaultDisplaySource: "Site",
 		DefaultExpr:          "type == 'bigboi.public.published'",
+	},
+	{
+		Type:                 "bigboi.github.pr.merged",
+		Group:                "GitHub",
+		Label:                "Big Boi GitHub Merged PRs",
+		Description:          "Pull requests merged via Big Boi's GitHub webhook integration.",
+		DefaultPublicKind:    "code",
+		DefaultDisplayLabel:  "Merged PR",
+		DefaultDisplaySource: "GitHub",
+		DefaultExpr:          "type == 'bigboi.github.pr.merged' && !repo_private",
+	},
+	{
+		Type:                 "bigboi.github.release",
+		Group:                "GitHub",
+		Label:                "Big Boi GitHub Releases",
+		Description:          "GitHub releases normalized by Big Boi's GitHub webhook integration.",
+		DefaultPublicKind:    "release",
+		DefaultDisplayLabel:  "Release",
+		DefaultDisplaySource: "GitHub",
+		DefaultExpr:          "type == 'bigboi.github.release' && !repo_private",
 	},
 
 	// Bluesky

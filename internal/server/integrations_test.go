@@ -1,0 +1,143 @@
+package server
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/bdatdo0601/big-boi/internal/auth"
+	"github.com/bdatdo0601/big-boi/internal/integrations"
+	"github.com/bdatdo0601/big-boi/internal/publish"
+	"github.com/bdatdo0601/big-boi/internal/store"
+)
+
+type spyIntegrationEmitter struct {
+	events []publish.FleetEventEnvelope
+}
+
+func (s *spyIntegrationEmitter) Emit(_ context.Context, evt publish.FleetEventEnvelope) error {
+	s.events = append(s.events, evt)
+	return nil
+}
+
+func TestIntegrationRoutesMCPWebhookPullAndStudioCRUD(t *testing.T) {
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+
+	emitter := &spyIntegrationEmitter{}
+	intStore := integrations.NewStore(t.TempDir(), "test-session-secret", integrations.EnvDefaults{
+		GoogleClientID:      "cid",
+		GoogleClientSecret:  "csec",
+		GoogleRedirectURI:   "https://bigboi.fleet.datbdo.com/api/integrations/gsuite/oauth/callback",
+		GitHubToken:         "ghp_default",
+		GitHubWebhookSecret: "wh_secret_123",
+		GitHubUsername:      "bdatdo0601",
+	})
+
+	h := NewHandler(Config{
+		Repo: repo,
+		Auth: auth.Config{
+			SessionSecret: "test-session-secret",
+			DevBypassAuth: true,
+		},
+		FleetEmitter:      emitter,
+		IntegrationsStore: intStore,
+	})
+
+	// 1. Studio GET /api/integrations returns all 6 grouped providers with redacted secrets.
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/integrations", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/integrations expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "ghp_default") || strings.Contains(rec.Body.String(), "wh_secret_123") {
+		t.Fatalf("GET /api/integrations leaked raw secret: %s", rec.Body.String())
+	}
+	var listResp struct {
+		Providers []IntegrationProviderSummary `json:"providers"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
+		t.Fatalf("decode /api/integrations: %v", err)
+	}
+	if len(listResp.Providers) != 6 {
+		t.Fatalf("expected 6 providers, got %d", len(listResp.Providers))
+	}
+
+	// 2. Add a second GitHub account via POST /api/integrations/github/accounts.
+	recAdd := httptest.NewRecorder()
+	h.ServeHTTP(recAdd, newLocalJSONPost("/api/integrations/github/accounts", `{"id":"work","label":"Work GitHub","username":"dat-work","apiKey":"ghp_work_secret","default":false}`))
+	if recAdd.Code != http.StatusOK || strings.Contains(recAdd.Body.String(), "ghp_work_secret") {
+		t.Fatalf("POST account failed or leaked secret: %d %s", recAdd.Code, recAdd.Body.String())
+	}
+
+	// 3. Domain MCP endpoints respond to tools/list.
+	for _, path := range []string{"/mcp/gsuite", "/mcp/github", "/mcp/doordash"} {
+		mcpRec := httptest.NewRecorder()
+		h.ServeHTTP(mcpRec, newLocalJSONPost(path, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+		if mcpRec.Code != http.StatusOK || !strings.Contains(mcpRec.Body.String(), `"tools"`) {
+			t.Fatalf("POST %s tools/list unexpected: %d %s", path, mcpRec.Code, mcpRec.Body.String())
+		}
+	}
+
+	// 4. GitHub forwarded webhook verifies HMAC signature and emits to Fleet.
+	whBody := []byte(`{"action":"published","release":{"tag_name":"v2.1.0","html_url":"https://github.com/bdatdo0601/big-boi/releases/tag/v2.1.0"},"repository":{"full_name":"bdatdo0601/big-boi","private":false},"sender":{"login":"bdatdo0601"}}`)
+	reqBad := httptest.NewRequest(http.MethodPost, "/internal/webhooks/github", strings.NewReader(string(whBody)))
+	reqBad.RemoteAddr = "127.0.0.1:12345"
+	reqBad.Header.Set("X-GitHub-Event", "release")
+	reqBad.Header.Set("X-Hub-Signature-256", "sha256=deadbeef")
+	recBad := httptest.NewRecorder()
+	h.ServeHTTP(recBad, reqBad)
+	if recBad.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on invalid webhook signature, got %d", recBad.Code)
+	}
+
+	mac := hmac.New(sha256.New, []byte("wh_secret_123"))
+	_, _ = mac.Write(whBody)
+	reqGood := httptest.NewRequest(http.MethodPost, "/internal/webhooks/github", strings.NewReader(string(whBody)))
+	reqGood.RemoteAddr = "127.0.0.1:12345"
+	reqGood.Header.Set("Content-Type", "application/json")
+	reqGood.Header.Set("X-GitHub-Event", "release")
+	reqGood.Header.Set("X-GitHub-Delivery", "rel-1")
+	reqGood.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	recGood := httptest.NewRecorder()
+	h.ServeHTTP(recGood, reqGood)
+	if recGood.Code != http.StatusOK || len(emitter.events) != 1 || emitter.events[0].Type != "bigboi.github.release" {
+		t.Fatalf("expected verified webhook emission, got status=%d events=%+v body=%s", recGood.Code, emitter.events, recGood.Body.String())
+	}
+
+	// 5. Pull endpoints return empty events cleanly when no gsuite/doordash token is active.
+	for _, pullPath := range []string{"/internal/pull/gsuite", "/internal/pull/doordash"} {
+		pullReq := httptest.NewRequest(http.MethodPost, pullPath, strings.NewReader(`{}`))
+		pullReq.RemoteAddr = "127.0.0.1:12345"
+		pullRec := httptest.NewRecorder()
+		h.ServeHTTP(pullRec, pullReq)
+		if pullRec.Code != http.StatusOK || !strings.Contains(pullRec.Body.String(), `"events":[]`) {
+			t.Fatalf("POST %s expected 200 empty events, got %d %s", pullPath, pullRec.Code, pullRec.Body.String())
+		}
+	}
+
+	// 6. Toggle and delete work account.
+	patchRec := httptest.NewRecorder()
+	patchReq := httptest.NewRequest(http.MethodPatch, "/api/integrations/github/accounts/work", strings.NewReader(`{"enabled":false}`))
+	patchReq.Header.Set("Content-Type", "application/json")
+	h.ServeHTTP(patchRec, patchReq)
+	if patchRec.Code != http.StatusOK || !strings.Contains(patchRec.Body.String(), `"enabled":false`) {
+		t.Fatalf("PATCH account unexpected: %d %s", patchRec.Code, patchRec.Body.String())
+	}
+
+	delRec := httptest.NewRecorder()
+	h.ServeHTTP(delRec, httptest.NewRequest(http.MethodDelete, "/api/integrations/github/accounts/work", nil))
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("DELETE account unexpected: %d %s", delRec.Code, delRec.Body.String())
+	}
+}

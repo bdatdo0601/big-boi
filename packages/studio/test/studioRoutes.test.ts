@@ -22,6 +22,7 @@ describe("studioRoutes", () => {
       "/references",
       "/events",
       "/interest",
+      "/integrations",
       "/vault",
     ]);
   });
@@ -86,6 +87,11 @@ describe("studioRoutes", () => {
     expect(resolveStudioRoute("/posts", "?x_oauth_error=denied")).toEqual({
       tab: "events",
       canonicalPath: "/events",
+      needsReplace: true,
+    });
+    expect(resolveStudioRoute("/", "?gsuite=connected")).toEqual({
+      tab: "integrations",
+      canonicalPath: "/integrations",
       needsReplace: true,
     });
   });

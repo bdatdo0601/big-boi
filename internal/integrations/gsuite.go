@@ -1,0 +1,1091 @@
+package integrations
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/bdatdo0601/big-boi/internal/ingest"
+)
+
+const (
+	defaultGoogleAuthURL     = "https://accounts.google.com/o/oauth2/v2/auth"
+	defaultGoogleTokenURL    = "https://oauth2.googleapis.com/token"
+	defaultGoogleUserInfoURL = "https://www.googleapis.com/oauth2/v2/userinfo"
+	defaultGmailBaseURL      = "https://gmail.googleapis.com/gmail/v1"
+	defaultCalendarBaseURL   = "https://www.googleapis.com/calendar/v3"
+
+	// GoogleOAuthScopes requests OpenID email/profile, Gmail modify, and Calendar access.
+	GoogleOAuthScopes = "openid email profile https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/calendar"
+)
+
+// GSuiteClient provides multi-account Google OAuth, Gmail/Calendar APIs, pull sync, and MCP serving.
+type GSuiteClient struct {
+	Store           *Store
+	AuthURL         string
+	TokenURL        string
+	UserInfoURL     string
+	GmailBaseURL    string
+	CalendarBaseURL string
+	HTTPClient      *http.Client
+	SessionSecret   string
+	pkceMu          sync.Mutex
+	pkcePending     map[string]pendingGSuiteOAuth
+	nowFn           func() time.Time
+}
+
+type pendingGSuiteOAuth struct {
+	AccountID    string
+	Label        string
+	CodeVerifier string
+	ExpiresAt    time.Time
+}
+
+// NewGSuiteClient constructs a GSuiteClient backed by store.
+func NewGSuiteClient(store *Store, sessionSecret string, httpClient *http.Client) *GSuiteClient {
+	return &GSuiteClient{
+		Store:           store,
+		AuthURL:         defaultGoogleAuthURL,
+		TokenURL:        defaultGoogleTokenURL,
+		UserInfoURL:     defaultGoogleUserInfoURL,
+		GmailBaseURL:    defaultGmailBaseURL,
+		CalendarBaseURL: defaultCalendarBaseURL,
+		HTTPClient:      httpClient,
+		SessionSecret:   sessionSecret,
+		pkcePending:     make(map[string]pendingGSuiteOAuth),
+		nowFn:           time.Now,
+	}
+}
+
+// OAuthConfigured reports whether Google OAuth client credentials are configured.
+func (c *GSuiteClient) OAuthConfigured() bool {
+	if c == nil || c.Store == nil {
+		return false
+	}
+	defs := c.Store.Defaults()
+	return strings.TrimSpace(defs.GoogleClientID) != "" && strings.TrimSpace(defs.GoogleClientSecret) != ""
+}
+
+// StartOAuth begins a Google OAuth 2.0 PKCE flow for accountID (creating/updating on callback).
+func (c *GSuiteClient) StartOAuth(accountID, label string) (authorizeURL string, state string, err error) {
+	if c == nil || c.Store == nil {
+		return "", "", errors.New("gsuite client is not initialized")
+	}
+	defs := c.Store.Defaults()
+	clientID := strings.TrimSpace(defs.GoogleClientID)
+	redirectURI := strings.TrimSpace(defs.GoogleRedirectURI)
+	if clientID == "" || strings.TrimSpace(defs.GoogleClientSecret) == "" {
+		return "", "", errors.New("google OAuth is not configured; set BIGBOI_GOOGLE_CLIENT_ID and BIGBOI_GOOGLE_CLIENT_SECRET")
+	}
+	if redirectURI == "" {
+		return "", "", errors.New("google redirect URI is not configured")
+	}
+
+	var rnd [24]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		return "", "", fmt.Errorf("generate oauth state: %w", err)
+	}
+	rawState := base64.RawURLEncoding.EncodeToString(rnd[:])
+	signedState := c.signState(rawState)
+
+	var vBytes [32]byte
+	if _, err := rand.Read(vBytes[:]); err != nil {
+		return "", "", fmt.Errorf("generate pkce verifier: %w", err)
+	}
+	verifier := base64.RawURLEncoding.EncodeToString(vBytes[:])
+	sum := sha256.Sum256([]byte(verifier))
+	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
+
+	now := time.Now
+	if c.nowFn != nil {
+		now = c.nowFn
+	}
+
+	c.pkceMu.Lock()
+	if c.pkcePending == nil {
+		c.pkcePending = make(map[string]pendingGSuiteOAuth)
+	}
+	for k, v := range c.pkcePending {
+		if v.ExpiresAt.Before(now()) {
+			delete(c.pkcePending, k)
+		}
+	}
+	c.pkcePending[rawState] = pendingGSuiteOAuth{
+		AccountID:    strings.TrimSpace(accountID),
+		Label:        strings.TrimSpace(label),
+		CodeVerifier: verifier,
+		ExpiresAt:    now().Add(15 * time.Minute),
+	}
+	c.pkceMu.Unlock()
+
+	authBase := cmp.Or(strings.TrimSpace(c.AuthURL), defaultGoogleAuthURL)
+	u, err := url.Parse(authBase)
+	if err != nil {
+		return "", "", fmt.Errorf("invalid Google AuthURL: %w", err)
+	}
+	q := u.Query()
+	q.Set("client_id", clientID)
+	q.Set("redirect_uri", redirectURI)
+	q.Set("response_type", "code")
+	q.Set("scope", GoogleOAuthScopes)
+	q.Set("access_type", "offline")
+	q.Set("prompt", "consent")
+	q.Set("state", signedState)
+	q.Set("code_challenge", challenge)
+	q.Set("code_challenge_method", "S256")
+	u.RawQuery = q.Encode()
+	return u.String(), signedState, nil
+}
+
+// CompleteOAuth verifies state, exchanges code for tokens, resolves user email, and persists the account.
+func (c *GSuiteClient) CompleteOAuth(ctx context.Context, state, code string) (Account, error) {
+	if c == nil || c.Store == nil {
+		return Account{}, errors.New("gsuite client is not initialized")
+	}
+	rawState, ok := c.verifyState(state)
+	if !ok {
+		return Account{}, errors.New("invalid OAuth state")
+	}
+	c.pkceMu.Lock()
+	pending, found := c.pkcePending[rawState]
+	if found {
+		delete(c.pkcePending, rawState)
+	}
+	c.pkceMu.Unlock()
+	if !found || time.Now().After(pending.ExpiresAt) {
+		return Account{}, errors.New("OAuth session expired; please try connecting again")
+	}
+
+	defs := c.Store.Defaults()
+	form := url.Values{}
+	form.Set("client_id", strings.TrimSpace(defs.GoogleClientID))
+	form.Set("client_secret", strings.TrimSpace(defs.GoogleClientSecret))
+	form.Set("redirect_uri", strings.TrimSpace(defs.GoogleRedirectURI))
+	form.Set("grant_type", "authorization_code")
+	form.Set("code", strings.TrimSpace(code))
+	form.Set("code_verifier", pending.CodeVerifier)
+
+	tokenRes, err := c.postTokenForm(ctx, form)
+	if err != nil {
+		return Account{}, err
+	}
+
+	email := ""
+	name := ""
+	if info, uErr := c.fetchUserInfo(ctx, tokenRes.AccessToken); uErr == nil {
+		email = strings.TrimSpace(info.Email)
+		name = strings.TrimSpace(info.Name)
+	}
+
+	acctID := strings.TrimSpace(pending.AccountID)
+	if acctID == "" {
+		if email != "" {
+			acctID = sanitizeAccountSlug(email)
+		} else {
+			acctID = "primary"
+		}
+	}
+	label := strings.TrimSpace(pending.Label)
+	if label == "" {
+		label = cmp.Or(email, name, acctID)
+	}
+	expiry := ""
+	if tokenRes.ExpiresIn > 0 {
+		expiry = time.Now().UTC().Add(time.Duration(tokenRes.ExpiresIn) * time.Second).Format(time.RFC3339)
+	}
+	var scopes []string
+	if strings.TrimSpace(tokenRes.Scope) != "" {
+		scopes = strings.Fields(tokenRes.Scope)
+	}
+	acct := Account{
+		ID:           acctID,
+		Provider:     ProviderGSuite,
+		Label:        label,
+		Email:        email,
+		Enabled:      true,
+		AccessToken:  tokenRes.AccessToken,
+		RefreshToken: tokenRes.RefreshToken,
+		TokenExpiry:  expiry,
+		Scopes:       scopes,
+	}
+	return c.Store.Upsert(acct)
+}
+
+type googleTokenResponse struct {
+	AccessToken  string `json:"access_token"`
+	RefreshToken string `json:"refresh_token"`
+	ExpiresIn    int    `json:"expires_in"`
+	Scope        string `json:"scope"`
+	TokenType    string `json:"token_type"`
+}
+
+type googleUserInfo struct {
+	Email string `json:"email"`
+	Name  string `json:"name"`
+}
+
+func (c *GSuiteClient) postTokenForm(ctx context.Context, form url.Values) (googleTokenResponse, error) {
+	tokenURL := cmp.Or(strings.TrimSpace(c.TokenURL), defaultGoogleTokenURL)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
+	if err != nil {
+		return googleTokenResponse{}, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := defaultHTTPClient(c.HTTPClient).Do(req)
+	if err != nil {
+		return googleTokenResponse{}, fmt.Errorf("google token exchange failed: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return googleTokenResponse{}, fmt.Errorf("google token endpoint returned HTTP %d: %s", resp.StatusCode, readCompactResponseError(resp.Body))
+	}
+	var tok googleTokenResponse
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&tok); err != nil {
+		return googleTokenResponse{}, fmt.Errorf("decode google token response: %w", err)
+	}
+	if strings.TrimSpace(tok.AccessToken) == "" {
+		return googleTokenResponse{}, errors.New("google token response missing access_token")
+	}
+	return tok, nil
+}
+
+func (c *GSuiteClient) fetchUserInfo(ctx context.Context, accessToken string) (googleUserInfo, error) {
+	uURL := cmp.Or(strings.TrimSpace(c.UserInfoURL), defaultGoogleUserInfoURL)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uURL, nil)
+	if err != nil {
+		return googleUserInfo{}, err
+	}
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	resp, err := defaultHTTPClient(c.HTTPClient).Do(req)
+	if err != nil {
+		return googleUserInfo{}, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return googleUserInfo{}, fmt.Errorf("userinfo HTTP %d", resp.StatusCode)
+	}
+	var info googleUserInfo
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&info); err != nil {
+		return googleUserInfo{}, err
+	}
+	return info, nil
+}
+
+// EnsureFreshToken refreshes the account access token when expired and persists the updated token.
+func (c *GSuiteClient) EnsureFreshToken(ctx context.Context, acct Account) (Account, error) {
+	if strings.TrimSpace(acct.AccessToken) != "" && !tokenNeedsRefresh(acct.TokenExpiry) {
+		return acct, nil
+	}
+	if strings.TrimSpace(acct.RefreshToken) == "" {
+		if strings.TrimSpace(acct.AccessToken) != "" {
+			return acct, nil
+		}
+		return acct, fmt.Errorf("gsuite account %q has no access or refresh token; connect Google OAuth in Studio", acct.ID)
+	}
+	defs := c.Store.Defaults()
+	clientID := strings.TrimSpace(defs.GoogleClientID)
+	clientSecret := strings.TrimSpace(defs.GoogleClientSecret)
+	if clientID == "" || clientSecret == "" {
+		if strings.TrimSpace(acct.AccessToken) != "" {
+			return acct, nil
+		}
+		return acct, errors.New("google OAuth client credentials missing for token refresh")
+	}
+
+	form := url.Values{}
+	form.Set("client_id", clientID)
+	form.Set("client_secret", clientSecret)
+	form.Set("grant_type", "refresh_token")
+	form.Set("refresh_token", acct.RefreshToken)
+
+	tok, err := c.postTokenForm(ctx, form)
+	if err != nil {
+		return acct, err
+	}
+	acct.AccessToken = tok.AccessToken
+	if tok.RefreshToken != "" {
+		acct.RefreshToken = tok.RefreshToken
+	}
+	if tok.ExpiresIn > 0 {
+		acct.TokenExpiry = time.Now().UTC().Add(time.Duration(tok.ExpiresIn) * time.Second).Format(time.RFC3339)
+	}
+	if saved, sErr := c.Store.Upsert(acct); sErr == nil {
+		return saved, nil
+	}
+	return acct, nil
+}
+
+func tokenNeedsRefresh(expiryStr string) bool {
+	if strings.TrimSpace(expiryStr) == "" {
+		return false
+	}
+	t, err := time.Parse(time.RFC3339, strings.TrimSpace(expiryStr))
+	if err != nil {
+		return false
+	}
+	return time.Until(t) <= 60*time.Second
+}
+
+func (c *GSuiteClient) doGoogleJSON(ctx context.Context, acct Account, method, fullURL string, reqBody any) ([]byte, error) {
+	fresh, err := c.EnsureFreshToken(ctx, acct)
+	if err != nil {
+		return nil, err
+	}
+	var bodyReader io.Reader
+	if reqBody != nil {
+		b, mErr := json.Marshal(reqBody)
+		if mErr != nil {
+			return nil, mErr
+		}
+		bodyReader = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, fullURL, bodyReader)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+fresh.AccessToken)
+	if reqBody != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := defaultHTTPClient(c.HTTPClient).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		msg := strings.TrimSpace(string(raw))
+		if len(msg) > 400 {
+			msg = msg[:400] + "..."
+		}
+		return nil, fmt.Errorf("google API %s returned HTTP %d: %s", method, resp.StatusCode, msg)
+	}
+	return raw, nil
+}
+
+// TestAccount verifies connectivity to the Google Profile / Gmail profile endpoint.
+func (c *GSuiteClient) TestAccount(ctx context.Context, accountID string) (map[string]any, error) {
+	acct, err := c.Store.Resolve(ProviderGSuite, accountID)
+	if err != nil {
+		return nil, err
+	}
+	gmailBase := strings.TrimRight(cmp.Or(strings.TrimSpace(c.GmailBaseURL), defaultGmailBaseURL), "/")
+	raw, err := c.doGoogleJSON(ctx, acct, http.MethodGet, gmailBase+"/users/me/profile", nil)
+	if err != nil {
+		c.Store.UpdateSyncState(ProviderGSuite, acct.ID, "", err.Error())
+		return nil, err
+	}
+	var profile map[string]any
+	_ = json.Unmarshal(raw, &profile)
+	c.Store.UpdateSyncState(ProviderGSuite, acct.ID, "", "")
+	return map[string]any{
+		"ok":           true,
+		"account":      acct.ID,
+		"emailAddress": profile["emailAddress"],
+		"messages":     profile["messagesTotal"],
+	}, nil
+}
+
+// GmailMessageSummary holds metadata and snippet for a Gmail message.
+type GmailMessageSummary struct {
+	ID       string `json:"id"`
+	ThreadID string `json:"threadId"`
+	From     string `json:"from,omitempty"`
+	To       string `json:"to,omitempty"`
+	Subject  string `json:"subject,omitempty"`
+	Date     string `json:"date,omitempty"`
+	Snippet  string `json:"snippet,omitempty"`
+}
+
+// SearchMessages searches Gmail messages matching query for the resolved account.
+func (c *GSuiteClient) SearchMessages(ctx context.Context, accountID, query string, maxResults int) ([]GmailMessageSummary, error) {
+	acct, err := c.Store.Resolve(ProviderGSuite, accountID)
+	if err != nil {
+		return nil, err
+	}
+	if maxResults <= 0 || maxResults > 50 {
+		maxResults = 10
+	}
+	gmailBase := strings.TrimRight(cmp.Or(strings.TrimSpace(c.GmailBaseURL), defaultGmailBaseURL), "/")
+	q := url.Values{}
+	if strings.TrimSpace(query) != "" {
+		q.Set("q", strings.TrimSpace(query))
+	}
+	q.Set("maxResults", strconv.Itoa(maxResults))
+	raw, err := c.doGoogleJSON(ctx, acct, http.MethodGet, gmailBase+"/users/me/messages?"+q.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	var listResp struct {
+		Messages []struct {
+			ID       string `json:"id"`
+			ThreadID string `json:"threadId"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(raw, &listResp); err != nil {
+		return nil, err
+	}
+	out := make([]GmailMessageSummary, 0, len(listResp.Messages))
+	for _, m := range listResp.Messages {
+		metaURL := fmt.Sprintf("%s/users/me/messages/%s?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Date",
+			gmailBase, url.PathEscape(m.ID))
+		mRaw, mErr := c.doGoogleJSON(ctx, acct, http.MethodGet, metaURL, nil)
+		if mErr != nil {
+			out = append(out, GmailMessageSummary{ID: m.ID, ThreadID: m.ThreadID})
+			continue
+		}
+		out = append(out, decodeGmailSummary(mRaw))
+	}
+	return out, nil
+}
+
+// GetMessage fetches a full Gmail message by ID.
+func (c *GSuiteClient) GetMessage(ctx context.Context, accountID, messageID string) (map[string]any, error) {
+	if strings.TrimSpace(messageID) == "" {
+		return nil, errors.New("messageId is required")
+	}
+	acct, err := c.Store.Resolve(ProviderGSuite, accountID)
+	if err != nil {
+		return nil, err
+	}
+	gmailBase := strings.TrimRight(cmp.Or(strings.TrimSpace(c.GmailBaseURL), defaultGmailBaseURL), "/")
+	raw, err := c.doGoogleJSON(ctx, acct, http.MethodGet, gmailBase+"/users/me/messages/"+url.PathEscape(messageID)+"?format=full", nil)
+	if err != nil {
+		return nil, err
+	}
+	var msg map[string]any
+	if err := json.Unmarshal(raw, &msg); err != nil {
+		return nil, err
+	}
+	return msg, nil
+}
+
+// SendEmail sends an RFC 2822 email through Gmail API.
+func (c *GSuiteClient) SendEmail(ctx context.Context, accountID, to, subject, body, threadID string) (map[string]any, error) {
+	if strings.TrimSpace(to) == "" {
+		return nil, errors.New("to is required")
+	}
+	if strings.TrimSpace(subject) == "" {
+		return nil, errors.New("subject is required")
+	}
+	acct, err := c.Store.Resolve(ProviderGSuite, accountID)
+	if err != nil {
+		return nil, err
+	}
+	var msgBuf strings.Builder
+	msgBuf.WriteString("To: " + strings.ReplaceAll(strings.TrimSpace(to), "\r\n", " ") + "\r\n")
+	msgBuf.WriteString("Subject: " + strings.ReplaceAll(strings.TrimSpace(subject), "\r\n", " ") + "\r\n")
+	msgBuf.WriteString("MIME-Version: 1.0\r\n")
+	msgBuf.WriteString("Content-Type: text/plain; charset=\"UTF-8\"\r\n\r\n")
+	msgBuf.WriteString(body)
+
+	payload := map[string]any{
+		"raw": base64.RawURLEncoding.EncodeToString([]byte(msgBuf.String())),
+	}
+	if strings.TrimSpace(threadID) != "" {
+		payload["threadId"] = strings.TrimSpace(threadID)
+	}
+	gmailBase := strings.TrimRight(cmp.Or(strings.TrimSpace(c.GmailBaseURL), defaultGmailBaseURL), "/")
+	raw, err := c.doGoogleJSON(ctx, acct, http.MethodPost, gmailBase+"/users/me/messages/send", payload)
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	_ = json.Unmarshal(raw, &out)
+	return out, nil
+}
+
+// ListEvents lists Google Calendar events inside timeMin..timeMax.
+func (c *GSuiteClient) ListEvents(ctx context.Context, accountID, calendarID, timeMin, timeMax string, maxResults int) ([]map[string]any, error) {
+	acct, err := c.Store.Resolve(ProviderGSuite, accountID)
+	if err != nil {
+		return nil, err
+	}
+	calID := cmp.Or(strings.TrimSpace(calendarID), "primary")
+	if maxResults <= 0 || maxResults > 100 {
+		maxResults = 25
+	}
+	calBase := strings.TrimRight(cmp.Or(strings.TrimSpace(c.CalendarBaseURL), defaultCalendarBaseURL), "/")
+	q := url.Values{}
+	q.Set("singleEvents", "true")
+	q.Set("orderBy", "startTime")
+	q.Set("maxResults", strconv.Itoa(maxResults))
+	if strings.TrimSpace(timeMin) != "" {
+		q.Set("timeMin", strings.TrimSpace(timeMin))
+	}
+	if strings.TrimSpace(timeMax) != "" {
+		q.Set("timeMax", strings.TrimSpace(timeMax))
+	}
+	fullURL := fmt.Sprintf("%s/calendars/%s/events?%s", calBase, url.PathEscape(calID), q.Encode())
+	raw, err := c.doGoogleJSON(ctx, acct, http.MethodGet, fullURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	var res struct {
+		Items []map[string]any `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return nil, err
+	}
+	return res.Items, nil
+}
+
+// GetEvent fetches a single Google Calendar event.
+func (c *GSuiteClient) GetEvent(ctx context.Context, accountID, calendarID, eventID string) (map[string]any, error) {
+	if strings.TrimSpace(eventID) == "" {
+		return nil, errors.New("eventId is required")
+	}
+	acct, err := c.Store.Resolve(ProviderGSuite, accountID)
+	if err != nil {
+		return nil, err
+	}
+	calID := cmp.Or(strings.TrimSpace(calendarID), "primary")
+	calBase := strings.TrimRight(cmp.Or(strings.TrimSpace(c.CalendarBaseURL), defaultCalendarBaseURL), "/")
+	fullURL := fmt.Sprintf("%s/calendars/%s/events/%s", calBase, url.PathEscape(calID), url.PathEscape(eventID))
+	raw, err := c.doGoogleJSON(ctx, acct, http.MethodGet, fullURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	var item map[string]any
+	if err := json.Unmarshal(raw, &item); err != nil {
+		return nil, err
+	}
+	return item, nil
+}
+
+// CreateEvent creates a Google Calendar event.
+func (c *GSuiteClient) CreateEvent(ctx context.Context, accountID, calendarID string, body map[string]any) (map[string]any, error) {
+	acct, err := c.Store.Resolve(ProviderGSuite, accountID)
+	if err != nil {
+		return nil, err
+	}
+	calID := cmp.Or(strings.TrimSpace(calendarID), "primary")
+	calBase := strings.TrimRight(cmp.Or(strings.TrimSpace(c.CalendarBaseURL), defaultCalendarBaseURL), "/")
+	fullURL := fmt.Sprintf("%s/calendars/%s/events", calBase, url.PathEscape(calID))
+	raw, err := c.doGoogleJSON(ctx, acct, http.MethodPost, fullURL, body)
+	if err != nil {
+		return nil, err
+	}
+	var item map[string]any
+	_ = json.Unmarshal(raw, &item)
+	return item, nil
+}
+
+// UpdateEvent updates a Google Calendar event, blocking attendee mutations on fromGmail events cleanly.
+func (c *GSuiteClient) UpdateEvent(ctx context.Context, accountID, calendarID, eventID string, patch map[string]any) (map[string]any, error) {
+	if strings.TrimSpace(eventID) == "" {
+		return nil, errors.New("eventId is required")
+	}
+	existing, err := c.GetEvent(ctx, accountID, calendarID, eventID)
+	if err == nil {
+		evType, _ := existing["eventType"].(string)
+		if evType == "fromGmail" {
+			if _, hasAttendees := patch["attendees"]; hasAttendees {
+				return nil, errors.New("cannot add external attendees to a 'fromGmail' reservation event; call gsuite_create_event with copied details and attendees or email the itinerary via gsuite_send_email")
+			}
+		}
+	}
+	acct, err := c.Store.Resolve(ProviderGSuite, accountID)
+	if err != nil {
+		return nil, err
+	}
+	calID := cmp.Or(strings.TrimSpace(calendarID), "primary")
+	calBase := strings.TrimRight(cmp.Or(strings.TrimSpace(c.CalendarBaseURL), defaultCalendarBaseURL), "/")
+	fullURL := fmt.Sprintf("%s/calendars/%s/events/%s", calBase, url.PathEscape(calID), url.PathEscape(eventID))
+	raw, err := c.doGoogleJSON(ctx, acct, http.MethodPatch, fullURL, patch)
+	if err != nil {
+		return nil, err
+	}
+	var item map[string]any
+	_ = json.Unmarshal(raw, &item)
+	return item, nil
+}
+
+// DeleteEvent deletes a Google Calendar event.
+func (c *GSuiteClient) DeleteEvent(ctx context.Context, accountID, calendarID, eventID string) error {
+	if strings.TrimSpace(eventID) == "" {
+		return errors.New("eventId is required")
+	}
+	acct, err := c.Store.Resolve(ProviderGSuite, accountID)
+	if err != nil {
+		return err
+	}
+	calID := cmp.Or(strings.TrimSpace(calendarID), "primary")
+	calBase := strings.TrimRight(cmp.Or(strings.TrimSpace(c.CalendarBaseURL), defaultCalendarBaseURL), "/")
+	fullURL := fmt.Sprintf("%s/calendars/%s/events/%s", calBase, url.PathEscape(calID), url.PathEscape(eventID))
+	_, err = c.doGoogleJSON(ctx, acct, http.MethodDelete, fullURL, nil)
+	return err
+}
+
+// PullEvents returns recent unread emails and upcoming calendar events across enabled gsuite accounts.
+func (c *GSuiteClient) PullEvents(ctx context.Context, cursor string) (PullResponse, error) {
+	now := time.Now
+	if c.nowFn != nil {
+		now = c.nowFn
+	}
+	curTime := now().UTC()
+	out := PullResponse{
+		Cursor: curTime.Format(time.RFC3339),
+		Events: []ingest.FleetPullItem{},
+	}
+	if c == nil || c.Store == nil {
+		return out, nil
+	}
+	accounts := c.Store.List(ProviderGSuite)
+	for _, acct := range accounts {
+		if !acct.Enabled || (acct.AccessToken == "" && acct.RefreshToken == "") {
+			continue
+		}
+		var acctErrs []string
+		msgs, mErr := c.SearchMessages(ctx, acct.ID, "is:unread newer_than:1d", 10)
+		if mErr != nil {
+			acctErrs = append(acctErrs, mErr.Error())
+		} else {
+			for _, m := range msgs {
+				out.Events = append(out.Events, ingest.FleetPullItem{
+					Type:       "bigboi.gsuite.email.received",
+					EventType:  "bigboi.gsuite.email.received",
+					DedupeKey:  fmt.Sprintf("gsuite:email:%s:%s", acct.ID, m.ID),
+					ExternalID: m.ID,
+					Source:     "gsuite",
+					Actor:      m.From,
+					Title:      cmp.Or(m.Subject, "(no subject)"),
+					Summary:    m.Snippet,
+					Timestamp:  m.Date,
+					Payload: map[string]any{
+						"account":   acct.ID,
+						"email":     acct.Email,
+						"messageId": m.ID,
+						"threadId":  m.ThreadID,
+						"from":      m.From,
+						"to":        m.To,
+					},
+				})
+			}
+		}
+
+		calItems, cErr := c.ListEvents(ctx, acct.ID, "primary", curTime.Format(time.RFC3339), curTime.Add(24*time.Hour).Format(time.RFC3339), 10)
+		if cErr != nil {
+			acctErrs = append(acctErrs, cErr.Error())
+		} else {
+			for _, ev := range calItems {
+				evID, _ := ev["id"].(string)
+				summary, _ := ev["summary"].(string)
+				htmlLink, _ := ev["htmlLink"].(string)
+				startStr := extractGoogleEventTime(ev["start"])
+				out.Events = append(out.Events, ingest.FleetPullItem{
+					Type:       "bigboi.gsuite.calendar.upcoming",
+					EventType:  "bigboi.gsuite.calendar.upcoming",
+					DedupeKey:  fmt.Sprintf("gsuite:cal:%s:%s:%s", acct.ID, evID, startStr),
+					ExternalID: evID,
+					Source:     "gsuite",
+					Title:      cmp.Or(summary, "(untitled event)"),
+					URL:        htmlLink,
+					Timestamp:  startStr,
+					Payload: map[string]any{
+						"account": acct.ID,
+						"email":   acct.Email,
+						"eventId": evID,
+						"start":   startStr,
+					},
+				})
+			}
+		}
+
+		if len(acctErrs) > 0 {
+			c.Store.UpdateSyncState(ProviderGSuite, acct.ID, "", strings.Join(acctErrs, "; "))
+		} else {
+			c.Store.UpdateSyncState(ProviderGSuite, acct.ID, out.Cursor, "")
+		}
+	}
+	_ = cursor
+	return out, nil
+}
+
+// MCPHandler serves the Streamable HTTP MCP server for Google Workspace (big-boi-gsuite).
+func (c *GSuiteClient) MCPHandler() http.Handler {
+	return newMCPHTTPHandler("big-boi-gsuite", gsuiteToolCatalog(), c.callMCPTool)
+}
+
+func gsuiteToolCatalog() []mcpToolDefinition {
+	acctProp := map[string]any{"type": "string", "description": "Optional gsuite account id (defaults to default enabled account)"}
+	return []mcpToolDefinition{
+		{
+			Name:        "gsuite_list_accounts",
+			Description: "List connected GSuite accounts with email addresses, enabled flags, and default indicator.",
+			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+			Annotations: &mcpToolAnnotations{ReadOnlyHint: true},
+		},
+		{
+			Name:        "gsuite_search_messages",
+			Description: "Search Gmail messages for a connected GSuite account.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"account":    acctProp,
+					"query":      map[string]any{"type": "string", "description": "Gmail search query (e.g. 'is:unread newer_than:2d')"},
+					"maxResults": map[string]any{"type": "integer", "description": "Max messages to return (default 10)"},
+				},
+			},
+			Annotations: &mcpToolAnnotations{ReadOnlyHint: true},
+		},
+		{
+			Name:        "gsuite_get_message",
+			Description: "Read a full Gmail message by ID.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"messageId"},
+				"properties": map[string]any{
+					"account":   acctProp,
+					"messageId": map[string]any{"type": "string"},
+				},
+			},
+			Annotations: &mcpToolAnnotations{ReadOnlyHint: true},
+		},
+		{
+			Name:        "gsuite_send_email",
+			Description: "Send an email from a connected GSuite Gmail account.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"to", "subject", "body"},
+				"properties": map[string]any{
+					"account":  acctProp,
+					"to":       map[string]any{"type": "string"},
+					"subject":  map[string]any{"type": "string"},
+					"body":     map[string]any{"type": "string"},
+					"threadId": map[string]any{"type": "string"},
+				},
+			},
+		},
+		{
+			Name:        "gsuite_list_events",
+			Description: "List Google Calendar events within an optional RFC3339 window.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"account":    acctProp,
+					"calendarId": map[string]any{"type": "string", "description": "Calendar ID (default 'primary')"},
+					"timeMin":    map[string]any{"type": "string"},
+					"timeMax":    map[string]any{"type": "string"},
+					"maxResults": map[string]any{"type": "integer"},
+				},
+			},
+			Annotations: &mcpToolAnnotations{ReadOnlyHint: true},
+		},
+		{
+			Name:        "gsuite_get_event",
+			Description: "Get a single Google Calendar event by ID.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"eventId"},
+				"properties": map[string]any{
+					"account":    acctProp,
+					"calendarId": map[string]any{"type": "string"},
+					"eventId":    map[string]any{"type": "string"},
+				},
+			},
+			Annotations: &mcpToolAnnotations{ReadOnlyHint: true},
+		},
+		{
+			Name:        "gsuite_create_event",
+			Description: "Create a Google Calendar event.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"summary", "start", "end"},
+				"properties": map[string]any{
+					"account":     acctProp,
+					"calendarId":  map[string]any{"type": "string"},
+					"summary":     map[string]any{"type": "string"},
+					"description": map[string]any{"type": "string"},
+					"location":    map[string]any{"type": "string"},
+					"start":       map[string]any{"type": "object"},
+					"end":         map[string]any{"type": "object"},
+					"attendees":   map[string]any{"type": "array"},
+				},
+			},
+		},
+		{
+			Name:        "gsuite_update_event",
+			Description: "Patch an existing Google Calendar event.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"eventId", "patch"},
+				"properties": map[string]any{
+					"account":    acctProp,
+					"calendarId": map[string]any{"type": "string"},
+					"eventId":    map[string]any{"type": "string"},
+					"patch":      map[string]any{"type": "object"},
+				},
+			},
+		},
+		{
+			Name:        "gsuite_delete_event",
+			Description: "Delete a Google Calendar event.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"eventId"},
+				"properties": map[string]any{
+					"account":    acctProp,
+					"calendarId": map[string]any{"type": "string"},
+					"eventId":    map[string]any{"type": "string"},
+				},
+			},
+			Annotations: &mcpToolAnnotations{DestructiveHint: true},
+		},
+	}
+}
+
+func (c *GSuiteClient) callMCPTool(ctx context.Context, name string, rawArgs json.RawMessage) (string, bool) {
+	switch name {
+	case "gsuite_list_accounts":
+		return marshalMCPText(map[string]any{"accounts": c.Store.ListPublic(ProviderGSuite)})
+	case "gsuite_search_messages":
+		var a struct {
+			Account    string `json:"account"`
+			Query      string `json:"query"`
+			MaxResults int    `json:"maxResults"`
+		}
+		if err := json.Unmarshal(nonEmptyArgs(rawArgs), &a); err != nil {
+			return err.Error(), true
+		}
+		msgs, err := c.SearchMessages(ctx, a.Account, a.Query, a.MaxResults)
+		if err != nil {
+			return err.Error(), true
+		}
+		return marshalMCPText(map[string]any{"messages": msgs})
+	case "gsuite_get_message":
+		var a struct {
+			Account   string `json:"account"`
+			MessageID string `json:"messageId"`
+		}
+		if err := json.Unmarshal(nonEmptyArgs(rawArgs), &a); err != nil {
+			return err.Error(), true
+		}
+		msg, err := c.GetMessage(ctx, a.Account, a.MessageID)
+		if err != nil {
+			return err.Error(), true
+		}
+		return marshalMCPText(msg)
+	case "gsuite_send_email":
+		var a struct {
+			Account  string `json:"account"`
+			To       string `json:"to"`
+			Subject  string `json:"subject"`
+			Body     string `json:"body"`
+			ThreadID string `json:"threadId"`
+		}
+		if err := json.Unmarshal(nonEmptyArgs(rawArgs), &a); err != nil {
+			return err.Error(), true
+		}
+		res, err := c.SendEmail(ctx, a.Account, a.To, a.Subject, a.Body, a.ThreadID)
+		if err != nil {
+			return err.Error(), true
+		}
+		return marshalMCPText(res)
+	case "gsuite_list_events":
+		var a struct {
+			Account    string `json:"account"`
+			CalendarID string `json:"calendarId"`
+			TimeMin    string `json:"timeMin"`
+			TimeMax    string `json:"timeMax"`
+			MaxResults int    `json:"maxResults"`
+		}
+		if err := json.Unmarshal(nonEmptyArgs(rawArgs), &a); err != nil {
+			return err.Error(), true
+		}
+		items, err := c.ListEvents(ctx, a.Account, a.CalendarID, a.TimeMin, a.TimeMax, a.MaxResults)
+		if err != nil {
+			return err.Error(), true
+		}
+		return marshalMCPText(map[string]any{"events": items})
+	case "gsuite_get_event":
+		var a struct {
+			Account    string `json:"account"`
+			CalendarID string `json:"calendarId"`
+			EventID    string `json:"eventId"`
+		}
+		if err := json.Unmarshal(nonEmptyArgs(rawArgs), &a); err != nil {
+			return err.Error(), true
+		}
+		item, err := c.GetEvent(ctx, a.Account, a.CalendarID, a.EventID)
+		if err != nil {
+			return err.Error(), true
+		}
+		return marshalMCPText(item)
+	case "gsuite_create_event":
+		var a struct {
+			Account     string         `json:"account"`
+			CalendarID  string         `json:"calendarId"`
+			Summary     string         `json:"summary"`
+			Description string         `json:"description"`
+			Location    string         `json:"location"`
+			Start       map[string]any `json:"start"`
+			End         map[string]any `json:"end"`
+			Attendees   []any          `json:"attendees"`
+		}
+		if err := json.Unmarshal(nonEmptyArgs(rawArgs), &a); err != nil {
+			return err.Error(), true
+		}
+		body := map[string]any{
+			"summary": a.Summary,
+			"start":   a.Start,
+			"end":     a.End,
+		}
+		if a.Description != "" {
+			body["description"] = a.Description
+		}
+		if a.Location != "" {
+			body["location"] = a.Location
+		}
+		if len(a.Attendees) > 0 {
+			body["attendees"] = a.Attendees
+		}
+		item, err := c.CreateEvent(ctx, a.Account, a.CalendarID, body)
+		if err != nil {
+			return err.Error(), true
+		}
+		return marshalMCPText(item)
+	case "gsuite_update_event":
+		var a struct {
+			Account    string         `json:"account"`
+			CalendarID string         `json:"calendarId"`
+			EventID    string         `json:"eventId"`
+			Patch      map[string]any `json:"patch"`
+		}
+		if err := json.Unmarshal(nonEmptyArgs(rawArgs), &a); err != nil {
+			return err.Error(), true
+		}
+		item, err := c.UpdateEvent(ctx, a.Account, a.CalendarID, a.EventID, a.Patch)
+		if err != nil {
+			return err.Error(), true
+		}
+		return marshalMCPText(item)
+	case "gsuite_delete_event":
+		var a struct {
+			Account    string `json:"account"`
+			CalendarID string `json:"calendarId"`
+			EventID    string `json:"eventId"`
+		}
+		if err := json.Unmarshal(nonEmptyArgs(rawArgs), &a); err != nil {
+			return err.Error(), true
+		}
+		if err := c.DeleteEvent(ctx, a.Account, a.CalendarID, a.EventID); err != nil {
+			return err.Error(), true
+		}
+		return marshalMCPText(map[string]any{"deleted": true, "eventId": a.EventID})
+	default:
+		return "unknown tool: " + name, true
+	}
+}
+
+func (c *GSuiteClient) signState(rawState string) string {
+	key := []byte(cmp.Or(c.SessionSecret, "big-boi-gsuite-state-fallback"))
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte(rawState))
+	sig := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	return rawState + "." + sig
+}
+
+func (c *GSuiteClient) verifyState(signed string) (string, bool) {
+	parts := strings.SplitN(strings.TrimSpace(signed), ".", 2)
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return "", false
+	}
+	expected := c.signState(parts[0])
+	if !hmac.Equal([]byte(signed), []byte(expected)) {
+		return "", false
+	}
+	return parts[0], true
+}
+
+func decodeGmailSummary(raw []byte) GmailMessageSummary {
+	var payload struct {
+		ID       string `json:"id"`
+		ThreadID string `json:"threadId"`
+		Snippet  string `json:"snippet"`
+		Payload  struct {
+			Headers []struct {
+				Name  string `json:"name"`
+				Value string `json:"value"`
+			} `json:"headers"`
+		} `json:"payload"`
+	}
+	_ = json.Unmarshal(raw, &payload)
+	out := GmailMessageSummary{
+		ID:       payload.ID,
+		ThreadID: payload.ThreadID,
+		Snippet:  payload.Snippet,
+	}
+	for _, h := range payload.Payload.Headers {
+		switch strings.ToLower(h.Name) {
+		case "from":
+			out.From = h.Value
+		case "to":
+			out.To = h.Value
+		case "subject":
+			out.Subject = h.Value
+		case "date":
+			out.Date = h.Value
+		}
+	}
+	return out
+}
+
+func extractGoogleEventTime(raw any) string {
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return ""
+	}
+	if dt, _ := m["dateTime"].(string); dt != "" {
+		return dt
+	}
+	if d, _ := m["date"].(string); d != "" {
+		return d
+	}
+	return ""
+}
+
+func sanitizeAccountSlug(raw string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(strings.TrimSpace(raw)) {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '.' || r == '-' || r == '_' || r == '@':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('-')
+		}
+	}
+	out := strings.Trim(b.String(), "-")
+	if len(out) > 64 {
+		out = out[:64]
+	}
+	if out == "" {
+		return "account"
+	}
+	return out
+}
+
+func nonEmptyArgs(raw json.RawMessage) []byte {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return []byte("{}")
+	}
+	return trimmed
+}

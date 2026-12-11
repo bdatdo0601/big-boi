@@ -1,0 +1,496 @@
+package server
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+
+	"github.com/bdatdo0601/big-boi/internal/integrations"
+	"github.com/bdatdo0601/big-boi/internal/publish"
+)
+
+// IntegrationProviderSummary groups one Big Boi integration's MCP, skill, event, and account state for Studio.
+type IntegrationProviderSummary struct {
+	ID              string                       `json:"id"`
+	Name            string                       `json:"name"`
+	Description     string                       `json:"description"`
+	Category        string                       `json:"category"` // "domain" | "platform"
+	MCPServer       string                       `json:"mcpServer,omitempty"`
+	SkillName       string                       `json:"skillName,omitempty"`
+	EventSource     string                       `json:"eventSource,omitempty"`
+	EventTransport  string                       `json:"eventTransport,omitempty"`
+	SupportsOAuth   bool                         `json:"supportsOAuth"`
+	OAuthConfigured bool                         `json:"oauthConfigured"`
+	ReadOnly        bool                         `json:"readOnly"`
+	StatusSummary   string                       `json:"statusSummary"`
+	StudioTab       string                       `json:"studioTab,omitempty"`
+	Accounts        []integrations.PublicAccount `json:"accounts"`
+}
+
+func registerIntegrationRoutes(
+	mux *http.ServeMux,
+	cfg Config,
+	fleetEmitter publish.FleetEventEmitter,
+	requireLocalOrAuth func(http.HandlerFunc) http.HandlerFunc,
+	requireJSONPost func(http.HandlerFunc) http.HandlerFunc,
+	requireAuth func(http.HandlerFunc) http.HandlerFunc,
+) {
+	store := cfg.IntegrationsStore
+	if store == nil {
+		store = integrations.NewStore(cfg.DataDir, cfg.Auth.SessionSecret, integrations.EnvDefaults{
+			GoogleClientID:      cmp.Or(strings.TrimSpace(cfg.GoogleClientID), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_CLIENT_ID"))),
+			GoogleClientSecret:  cmp.Or(strings.TrimSpace(cfg.GoogleClientSecret), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_CLIENT_SECRET"))),
+			GoogleRedirectURI:   cmp.Or(strings.TrimSpace(cfg.GoogleRedirectURI), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_REDIRECT_URI")), "https://bigboi.fleet.datbdo.com/api/integrations/gsuite/oauth/callback"),
+			GitHubToken:         cmp.Or(strings.TrimSpace(cfg.GitHubToken), strings.TrimSpace(os.Getenv("BIGBOI_GITHUB_TOKEN"))),
+			GitHubWebhookSecret: cmp.Or(strings.TrimSpace(cfg.GitHubWebhookSecret), strings.TrimSpace(os.Getenv("BIGBOI_GITHUB_WEBHOOK_SECRET"))),
+			GitHubUsername:      cmp.Or(strings.TrimSpace(cfg.GitHubUsername), strings.TrimSpace(os.Getenv("BIGBOI_GITHUB_USERNAME"))),
+			DoorDashToken:       cmp.Or(strings.TrimSpace(cfg.DoorDashToken), strings.TrimSpace(os.Getenv("BIGBOI_DOORDASH_TOKEN"))),
+			DoorDashMCPURL:      cmp.Or(strings.TrimSpace(cfg.DoorDashMCPURL), strings.TrimSpace(os.Getenv("BIGBOI_DOORDASH_MCP_URL"))),
+		})
+	}
+	gsClient := cfg.GSuiteClient
+	if gsClient == nil {
+		gsClient = integrations.NewGSuiteClient(store, cfg.Auth.SessionSecret, cfg.HTTPClient)
+	}
+	ghClient := cfg.GitHubClient
+	if ghClient == nil {
+		ghClient = integrations.NewGitHubClient(store, cfg.HTTPClient)
+	}
+	ddClient := cfg.DoorDashClient
+	if ddClient == nil {
+		ddClient = integrations.NewDoorDashClient(store, cfg.HTTPClient)
+	}
+
+	// Domain-scoped Streamable HTTP MCP endpoints.
+	mux.HandleFunc("/mcp/gsuite", requireLocalOrAuth(requireJSONPost(gsClient.MCPHandler().ServeHTTP)))
+	mux.HandleFunc("/mcp/github", requireLocalOrAuth(requireJSONPost(ghClient.MCPHandler().ServeHTTP)))
+	mux.HandleFunc("/mcp/doordash", requireLocalOrAuth(requireJSONPost(ddClient.MCPHandler().ServeHTTP)))
+
+	// Fleet inbox pull adapters.
+	handlePullGSuite := func(w http.ResponseWriter, r *http.Request) {
+		cursor := strings.TrimSpace(r.URL.Query().Get("cursor"))
+		if r.Method == http.MethodPost && r.Body != nil {
+			var req struct {
+				Cursor string `json:"cursor"`
+			}
+			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err == nil && req.Cursor != "" {
+				cursor = req.Cursor
+			}
+		}
+		res, err := gsClient.PullEvents(r.Context(), cursor)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	}
+	mux.HandleFunc("GET /internal/pull/gsuite", requireLocalOrAuth(handlePullGSuite))
+	mux.HandleFunc("POST /internal/pull/gsuite", requireLocalOrAuth(handlePullGSuite))
+
+	handlePullDoorDash := func(w http.ResponseWriter, r *http.Request) {
+		cursor := strings.TrimSpace(r.URL.Query().Get("cursor"))
+		if r.Method == http.MethodPost && r.Body != nil {
+			var req struct {
+				Cursor string `json:"cursor"`
+			}
+			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err == nil && req.Cursor != "" {
+				cursor = req.Cursor
+			}
+		}
+		res, err := ddClient.PullEvents(r.Context(), cursor)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	}
+	mux.HandleFunc("GET /internal/pull/doordash", requireLocalOrAuth(handlePullDoorDash))
+	mux.HandleFunc("POST /internal/pull/doordash", requireLocalOrAuth(handlePullDoorDash))
+
+	// Forwarded GitHub push webhook receiver from Fleet edge (forward_only).
+	mux.HandleFunc("POST /internal/webhooks/github", requireLocalOrAuth(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "failed to read request body"})
+			return
+		}
+		env, acctID, err := ghClient.ParseAndVerifyWebhook(r.Header, body)
+		if err != nil {
+			if errors.Is(err, integrations.ErrWebhookUnauthorized) {
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
+				return
+			}
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		emitted := false
+		if fleetEmitter != nil {
+			if eErr := fleetEmitter.Emit(r.Context(), env); eErr != nil {
+				writeJSON(w, http.StatusBadGateway, map[string]string{"error": eErr.Error()})
+				return
+			}
+			emitted = true
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"emitted":    emitted,
+			"type":       env.Type,
+			"dedupe_key": env.DedupeKey,
+			"account":    acctID,
+		})
+	}))
+
+	// Authenticated Studio Integrations Hub APIs.
+	mux.HandleFunc("GET /api/integrations", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"providers": buildIntegrationSummaries(r, cfg, store, gsClient),
+		})
+	}))
+
+	mux.HandleFunc("POST /api/integrations/{provider}/accounts", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		provider := integrations.NormalizeProvider(r.PathValue("provider"))
+		if !integrations.IsSupportedProvider(provider) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unsupported integration provider"})
+			return
+		}
+		var req struct {
+			ID            string            `json:"id"`
+			Label         string            `json:"label"`
+			Email         string            `json:"email"`
+			Username      string            `json:"username"`
+			Enabled       *bool             `json:"enabled"`
+			Default       bool              `json:"default"`
+			APIKey        string            `json:"apiKey"`
+			WebhookSecret string            `json:"webhookSecret"`
+			Metadata      map[string]string `json:"metadata"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+			return
+		}
+		if err := validateIntegrationMetadataURLs(req.Metadata); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		enabled := true
+		if req.Enabled != nil {
+			enabled = *req.Enabled
+		}
+		saved, err := store.Upsert(integrations.Account{
+			ID:            req.ID,
+			Provider:      provider,
+			Label:         req.Label,
+			Email:         req.Email,
+			Username:      req.Username,
+			Enabled:       enabled,
+			Default:       req.Default,
+			APIKey:        req.APIKey,
+			WebhookSecret: req.WebhookSecret,
+			Metadata:      req.Metadata,
+		})
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"account": saved.Public()})
+	}))
+
+	mux.HandleFunc("PATCH /api/integrations/{provider}/accounts/{id}", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		provider := integrations.NormalizeProvider(r.PathValue("provider"))
+		id := strings.TrimSpace(r.PathValue("id"))
+		if !integrations.IsSupportedProvider(provider) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unsupported integration provider"})
+			return
+		}
+		var req struct {
+			Label         *string           `json:"label"`
+			Email         *string           `json:"email"`
+			Username      *string           `json:"username"`
+			Enabled       *bool             `json:"enabled"`
+			Default       *bool             `json:"default"`
+			APIKey        *string           `json:"apiKey"`
+			WebhookSecret *string           `json:"webhookSecret"`
+			Metadata      map[string]string `json:"metadata"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+			return
+		}
+		if err := validateIntegrationMetadataURLs(req.Metadata); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		updated, err := store.Patch(provider, id, integrations.AccountPatch{
+			Label:         req.Label,
+			Email:         req.Email,
+			Username:      req.Username,
+			Enabled:       req.Enabled,
+			Default:       req.Default,
+			APIKey:        req.APIKey,
+			WebhookSecret: req.WebhookSecret,
+			Metadata:      req.Metadata,
+		})
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"account": updated.Public()})
+	}))
+
+	mux.HandleFunc("DELETE /api/integrations/{provider}/accounts/{id}", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		provider := integrations.NormalizeProvider(r.PathValue("provider"))
+		id := strings.TrimSpace(r.PathValue("id"))
+		if !integrations.IsSupportedProvider(provider) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unsupported integration provider"})
+			return
+		}
+		deleted, err := store.Delete(provider, id)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if !deleted {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "account not found"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
+	}))
+
+	mux.HandleFunc("POST /api/integrations/{provider}/accounts/{id}/test", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		provider := integrations.NormalizeProvider(r.PathValue("provider"))
+		id := strings.TrimSpace(r.PathValue("id"))
+		var (
+			res map[string]any
+			err error
+		)
+		switch provider {
+		case integrations.ProviderGSuite:
+			res, err = gsClient.TestAccount(r.Context(), id)
+		case integrations.ProviderGitHub:
+			res, err = ghClient.TestAccount(r.Context(), id)
+		case integrations.ProviderDoorDash:
+			res, err = ddClient.TestAccount(r.Context(), id)
+		default:
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unsupported integration provider"})
+			return
+		}
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	}))
+
+	mux.HandleFunc("GET /api/integrations/gsuite/oauth/start", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		accountID := strings.TrimSpace(r.URL.Query().Get("accountId"))
+		label := strings.TrimSpace(r.URL.Query().Get("label"))
+		authorizeURL, _, err := gsClient.StartOAuth(accountID, label)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if strings.EqualFold(r.URL.Query().Get("format"), "json") {
+			writeJSON(w, http.StatusOK, map[string]string{"authorizeUrl": authorizeURL})
+			return
+		}
+		http.Redirect(w, r, authorizeURL, http.StatusFound)
+	}))
+
+	mux.HandleFunc("GET /api/integrations/gsuite/oauth/callback", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if errMsg := strings.TrimSpace(r.URL.Query().Get("error")); errMsg != "" {
+			http.Redirect(w, r, "/integrations?gsuite=error", http.StatusFound)
+			return
+		}
+		state := r.URL.Query().Get("state")
+		code := r.URL.Query().Get("code")
+		if state == "" || code == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing OAuth state or code"})
+			return
+		}
+		if _, err := gsClient.CompleteOAuth(r.Context(), state, code); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		http.Redirect(w, r, "/integrations?gsuite=connected", http.StatusFound)
+	}))
+}
+
+func buildIntegrationSummaries(
+	r *http.Request,
+	cfg Config,
+	store *integrations.Store,
+	gsClient *integrations.GSuiteClient,
+) []IntegrationProviderSummary {
+	gsAccounts := store.ListPublic(integrations.ProviderGSuite)
+	ghAccounts := store.ListPublic(integrations.ProviderGitHub)
+	ddAccounts := store.ListPublic(integrations.ProviderDoorDash)
+
+	out := []IntegrationProviderSummary{
+		{
+			ID:              "gsuite",
+			Name:            "Google Workspace",
+			Description:     "Personal Gmail & Calendar OAuth accounts, assistant tools, and inbox polling.",
+			Category:        "domain",
+			MCPServer:       "big-boi-gsuite",
+			SkillName:       "big-boi-gsuite",
+			EventSource:     "pull:gsuite",
+			EventTransport:  "pull",
+			SupportsOAuth:   true,
+			OAuthConfigured: gsClient.OAuthConfigured(),
+			StatusSummary:   summarizeAccountCount(gsAccounts, "OAuth account"),
+			Accounts:        gsAccounts,
+		},
+		{
+			ID:             "github",
+			Name:           "GitHub",
+			Description:    "Repository/PR automation and verified webhook forwarding from Fleet edge.",
+			Category:       "domain",
+			MCPServer:      "big-boi-github",
+			SkillName:      "big-boi-github",
+			EventSource:    "push:github",
+			EventTransport: "push",
+			StatusSummary:  summarizeAccountCount(ghAccounts, "GitHub account"),
+			Accounts:       ghAccounts,
+		},
+		{
+			ID:             "doordash",
+			Name:           "DoorDash",
+			Description:    "Personal food delivery order tracking, store lookup, and delivery updates.",
+			Category:       "domain",
+			MCPServer:      "big-boi-doordash",
+			SkillName:      "big-boi-doordash",
+			EventSource:    "pull:doordash",
+			EventTransport: "pull",
+			StatusSummary:  summarizeAccountCount(ddAccounts, "DoorDash account"),
+			Accounts:       ddAccounts,
+		},
+		{
+			ID:             "bluesky",
+			Name:           "Bluesky",
+			Description:    "Public social post pulling into Big Boi public stream.",
+			Category:       "platform",
+			EventSource:    "pull:bluesky",
+			EventTransport: "pull",
+			ReadOnly:       true,
+			StudioTab:      "events",
+			StatusSummary:  blueskyStatusSummary(r, cfg),
+			Accounts:       []integrations.PublicAccount{},
+		},
+		{
+			ID:             "x",
+			Name:           "X (Twitter)",
+			Description:    "Owned X API OAuth / Bearer timeline pulling into Studio.",
+			Category:       "platform",
+			EventSource:    "pull:x",
+			EventTransport: "pull",
+			ReadOnly:       true,
+			StudioTab:      "events",
+			StatusSummary:  xStatusSummary(r, cfg),
+			Accounts:       []integrations.PublicAccount{},
+		},
+		{
+			ID:            "vault",
+			Name:          "Personal Obsidian Vault",
+			Description:   "Bidirectional Obsidian vault sync, search index, and bigboi_vault_* MCP tools.",
+			Category:      "platform",
+			MCPServer:     "big-boi",
+			SkillName:     "big-boi",
+			ReadOnly:      true,
+			StudioTab:     "vault",
+			StatusSummary: vaultStatusSummary(cfg),
+			Accounts:      []integrations.PublicAccount{},
+		},
+	}
+	return out
+}
+
+func summarizeAccountCount(accts []integrations.PublicAccount, noun string) string {
+	if len(accts) == 0 {
+		return "No accounts connected"
+	}
+	enabled := 0
+	for _, a := range accts {
+		if a.Enabled {
+			enabled++
+		}
+	}
+	return strings.TrimSpace(strings.Join([]string{
+		itoa(enabled) + "/" + itoa(len(accts)),
+		noun + pluralSuffix(len(accts)),
+		"enabled",
+	}, " "))
+}
+
+func pluralSuffix(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var digits [20]byte
+	i := len(digits)
+	for n > 0 {
+		i--
+		digits[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(digits[i:])
+}
+
+func blueskyStatusSummary(r *http.Request, cfg Config) string {
+	h, source := resolveBlueskyHandle(r.Context(), cfg, "")
+	if h == "" {
+		return "No Bluesky handle configured"
+	}
+	return "Handle @" + h + " (" + source + ")"
+}
+
+func xStatusSummary(r *http.Request, cfg Config) string {
+	h, _ := resolveXHandle(r.Context(), cfg, "")
+	if h == "" {
+		return "No X handle configured"
+	}
+	return "Handle @" + h
+}
+
+func vaultStatusSummary(cfg Config) string {
+	if cfg.VaultManager == nil {
+		return "Vault manager disabled"
+	}
+	eff := cfg.VaultManager.EffectiveConfig()
+	if !eff.Enabled {
+		return "Disabled"
+	}
+	return "Enabled (" + cmp.Or(eff.VaultDir, "configured") + ")"
+}
+
+func validateIntegrationMetadataURLs(meta map[string]string) error {
+	for _, key := range []string{"api_base_url", "mcp_url"} {
+		raw := strings.TrimSpace(meta[key])
+		if raw == "" {
+			continue
+		}
+		u, err := url.Parse(raw)
+		if err != nil || u.Scheme == "" || u.Host == "" {
+			return errors.New(key + " must be a valid URL")
+		}
+		host := strings.ToLower(u.Hostname())
+		if u.Scheme == "https" {
+			continue
+		}
+		if u.Scheme == "http" && (host == "127.0.0.1" || host == "localhost" || host == "::1") {
+			continue
+		}
+		return errors.New(key + " must use https:// (or loopback http://)")
+	}
+	return nil
+}
