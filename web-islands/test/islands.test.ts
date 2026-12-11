@@ -32,7 +32,15 @@ import {
   matchesMediaFilter,
   mediaMasonryColsForWidth,
 } from "../src/media.js";
-import { buildReferenceTree, matchesReferenceQuery, sortReferences } from "../src/references.js";
+import {
+  buildReferenceTree,
+  estimateTreeNodeWeight,
+  matchesReferenceQuery,
+  packMasonryColumns,
+  resolveReferencesColumnCount,
+  sortReferences,
+  type TreeNode,
+} from "../src/references.js";
 import { extractShareFields } from "../src/share.js";
 import { resolveCardDismissDirection } from "../src/spring.js";
 
@@ -472,5 +480,67 @@ describe("web-islands utilities", () => {
     expect(extracted.url).toBe("https://example.com/posts/hello");
     expect(extracted.title).toBe("Interesting post");
     expect(extracted.text).toBe("Worth reading later Check section 2!");
+  });
+
+  it("packs reference tree branches into balanced responsive masonry columns", () => {
+    expect(resolveReferencesColumnCount(375, false, false, false)).toBe(1);
+    expect(resolveReferencesColumnCount(900, true, false, false)).toBe(2);
+    expect(resolveReferencesColumnCount(1280, true, true, false)).toBe(3);
+    expect(resolveReferencesColumnCount(1600, true, true, true)).toBe(4);
+    expect(resolveReferencesColumnCount(1600, true, false, false)).toBe(2);
+
+    const makeRef = (id: string) => ({
+      id,
+      title: `Ref ${id}`,
+      tags: ["x"],
+      source: "studio",
+      visibility: "public",
+      createdAt: "2026-12-11T10:00:00Z",
+      updatedAt: "2026-12-11T10:00:00Z",
+    });
+
+    const tallBranch: TreeNode = {
+      key: "tall",
+      name: "Tall",
+      rawTag: "tall",
+      references: [makeRef("1"), makeRef("2"), makeRef("3"), makeRef("4")],
+      children: [
+        {
+          key: "sub",
+          name: "Sub",
+          rawTag: "tall.sub",
+          references: [makeRef("5"), makeRef("6")],
+          children: [],
+        },
+      ],
+    };
+
+    const shortBranch = (key: string): TreeNode => ({
+      key,
+      name: key,
+      rawTag: key,
+      references: [makeRef(key)],
+      children: [],
+    });
+
+    const shortA = shortBranch("a");
+    const shortB = shortBranch("b");
+    const shortC = shortBranch("c");
+
+    expect(estimateTreeNodeWeight(tallBranch)).toBeGreaterThan(estimateTreeNodeWeight(shortA));
+
+    const packedTwo = packMasonryColumns(
+      [tallBranch, shortA, shortB, shortC],
+      2,
+      estimateTreeNodeWeight,
+    );
+
+    expect(packedTwo).toHaveLength(2);
+    expect(packedTwo[0]?.map((n) => n.key)).toEqual(["tall"]);
+    expect(packedTwo[1]?.map((n) => n.key)).toEqual(["a", "b", "c"]);
+
+    const capped = packMasonryColumns([tallBranch, shortA], 4, estimateTreeNodeWeight);
+
+    expect(capped).toHaveLength(2);
   });
 });

@@ -182,10 +182,11 @@ templ ReferencesPage(refs []model.PublicReference, cfg SiteConfig) {
 		Title:       "References — Dat Do",
 		Description: "Public bookmarks, articles, and tools.",
 		CurrentPath: "/reference",
+		Wide:        true,
 		EmbedJSON:   BuildEmbedJSON("reference", "Curated References", "/reference", "", "Public reference bookmarks"),
 	}, cfg) {
 		{{ tagCount := len(UniqueRefTags(refs)) }}
-		<div class="space-y-6">
+		<div class="space-y-4">
 			<header class="flex flex-wrap items-center justify-between gap-3">
 				<div class="space-y-1">
 					<h1 class="fn-heading text-4xl font-bold text-foreground">Curated References</h1>
@@ -270,7 +271,7 @@ templ ReferencesPage(refs []model.PublicReference, cfg SiteConfig) {
 					</div>
 				</div>
 				<div data-references-list class="min-w-0">
-					<div class="flex min-w-0 flex-wrap items-start gap-2 overflow-hidden">
+					<div class="flex min-w-0 flex-wrap items-start gap-1.5 overflow-hidden">
 						for _, r := range refs {
 							<div class="inline-flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 text-xs font-medium text-foreground">
 								if r.URL != "" {

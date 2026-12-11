@@ -1,9 +1,11 @@
 import { z } from "zod";
 
 import {
+  currentViewportWidth,
   escapeHtml,
   isEditableTarget,
   isSearchShortcutKey,
+  mediaQueryMatches,
   queryAllHtml,
   queryHtml,
 } from "./dom.js";
@@ -31,12 +33,103 @@ const PublicReferenceItemSchema = z.object({
 
 export type PublicReferenceItem = z.infer<typeof PublicReferenceItemSchema>;
 
-interface TreeNode {
+export const REF_TWO_COL_MIN_WIDTH = 768;
+export const REF_THREE_COL_MIN_WIDTH = 1024;
+export const REF_FOUR_COL_MIN_WIDTH = 1536;
+
+export function resolveReferencesColumnCount(
+  viewportWidth: number,
+  matchesMd: boolean | undefined,
+  matchesLg: boolean | undefined,
+  matches2xl: boolean | undefined,
+): number {
+  let cols = 4;
+
+  if (viewportWidth < REF_TWO_COL_MIN_WIDTH) {
+    cols = 1;
+  } else if (viewportWidth < REF_THREE_COL_MIN_WIDTH) {
+    cols = 2;
+  } else if (viewportWidth < REF_FOUR_COL_MIN_WIDTH) {
+    cols = 3;
+  }
+
+  if (matchesMd === false) {
+    return 1;
+  }
+
+  if (matchesLg === false) {
+    return Math.min(cols, 2);
+  }
+
+  if (matches2xl === false) {
+    return Math.min(cols, 3);
+  }
+
+  return cols;
+}
+
+export interface TreeNode {
   readonly key: string;
   readonly name: string;
   readonly rawTag: string;
   readonly references: PublicReferenceItem[];
   readonly children: TreeNode[];
+}
+
+export function estimateTreeNodeWeight(node: TreeNode): number {
+  let weight = 1.6;
+
+  if (node.references.length > 0) {
+    weight += Math.ceil(node.references.length / 2) * 1.1;
+  }
+
+  for (const child of node.children) {
+    weight += estimateTreeNodeWeight(child);
+  }
+
+  return weight;
+}
+
+export function packMasonryColumns<T>(
+  items: readonly T[],
+  columnCount: number,
+  weightOf: (item: T) => number,
+): T[][] {
+  if (items.length === 0) {
+    return [];
+  }
+
+  const effectiveCols = Math.max(1, Math.min(columnCount, items.length));
+  const buckets: T[][] = [];
+  const heights: number[] = [];
+
+  for (let i = 0; i < effectiveCols; i += 1) {
+    buckets.push([]);
+    heights.push(0);
+  }
+
+  for (const item of items) {
+    let bestIdx = 0;
+    let bestHeight = heights[0] ?? 0;
+
+    for (let i = 1; i < effectiveCols; i += 1) {
+      const h = heights[i] ?? 0;
+
+      if (h < bestHeight) {
+        bestHeight = h;
+        bestIdx = i;
+      }
+    }
+
+    const bucket = buckets[bestIdx];
+
+    if (bucket !== undefined) {
+      bucket.push(item);
+      heights[bestIdx] = bestHeight + Math.max(1, weightOf(item));
+    }
+  }
+
+  return buckets;
 }
 
 function formatSegmentName(segment: string): string {
@@ -266,7 +359,7 @@ function renderBadgeHtml(ref: PublicReferenceItem): string {
       ? `<button type="button" data-copy-url="${escapeHtml(ref.url)}" title="Copy link" aria-label="Copy link for ${titleText}" class="inline-flex shrink-0 cursor-pointer items-center justify-center rounded p-0.5 text-muted-foreground/70 transition-colors hover:text-primary">${uiIconSvg("copy", "h-3 w-3")}</button>`
       : "";
 
-  return `<div title="${tooltip}" class="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 transition-colors hover:border-primary/60">${renderFaviconHtml(ref)}${linkHtml}${domainHtml}${copyBtn}</div>`;
+  return `<div title="${tooltip}" class="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-2 py-1 transition-colors hover:border-primary/60">${renderFaviconHtml(ref)}${linkHtml}${domainHtml}${copyBtn}</div>`;
 }
 
 function renderRowHtml(ref: PublicReferenceItem): string {
@@ -326,16 +419,16 @@ function renderTreeNodeHtml(node: TreeNode, depth: number): string {
     children.push(renderTreeNodeHtml(child, depth + 1));
   }
 
-  const borderCls = depth > 0 ? "border-l border-border/60 pl-3.5" : "";
+  const borderCls = depth > 0 ? "border-l border-border/60 pl-3" : "";
   const totalInBranch = countBranchItems(node);
 
   const refsBlock =
     pills.length > 0
-      ? `<div class="mt-2 flex min-w-0 max-w-full flex-wrap gap-2">${pills.join("")}</div>`
+      ? `<div class="mt-1.5 flex min-w-0 max-w-full flex-wrap gap-1.5">${pills.join("")}</div>`
       : "";
 
   const kidsBlock =
-    children.length > 0 ? `<div class="mt-2.5 space-y-3">${children.join("")}</div>` : "";
+    children.length > 0 ? `<div class="mt-2 space-y-2.5">${children.join("")}</div>` : "";
 
   return `<details open class="min-w-0 max-w-full ${borderCls}"><summary class="flex cursor-pointer list-none items-center gap-2 py-0.5 text-sm font-bold text-foreground hover:text-primary"><span>${escapeHtml(node.name)}</span><span class="font-mono text-xs font-normal text-muted-foreground">(${String(totalInBranch)})</span><button type="button" data-filter-tag="${escapeHtml(node.rawTag)}" title="Filter by #${escapeHtml(node.rawTag)}" class="ml-1 cursor-pointer rounded px-1.5 py-0.5 font-mono text-[10px] font-normal text-muted-foreground hover:bg-surface hover:text-primary">#${escapeHtml(node.rawTag)}</button></summary>${refsBlock}${kidsBlock}</details>`;
 }
@@ -375,6 +468,7 @@ export function initReferencesIsland(): void {
   let query = "";
   let selectedTag = "all";
   let searchOpen = false;
+  let lastColCount = 0;
 
   const container = queryHtml("[data-references-list]", root);
   const searchInput = root.querySelector("input[data-ref-search]");
@@ -475,16 +569,37 @@ export function initReferencesIsland(): void {
       const tree = buildReferenceTree(filtered);
       const blocks: string[] = [];
 
+      const colCount = resolveReferencesColumnCount(
+        currentViewportWidth(),
+        mediaQueryMatches("(min-width: 768px)"),
+        mediaQueryMatches("(min-width: 1024px)"),
+        mediaQueryMatches("(min-width: 1536px)"),
+      );
+
+      lastColCount = colCount;
+
       if (tree.nodes.length > 0) {
-        const nodesHtml: string[] = [];
+        const columns = packMasonryColumns(tree.nodes, colCount, estimateTreeNodeWeight);
 
-        for (const node of tree.nodes) {
-          nodesHtml.push(renderTreeNodeHtml(node, 0));
+        if (columns.length <= 1) {
+          const singleColNodes = columns[0] ?? [];
+          const colHtml = singleColNodes.map((node) => renderTreeNodeHtml(node, 0)).join("");
+
+          blocks.push(
+            `<div data-references-masonry class="flex w-full flex-col gap-4">${colHtml}</div>`,
+          );
+        } else {
+          const colDivs: string[] = [];
+
+          for (const colNodes of columns) {
+            const colNodesHtml = colNodes.map((node) => renderTreeNodeHtml(node, 0)).join("");
+            colDivs.push(`<div class="flex min-w-0 flex-1 flex-col gap-4">${colNodesHtml}</div>`);
+          }
+
+          blocks.push(
+            `<div data-references-masonry class="flex w-full items-start gap-5">${colDivs.join("")}</div>`,
+          );
         }
-
-        blocks.push(
-          `<div class="grid grid-cols-1 gap-6 md:grid-cols-2">${nodesHtml.join("")}</div>`,
-        );
       }
 
       if (tree.tagless.length > 0) {
@@ -494,12 +609,14 @@ export function initReferencesIsland(): void {
           pills.push(renderBadgeHtml(ref));
         }
 
+        const dividerCls = tree.nodes.length > 0 ? "border-t border-border/50 pt-3" : "";
+
         blocks.push(
-          `<details open class="border-t border-border/50 pt-4"><summary class="flex cursor-pointer list-none items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground"><span>Uncategorized</span><span class="font-mono font-normal">(${String(tree.tagless.length)})</span></summary><div class="mt-2.5 flex min-w-0 max-w-full flex-wrap gap-2">${pills.join("")}</div></details>`,
+          `<details open class="${dividerCls}"><summary class="flex cursor-pointer list-none items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground"><span>Uncategorized</span><span class="font-mono font-normal">(${String(tree.tagless.length)})</span></summary><div class="mt-2 flex min-w-0 max-w-full flex-wrap gap-1.5">${pills.join("")}</div></details>`,
         );
       }
 
-      container.innerHTML = `<div class="min-w-0 space-y-6">${blocks.join("")}</div>`;
+      container.innerHTML = `<div class="min-w-0 space-y-5">${blocks.join("")}</div>`;
 
       return;
     }
@@ -598,6 +715,33 @@ export function initReferencesIsland(): void {
   };
 
   window.addEventListener("keydown", onKeyDown);
+
+  const onResize = (): void => {
+    if (!root.isConnected) {
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("orientationchange", onResize);
+
+      return;
+    }
+
+    if (viewMode !== "tree") {
+      return;
+    }
+
+    const nextCols = resolveReferencesColumnCount(
+      currentViewportWidth(),
+      mediaQueryMatches("(min-width: 768px)"),
+      mediaQueryMatches("(min-width: 1024px)"),
+      mediaQueryMatches("(min-width: 1536px)"),
+    );
+
+    if (nextCols !== lastColCount) {
+      render();
+    }
+  };
+
+  window.addEventListener("resize", onResize);
+  window.addEventListener("orientationchange", onResize);
 
   root.addEventListener("click", (e) => {
     const target = e.target;
