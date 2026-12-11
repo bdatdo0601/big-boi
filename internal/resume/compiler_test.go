@@ -277,3 +277,26 @@ func TestRenderDocumentHTMLFollowsSectionOrder(t *testing.T) {
 		t.Fatalf("expected uppercased candidate name in HTML")
 	}
 }
+
+func TestRenderDocumentHTMLSanitizesLinkSchemes(t *testing.T) {
+	doc := sampleResumeDoc()
+	doc.Header.Email = "user@example.com"
+	doc.Header.Links = []model.ResumeLink{
+		{Kind: "github", Label: "GitHub", URL: "https://github.com/sampleuser"},
+		{Kind: "website", Label: "EvilJS", URL: "javascript:alert(1)"},
+		{Kind: "website", Label: "EvilData", URL: "data:text/html,<script>alert(1)</script>"},
+	}
+	out := RenderDocumentHTML(doc)
+	if !strings.Contains(out, `href="https://github.com/sampleuser"`) {
+		t.Fatalf("expected https link preserved, got %s", out)
+	}
+	if !strings.Contains(out, `href="mailto:user@example.com"`) {
+		t.Fatalf("expected mailto link preserved, got %s", out)
+	}
+	if strings.Contains(out, "javascript:") || strings.Contains(out, "data:text/html") {
+		t.Fatalf("expected unsafe URL schemes stripped from href, got %s", out)
+	}
+	if !strings.Contains(out, "EvilJS") {
+		t.Fatalf("expected label text preserved without href")
+	}
+}

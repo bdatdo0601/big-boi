@@ -23,14 +23,35 @@ export function changelogCardMatchesCategory(
   return false;
 }
 
+let activeChangelogsController: AbortController | null = null;
+
+export function cleanupChangelogsIsland(): void {
+  if (activeChangelogsController !== null) {
+    activeChangelogsController.abort();
+    activeChangelogsController = null;
+  }
+}
+
 export function initChangelogsIsland(): void {
+  cleanupChangelogsIsland();
   const root = queryHtml("[data-changelogs-view]");
 
   if (root === null || root.dataset["wired"] === "true") {
     return;
   }
 
+  const controller = new AbortController();
+  activeChangelogsController = controller;
+  const { signal } = controller;
+
   root.dataset["wired"] = "true";
+  signal.addEventListener(
+    "abort",
+    () => {
+      delete root.dataset["wired"];
+    },
+    { once: true },
+  );
   const buttons = queryAllHtml("[data-changelog-filter]", root);
   const cards = queryAllHtml("[data-changelog-card]", root);
 
@@ -54,9 +75,13 @@ export function initChangelogsIsland(): void {
   };
 
   for (const btn of buttons) {
-    btn.addEventListener("click", () => {
-      const category = btn.dataset["changelogFilter"] ?? "all";
-      applyFilter(category);
-    });
+    btn.addEventListener(
+      "click",
+      () => {
+        const category = btn.dataset["changelogFilter"] ?? "all";
+        applyFilter(category);
+      },
+      { signal },
+    );
   }
 }

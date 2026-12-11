@@ -72,6 +72,16 @@ export interface ResumeStudioViewProps {
   }) => Promise<void>;
 }
 
+function buildResumeSnapshot(input: {
+  readonly id: string | null;
+  readonly name: string;
+  readonly visibility: "private" | "public";
+  readonly isPublicDefault: boolean;
+  readonly doc: ResumeDocument;
+}): string {
+  return JSON.stringify(input);
+}
+
 function emptyDocument(): ResumeDocument {
   return {
     schemaVersion: "1.0.0",
@@ -158,15 +168,53 @@ function defaultSectionForKind(kind: ResumeSectionKind, idx: number): ResumeSect
 }
 
 export function ResumeStudioView(props: ResumeStudioViewProps) {
-  const selectedVersion =
-    props.resumes.find((r) => r.id === props.selectedId) ?? props.resumes[0] ?? null;
+  const [syncedVersionId, setSyncedVersionId] = useState<string | null>(
+    () => props.resumes[0]?.id ?? null,
+  );
 
-  const [name, setName] = useState("");
+  const [syncedUpdatedAt, setSyncedUpdatedAt] = useState<string | null>(
+    () => props.resumes[0]?.updatedAt ?? null,
+  );
+
+  const resolvedSelectedId = props.selectedId ?? syncedVersionId;
+
+  const selectedVersion =
+    props.resumes.find((r) => r.id === resolvedSelectedId) ?? props.resumes[0] ?? null;
+
+  const [name, setName] = useState(() =>
+    selectedVersion !== null ? selectedVersion.name || selectedVersion.slug : "",
+  );
+
   const [tailorInput, setTailorInput] = useState("");
-  const [visibility, setVisibility] = useState<"private" | "public">("private");
-  const [isPublicDefault, setIsPublicDefault] = useState(false);
-  const [doc, setDoc] = useState<ResumeDocument>(emptyDocument);
-  const [renderMeta, setRenderMeta] = useState<ResumeRenderMeta | null>(null);
+
+  const [visibility, setVisibility] = useState<"private" | "public">(
+    () => selectedVersion?.visibility ?? "private",
+  );
+
+  const [isPublicDefault, setIsPublicDefault] = useState(
+    () => selectedVersion?.isPublicDefault ?? false,
+  );
+
+  const [doc, setDoc] = useState<ResumeDocument>(
+    () => selectedVersion?.document ?? emptyDocument(),
+  );
+
+  const [baselineSnapshot, setBaselineSnapshot] = useState<string>(() =>
+    buildResumeSnapshot({
+      id: selectedVersion?.id ?? null,
+      name: selectedVersion !== null ? selectedVersion.name || selectedVersion.slug : "",
+      visibility: selectedVersion?.visibility ?? "private",
+      isPublicDefault: selectedVersion?.isPublicDefault ?? false,
+      doc: selectedVersion?.document ?? emptyDocument(),
+    }),
+  );
+
+  const [remoteUpdateAvailable, setRemoteUpdateAvailable] = useState(false);
+
+  const [renderMeta, setRenderMeta] = useState<ResumeRenderMeta | null>(
+    () => selectedVersion?.render ?? null,
+  );
+
   const [svgPages, setSvgPages] = useState<string[]>([]);
   const [previewMode, setPreviewMode] = useState<"svg" | "pdf">("svg");
   const [showTailorPanel, setShowTailorPanel] = useState(false);
@@ -178,33 +226,135 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
   const [errorMsg, setErrorMsg] = useState("");
   const [infoMsg, setInfoMsg] = useState("");
 
+  const currentSnapshot = buildResumeSnapshot({
+    id: syncedVersionId,
+    name,
+    visibility,
+    isPublicDefault,
+    doc,
+  });
+
+  const isDirty = currentSnapshot !== baselineSnapshot;
+
   function loadVariantIntoEditor(rv: ResumeVersion) {
+    const nextName = rv.name || rv.slug;
+
+    setSyncedVersionId(rv.id);
+    setSyncedUpdatedAt(rv.updatedAt);
+    setBaselineSnapshot(
+      buildResumeSnapshot({
+        id: rv.id,
+        name: nextName,
+        visibility: rv.visibility,
+        isPublicDefault: rv.isPublicDefault,
+        doc: rv.document,
+      }),
+    );
     props.onSelectId(rv.id);
-    setName(rv.name || rv.slug);
+    setName(nextName);
     setVisibility(rv.visibility);
     setIsPublicDefault(rv.isPublicDefault);
     setDoc(rv.document);
     setRenderMeta(rv.render ?? null);
     setExpandedSectionId(rv.document.sections[0]?.id ?? null);
+    setRemoteUpdateAvailable(false);
+    setErrorMsg("");
   }
 
   useEffect(() => {
     if (selectedVersion === null) {
+      if (syncedVersionId !== null && !isDirty) {
+        const blankDoc = emptyDocument();
+        setSyncedVersionId(null);
+        setSyncedUpdatedAt(null);
+        setName("");
+        setVisibility("private");
+        setIsPublicDefault(false);
+        setDoc(blankDoc);
+        setRenderMeta(null);
+        setSvgPages([]);
+        setRemoteUpdateAvailable(false);
+        setBaselineSnapshot(
+          buildResumeSnapshot({
+            id: null,
+            name: "",
+            visibility: "private",
+            isPublicDefault: false,
+            doc: blankDoc,
+          }),
+        );
+      }
+
       return;
     }
 
-    setName(selectedVersion.name || selectedVersion.slug);
+    const nextName = selectedVersion.name || selectedVersion.slug;
+
+    const nextServerSnapshot = buildResumeSnapshot({
+      id: selectedVersion.id,
+      name: nextName,
+      visibility: selectedVersion.visibility,
+      isPublicDefault: selectedVersion.isPublicDefault,
+      doc: selectedVersion.document,
+    });
+
+    if (
+      selectedVersion.id === syncedVersionId &&
+      selectedVersion.updatedAt === syncedUpdatedAt &&
+      nextServerSnapshot === baselineSnapshot
+    ) {
+      return;
+    }
+
+    if (selectedVersion.id === syncedVersionId && isDirty) {
+      setRemoteUpdateAvailable(true);
+
+      return;
+    }
+
+    if (selectedVersion.id !== syncedVersionId && isDirty) {
+      const syncedStillExists = props.resumes.some((r) => r.id === syncedVersionId);
+
+      if ((syncedVersionId === null || syncedStillExists) && props.selectedId === null) {
+        setRemoteUpdateAvailable(true);
+
+        return;
+      }
+    }
+
+    setSyncedVersionId(selectedVersion.id);
+    setSyncedUpdatedAt(selectedVersion.updatedAt);
+    setBaselineSnapshot(nextServerSnapshot);
+    setName(nextName);
     setVisibility(selectedVersion.visibility);
     setIsPublicDefault(selectedVersion.isPublicDefault);
     setDoc(selectedVersion.document);
     setRenderMeta(selectedVersion.render ?? null);
+    setRemoteUpdateAvailable(false);
+  }, [
+    selectedVersion,
+    syncedVersionId,
+    syncedUpdatedAt,
+    baselineSnapshot,
+    isDirty,
+    props.resumes,
+    props.selectedId,
+  ]);
 
-    const versionId = selectedVersion.id;
+  const previewVersionId = selectedVersion?.id ?? null;
+  const previewVersionUpdatedAt = selectedVersion?.updatedAt ?? null;
+
+  useEffect(() => {
+    if (previewVersionId === null) {
+      return;
+    }
+
     let active = true;
+    const targetId = previewVersionId;
 
     async function loadPreview() {
       try {
-        const res = await fetchResumeSVG(versionId);
+        const res = await fetchResumeSVG(targetId);
 
         if (active) {
           setSvgPages(res.pages);
@@ -222,9 +372,13 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
     return () => {
       active = false;
     };
-  }, [selectedVersion?.id, selectedVersion?.updatedAt]);
+  }, [previewVersionId, previewVersionUpdatedAt]);
 
   async function handleCreateFromPortfolio() {
+    if (busy) {
+      return;
+    }
+
     setBusy(true);
     setErrorMsg("");
     setInfoMsg("");
@@ -252,6 +406,10 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
   }
 
   async function handlePreviewSVG(targetDoc: ResumeDocument) {
+    if (busy) {
+      return;
+    }
+
     setBusy(true);
     setErrorMsg("");
 
@@ -267,7 +425,7 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
   }
 
   async function handleSaveAndCompile() {
-    if (selectedVersion === null) {
+    if (selectedVersion === null || busy) {
       return;
     }
 
@@ -301,8 +459,10 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
   async function handleAskTailor() {
     const trimmed = tailorInput.trim();
 
-    if (trimmed.length === 0) {
-      setErrorMsg("Enter a job description, target role, or tailoring instructions.");
+    if (trimmed.length === 0 || busy) {
+      if (trimmed.length === 0) {
+        setErrorMsg("Enter a job description, target role, or tailoring instructions.");
+      }
 
       return;
     }
@@ -337,7 +497,7 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
   }
 
   async function handleAskTighten() {
-    if (selectedVersion === null) {
+    if (selectedVersion === null || busy) {
       return;
     }
 
@@ -385,7 +545,7 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
   }
 
   async function handleSyncPortfolio() {
-    if (selectedVersion === null) {
+    if (selectedVersion === null || busy) {
       return;
     }
 
@@ -411,7 +571,7 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
   }
 
   async function handleDeleteSelected() {
-    if (selectedVersion === null) {
+    if (selectedVersion === null || busy) {
       return;
     }
 
@@ -782,6 +942,30 @@ export function ResumeStudioView(props: ResumeStudioViewProps) {
           </div>
         )}
 
+        {remoteUpdateAvailable && selectedVersion !== null && (
+          <div className="alert alert-info">
+            <span>
+              Resume variant changed on the server while you had unsaved edits. Reload remote
+              version or keep editing.
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => loadVariantIntoEditor(selectedVersion)}
+                className="btn btn-sm btn-primary"
+              >
+                Reload Remote
+              </button>
+              <button
+                type="button"
+                onClick={() => setRemoteUpdateAvailable(false)}
+                className="btn btn-sm"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
         {errorMsg.length > 0 && <div className="alert alert-danger">{errorMsg}</div>}
         {infoMsg.length > 0 && <div className="alert alert-ok">{infoMsg}</div>}
 

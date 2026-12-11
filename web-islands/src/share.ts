@@ -1,30 +1,106 @@
-import { z } from "zod";
-
-import { escapeHtml, queryHtml } from "./dom.js";
+import { escapeHtml, queryHtml, safeHttpUrl } from "./dom.js";
 import { uiIconSvg } from "./icons.js";
+import {
+  type JsonRecord,
+  getOwnField,
+  isJsonRecord,
+  isString,
+  isUnknownJsonArray,
+  isUnknownJsonRecord,
+  readNonEmptyString,
+  readOptionalString,
+  readRequiredString,
+  readStringArrayWithDefault,
+  readStringWithDefault,
+} from "./validate.js";
 
 const PENDING_SHARES_KEY = "bigboi:pendingShares";
 
-export const PendingShareItemSchema = z.object({
-  id: z.string().min(1),
-  url: z.string().optional(),
-  title: z.string().optional(),
-  note: z.string().optional(),
-  tags: z.array(z.string()).default([]),
-  visibility: z.enum(["private", "public"]).default("private"),
-  createdAt: z.string().min(1),
-});
+export interface PendingShareItem {
+  readonly id: string;
+  readonly url?: string | undefined;
+  readonly title?: string | undefined;
+  readonly note?: string | undefined;
+  readonly tags: readonly string[];
+  readonly visibility: "private" | "public";
+  readonly createdAt: string;
+}
 
-export type PendingShareItem = z.infer<typeof PendingShareItemSchema>;
+interface SaveRefResponse {
+  readonly reference: {
+    readonly id: string;
+    readonly title: string;
+    readonly tags: readonly string[];
+    readonly visibility: string;
+  };
+}
 
-const SaveRefResponseSchema = z.object({
-  reference: z.object({
-    id: z.string(),
-    title: z.string(),
-    tags: z.array(z.string()).default([]),
-    visibility: z.string().default("private"),
-  }),
-});
+let activeShareController: AbortController | null = null;
+
+export function parsePendingShareItem(record: JsonRecord): PendingShareItem | null {
+  const id = readNonEmptyString(record, "id");
+  const createdAt = readNonEmptyString(record, "createdAt");
+
+  if (id === null || createdAt === null) {
+    return null;
+  }
+
+  const url = readOptionalString(record, "url");
+  const title = readOptionalString(record, "title");
+  const note = readOptionalString(record, "note");
+  const tags = readStringArrayWithDefault(record, "tags");
+  const rawVisibility = getOwnField(record, "visibility");
+
+  if (!url.ok || !title.ok || !note.ok || !tags.ok) {
+    return null;
+  }
+
+  let visibility: "private" | "public" = "private";
+
+  if (rawVisibility !== undefined) {
+    if (!isString(rawVisibility) || (rawVisibility !== "private" && rawVisibility !== "public")) {
+      return null;
+    }
+
+    visibility = rawVisibility;
+  }
+
+  return {
+    id,
+    url: url.value,
+    title: title.value,
+    note: note.value,
+    tags: tags.value,
+    visibility,
+    createdAt,
+  };
+}
+
+function parseSaveRefResponse(record: JsonRecord): SaveRefResponse | null {
+  const rawRef = getOwnField(record, "reference");
+
+  if (!isJsonRecord(rawRef)) {
+    return null;
+  }
+
+  const id = readRequiredString(rawRef, "id");
+  const title = readRequiredString(rawRef, "title");
+  const tags = readStringArrayWithDefault(rawRef, "tags");
+  const visibility = readStringWithDefault(rawRef, "visibility", "private");
+
+  if (id === null || title === null || !tags.ok || !visibility.ok) {
+    return null;
+  }
+
+  return {
+    reference: {
+      id,
+      title,
+      tags: tags.value,
+      visibility: visibility.value,
+    },
+  };
+}
 
 export interface ExtractedShareFields {
   readonly url: string;
@@ -64,9 +140,28 @@ export function readPendingShares(): PendingShareItem[] {
     }
 
     const parsedJson: unknown = JSON.parse(raw);
-    const parsed = z.array(PendingShareItemSchema).safeParse(parsedJson);
 
-    return parsed.success ? parsed.data : [];
+    if (!isUnknownJsonArray(parsedJson)) {
+      return [];
+    }
+
+    const items: PendingShareItem[] = [];
+
+    for (const entry of parsedJson) {
+      if (!isJsonRecord(entry)) {
+        return [];
+      }
+
+      const parsed = parsePendingShareItem(entry);
+
+      if (parsed === null) {
+        return [];
+      }
+
+      items.push(parsed);
+    }
+
+    return items;
   } catch {
     return [];
   }
@@ -132,7 +227,13 @@ async function postReferenceToStudio(
     readonly source: string;
   },
 ): Promise<PostShareResult> {
-  const endpoint = `${studioUrl.replace(/\/+$/, "")}/api/references`;
+  const safeStudio = safeHttpUrl(studioUrl);
+
+  if (safeStudio === null) {
+    return { ok: false, reason: "error", status: 400 };
+  }
+
+  const endpoint = `${safeStudio.replace(/\/+$/, "")}/api/references`;
 
   try {
     const res = await fetch(endpoint, {
@@ -152,16 +253,16 @@ async function postReferenceToStudio(
     }
 
     const decoded: unknown = await res.json();
-    const parsed = SaveRefResponseSchema.safeParse(decoded);
+    const parsed = isUnknownJsonRecord(decoded) ? parseSaveRefResponse(decoded) : null;
 
-    if (!parsed.success) {
+    if (parsed === null) {
       return { ok: true, title: payload.title ?? payload.url ?? "Saved Note", tags: payload.tags };
     }
 
     return {
       ok: true,
-      title: parsed.data.reference.title,
-      tags: parsed.data.reference.tags,
+      title: parsed.reference.title,
+      tags: parsed.reference.tags,
     };
   } catch {
     return { ok: false, reason: "network" };
@@ -228,13 +329,34 @@ export function flushPendingShares(studioUrl: string): Promise<{
   return activeFlushPromise;
 }
 
+export function cleanupShareAndComments(): void {
+  if (activeShareController !== null) {
+    activeShareController.abort();
+    activeShareController = null;
+  }
+}
+
 export function initShareAndComments(): void {
+  cleanupShareAndComments();
+  const controller = new AbortController();
+  activeShareController = controller;
+  const { signal } = controller;
+
   const form = queryHtml("[data-share-form]");
 
   if (form instanceof HTMLFormElement && form.dataset["wired"] !== "true") {
     form.dataset["wired"] = "true";
-    const studioUrl = form.dataset["studioUrl"] ?? "https://bigboi.fleet.datbdo.com";
-    const pingUrl = form.dataset["pingUrl"] ?? "https://bigboi.fleet.datbdo.com/api/ping";
+    signal.addEventListener(
+      "abort",
+      () => {
+        delete form.dataset["wired"];
+      },
+      { once: true },
+    );
+    const rawStudioUrl = form.dataset["studioUrl"] ?? "https://bigboi.fleet.datbdo.com";
+    const studioUrl = safeHttpUrl(rawStudioUrl) ?? "https://bigboi.fleet.datbdo.com";
+    const rawPingUrl = form.dataset["pingUrl"] ?? "https://bigboi.fleet.datbdo.com/api/ping";
+    const pingUrl = safeHttpUrl(rawPingUrl);
     const params = new URLSearchParams(window.location.search);
     const extracted = extractShareFields(params);
 
@@ -243,6 +365,7 @@ export function initShareAndComments(): void {
     const textInput = form.querySelector('textarea[name="text"]');
     const tagsInput = form.querySelector('input[name="tags"]');
     const visInput = form.querySelector('input[name="visibility"]');
+    const submitBtn = form.querySelector('button[type="submit"]');
     const visToggle = queryHtml("[data-vis-toggle]", form);
     const visLabel = queryHtml("[data-vis-label]", form);
     const connBadge = queryHtml("[data-share-conn]", form);
@@ -251,6 +374,7 @@ export function initShareAndComments(): void {
     const outboxWrap = queryHtml("[data-share-outbox]");
     const outboxList = queryHtml("[data-share-outbox-list]");
     const syncNowBtn = queryHtml("[data-share-sync-now]");
+    let submitting = false;
 
     if (urlInput instanceof HTMLInputElement) {
       urlInput.value = extracted.url;
@@ -340,34 +464,49 @@ export function initShareAndComments(): void {
         : `<span class="h-2 w-2 rounded-full bg-amber-500"></span><span>Off VPN · Local Outbox</span>`;
     };
 
-    visToggle?.addEventListener("click", () => {
-      const next =
-        visInput instanceof HTMLInputElement && visInput.value === "public" ? "private" : "public";
+    visToggle?.addEventListener(
+      "click",
+      () => {
+        const next =
+          visInput instanceof HTMLInputElement && visInput.value === "public"
+            ? "private"
+            : "public";
 
-      setVisibility(next);
-    });
+        setVisibility(next);
+      },
+      { signal },
+    );
 
-    outboxList?.addEventListener("click", (e) => {
-      const target = e.target;
+    outboxList?.addEventListener(
+      "click",
+      (e) => {
+        const target = e.target;
 
-      if (!(target instanceof Element)) {
-        return;
-      }
-
-      const dropBtn = target.closest("[data-share-drop-pending]");
-
-      if (dropBtn instanceof HTMLElement) {
-        const id = dropBtn.dataset["shareDropPending"] ?? "";
-
-        if (id.length > 0) {
-          removePendingShare(id);
-          renderOutbox();
+        if (!(target instanceof Element)) {
+          return;
         }
-      }
-    });
+
+        const dropBtn = target.closest("[data-share-drop-pending]");
+
+        if (dropBtn instanceof HTMLElement) {
+          const id = dropBtn.dataset["shareDropPending"] ?? "";
+
+          if (id.length > 0) {
+            removePendingShare(id);
+            renderOutbox();
+          }
+        }
+      },
+      { signal },
+    );
 
     const runSyncNow = async (): Promise<void> => {
       const res = await flushPendingShares(studioUrl);
+
+      if (signal.aborted) {
+        return;
+      }
+
       renderOutbox();
 
       if (res.unauthorized && loginPrompt !== null) {
@@ -380,150 +519,226 @@ export function initShareAndComments(): void {
       }
     };
 
-    syncNowBtn?.addEventListener("click", () => {
-      void runSyncNow();
-    });
+    syncNowBtn?.addEventListener(
+      "click",
+      () => {
+        void runSyncNow();
+      },
+      { signal },
+    );
 
     renderOutbox();
 
-    const probeCtrl = new AbortController();
-    window.setTimeout(() => probeCtrl.abort(), 1500);
-    fetch(pingUrl, {
-      signal: probeCtrl.signal,
-      mode: "cors",
-      credentials: "omit",
-      cache: "no-store",
-    })
-      .then((res) => {
-        const online = res.ok;
-        updateConnBadge(online);
+    if (pingUrl !== null) {
+      const probeCtrl = new AbortController();
 
-        if (online && readPendingShares().length > 0) {
-          void runSyncNow();
-        }
+      const abortProbe = (): void => {
+        probeCtrl.abort();
+      };
+
+      signal.addEventListener("abort", abortProbe, { once: true });
+
+      const probeTimeoutId = window.setTimeout(abortProbe, 1500);
+
+      fetch(pingUrl, {
+        signal: probeCtrl.signal,
+        mode: "cors",
+        credentials: "omit",
+        cache: "no-store",
       })
-      .catch(() => {
-        updateConnBadge(false);
-      });
+        .then((res) => {
+          if (signal.aborted) {
+            return;
+          }
 
-    form.addEventListener("submit", (e) => {
-      e.preventDefault();
+          const online = res.ok;
+          updateConnBadge(online);
 
-      const rawTags = tagsInput instanceof HTMLInputElement ? tagsInput.value : "";
-      const tags: string[] = [];
+          if (online && readPendingShares().length > 0) {
+            void runSyncNow();
+          }
+        })
+        .catch(() => {
+          if (!signal.aborted) {
+            updateConnBadge(false);
+          }
+        })
+        .finally(() => {
+          window.clearTimeout(probeTimeoutId);
+          signal.removeEventListener("abort", abortProbe);
+        });
+    } else {
+      updateConnBadge(false);
+    }
 
-      for (const part of rawTags.split(",")) {
-        const trimmed = part.trim();
+    form.addEventListener(
+      "submit",
+      (e) => {
+        e.preventDefault();
 
-        if (trimmed.length > 0) {
-          tags.push(trimmed);
+        if (submitting) {
+          return;
         }
-      }
 
-      const visibility: "private" | "public" =
-        visInput instanceof HTMLInputElement && visInput.value === "public" ? "public" : "private";
+        const rawTags = tagsInput instanceof HTMLInputElement ? tagsInput.value : "";
+        const tags: string[] = [];
 
-      const url =
-        urlInput instanceof HTMLInputElement && urlInput.value.trim().length > 0
-          ? urlInput.value.trim()
-          : undefined;
+        for (const part of rawTags.split(",")) {
+          const trimmed = part.trim();
 
-      const title =
-        titleInput instanceof HTMLInputElement && titleInput.value.trim().length > 0
-          ? titleInput.value.trim()
-          : undefined;
-
-      const note =
-        textInput instanceof HTMLTextAreaElement && textInput.value.trim().length > 0
-          ? textInput.value.trim()
-          : undefined;
-
-      if (url === undefined && note === undefined && title === undefined) {
-        setStatus("Enter a URL or note first.", "error");
-
-        return;
-      }
-
-      void postReferenceToStudio(studioUrl, {
-        url,
-        title,
-        note,
-        tags,
-        visibility,
-        source: "share-target",
-      }).then((result) => {
-        if (result.ok) {
-          updateConnBadge(true);
-          loginPrompt?.classList.add("hidden");
-
-          const tagSuffix =
-            result.tags.length > 0 ? ` · ${result.tags.map((t) => `#${t}`).join(" ")}` : "";
-
-          setStatus(`Saved: ${result.title}${tagSuffix}`, "ok");
-
-          if (urlInput instanceof HTMLInputElement) {
-            urlInput.value = "";
+          if (trimmed.length > 0) {
+            tags.push(trimmed);
           }
+        }
 
-          if (titleInput instanceof HTMLInputElement) {
-            titleInput.value = "";
-          }
+        const visibility: "private" | "public" =
+          visInput instanceof HTMLInputElement && visInput.value === "public"
+            ? "public"
+            : "private";
 
-          if (textInput instanceof HTMLTextAreaElement) {
-            textInput.value = "";
-          }
+        const url =
+          urlInput instanceof HTMLInputElement && urlInput.value.trim().length > 0
+            ? urlInput.value.trim()
+            : undefined;
 
-          if (tagsInput instanceof HTMLInputElement) {
-            tagsInput.value = "";
-          }
+        const title =
+          titleInput instanceof HTMLInputElement && titleInput.value.trim().length > 0
+            ? titleInput.value.trim()
+            : undefined;
 
-          setVisibility("private");
+        const note =
+          textInput instanceof HTMLTextAreaElement && textInput.value.trim().length > 0
+            ? textInput.value.trim()
+            : undefined;
+
+        if (url === undefined && note === undefined && title === undefined) {
+          setStatus("Enter a URL or note first.", "error");
 
           return;
         }
 
-        enqueuePendingShare({ url, title, note, tags, visibility });
-        renderOutbox();
+        submitting = true;
 
-        if (result.reason === "unauthorized") {
-          updateConnBadge(true);
-          loginPrompt?.classList.remove("hidden");
-          loginPrompt?.classList.add("flex");
-          setStatus("Saved to device outbox — sign in to Studio to sync.", "warn");
-        } else if (result.reason === "network") {
-          updateConnBadge(false);
-          setStatus(
-            "Saved on this device — will auto-sync on Nebula (or drop in Discord #references for instant off-VPN save).",
-            "warn",
-          );
-        } else {
-          setStatus(`Saved to outbox (Studio returned ${String(result.status ?? 500)}).`, "error");
+        if (submitBtn instanceof HTMLButtonElement) {
+          submitBtn.disabled = true;
         }
-      });
-    });
+
+        void postReferenceToStudio(studioUrl, {
+          url,
+          title,
+          note,
+          tags,
+          visibility,
+          source: "share-target",
+        })
+          .then((result) => {
+            if (signal.aborted) {
+              return;
+            }
+
+            if (result.ok) {
+              updateConnBadge(true);
+              loginPrompt?.classList.add("hidden");
+
+              const tagSuffix =
+                result.tags.length > 0 ? ` · ${result.tags.map((t) => `#${t}`).join(" ")}` : "";
+
+              setStatus(`Saved: ${result.title}${tagSuffix}`, "ok");
+
+              if (urlInput instanceof HTMLInputElement) {
+                urlInput.value = "";
+              }
+
+              if (titleInput instanceof HTMLInputElement) {
+                titleInput.value = "";
+              }
+
+              if (textInput instanceof HTMLTextAreaElement) {
+                textInput.value = "";
+              }
+
+              if (tagsInput instanceof HTMLInputElement) {
+                tagsInput.value = "";
+              }
+
+              setVisibility("private");
+
+              return;
+            }
+
+            enqueuePendingShare({ url, title, note, tags, visibility });
+            renderOutbox();
+
+            if (result.reason === "unauthorized") {
+              updateConnBadge(true);
+              loginPrompt?.classList.remove("hidden");
+              loginPrompt?.classList.add("flex");
+              setStatus("Saved to device outbox — sign in to Studio to sync.", "warn");
+            } else if (result.reason === "network") {
+              updateConnBadge(false);
+              setStatus(
+                "Saved on this device — will auto-sync on Nebula (or drop in Discord #references for instant off-VPN save).",
+                "warn",
+              );
+            } else {
+              setStatus(
+                `Saved to outbox (Studio returned ${String(result.status ?? 500)}).`,
+                "error",
+              );
+            }
+          })
+          .finally(() => {
+            submitting = false;
+
+            if (submitBtn instanceof HTMLButtonElement) {
+              submitBtn.disabled = false;
+            }
+          });
+      },
+      { signal },
+    );
   }
 
   const copyShareBtn = queryHtml("[data-share-copy]");
 
   if (copyShareBtn !== null && copyShareBtn.dataset["wired"] !== "true") {
     copyShareBtn.dataset["wired"] = "true";
+    signal.addEventListener(
+      "abort",
+      () => {
+        delete copyShareBtn.dataset["wired"];
+      },
+      { once: true },
+    );
 
-    copyShareBtn.addEventListener("click", () => {
-      const shareUrl = copyShareBtn.dataset["shareUrl"] || window.location.href;
+    copyShareBtn.addEventListener(
+      "click",
+      () => {
+        const shareUrl = copyShareBtn.dataset["shareUrl"] || window.location.href;
 
-      if (navigator.clipboard === undefined) {
-        return;
-      }
+        if (navigator.clipboard === undefined) {
+          return;
+        }
 
-      void navigator.clipboard.writeText(shareUrl).then(() => {
-        const prevHtml = copyShareBtn.innerHTML;
-        copyShareBtn.innerHTML = `${uiIconSvg("check", "h-3.5 w-3.5 shrink-0 text-success")}<span class="text-success">Copied</span>`;
+        void navigator.clipboard.writeText(shareUrl).then(() => {
+          if (!copyShareBtn.isConnected || signal.aborted) {
+            return;
+          }
 
-        window.setTimeout(() => {
-          copyShareBtn.innerHTML = prevHtml;
-        }, 1800);
-      });
-    });
+          const prevHtml = copyShareBtn.innerHTML;
+          copyShareBtn.innerHTML = `${uiIconSvg("check", "h-3.5 w-3.5 shrink-0 text-success")}<span class="text-success">Copied</span>`;
+
+          const timerId = window.setTimeout(() => {
+            if (copyShareBtn.isConnected && !signal.aborted) {
+              copyShareBtn.innerHTML = prevHtml;
+            }
+          }, 1800);
+
+          signal.addEventListener("abort", () => window.clearTimeout(timerId), { once: true });
+        });
+      },
+      { signal },
+    );
   }
 
   const nativeShareBtn = queryHtml("[data-share-native]");
@@ -534,17 +749,28 @@ export function initShareAndComments(): void {
     navigator.share !== undefined
   ) {
     nativeShareBtn.dataset["wired"] = "true";
+    signal.addEventListener(
+      "abort",
+      () => {
+        delete nativeShareBtn.dataset["wired"];
+      },
+      { once: true },
+    );
     nativeShareBtn.classList.remove("hidden");
     nativeShareBtn.classList.add("inline-flex");
 
-    nativeShareBtn.addEventListener("click", () => {
-      const shareUrl = nativeShareBtn.dataset["shareUrl"] || window.location.href;
-      const shareTitle = nativeShareBtn.dataset["shareTitle"] || document.title;
+    nativeShareBtn.addEventListener(
+      "click",
+      () => {
+        const shareUrl = nativeShareBtn.dataset["shareUrl"] || window.location.href;
+        const shareTitle = nativeShareBtn.dataset["shareTitle"] || document.title;
 
-      void navigator.share({ title: shareTitle, url: shareUrl }).catch((err: Error) => {
-        console.debug("Native share dismissed", err.message);
-      });
-    });
+        void navigator.share({ title: shareTitle, url: shareUrl }).catch((err: Error) => {
+          console.debug("Native share dismissed", err.message);
+        });
+      },
+      { signal },
+    );
   }
 
   const giscus = queryHtml("[data-giscus-mount]");

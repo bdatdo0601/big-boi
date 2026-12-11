@@ -36,6 +36,7 @@ import {
   formatSourceFilterLabel,
   sortPostsReverseChronological,
 } from "../lib/posts.js";
+import { safeHttpUrl } from "../lib/safeUrl.js";
 import { AlertBanner } from "./ui.js";
 
 export interface BlogEditorViewProps {
@@ -55,6 +56,39 @@ const BADGE_CLASSES = {
   zinc: "badge badge-neutral",
 } as const;
 
+function buildPostSnapshot(input: {
+  readonly id: string | null;
+  readonly title: string;
+  readonly summary: string;
+  readonly tagsText: string;
+  readonly bodyMdx: string;
+  readonly giscusEnabled: boolean;
+}): string {
+  return JSON.stringify(input);
+}
+
+function snapshotFromPost(post: PostDocument | null): string {
+  if (post === null) {
+    return buildPostSnapshot({
+      id: null,
+      title: "",
+      summary: "",
+      tagsText: "",
+      bodyMdx: "",
+      giscusEnabled: true,
+    });
+  }
+
+  return buildPostSnapshot({
+    id: post.frontmatter.id,
+    title: post.frontmatter.title,
+    summary: post.frontmatter.summary ?? "",
+    tagsText: post.frontmatter.tags.join(", "),
+    bodyMdx: post.bodyMdx,
+    giscusEnabled: post.frontmatter.giscusEnabled,
+  });
+}
+
 export function BlogEditorView(props: BlogEditorViewProps) {
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const [sourceFilter, setSourceFilter] = useState<string>("all");
@@ -67,6 +101,7 @@ export function BlogEditorView(props: BlogEditorViewProps) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [postError, setPostError] = useState("");
+  const [remoteUpdateAvailable, setRemoteUpdateAvailable] = useState(false);
 
   const sortedPosts = useMemo(() => sortPostsReverseChronological(props.posts), [props.posts]);
 
@@ -80,10 +115,19 @@ export function BlogEditorView(props: BlogEditorViewProps) {
     [sortedPosts, sourceFilter, props.curatedEvents],
   );
 
-  const selectedPost =
-    filteredPosts.find((p) => p.frontmatter.id === props.selectedId) ?? filteredPosts[0] ?? null;
+  const [syncedPostId, setSyncedPostId] = useState<string | null>(
+    () => filteredPosts[0]?.frontmatter.id ?? null,
+  );
 
-  const lastSyncedPostIdRef = useRef<string | null>(selectedPost?.frontmatter.id ?? null);
+  const resolvedSelectedId = props.selectedId ?? syncedPostId;
+
+  const selectedPost =
+    filteredPosts.find((p) => p.frontmatter.id === resolvedSelectedId) ?? filteredPosts[0] ?? null;
+
+  const [baselineSnapshot, setBaselineSnapshot] = useState<string>(() =>
+    snapshotFromPost(selectedPost),
+  );
+
   const [title, setTitle] = useState(selectedPost?.frontmatter.title ?? "");
   const [summary, setSummary] = useState(selectedPost?.frontmatter.summary ?? "");
   const [tagsText, setTagsText] = useState(selectedPost?.frontmatter.tags.join(", ") ?? "");
@@ -93,25 +137,54 @@ export function BlogEditorView(props: BlogEditorViewProps) {
     selectedPost?.frontmatter.giscusEnabled ?? true,
   );
 
+  const currentSnapshot = buildPostSnapshot({
+    id: syncedPostId,
+    title,
+    summary,
+    tagsText,
+    bodyMdx,
+    giscusEnabled,
+  });
+
+  const isDirty = syncedPostId !== null && currentSnapshot !== baselineSnapshot;
+
   useEffect(() => {
     const nextId = selectedPost?.frontmatter.id ?? null;
+    const nextSnapshot = snapshotFromPost(selectedPost);
 
-    if (nextId === lastSyncedPostIdRef.current) {
+    if (nextId === syncedPostId && nextSnapshot === baselineSnapshot) {
       return;
     }
 
-    lastSyncedPostIdRef.current = nextId;
+    if (nextId === syncedPostId && isDirty) {
+      setRemoteUpdateAvailable(true);
+
+      return;
+    }
+
+    if (nextId !== syncedPostId && isDirty && syncedPostId !== null) {
+      const syncedStillExists = filteredPosts.some((p) => p.frontmatter.id === syncedPostId);
+
+      if (syncedStillExists && props.selectedId === null) {
+        return;
+      }
+    }
+
+    setSyncedPostId(nextId);
+    setBaselineSnapshot(nextSnapshot);
     setTitle(selectedPost?.frontmatter.title ?? "");
     setSummary(selectedPost?.frontmatter.summary ?? "");
     setTagsText(selectedPost?.frontmatter.tags.join(", ") ?? "");
     setBodyMdx(selectedPost?.bodyMdx ?? "");
     setGiscusEnabled(selectedPost?.frontmatter.giscusEnabled ?? true);
     setConfirmDeleteId(null);
+    setRemoteUpdateAvailable(false);
     setPostError("");
-  }, [selectedPost]);
+  }, [selectedPost, syncedPostId, baselineSnapshot, isDirty, filteredPosts, props.selectedId]);
 
   function selectPost(post: PostDocument) {
-    lastSyncedPostIdRef.current = post.frontmatter.id;
+    setSyncedPostId(post.frontmatter.id);
+    setBaselineSnapshot(snapshotFromPost(post));
     props.onSelectId(post.frontmatter.id);
     setTitle(post.frontmatter.title);
     setSummary(post.frontmatter.summary ?? "");
@@ -119,11 +192,17 @@ export function BlogEditorView(props: BlogEditorViewProps) {
     setBodyMdx(post.bodyMdx);
     setGiscusEnabled(post.frontmatter.giscusEnabled);
     setConfirmDeleteId(null);
+    setRemoteUpdateAvailable(false);
     setPostError("");
   }
 
   async function handleCreateDraft() {
+    if (saving) {
+      return;
+    }
+
     setSaving(true);
+    setPostError("");
 
     try {
       const created = await createPost({
@@ -135,17 +214,20 @@ export function BlogEditorView(props: BlogEditorViewProps) {
 
       await props.onRefresh();
       selectPost(created);
+    } catch (error) {
+      setPostError(error instanceof Error ? error.message : String(error));
     } finally {
       setSaving(false);
     }
   }
 
   async function handleSave(publishToggle?: boolean) {
-    if (selectedPost === null) {
+    if (selectedPost === null || saving) {
       return;
     }
 
     setSaving(true);
+    setPostError("");
 
     try {
       const tags: string[] = [];
@@ -160,6 +242,17 @@ export function BlogEditorView(props: BlogEditorViewProps) {
 
       const nextPublish = publishToggle ?? selectedPost.frontmatter.publish;
 
+      const nextStatus =
+        publishToggle !== undefined
+          ? publishToggle
+            ? "published"
+            : "draft"
+          : selectedPost.frontmatter.status === "archived"
+            ? "archived"
+            : nextPublish
+              ? "published"
+              : "draft";
+
       const updated = await updatePost(selectedPost.frontmatter.id, {
         title,
         summary,
@@ -167,11 +260,13 @@ export function BlogEditorView(props: BlogEditorViewProps) {
         bodyMdx,
         giscusEnabled,
         publish: nextPublish,
-        status: nextPublish ? "published" : "draft",
+        status: nextStatus,
       });
 
       await props.onRefresh();
       selectPost(updated);
+    } catch (error) {
+      setPostError(error instanceof Error ? error.message : String(error));
     } finally {
       setSaving(false);
     }
@@ -198,13 +293,15 @@ export function BlogEditorView(props: BlogEditorViewProps) {
         if (nextPost !== null) {
           selectPost(nextPost);
         } else {
-          lastSyncedPostIdRef.current = null;
+          setSyncedPostId(null);
+          setBaselineSnapshot(snapshotFromPost(null));
           props.onSelectId(null);
           setTitle("");
           setSummary("");
           setTagsText("");
           setBodyMdx("");
           setGiscusEnabled(true);
+          setRemoteUpdateAvailable(false);
         }
       }
 
@@ -218,7 +315,12 @@ export function BlogEditorView(props: BlogEditorViewProps) {
   }
 
   async function handleSyncVault() {
+    if (syncingVault) {
+      return;
+    }
+
     setSyncingVault(true);
+    setPostError("");
 
     try {
       const res = await syncObsidianVault();
@@ -226,6 +328,8 @@ export function BlogEditorView(props: BlogEditorViewProps) {
       props.onToast?.(
         `Vault synced (${String(res.drafts.synced)} drafts updated, ${String(res.drafts.deleted)} drafts pruned, ${String(res.media.synced)} media items).`,
       );
+    } catch (error) {
+      setPostError(error instanceof Error ? error.message : String(error));
     } finally {
       setSyncingVault(false);
     }
@@ -327,7 +431,7 @@ export function BlogEditorView(props: BlogEditorViewProps) {
             </button>
             <button
               type="button"
-              disabled={saving}
+              disabled={saving || deletingId !== null}
               onClick={() => void handleCreateDraft()}
               className="btn btn-sm btn-primary"
             >
@@ -438,16 +542,16 @@ export function BlogEditorView(props: BlogEditorViewProps) {
                 </button>
                 <button
                   type="button"
-                  disabled={saving}
+                  disabled={saving || deletingId !== null}
                   onClick={() => void handleSave()}
                   className="btn btn-sm"
                 >
                   <Save className="h-3.5 w-3.5" />
-                  Save Draft
+                  {selectedPost.frontmatter.status === "archived" ? "Save Archived" : "Save Draft"}
                 </button>
                 <button
                   type="button"
-                  disabled={saving}
+                  disabled={saving || deletingId !== null}
                   onClick={() => void handleSave(!selectedPost.frontmatter.publish)}
                   className="btn btn-sm btn-primary"
                 >
@@ -491,6 +595,30 @@ export function BlogEditorView(props: BlogEditorViewProps) {
               </div>
             </div>
 
+            {remoteUpdateAvailable && (
+              <AlertBanner variant="info">
+                <span>
+                  This post changed on the server while you had unsaved edits. Reload remote version
+                  or keep editing.
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => selectPost(selectedPost)}
+                    className="btn btn-sm btn-primary"
+                  >
+                    Reload Remote
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRemoteUpdateAvailable(false)}
+                    className="btn btn-sm"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </AlertBanner>
+            )}
             {postError.length > 0 && <AlertBanner variant="danger">{postError}</AlertBanner>}
 
             {(selectedPost.frontmatter.source === "x" ||
@@ -526,10 +654,12 @@ export function BlogEditorView(props: BlogEditorViewProps) {
                     )}
                   </div>
                   <div className="flex items-center gap-1.5">
-                    {selectedPost.frontmatter.externalUrl !== undefined &&
-                      selectedPost.frontmatter.externalUrl.length > 0 && (
+                    {(() => {
+                      const safeExternalUrl = safeHttpUrl(selectedPost.frontmatter.externalUrl);
+
+                      return safeExternalUrl !== null ? (
                         <a
-                          href={selectedPost.frontmatter.externalUrl}
+                          href={safeExternalUrl}
                           target="_blank"
                           rel="noreferrer"
                           className="btn btn-sm"
@@ -537,7 +667,8 @@ export function BlogEditorView(props: BlogEditorViewProps) {
                           <ExternalLink className="h-3 w-3" />
                           Open
                         </a>
-                      )}
+                      ) : null;
+                    })()}
                     <button
                       type="button"
                       disabled={syncingSocial}

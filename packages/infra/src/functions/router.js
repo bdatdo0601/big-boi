@@ -92,13 +92,48 @@ function normalizeLegacyAliases(uri) {
   return uri;
 }
 
+var STATIC_FILE_EXTENSIONS = [
+  ".html",
+  ".css",
+  ".js",
+  ".mjs",
+  ".json",
+  ".xml",
+  ".txt",
+  ".pdf",
+  ".svg",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp",
+  ".heic",
+  ".heif",
+  ".avif",
+  ".gif",
+  ".ico",
+  ".woff2",
+  ".map",
+  ".webmanifest",
+];
+
+function hasStaticExtension(segment) {
+  var lower = segment.toLowerCase();
+  for (var i = 0; i < STATIC_FILE_EXTENSIONS.length; i++) {
+    var ext = STATIC_FILE_EXTENSIONS[i];
+    if (lower.length > ext.length && lower.lastIndexOf(ext) === lower.length - ext.length) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function toCleanHtmlPath(uri) {
   if (uri.charAt(uri.length - 1) === "/") {
     return uri + "index.html";
   }
   var lastSlash = uri.lastIndexOf("/");
   var lastSegment = lastSlash >= 0 ? uri.slice(lastSlash + 1) : uri;
-  if (lastSegment.indexOf(".") === -1) {
+  if (!hasStaticExtension(lastSegment)) {
     return uri + "/index.html";
   }
   return uri;
@@ -180,7 +215,8 @@ function rewriteSubdomainUri(host, uri) {
 function handler(event) {
   var request = event.request;
   var hostHeader = request.headers && request.headers.host;
-  var host = hostHeader && hostHeader.value ? hostHeader.value.toLowerCase() : "";
+  var host =
+    hostHeader && hostHeader.value ? hostHeader.value.toLowerCase().replace(/:(443|80)$/, "") : "";
   var uri = request.uri || "/";
   var query = formatQueryString(request.querystring);
 

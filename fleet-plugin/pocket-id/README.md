@@ -25,5 +25,5 @@ fleet plugin install --setup --set pocket_id_client_id=<CLIENT_ID> github:bdatdo
 
 ## 3. Fleet Iframe / Private Network Access Notes
 
-- For embedding `https://fleet.datbdo.com` inside Big Boi Studio (`https://bigboi.fleet.datbdo.com`), configure `fleet edge` to allow `Content-Security-Policy: frame-ancestors 'self' https://bigboi.fleet.datbdo.com`.
-- `big-boi-daemon` already responds to `/api/ping` with `Access-Control-Allow-Private-Network: true` and `Access-Control-Allow-Origin` for `datbdo.com` so the public website can detect Nebula VPN quietly.
+- For embedding `https://fleet.datbdo.com` inside Big Boi Studio (`https://bigboi.fleet.datbdo.com`), `manifest.json` declares `edge.frame_ancestors: ["https://datbdo.com", "https://*.datbdo.com"]` and `fleet edge` configures `Content-Security-Policy: frame-ancestors 'self' https://bigboi.fleet.datbdo.com` for the Fleet UI.
+- The `big-boi serve` HTTP server (`internal/server`) responds to `/api/ping` with `Access-Control-Allow-Private-Network: true` and `Access-Control-Allow-Origin` for `https://datbdo.com` (and subdomains) so the public site can detect Nebula VPN quietly.

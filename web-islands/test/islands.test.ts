@@ -1,15 +1,25 @@
 import { describe, expect, it } from "vitest";
 
+import {
+  type SwupHookRegistrar,
+  type SwupHookVisit,
+  cleanupPageIslands,
+  wireSwupLifecycle,
+} from "../src/app.js";
 import { clampCarouselIndex, masonryColsForWidth, resolveBlogsColumnCount } from "../src/blogs.js";
 import { changelogCardMatchesCategory } from "../src/changelogs.js";
 import {
   isSearchShortcutKey,
   resolveViewportWidth,
+  safeHref,
+  safeHttpUrl,
+  safeMediaUrl,
   scaledVisualViewportWidth,
 } from "../src/dom.js";
 import {
   extractDocSlugFromHref,
   filterDocSearch,
+  parseDocsPagesPayload,
   parseStackParam,
   pushStackSlug,
   removeStackSlug,
@@ -19,9 +29,17 @@ import {
 import {
   buildAppSyncSubprotocolHeader,
   findEventInsertIndex,
+  parseAppSyncMessage,
   parseEventTimestampMs,
+  parsePublicEventFeed,
 } from "../src/events.js";
-import { buildNeighborSet, filterLocalSubgraph, stepForceSimulation } from "../src/graph.js";
+import {
+  buildNeighborSet,
+  filterLocalSubgraph,
+  parseDocGraphPayload,
+  stepForceSimulation,
+} from "../src/graph.js";
+import { isNavTargetActive, resolveEffectiveNavPath } from "../src/header.js";
 import { eventIconSvg, uiIconSvg } from "../src/icons.js";
 import { interestCardMatches } from "../src/interest.js";
 import {
@@ -32,17 +50,20 @@ import {
   matchesMediaFilter,
   mediaMasonryColsForWidth,
 } from "../src/media.js";
+import { parseMeshPing, resolveEmbedTargetOrigin } from "../src/mesh.js";
 import {
   buildReferenceTree,
   estimateTreeNodeWeight,
   matchesReferenceQuery,
   packMasonryColumns,
+  parseReferencesJson,
   resolveReferencesColumnCount,
   sortReferences,
   type TreeNode,
 } from "../src/references.js";
-import { extractShareFields } from "../src/share.js";
+import { extractShareFields, parsePendingShareItem } from "../src/share.js";
 import { resolveCardDismissDirection } from "../src/spring.js";
+import { type JsonRecord, isUnknownJsonRecord } from "../src/validate.js";
 
 describe("web-islands utilities", () => {
   it("builds nested reference trees from dotted tags", () => {
@@ -542,5 +563,229 @@ describe("web-islands utilities", () => {
     const capped = packMasonryColumns([tallBranch, shortA], 4, estimateTreeNodeWeight);
 
     expect(capped).toHaveLength(2);
+  });
+
+  it("validates hrefs and blocks javascript:, data:, and protocol-relative URLs", () => {
+    expect(safeHref("https://example.com/docs?q=1")).toBe("https://example.com/docs?q=1");
+    expect(safeHref("http://localhost:8080/api/ping")).toBe("http://localhost:8080/api/ping");
+    expect(safeHref("mailto:dat@example.com")).toBe("mailto:dat@example.com");
+    expect(safeHref("/docs/v2/architecture")).toBe("/docs/v2/architecture");
+    expect(safeHref("/")).toBe("/");
+
+    expect(safeHref("javascript:alert(1)")).toBeNull();
+    expect(safeHref("JAVASCRIPT:alert(1)")).toBeNull();
+    expect(safeHref("java\tscript:alert(1)")).toBeNull();
+    expect(safeHref("data:text/html,<script>alert(1)</script>")).toBeNull();
+    expect(safeHref("vbscript:msgbox(1)")).toBeNull();
+    expect(safeHref("//evil.example/phish")).toBeNull();
+    expect(safeHref("/\\evil.example/phish")).toBeNull();
+    expect(safeHref("   ")).toBeNull();
+    expect(safeHref("example.com/no-scheme")).toBeNull();
+
+    expect(safeHttpUrl("https://bigboi.fleet.datbdo.com")).toBe("https://bigboi.fleet.datbdo.com");
+    expect(safeHttpUrl("mailto:dat@example.com")).toBeNull();
+    expect(safeHttpUrl("/docs")).toBeNull();
+
+    expect(safeMediaUrl("/images/poster.png")).toBe("/images/poster.png");
+    expect(safeMediaUrl("https://cdn.example.com/a.webp")).toBe("https://cdn.example.com/a.webp");
+    expect(safeMediaUrl("mailto:dat@example.com")).toBeNull();
+    expect(safeMediaUrl("data:image/svg+xml,<svg/>")).toBeNull();
+  });
+
+  it("validates event, reference, share, docs, graph, and mesh payloads without zod", () => {
+    const rawFeed: JsonRecord = {
+      generatedAt: "2026-12-11T12:00:00Z",
+      events: [
+        {
+          id: "e1",
+          type: "github.push",
+          source: "github",
+          title: "Pushed commit",
+          timestamp: "2026-12-11T12:00:00Z",
+        },
+      ],
+    };
+
+    const feed = parsePublicEventFeed(rawFeed);
+    expect(feed?.events).toHaveLength(1);
+    expect(feed?.events[0]?.tags).toEqual([]);
+
+    const badFeed: JsonRecord = {
+      generatedAt: "2026-12-11T12:00:00Z",
+      events: [{ id: "e1", type: 42, source: "github", title: "Bad", timestamp: "now" }],
+    };
+
+    expect(parsePublicEventFeed(badFeed)).toBeNull();
+
+    const rawSyncEvent: JsonRecord = {
+      kind: "public.event.removed",
+      id: "e1",
+    };
+
+    expect(parseAppSyncMessage(rawSyncEvent)).toEqual({
+      kind: "public.event.removed",
+      id: "e1",
+    });
+
+    expect(parseReferencesJson("not json{")).toEqual([]);
+    expect(parseReferencesJson('{"not":"array"}')).toEqual([]);
+
+    const parsedRefs = parseReferencesJson(
+      JSON.stringify([
+        {
+          id: "r1",
+          title: "Valid Ref",
+          url: "https://example.com",
+          source: "studio",
+          visibility: "public",
+          createdAt: "2026-12-10T00:00:00Z",
+          updatedAt: "2026-12-11T00:00:00Z",
+        },
+      ]),
+    );
+
+    expect(parsedRefs).toHaveLength(1);
+    expect(parsedRefs[0]?.tags).toEqual([]);
+
+    const rawShare: JsonRecord = {
+      id: "pending-1",
+      url: "https://example.com",
+      createdAt: "2026-12-11T00:00:00Z",
+    };
+
+    const share = parsePendingShareItem(rawShare);
+    expect(share?.visibility).toBe("private");
+    expect(share?.tags).toEqual([]);
+
+    const badShare: JsonRecord = {
+      id: "",
+      createdAt: "2026-12-11T00:00:00Z",
+    };
+
+    expect(parsePendingShareItem(badShare)).toBeNull();
+
+    const rawDocs: JsonRecord = {
+      pages: [{ id: "overview", slug: "overview", title: "Overview" }],
+    };
+
+    const docs = parseDocsPagesPayload(rawDocs);
+    expect(docs?.pages[0]?.category).toBe("root");
+    expect(docs?.pages[0]?.readingTimeMinutes).toBe(1);
+
+    const rawGraph: JsonRecord = {
+      nodes: [{ id: "n1", slug: "overview", title: "Overview" }],
+      edges: [{ source: "n1", target: "n1" }],
+    };
+
+    const graph = parseDocGraphPayload(rawGraph);
+    expect(graph?.nodes[0]?.section).toBe("root");
+    expect(graph?.edges).toHaveLength(1);
+
+    const rawPing: JsonRecord = { ok: true, studioUrl: "https://bigboi.fleet.datbdo.com" };
+
+    expect(parseMeshPing(rawPing)).toEqual({
+      ok: true,
+      studioUrl: "https://bigboi.fleet.datbdo.com",
+      fleetUrl: undefined,
+    });
+
+    const decodedFromJson: unknown = JSON.parse('{"ok":true}');
+    expect(isUnknownJsonRecord(decodedFromJson) ? parseMeshPing(decodedFromJson) : null).toEqual({
+      ok: true,
+      studioUrl: undefined,
+      fleetUrl: undefined,
+    });
+
+    expect(resolveEmbedTargetOrigin("https://bigboi.fleet.datbdo.com/path")).toBe(
+      "https://bigboi.fleet.datbdo.com",
+    );
+    expect(resolveEmbedTargetOrigin("javascript:alert(1)")).toBeNull();
+    expect(resolveEmbedTargetOrigin("not-a-url")).toBeNull();
+  });
+
+  it("highlights active nav links accurately on apex and subdomain roots", () => {
+    expect(resolveEffectiveNavPath("datbdo.com", "/")).toBe("/");
+    expect(isNavTargetActive("datbdo.com", "/", "/")).toBe(true);
+    expect(isNavTargetActive("datbdo.com", "/", "/blogs")).toBe(false);
+
+    expect(resolveEffectiveNavPath("blogs.datbdo.com", "/")).toBe("/blogs");
+    expect(isNavTargetActive("blogs.datbdo.com", "/", "/")).toBe(false);
+    expect(isNavTargetActive("blogs.datbdo.com", "/", "/blogs")).toBe(true);
+    expect(isNavTargetActive("blogs.datbdo.com", "/my-post", "/blogs")).toBe(true);
+
+    expect(resolveEffectiveNavPath("docs.datbdo.com", "/")).toBe("/docs");
+    expect(isNavTargetActive("docs.datbdo.com", "/", "/docs")).toBe(true);
+    expect(isNavTargetActive("docs.datbdo.com", "/v2/architecture", "/docs")).toBe(true);
+
+    expect(resolveEffectiveNavPath("reference.datbdo.com", "/")).toBe("/reference");
+    expect(isNavTargetActive("reference.datbdo.com", "/", "/reference")).toBe(true);
+    expect(isNavTargetActive("reference.datbdo.com", "/share-target", "/reference")).toBe(false);
+  });
+
+  it("registers Swup visit:start cleanup and page:view initialization hooks", () => {
+    let visitStartHandler: ((visit: SwupHookVisit) => void) | undefined;
+    let pageViewHandler: ((visit: SwupHookVisit) => void) | undefined;
+
+    const registrar: SwupHookRegistrar = {
+      on(hook: "visit:start" | "page:view", handler: (visit: SwupHookVisit) => void) {
+        if (hook === "visit:start") {
+          visitStartHandler = handler;
+        } else {
+          pageViewHandler = handler;
+        }
+
+        return () => undefined;
+      },
+    };
+
+    let cleanedCount = 0;
+    let viewedCount = 0;
+
+    wireSwupLifecycle(registrar, {
+      onVisitStart: () => {
+        cleanedCount += 1;
+        cleanupPageIslands();
+      },
+      onPageView: () => {
+        viewedCount += 1;
+      },
+    });
+
+    expect(visitStartHandler).toBeDefined();
+    expect(pageViewHandler).toBeDefined();
+
+    visitStartHandler?.({ to: {} });
+    pageViewHandler?.({ to: {} });
+
+    expect(cleanedCount).toBe(1);
+    expect(viewedCount).toBe(1);
+  });
+
+  it("builds sorted multi-level reference trees and preserves tagless items", () => {
+    const tree = buildReferenceTree([
+      {
+        id: "r1",
+        title: "Zed",
+        tags: ["dev-tools.editors", "ai.agents"],
+        source: "studio",
+        visibility: "public",
+        createdAt: "2026-12-09T12:00:00Z",
+        updatedAt: "2026-12-09T12:00:00Z",
+      },
+      {
+        id: "r2",
+        title: "Empty Tag Item",
+        tags: ["   ", "."],
+        source: "studio",
+        visibility: "public",
+        createdAt: "2026-12-09T12:00:00Z",
+        updatedAt: "2026-12-09T12:00:00Z",
+      },
+    ]);
+
+    expect(tree.tagless).toHaveLength(1);
+    expect(tree.nodes.map((n) => n.name)).toEqual(["Ai", "Dev Tools"]);
+    expect(tree.nodes[1]?.children[0]?.name).toBe("Editors");
+    expect(tree.nodes[1]?.children[0]?.rawTag).toBe("dev-tools.editors");
   });
 });

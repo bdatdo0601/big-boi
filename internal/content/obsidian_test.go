@@ -688,3 +688,38 @@ func TestDocsFolderPrefixedWikilinksAndImageEmbedExclusion(t *testing.T) {
 		t.Fatalf("expected v2-draft in ListDocs, got %+v", allDocs)
 	}
 }
+
+func TestFindAttachmentFileRejectsTraversalAndSymlinkEscape(t *testing.T) {
+	root := t.TempDir()
+	postsDir := filepath.Join(root, "posts")
+	docsDir := filepath.Join(root, "docs")
+	outsideDir := filepath.Join(root, "outside")
+	for _, d := range []string{postsDir, docsDir, outsideDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	secret := filepath.Join(outsideDir, "secret.png")
+	if err := os.WriteFile(secret, []byte("secret-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	legit := filepath.Join(postsDir, "ok.png")
+	if err := os.WriteFile(legit, []byte("ok-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	symEscape := filepath.Join(postsDir, "escape.png")
+	if err := os.Symlink(secret, symEscape); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+
+	sourcePost := filepath.Join(postsDir, "draft.md")
+	if got := findAttachmentFile("../../outside/secret.png", sourcePost, postsDir, docsDir); got != "" {
+		t.Fatalf("expected ../ traversal blocked, got %q", got)
+	}
+	if got := findAttachmentFile("escape.png", sourcePost, postsDir, docsDir); got != "" {
+		t.Fatalf("expected symlink escape blocked, got %q", got)
+	}
+	if got := findAttachmentFile("ok.png", sourcePost, postsDir, docsDir); got == "" {
+		t.Fatal("expected valid attachment inside postsDir to resolve")
+	}
+}

@@ -25,29 +25,63 @@ export function interestCardMatches(
   return true;
 }
 
+let activeInterestController: AbortController | null = null;
+
+export function cleanupInterestIsland(): void {
+  if (activeInterestController !== null) {
+    activeInterestController.abort();
+    activeInterestController = null;
+  }
+}
+
 export function initInterestIsland(): void {
+  cleanupInterestIsland();
+  const controller = new AbortController();
+  activeInterestController = controller;
+  const { signal } = controller;
+
   const copyBtn = queryHtml("[data-copy-rss-url]");
 
   if (copyBtn !== null && copyBtn.dataset["wired"] !== "true") {
     copyBtn.dataset["wired"] = "true";
-    copyBtn.addEventListener("click", () => {
-      const target = copyBtn.dataset["copyRssUrl"] ?? "/interest/rss.xml";
-      const fullUrl = new URL(target, window.location.origin).toString();
+    signal.addEventListener(
+      "abort",
+      () => {
+        delete copyBtn.dataset["wired"];
+      },
+      { once: true },
+    );
+    copyBtn.addEventListener(
+      "click",
+      () => {
+        const target = copyBtn.dataset["copyRssUrl"] ?? "/interest/rss.xml";
+        const fullUrl = new URL(target, window.location.origin).toString();
 
-      void navigator.clipboard.writeText(fullUrl).then(
-        () => {
-          const original = copyBtn.textContent ?? "Copy URL";
+        void navigator.clipboard.writeText(fullUrl).then(
+          () => {
+            if (!copyBtn.isConnected || signal.aborted) {
+              return;
+            }
 
-          copyBtn.textContent = "Copied!";
-          window.setTimeout(() => {
-            copyBtn.textContent = original;
-          }, 1800);
-        },
-        (err) => {
-          console.warn("Failed to copy RSS URL", err);
-        },
-      );
-    });
+            const original = copyBtn.textContent ?? "Copy URL";
+
+            copyBtn.textContent = "Copied!";
+
+            const timerId = window.setTimeout(() => {
+              if (copyBtn.isConnected && !signal.aborted) {
+                copyBtn.textContent = original;
+              }
+            }, 1800);
+
+            signal.addEventListener("abort", () => window.clearTimeout(timerId), { once: true });
+          },
+          (err) => {
+            console.warn("Failed to copy RSS URL", err);
+          },
+        );
+      },
+      { signal },
+    );
   }
 
   const root = queryHtml("[data-interest-view]");
@@ -57,6 +91,13 @@ export function initInterestIsland(): void {
   }
 
   root.dataset["wired"] = "true";
+  signal.addEventListener(
+    "abort",
+    () => {
+      delete root.dataset["wired"];
+    },
+    { once: true },
+  );
 
   const buttons = queryAllHtml("[data-interest-filter]", root);
   const searchEl = queryHtml("[data-interest-search]", root);
@@ -99,16 +140,24 @@ export function initInterestIsland(): void {
   };
 
   for (const btn of buttons) {
-    btn.addEventListener("click", () => {
-      activeSource = btn.dataset["interestFilter"] ?? "all";
-      applyFilters();
-    });
+    btn.addEventListener(
+      "click",
+      () => {
+        activeSource = btn.dataset["interestFilter"] ?? "all";
+        applyFilters();
+      },
+      { signal },
+    );
   }
 
   if (searchEl instanceof HTMLInputElement) {
-    searchEl.addEventListener("input", () => {
-      activeQuery = searchEl.value;
-      applyFilters();
-    });
+    searchEl.addEventListener(
+      "input",
+      () => {
+        activeQuery = searchEl.value;
+        applyFilters();
+      },
+      { signal },
+    );
   }
 }

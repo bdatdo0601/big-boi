@@ -155,6 +155,7 @@ func OpenLocalStore(dbPath string) (*LocalStore, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite %s: %w", dbPath, err)
 	}
+	db.SetMaxOpenConns(1)
 	if _, err := db.Exec(localStoreSchemaSQL); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("init local store schema: %w", err)

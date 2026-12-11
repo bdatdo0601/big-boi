@@ -20,25 +20,29 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
 
-      - uses: pnpm/action-setup@v6
+      - uses: typst-community/setup-typst@f5c90506c7ae74fca20e339034af05c52e0eda92 # v3
+        with:
+          typst-version: "0.15.1"
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         with:
           version: 12.28.0
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "26"
           cache: "pnpm"
 
       - name: Configure AWS Credentials via OIDC
-        uses: aws-actions/configure-aws-credentials@v6
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
         with:
           role-to-assume: ${{ secrets.AWS_PUBLISHER_ROLE_ARN }}
           aws-region: us-east-1
@@ -50,14 +54,66 @@ jobs:
           BACKUP_BUCKET="big-private-backup-${{ inputs.stage }}"
           aws s3 cp "s3://${BACKUP_BUCKET}/bootstrap/bigboi.db" /tmp/bigboi.db --region us-east-1
           go run ./cmd/big-boi migrate --from /tmp/bigboi.db --local --data-dir /tmp/bigboi-local
-          go run ./cmd/big-boi build --local --data-dir /tmp/bigboi-local --out /tmp/public-dist
+          go run ./cmd/big-boi build --data-dir /tmp/bigboi-local --out /tmp/public-dist
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            function walk(dir) {
+              for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                const full = path.join(dir, entry.name);
+                if (entry.isDirectory()) {
+                  walk(full);
+                } else if (entry.name.endsWith(".html")) {
+                  const html = fs.readFileSync(full, "utf8");
+                  const next = html
+                    .replaceAll("http://127.0.0.1:7810/api/ping", "https://bigboi.fleet.datbdo.com/api/ping")
+                    .replaceAll("http://127.0.0.1:7810", "https://bigboi.fleet.datbdo.com");
+                  if (next !== html) {
+                    fs.writeFileSync(full, next, "utf8");
+                  }
+                }
+              }
+            }
+            walk("/tmp/public-dist");
+          '
+          if grep -rn "127\.0\.0\.1:7810" /tmp/public-dist --include="*.html"; then
+            echo "Error: found localhost Studio/Ping URL in production HTML output" >&2
+            exit 1
+          fi
 
       - name: Sync to S3 (preserving legacy media) and invalidate CloudFront
         run: |
           BUCKET="big-public-site-${{ inputs.stage }}"
-          aws s3 sync /tmp/public-dist "s3://${BUCKET}" --delete --exclude "images/*"
-          if [ -n "${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }}" ]; then
+          if [ -d /tmp/public-dist/assets ]; then
+            aws s3 sync /tmp/public-dist/assets "s3://${BUCKET}/assets" \
+              --delete \
+              --exclude "legacy/*" \
+              --cache-control "public, max-age=31536000, immutable"
+          fi
+          if [ -d /tmp/public-dist/images ]; then
+            aws s3 sync /tmp/public-dist/images "s3://${BUCKET}/images" \
+              --cache-control "public, max-age=31536000, immutable"
+          fi
+          aws s3 sync /tmp/public-dist "s3://${BUCKET}" \
+            --delete \
+            --exclude "assets/*" \
+            --exclude "images/*" \
+            --cache-control "public, max-age=60"
+
+          if [ "${{ inputs.stage }}" = "prod" ]; then
+            DIST_ID="${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }}"
+          else
+            DIST_ID="${{ secrets.CLOUDFRONT_DISTRIBUTION_ID_STAGING }}"
+          fi
+          if [ -z "${DIST_ID}" ] || [ "${DIST_ID}" = "None" ]; then
+            DIST_ID="$(aws cloudformation describe-stacks \
+              --stack-name "BigBoiPublicStack-${{ inputs.stage }}" \
+              --region us-east-1 \
+              --query "Stacks[0].Outputs[?OutputKey=='DistributionId'].OutputValue | [0]" \
+              --output text 2>/dev/null || true)"
+          fi
+          if [ -n "${DIST_ID}" ] && [ "${DIST_ID}" != "None" ]; then
             aws cloudfront create-invalidation \
-              --distribution-id "${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }}" \
+              --distribution-id "${DIST_ID}" \
               --paths "/*"
           fi

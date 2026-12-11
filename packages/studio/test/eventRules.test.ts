@@ -19,6 +19,7 @@ const SAMPLE_EVENTS: readonly CuratedEvent[] = [
     source: "github",
     repo: "example-user/big-boi",
     title: "feat: mobile responsive rules UI",
+    bullets: undefined,
     tags: [],
     public: true,
     timestamp: "2026-12-10T10:00:00Z",
@@ -30,6 +31,7 @@ const SAMPLE_EVENTS: readonly CuratedEvent[] = [
     source: "github",
     repo: "example-user/fleet",
     title: "chore(deps): bump vitest by dependabot[bot]",
+    bullets: undefined,
     tags: [],
     public: false,
     timestamp: "2026-12-10T11:00:00Z",
@@ -40,6 +42,7 @@ const SAMPLE_EVENTS: readonly CuratedEvent[] = [
     rawType: "bluesky.post",
     source: "bluesky",
     title: "Shipping regex event curation",
+    bullets: undefined,
     tags: [],
     public: false,
     timestamp: "2026-12-10T09:00:00Z",
@@ -86,8 +89,14 @@ describe("Studio eventRules helpers", () => {
 
     expect(mergedMatches).toEqual([true, true, false]);
 
+    const secondEvent = SAMPLE_EVENTS[1];
+
+    if (secondEvent === undefined) {
+      throw new Error("Expected second sample event");
+    }
+
     expect(
-      matchesRuleDraft(SAMPLE_EVENTS[1], {
+      matchesRuleDraft(secondEvent, {
         matchMode: "regex",
         typePattern: ".*",
         source: "",
@@ -163,6 +172,7 @@ describe("Studio eventRules helpers", () => {
         source: "github",
         repo: "example-user/big-boi",
         title: "feat: clean event curator",
+        bullets: undefined,
         tags: [],
         public: true,
         timestamp: "2026-12-10T12:00:00Z",
@@ -174,6 +184,7 @@ describe("Studio eventRules helpers", () => {
         source: "github",
         repo: "example-user/fleet",
         title: "Push 3 commits to main",
+        bullets: undefined,
         tags: [],
         public: false,
         timestamp: "2026-12-10T11:00:00Z",
@@ -185,6 +196,7 @@ describe("Studio eventRules helpers", () => {
         source: "github",
         repo: "example-user/other",
         title: "Push 1 commit to dev",
+        bullets: undefined,
         tags: [],
         public: false,
         timestamp: "2026-12-10T10:00:00Z",
@@ -271,9 +283,13 @@ describe("Studio eventRules helpers", () => {
       computeQuickTypeRulePriority(rulesWithBotAndBroadIgnore, "github.push", "auto_public"),
     ).toBe(90);
 
-    expect(
-      computeQuickTypeRulePriority([rulesWithBotAndBroadIgnore[0]], "bluesky.post", "auto_public"),
-    ).toBe(80);
+    const firstRule = rulesWithBotAndBroadIgnore[0];
+
+    if (firstRule === undefined) {
+      throw new Error("Expected first rule");
+    }
+
+    expect(computeQuickTypeRulePriority([firstRule], "bluesky.post", "auto_public")).toBe(80);
   });
 
   it("skips deterministic quick-type rule ID when the saved rule has extra filters", () => {

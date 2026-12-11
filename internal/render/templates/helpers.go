@@ -476,10 +476,7 @@ var (
 func FormatReadableDate(iso string) string {
 	t, err := time.Parse(time.RFC3339, iso)
 	if err != nil {
-		if len(iso) >= 10 {
-			return iso[:10]
-		}
-		return iso
+		return truncateRunesPrefix(iso, 10)
 	}
 	return t.UTC().Format("2-Jan-2006")
 }
@@ -492,10 +489,18 @@ func FormatEventDate(iso string) string {
 			return t.UTC().Format("Jan 2, 2006 · 15:04 UTC")
 		}
 	}
-	if len(trimmed) >= 10 {
-		return trimmed[:10]
+	return truncateRunesPrefix(trimmed, 10)
+}
+
+func truncateRunesPrefix(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
 	}
-	return trimmed
+	runes := []rune(s)
+	if len(runes) > maxRunes {
+		return string(runes[:maxRunes])
+	}
+	return s
 }
 
 // EventTypeLabel maps an internal event type into a friendly public pill label.
@@ -590,10 +595,7 @@ func ComputeGraphLayout(graph model.DocGraph) ([]GraphNodePos, []GraphEdgePos) {
 			x = cx + r*math.Cos(angle)
 			y = cy + r*math.Sin(angle)
 		}
-		shortTitle := n.Title
-		if len(shortTitle) > 22 {
-			shortTitle = shortTitle[:22]
-		}
+		shortTitle := truncateRunesPrefix(n.Title, 22)
 		gp := GraphNodePos{
 			ID:    n.ID,
 			Slug:  n.Slug,

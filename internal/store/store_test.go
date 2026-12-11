@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/bdatdo0601/big-boi/internal/model"
 )
@@ -250,6 +251,94 @@ func TestRepositoryReverseChronologicalSortingAcrossFormats(t *testing.T) {
 	for i, wantID := range wantEvtOrder {
 		if gotEvents[i].ID != wantID {
 			t.Fatalf("ListEvents[%d].ID = %q, want %q", i, gotEvents[i].ID, wantID)
+		}
+	}
+}
+
+func TestPortfolioArtifactSchemaUTF8SnippetAndGetArtifactByKey(t *testing.T) {
+	ctx := context.Background()
+	st, err := OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := NewRepository(st)
+	if err := SeedLocalStoreIfEmpty(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+
+	// Portfolio schema accepts Artifact with mimeType, filePath, sha256, and gallery.
+	mp, _, err := repo.GetPortfolio(ctx)
+	if err != nil || mp == nil {
+		t.Fatalf("GetPortfolio: %v", err)
+	}
+	mp.Artifacts = append(mp.Artifacts, model.Artifact{
+		ID:         "art-schema-1",
+		AssetKey:   "asset://art-schema-1",
+		Kind:       "image",
+		Title:      "Schema Artifact",
+		MimeType:   "image/png",
+		FilePath:   "/tmp/schema.png",
+		StorageKey: "public/media/gallery/abc.png",
+		SHA256:     "sha256:abc",
+		Visibility: "public",
+		Gallery:    true,
+		CreatedAt:  "2026-12-11T00:00:00Z",
+	})
+	if _, err := repo.SavePortfolio(ctx, *mp); err != nil {
+		t.Fatalf("SavePortfolio with full Artifact fields failed: %v", err)
+	}
+
+	// KnowledgeSearch truncates >180-rune UTF-8 strings without splitting multi-byte runes.
+	longUTF8 := strings.Repeat("🚀", 200)
+	if _, err := repo.UpsertPost(ctx, model.Post{
+		ID:        "post-utf8-1",
+		Slug:      "post-utf8-1",
+		Title:     "Unicode Rocket Test",
+		Kind:      "article",
+		Source:    "studio",
+		Status:    "draft",
+		Summary:   longUTF8,
+		Body:      "Unicode Rocket Test body",
+		UpdatedAt: "2026-12-11T00:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	hits, err := repo.KnowledgeSearch(ctx, "Rocket", 10)
+	if err != nil || len(hits) == 0 {
+		t.Fatalf("KnowledgeSearch failed: hits=%+v err=%v", hits, err)
+	}
+	var foundUTF8 bool
+	for _, h := range hits {
+		if h.EntityID == "post-utf8-1" {
+			foundUTF8 = true
+			if !utf8.ValidString(h.Snippet) {
+				t.Fatalf("snippet contains invalid UTF-8: %q", h.Snippet)
+			}
+			if gotRunes := len([]rune(h.Snippet)); gotRunes != 180 {
+				t.Fatalf("expected 180 runes in truncated snippet, got %d", gotRunes)
+			}
+		}
+	}
+	if !foundUTF8 {
+		t.Fatalf("expected post-utf8-1 in search hits: %+v", hits)
+	}
+
+	// GetArtifactByKey matches normalized asset:// and ID forms.
+	if _, err := repo.SaveArtifact(ctx, model.Artifact{
+		ID:         "resume-rv-99",
+		AssetKey:   "asset://resume-rv-99.pdf",
+		Kind:       "pdf",
+		Title:      "Resume PDF",
+		Visibility: "private",
+		CreatedAt:  "2026-12-11T00:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, lookup := range []string{"resume-rv-99", " asset://resume-rv-99 ", "asset://resume-rv-99.pdf", "resume-rv-99.pdf"} {
+		got, gErr := repo.GetArtifactByKey(ctx, lookup)
+		if gErr != nil || got == nil || got.ID != "resume-rv-99" {
+			t.Fatalf("GetArtifactByKey(%q) = %+v err=%v", lookup, got, gErr)
 		}
 	}
 }

@@ -10,20 +10,65 @@ import {
 const SCROLL_THRESHOLD_PX = 40;
 let headerWired = false;
 
-function getSubdomainLabel(hostname: string): string | null {
+function getSubdomainRootPath(hostname: string): string | null {
   if (hostname === "blogs.datbdo.com") {
-    return "Blogs";
+    return "/blogs";
   }
 
   if (hostname === "docs.datbdo.com") {
-    return "Docs";
+    return "/docs";
   }
 
   if (hostname === "reference.datbdo.com") {
-    return "Reference";
+    return "/reference";
   }
 
   return null;
+}
+
+export function resolveEffectiveNavPath(hostname: string, pathname: string): string {
+  const normalizedHost = hostname.toLowerCase();
+  const subPrefix = getSubdomainRootPath(normalizedHost);
+  const cleanPath = pathname.length === 0 ? "/" : pathname;
+
+  if (subPrefix === null) {
+    return cleanPath;
+  }
+
+  if (cleanPath === "/" || cleanPath === "/index.html") {
+    return subPrefix;
+  }
+
+  if (
+    normalizedHost === "reference.datbdo.com" &&
+    (cleanPath === "/share-target" || cleanPath.startsWith("/share-target/"))
+  ) {
+    return cleanPath;
+  }
+
+  if (cleanPath === subPrefix || cleanPath.startsWith(`${subPrefix}/`)) {
+    return cleanPath;
+  }
+
+  return `${subPrefix}${cleanPath.startsWith("/") ? "" : "/"}${cleanPath}`;
+}
+
+export function isNavTargetActive(hostname: string, pathname: string, target: string): boolean {
+  const normalizedHost = hostname.toLowerCase();
+  const subPrefix = getSubdomainRootPath(normalizedHost);
+  const isHomePage = (pathname === "/" || pathname === "/index.html") && subPrefix === null;
+
+  if (target === "/") {
+    return isHomePage;
+  }
+
+  if (target.length === 0) {
+    return false;
+  }
+
+  const effective = resolveEffectiveNavPath(normalizedHost, pathname);
+
+  return effective === target || effective.startsWith(`${target}/`);
 }
 
 function updateToggleBadges(): void {
@@ -48,8 +93,8 @@ function updateToggleBadges(): void {
 export function syncHeaderForPath(): void {
   const currentPath = window.location.pathname;
   const hostname = window.location.hostname.toLowerCase();
-  const subdomain = getSubdomainLabel(hostname);
-  const isHomePage = (currentPath === "/" || currentPath === "/index.html") && subdomain === null;
+  const subPrefix = getSubdomainRootPath(hostname);
+  const isHomePage = (currentPath === "/" || currentPath === "/index.html") && subPrefix === null;
 
   const fullBar = queryHtml("#site-header-bar");
   const floatingBar = queryHtml("#site-header-floating");
@@ -63,9 +108,7 @@ export function syncHeaderForPath(): void {
 
   for (const link of queryAllHtml("[data-nav-path]")) {
     const target = link.dataset["navPath"] ?? "";
-
-    const active =
-      target === "/" ? isHomePage : currentPath === target || currentPath.startsWith(`${target}/`);
+    const active = isNavTargetActive(hostname, currentPath, target);
 
     if (link.dataset["navVariant"] === "top") {
       link.className = active

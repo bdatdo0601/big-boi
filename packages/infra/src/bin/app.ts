@@ -1,12 +1,17 @@
 import * as cdk from "aws-cdk-lib";
 
-import { InfraStageSchema, resolveInfraConfig } from "../config.js";
+import { InfraStageWithDefaultSchema, resolveInfraConfig } from "../config.js";
 import { BigBoiPublicStack } from "../stacks/big-boi-stack.js";
 
 const app = new cdk.App();
 
-const parsedStage = InfraStageSchema.safeParse(app.node.tryGetContext("stage"));
-const stage = parsedStage.success ? parsedStage.data : "staging";
+const parsedStage = InfraStageWithDefaultSchema.safeParse(app.node.tryGetContext("stage"));
+
+if (!parsedStage.success) {
+  throw new Error(`Invalid CDK context "stage": ${parsedStage.error.message}`);
+}
+
+const stage = parsedStage.data;
 const attachCustomDomains = app.node.tryGetContext("attachCustomDomains") === "true";
 const config = resolveInfraConfig(stage, attachCustomDomains);
 

@@ -97,6 +97,80 @@ export function mediaQueryMatches(query: string): boolean | undefined {
   return window.matchMedia?.(query)?.matches;
 }
 
+export function prefersReducedMotion(): boolean {
+  return mediaQueryMatches("(prefers-reduced-motion: reduce)") === true;
+}
+
+export function safeHref(raw: string): string | null {
+  const trimmed = raw.trim();
+
+  if (trimmed.length === 0) {
+    return null;
+  }
+
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const code = trimmed.charCodeAt(i);
+
+    if (code <= 0x1f || code === 0x7f) {
+      return null;
+    }
+  }
+
+  if (trimmed.startsWith("/")) {
+    if (trimmed.startsWith("//") || trimmed.startsWith("/\\")) {
+      return null;
+    }
+
+    return trimmed;
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.hostname.length > 0 ? trimmed : null;
+    }
+
+    if (parsed.protocol === "mailto:") {
+      return parsed.pathname.length > 0 ? trimmed : null;
+    }
+
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function safeHttpUrl(raw: string): string | null {
+  const candidate = safeHref(raw);
+
+  if (candidate === null || candidate.startsWith("/")) {
+    return null;
+  }
+
+  try {
+    const parsed = new URL(candidate);
+
+    if ((parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.origin !== "null") {
+      return candidate;
+    }
+
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function safeMediaUrl(raw: string): string | null {
+  const candidate = safeHref(raw);
+
+  if (candidate === null || candidate.toLowerCase().startsWith("mailto:")) {
+    return null;
+  }
+
+  return candidate;
+}
+
 export function escapeHtml(text: string): string {
   return text
     .replaceAll("&", "&amp;")

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/bdatdo0601/big-boi/internal/content"
 	"github.com/bdatdo0601/big-boi/internal/model"
@@ -15,6 +16,8 @@ import (
 	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/renderer/html"
+	xhtml "golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 )
 
 var (
@@ -55,42 +58,433 @@ func (r *MarkdownRenderer) RenderHTML(raw string, docs []model.Doc) (string, err
 	return r.RenderHTMLWithAssets(raw, docs, nil)
 }
 
-// RenderHTMLWithAssets transforms Obsidian image embeds, asset:// URLs, and wikilinks into HTML.
+// RenderHTMLWithAssets transforms Obsidian image embeds, asset:// URLs, and wikilinks into HTML
+// while protecting fenced/inline code spans and sanitizing unsafe HTML.
 func (r *MarkdownRenderer) RenderHTMLWithAssets(raw string, docs []model.Doc, assetURLs map[string]string) (string, error) {
 	slugByKey := content.BuildDocLookup(docs)
 
-	expanded := raw
-	if len(assetURLs) > 0 {
-		expanded = obsidianImgEmbedRe.ReplaceAllStringFunc(expanded, func(match string) string {
-			parts := obsidianImgEmbedRe.FindStringSubmatch(match)
-			if len(parts) < 2 {
+	segments := splitMarkdownCodeSegments(raw)
+	var expandedBuf strings.Builder
+	expandedBuf.Grow(len(raw))
+	for _, seg := range segments {
+		if seg.isCode {
+			expandedBuf.WriteString(seg.text)
+			continue
+		}
+		chunk := seg.text
+		if len(assetURLs) > 0 {
+			chunk = obsidianImgEmbedRe.ReplaceAllStringFunc(chunk, func(match string) string {
+				parts := obsidianImgEmbedRe.FindStringSubmatch(match)
+				if len(parts) < 2 {
+					return match
+				}
+				target := strings.TrimSpace(parts[1])
+				alt := filepath.Base(target)
+				if len(parts) > 2 && strings.TrimSpace(parts[2]) != "" {
+					alt = strings.TrimSpace(parts[2])
+				}
+				if resolved := resolveAssetMatch(target, assetURLs); resolved != "" {
+					return "![" + alt + "](" + resolved + ")"
+				}
 				return match
-			}
-			target := strings.TrimSpace(parts[1])
-			alt := filepath.Base(target)
-			if len(parts) > 2 && strings.TrimSpace(parts[2]) != "" {
-				alt = strings.TrimSpace(parts[2])
-			}
-			if resolved := resolveAssetMatch(target, assetURLs); resolved != "" {
-				return "![" + alt + "](" + resolved + ")"
-			}
-			return match
-		})
-		expanded = assetKeyURLRe.ReplaceAllStringFunc(expanded, func(match string) string {
-			if resolved, ok := assetURLs[match]; ok && resolved != "" {
-				return resolved
-			}
-			return match
-		})
+			})
+			chunk = assetKeyURLRe.ReplaceAllStringFunc(chunk, func(match string) string {
+				if resolved, ok := assetURLs[match]; ok && resolved != "" {
+					return resolved
+				}
+				return match
+			})
+		}
+		chunk = replaceWikilinks(chunk, slugByKey)
+		expandedBuf.WriteString(chunk)
 	}
-
-	expanded = replaceWikilinks(expanded, slugByKey)
 
 	var buf bytes.Buffer
-	if err := r.md.Convert([]byte(expanded), &buf); err != nil {
+	if err := r.md.Convert([]byte(expandedBuf.String()), &buf); err != nil {
 		return "", err
 	}
-	return buf.String(), nil
+	return sanitizeRenderedHTML(buf.String())
+}
+
+type mdSegment struct {
+	text   string
+	isCode bool
+}
+
+// splitMarkdownCodeSegments splits raw markdown into protected code segments (fenced code blocks
+// and inline backtick code spans) and expandable non-code segments.
+func splitMarkdownCodeSegments(raw string) []mdSegment {
+	if raw == "" {
+		return nil
+	}
+	var out []mdSegment
+	var nonCode strings.Builder
+	flushNonCode := func() {
+		if nonCode.Len() > 0 {
+			out = append(out, splitInlineCodeSpans(nonCode.String())...)
+			nonCode.Reset()
+		}
+	}
+
+	var (
+		inFence   bool
+		fenceChar byte
+		fenceLen  int
+		fenceBuf  strings.Builder
+	)
+
+	pos := 0
+	for pos < len(raw) {
+		lineEnd := strings.IndexByte(raw[pos:], '\n')
+		var lineWithNL string
+		if lineEnd < 0 {
+			lineWithNL = raw[pos:]
+			pos = len(raw)
+		} else {
+			lineWithNL = raw[pos : pos+lineEnd+1]
+			pos += lineEnd + 1
+		}
+		line := strings.TrimRight(lineWithNL, "\r\n")
+
+		if !inFence {
+			if ch, n, ok := parseOpeningFence(line); ok {
+				flushNonCode()
+				inFence = true
+				fenceChar = ch
+				fenceLen = n
+				fenceBuf.WriteString(lineWithNL)
+				continue
+			}
+			nonCode.WriteString(lineWithNL)
+			continue
+		}
+
+		fenceBuf.WriteString(lineWithNL)
+		if isClosingFence(line, fenceChar, fenceLen) {
+			out = append(out, mdSegment{text: fenceBuf.String(), isCode: true})
+			fenceBuf.Reset()
+			inFence = false
+			fenceChar = 0
+			fenceLen = 0
+		}
+	}
+
+	if inFence && fenceBuf.Len() > 0 {
+		out = append(out, mdSegment{text: fenceBuf.String(), isCode: true})
+	}
+	flushNonCode()
+	return out
+}
+
+func parseOpeningFence(line string) (byte, int, bool) {
+	trimmed := strings.TrimLeft(line, " \t")
+	if len(trimmed) < 3 {
+		return 0, 0, false
+	}
+	ch := trimmed[0]
+	if ch != '`' && ch != '~' {
+		return 0, 0, false
+	}
+	n := 0
+	for n < len(trimmed) && trimmed[n] == ch {
+		n++
+	}
+	if n < 3 {
+		return 0, 0, false
+	}
+	// CommonMark: backtick fence info string cannot contain backticks.
+	if ch == '`' && strings.IndexByte(trimmed[n:], '`') >= 0 {
+		return 0, 0, false
+	}
+	return ch, n, true
+}
+
+func isClosingFence(line string, fenceChar byte, minLen int) bool {
+	trimmed := strings.TrimLeft(line, " \t")
+	if len(trimmed) < minLen || trimmed[0] != fenceChar {
+		return false
+	}
+	n := 0
+	for n < len(trimmed) && trimmed[n] == fenceChar {
+		n++
+	}
+	if n < minLen {
+		return false
+	}
+	return strings.Trim(trimmed[n:], " \t") == ""
+}
+
+func splitInlineCodeSpans(text string) []mdSegment {
+	if text == "" || !strings.ContainsRune(text, '`') {
+		if text == "" {
+			return nil
+		}
+		return []mdSegment{{text: text, isCode: false}}
+	}
+	var out []mdSegment
+	appendNonCode := func(s string) {
+		if s == "" {
+			return
+		}
+		if len(out) > 0 && !out[len(out)-1].isCode {
+			out[len(out)-1].text += s
+			return
+		}
+		out = append(out, mdSegment{text: s, isCode: false})
+	}
+
+	i := 0
+	last := 0
+	for i < len(text) {
+		if text[i] != '`' {
+			i++
+			continue
+		}
+		// Count preceding backslashes; an odd number escapes the opening backtick.
+		bs := 0
+		for j := i - 1; j >= 0 && text[j] == '\\'; j-- {
+			bs++
+		}
+		runEnd := i
+		for runEnd < len(text) && text[runEnd] == '`' {
+			runEnd++
+		}
+		runLen := runEnd - i
+		if bs%2 == 1 {
+			i = runEnd
+			continue
+		}
+		closeEnd, ok := findClosingBacktickRun(text, runEnd, runLen)
+		if !ok {
+			i = runEnd
+			continue
+		}
+		appendNonCode(text[last:i])
+		out = append(out, mdSegment{text: text[i:closeEnd], isCode: true})
+		last = closeEnd
+		i = closeEnd
+	}
+	appendNonCode(text[last:])
+	return out
+}
+
+func findClosingBacktickRun(text string, start, targetLen int) (int, bool) {
+	i := start
+	for i < len(text) {
+		if text[i] == '\n' {
+			// Stop at a blank line (paragraph boundary).
+			j := i + 1
+			for j < len(text) && (text[j] == ' ' || text[j] == '\t' || text[j] == '\r') {
+				j++
+			}
+			if j < len(text) && text[j] == '\n' {
+				return 0, false
+			}
+			i++
+			continue
+		}
+		if text[i] != '`' {
+			i++
+			continue
+		}
+		end := i
+		for end < len(text) && text[end] == '`' {
+			end++
+		}
+		if end-i == targetLen {
+			return end, true
+		}
+		i = end
+	}
+	return 0, false
+}
+
+var blockedHTMLElements = map[string]bool{
+	"script":    true,
+	"style":     true,
+	"iframe":    true,
+	"object":    true,
+	"embed":     true,
+	"form":      true,
+	"input":     true,
+	"textarea":  true,
+	"select":    true,
+	"button":    true,
+	"meta":      true,
+	"link":      true,
+	"base":      true,
+	"svg":       true,
+	"math":      true,
+	"noscript":  true,
+	"template":  true,
+	"applet":    true,
+	"frame":     true,
+	"frameset":  true,
+	"plaintext": true,
+	"xmp":       true,
+}
+
+var urlBearingAttrs = map[string]bool{
+	"href":       true,
+	"src":        true,
+	"xlink:href": true,
+	"action":     true,
+	"poster":     true,
+	"data":       true,
+	"cite":       true,
+	"background": true,
+}
+
+var cssCommentRe = regexp.MustCompile(`(?s)/\*.*?\*/`)
+
+func sanitizeRenderedHTML(rawHTML string) (string, error) {
+	ctxNode := &xhtml.Node{
+		Type:     xhtml.ElementNode,
+		DataAtom: atom.Body,
+		Data:     "body",
+	}
+	nodes, err := xhtml.ParseFragment(strings.NewReader(rawHTML), ctxNode)
+	if err != nil {
+		return "", err
+	}
+	var out bytes.Buffer
+	for _, n := range nodes {
+		if sanitizeHTMLNode(n) {
+			if err := xhtml.Render(&out, n); err != nil {
+				return "", err
+			}
+		}
+	}
+	return out.String(), nil
+}
+
+func sanitizeHTMLNode(n *xhtml.Node) bool {
+	if n == nil {
+		return false
+	}
+	if n.Type == xhtml.ElementNode {
+		tag := strings.ToLower(strings.TrimSpace(n.Data))
+		if blockedHTMLElements[tag] {
+			return false
+		}
+		if len(n.Attr) > 0 {
+			filtered := n.Attr[:0]
+			for _, attr := range n.Attr {
+				key := strings.ToLower(strings.TrimSpace(attr.Key))
+				if strings.HasPrefix(key, "on") || key == "srcdoc" || key == "formaction" {
+					continue
+				}
+				if key == "style" && isUnsafeCSSStyle(attr.Val) {
+					continue
+				}
+				if key == "srcset" && !isSafeSrcSet(attr.Val) {
+					continue
+				}
+				if urlBearingAttrs[key] && !isSafeURLAttr(key, attr.Val) {
+					continue
+				}
+				filtered = append(filtered, attr)
+			}
+			n.Attr = filtered
+		}
+	}
+
+	for child := n.FirstChild; child != nil; {
+		next := child.NextSibling
+		if !sanitizeHTMLNode(child) {
+			n.RemoveChild(child)
+		}
+		child = next
+	}
+	return true
+}
+
+func isUnsafeCSSStyle(val string) bool {
+	cleaned := cssCommentRe.ReplaceAllString(val, "")
+	cleaned = strings.ReplaceAll(cleaned, "\\", "")
+	cleaned = stripControlAndWhitespace(cleaned)
+	lower := strings.ToLower(cleaned)
+	for _, needle := range []string{"expression(", "javascript:", "vbscript:", "behavior:", "-moz-binding", "url("} {
+		if strings.Contains(lower, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func isSafeSrcSet(val string) bool {
+	for _, entry := range strings.Split(val, ",") {
+		fields := strings.Fields(strings.TrimSpace(entry))
+		if len(fields) == 0 {
+			continue
+		}
+		if !isSafeURLAttr("src", fields[0]) {
+			return false
+		}
+	}
+	return true
+}
+
+func isSafeURLAttr(attrName, raw string) bool {
+	normalized := stripControlAndWhitespace(raw)
+	if normalized == "" {
+		return true
+	}
+	lower := strings.ToLower(normalized)
+	colon := strings.IndexByte(lower, ':')
+	if colon < 0 {
+		return true
+	}
+	// A colon after '/', '?', or '#' belongs to path/query/fragment, not a URL scheme.
+	if sep := strings.IndexAny(lower, "/?#"); sep >= 0 && sep < colon {
+		return true
+	}
+	scheme := lower[:colon]
+	switch scheme {
+	case "http", "https", "mailto", "tel":
+		return true
+	case "javascript", "vbscript":
+		return false
+	case "data":
+		if attrName != "src" && attrName != "poster" {
+			return false
+		}
+		for _, safePrefix := range []string{
+			"data:image/png;",
+			"data:image/png,",
+			"data:image/jpeg;",
+			"data:image/jpeg,",
+			"data:image/jpg;",
+			"data:image/jpg,",
+			"data:image/gif;",
+			"data:image/gif,",
+			"data:image/webp;",
+			"data:image/webp,",
+			"data:image/avif;",
+			"data:image/avif,",
+		} {
+			if strings.HasPrefix(lower, safePrefix) {
+				return true
+			}
+		}
+		return false
+	default:
+		return false
+	}
+}
+
+func stripControlAndWhitespace(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		i += size
+		if r <= 0x20 || r == 0x7f {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 func replaceWikilinks(text string, slugByKey map[string]string) string {

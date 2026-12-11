@@ -602,7 +602,11 @@ func (r *Repository) ListArtifacts(ctx context.Context, visibility string) ([]mo
 
 // GetArtifactByKey finds an artifact matching asset://<id> or ID.
 func (r *Repository) GetArtifactByKey(ctx context.Context, assetKey string) (*model.Artifact, error) {
-	trimmed := strings.TrimPrefix(assetKey, "asset://")
+	raw := strings.TrimSpace(assetKey)
+	if raw == "" {
+		return nil, nil
+	}
+	trimmed := strings.TrimPrefix(raw, "asset://")
 	if trimmed != "" {
 		rec, err := r.store.Get(ctx, CollectionArtifacts, trimmed)
 		if err == nil {
@@ -620,8 +624,9 @@ func (r *Repository) GetArtifactByKey(ctx context.Context, assetKey string) (*mo
 	if err != nil {
 		return nil, err
 	}
+	normalizedKey := "asset://" + trimmed
 	for i := range all {
-		if all[i].AssetKey == assetKey || all[i].ID == assetKey {
+		if all[i].AssetKey == raw || all[i].AssetKey == normalizedKey || all[i].ID == raw || all[i].ID == trimmed {
 			return &all[i], nil
 		}
 	}
@@ -968,8 +973,8 @@ func (r *Repository) KnowledgeSearch(ctx context.Context, query string, limit in
 		if snippet == "" {
 			snippet = meta.Body
 		}
-		if len(snippet) > 180 {
-			snippet = snippet[:180]
+		if runes := []rune(snippet); len(runes) > 180 {
+			snippet = string(runes[:180])
 		}
 		hits = append(hits, KnowledgeHit{
 			EntityType: rec.Collection,

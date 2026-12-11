@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -33,6 +34,7 @@ type SessionUser struct {
 	Email string `json:"email,omitempty"`
 	Name  string `json:"name,omitempty"`
 	Exp   int64  `json:"exp"`
+	Nonce string `json:"-"`
 }
 
 // Config configures Pocket ID OIDC and session cookies.
@@ -43,6 +45,8 @@ type Config struct {
 	RedirectURI   string
 	SessionSecret string
 	DevBypassAuth bool
+	AllowedEmails []string
+	AllowedSubs   []string
 	HTTPClient    *http.Client
 }
 
@@ -51,10 +55,19 @@ type TokenVerifier interface {
 	VerifyIDToken(ctx context.Context, rawIDToken string) (SessionUser, error)
 }
 
+// NonceTokenVerifier verifies an OIDC ID token and enforces the expected nonce claim.
+type NonceTokenVerifier interface {
+	TokenVerifier
+	VerifyIDTokenWithNonce(ctx context.Context, rawIDToken, expectedNonce string) (SessionUser, error)
+}
+
 type oidcTokenVerifier struct {
 	issuer   string
 	clientID string
 	client   *http.Client
+
+	mu        sync.Mutex
+	providers map[string]*oidc.Provider
 }
 
 // NewOIDCTokenVerifier creates a remote JWKS verifier backed by Pocket ID discovery.
@@ -63,22 +76,54 @@ func NewOIDCTokenVerifier(issuerURL, clientID string, httpClient *http.Client) T
 		httpClient = &http.Client{Timeout: 10 * time.Second}
 	}
 	return &oidcTokenVerifier{
-		issuer:   strings.TrimRight(strings.TrimSpace(issuerURL), "/"),
-		clientID: strings.TrimSpace(clientID),
-		client:   httpClient,
+		issuer:    strings.TrimRight(strings.TrimSpace(issuerURL), "/"),
+		clientID:  strings.TrimSpace(clientID),
+		client:    httpClient,
+		providers: make(map[string]*oidc.Provider),
 	}
 }
 
-func (v *oidcTokenVerifier) VerifyIDToken(ctx context.Context, rawIDToken string) (SessionUser, error) {
-	ctx = oidc.ClientContext(ctx, v.client)
-	provider, err := oidc.NewProvider(ctx, v.issuer)
-	if err != nil {
-		return SessionUser{}, fmt.Errorf("oidc discovery %s: %w", v.issuer, err)
+func (v *oidcTokenVerifier) getProvider(ctx context.Context) (*oidc.Provider, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.providers == nil {
+		v.providers = make(map[string]*oidc.Provider)
 	}
+	if p, ok := v.providers[v.issuer]; ok && p != nil {
+		return p, nil
+	}
+	p, err := oidc.NewProvider(oidc.ClientContext(ctx, v.client), v.issuer)
+	if err != nil {
+		return nil, fmt.Errorf("oidc discovery %s: %w", v.issuer, err)
+	}
+	v.providers[v.issuer] = p
+	return p, nil
+}
+
+func (v *oidcTokenVerifier) VerifyIDToken(ctx context.Context, rawIDToken string) (SessionUser, error) {
+	return v.verify(ctx, rawIDToken, "", false)
+}
+
+func (v *oidcTokenVerifier) VerifyIDTokenWithNonce(ctx context.Context, rawIDToken, expectedNonce string) (SessionUser, error) {
+	return v.verify(ctx, rawIDToken, expectedNonce, true)
+}
+
+func (v *oidcTokenVerifier) verify(ctx context.Context, rawIDToken, expectedNonce string, checkNonce bool) (SessionUser, error) {
+	provider, err := v.getProvider(ctx)
+	if err != nil {
+		return SessionUser{}, err
+	}
+	verifyCtx := oidc.ClientContext(ctx, v.client)
 	verifier := provider.Verifier(&oidc.Config{ClientID: v.clientID})
-	tok, err := verifier.Verify(ctx, rawIDToken)
+	tok, err := verifier.Verify(verifyCtx, rawIDToken)
 	if err != nil {
 		return SessionUser{}, fmt.Errorf("verify id_token: %w", err)
+	}
+	if checkNonce {
+		if expectedNonce == "" || len(tok.Nonce) != len(expectedNonce) ||
+			subtle.ConstantTimeCompare([]byte(tok.Nonce), []byte(expectedNonce)) != 1 {
+			return SessionUser{}, errors.New("id_token nonce mismatch")
+		}
 	}
 	var claims struct {
 		Sub   string `json:"sub"`
@@ -96,6 +141,7 @@ func (v *oidcTokenVerifier) VerifyIDToken(ctx context.Context, rawIDToken string
 		Email: claims.Email,
 		Name:  claims.Name,
 		Exp:   tok.Expiry.Unix(),
+		Nonce: tok.Nonce,
 	}, nil
 }
 
@@ -128,6 +174,11 @@ func RandomState() (string, error) {
 
 // BuildAuthorizeURL returns the Pocket ID OIDC authorization URL.
 func BuildAuthorizeURL(cfg Config, state, codeChallenge string) (string, error) {
+	return BuildAuthorizeURLWithNonce(cfg, state, codeChallenge, "")
+}
+
+// BuildAuthorizeURLWithNonce returns the Pocket ID OIDC authorization URL including an optional OIDC nonce.
+func BuildAuthorizeURLWithNonce(cfg Config, state, codeChallenge, nonce string) (string, error) {
 	base := strings.TrimRight(strings.TrimSpace(cfg.IssuerURL), "/")
 	u, err := url.Parse(base + "/authorize")
 	if err != nil {
@@ -141,6 +192,9 @@ func BuildAuthorizeURL(cfg Config, state, codeChallenge string) (string, error) 
 	q.Set("state", state)
 	q.Set("code_challenge", codeChallenge)
 	q.Set("code_challenge_method", "S256")
+	if strings.TrimSpace(nonce) != "" {
+		q.Set("nonce", nonce)
+	}
 	u.RawQuery = q.Encode()
 	return u.String(), nil
 }
@@ -234,6 +288,52 @@ func VerifySessionCookie(cookieValue, secret string, nowEpoch int64) (SessionUse
 	return user, true
 }
 
+// IsUserAllowed checks optional BIGBOI_ALLOWED_EMAILS / BIGBOI_ALLOWED_SUBS allowlists.
+// When neither allowlist is configured, all authenticated users are permitted.
+func IsUserAllowed(user SessionUser, cfg Config) bool {
+	var emails []string
+	for _, e := range cfg.AllowedEmails {
+		if t := strings.TrimSpace(e); t != "" {
+			emails = append(emails, t)
+		}
+	}
+	var subs []string
+	for _, s := range cfg.AllowedSubs {
+		if t := strings.TrimSpace(s); t != "" {
+			subs = append(subs, t)
+		}
+	}
+	if len(emails) == 0 && len(subs) == 0 {
+		return true
+	}
+	for _, sub := range subs {
+		if user.Sub != "" && user.Sub == sub {
+			return true
+		}
+	}
+	if user.Email != "" {
+		for _, allowedEmail := range emails {
+			if strings.EqualFold(strings.TrimSpace(user.Email), allowedEmail) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ResolveCookieSessionUser verifies the signed session cookie without honoring DevBypassAuth.
+func ResolveCookieSessionUser(r *http.Request, cfg Config) (SessionUser, bool) {
+	cookie, err := r.Cookie(SessionCookieName)
+	if err != nil {
+		return SessionUser{}, false
+	}
+	user, ok := VerifySessionCookie(cookie.Value, cfg.SessionSecret, time.Now().Unix())
+	if !ok || !IsUserAllowed(user, cfg) {
+		return SessionUser{}, false
+	}
+	return user, true
+}
+
 // ResolveSessionUser returns the authenticated user (or local dev user when DevBypassAuth is enabled).
 func ResolveSessionUser(r *http.Request, cfg Config) (SessionUser, bool) {
 	if cfg.DevBypassAuth {
@@ -244,9 +344,5 @@ func ResolveSessionUser(r *http.Request, cfg Config) (SessionUser, bool) {
 			Exp:   time.Now().Add(24 * time.Hour).Unix(),
 		}, true
 	}
-	cookie, err := r.Cookie(SessionCookieName)
-	if err != nil {
-		return SessionUser{}, false
-	}
-	return VerifySessionCookie(cookie.Value, cfg.SessionSecret, time.Now().Unix())
+	return ResolveCookieSessionUser(r, cfg)
 }

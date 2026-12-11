@@ -462,8 +462,9 @@ func stackKeywords(kws []string) []string {
 }
 
 func companyInitials(company string) string {
-	if len(company) >= 2 {
-		return company[:2]
+	runes := []rune(company)
+	if len(runes) >= 2 {
+		return string(runes[:2])
 	}
 	return company
 }

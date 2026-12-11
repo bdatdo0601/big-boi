@@ -7,7 +7,9 @@ import {
   FolderKey,
   Images,
   Lock,
+  LogOut,
   MessageSquare,
+  RefreshCw,
   Rocket,
   Rss,
   ScrollText,
@@ -28,8 +30,10 @@ import {
   listPublicEventsPreview,
   listReferences,
   listResumes,
+  logout,
   publishSiteNow,
   sendAssistantMessage,
+  setAuthExpiredHandler,
   type AuthMeResponse,
 } from "./api/client.js";
 import {
@@ -58,6 +62,7 @@ import { PortfolioView } from "./components/PortfolioView.js";
 import { ReferencesEventsView } from "./components/ReferencesEventsView.js";
 import { ResumeStudioView } from "./components/ResumeStudioView.js";
 import { VaultSettingsView } from "./components/VaultSettingsView.js";
+import { resolveAllowedParentOrigin } from "./lib/safeUrl.js";
 import {
   buildStudioLoginHref,
   isAssistantEmbedPath,
@@ -126,7 +131,12 @@ export function App() {
   const [publishStatus, setPublishStatus] = useState<PublishStatus | null>(null);
   const [statusBanner, setStatusBanner] = useState<string>("");
   const [statusError, setStatusError] = useState<string>("");
+  const [authError, setAuthError] = useState<string>("");
+  const [loadError, setLoadError] = useState<string>("");
+  const [loggingOut, setLoggingOut] = useState(false);
   const manualPublishingRef = useRef<boolean>(false);
+  const refreshSeqRef = useRef(0);
+  const authExpiredRef = useRef(false);
 
   const [externalEmbedContext, setExternalEmbedContext] = useState<StudioEmbedContext>({
     plugin: "big-boi",
@@ -281,56 +291,113 @@ export function App() {
   }, [isAssistantEmbed]);
 
   const refreshAll = useCallback(async () => {
-    const [
-      nextPosts,
-      nextPortfolio,
-      nextArtifacts,
-      nextResumes,
-      nextRefs,
-      nextEvents,
-      nextCuratedEvents,
-      nextMedia,
-      nextInterest,
-      nextVault,
-    ] = await Promise.all([
-      listPosts(),
-      getPortfolio(),
-      listArtifacts(),
-      listResumes(),
-      listReferences(),
-      listPublicEventsPreview(),
-      listCuratedEvents(),
-      listMediaReviews(),
-      getInterestState(),
-      getVaultConfig().catch(() => null),
-    ]);
+    const seq = ++refreshSeqRef.current;
 
-    setPosts(nextPosts);
-    setPortfolio(nextPortfolio);
-    setArtifacts(nextArtifacts);
-    setResumes(nextResumes);
-    setReferences(nextRefs);
-    setEvents(nextEvents);
-    setCuratedEvents(nextCuratedEvents);
-    setMediaReviews(nextMedia);
-    setInterestState(nextInterest);
+    try {
+      const [
+        nextPosts,
+        nextPortfolio,
+        nextArtifacts,
+        nextResumes,
+        nextRefs,
+        nextEvents,
+        nextCuratedEvents,
+        nextMedia,
+        nextInterest,
+        nextVault,
+      ] = await Promise.all([
+        listPosts(),
+        getPortfolio(),
+        listArtifacts(),
+        listResumes(),
+        listReferences(),
+        listPublicEventsPreview(),
+        listCuratedEvents(),
+        listMediaReviews(),
+        getInterestState(),
+        getVaultConfig().catch((err) => {
+          console.debug("Vault config unavailable", err);
 
-    if (nextVault !== null) {
-      setVaultState(nextVault);
+          return null;
+        }),
+      ]);
+
+      if (seq !== refreshSeqRef.current || authExpiredRef.current) {
+        return;
+      }
+
+      setPosts(nextPosts);
+      setPortfolio(nextPortfolio);
+      setArtifacts(nextArtifacts);
+      setResumes(nextResumes);
+      setReferences(nextRefs);
+      setEvents(nextEvents);
+      setCuratedEvents(nextCuratedEvents);
+      setMediaReviews(nextMedia);
+      setInterestState(nextInterest);
+      setLoadError("");
+
+      if (nextVault !== null) {
+        setVaultState(nextVault);
+      }
+    } catch (error) {
+      if (seq === refreshSeqRef.current && !authExpiredRef.current) {
+        setLoadError(error instanceof Error ? error.message : String(error));
+      }
+
+      throw error;
     }
   }, []);
 
-  useEffect(() => {
-    void getAuthStatus().then((status) => {
+  const loadSession = useCallback(async () => {
+    setAuthChecked(false);
+    setAuthError("");
+    setLoadError("");
+
+    try {
+      const status = await getAuthStatus();
+      authExpiredRef.current = status === null;
       setAuth(status);
       setAuthChecked(true);
 
       if (status !== null) {
-        void refreshAll();
-        void getPublishStatus().then(setPublishStatus);
+        await Promise.all([
+          refreshAll().catch((err) => {
+            console.debug("Initial refreshAll failed", err);
+          }),
+          getPublishStatus()
+            .then(setPublishStatus)
+            .catch((err) => {
+              console.debug("Publish status unavailable", err);
+            }),
+        ]);
       }
-    });
+    } catch (error) {
+      setAuth(null);
+      setAuthChecked(true);
+      setAuthError(error instanceof Error ? error.message : String(error));
+    }
   }, [refreshAll]);
+
+  useEffect(() => {
+    setAuthExpiredHandler(() => {
+      authExpiredRef.current = true;
+      refreshSeqRef.current += 1;
+      setAuth(null);
+      setAuthChecked(true);
+      setSseConnected(false);
+      setLoadError("");
+      setAuthError("");
+    });
+
+    return () => {
+      setAuthExpiredHandler(null);
+    };
+  }, []);
+
+  useEffect(() => {
+    void loadSession();
+  }, [loadSession]);
 
   useEffect(() => {
     if (auth === null) {
@@ -338,6 +405,20 @@ export function App() {
     }
 
     let sseEventsTimer: ReturnType<typeof setTimeout> | null = null;
+    let sseRefreshAllTimer: ReturnType<typeof setTimeout> | null = null;
+
+    function scheduleRefreshAll(): void {
+      if (sseRefreshAllTimer !== null) {
+        clearTimeout(sseRefreshAllTimer);
+      }
+
+      sseRefreshAllTimer = setTimeout(() => {
+        sseRefreshAllTimer = null;
+        void refreshAll().catch((err) => {
+          console.debug("SSE refreshAll failed", err);
+        });
+      }, 200);
+    }
 
     function handleEventsSse(): void {
       if (Date.now() < suppressEventsSseUntilRef.current) {
@@ -350,20 +431,22 @@ export function App() {
 
       sseEventsTimer = setTimeout(() => {
         sseEventsTimer = null;
-        void refreshEventsOnly();
+        void refreshEventsOnly().catch((err) => {
+          console.debug("SSE refreshEventsOnly failed", err);
+        });
       }, 250);
     }
 
     const source = new EventSource("/api/sse");
     source.addEventListener("ready", () => setSseConnected(true));
-    source.addEventListener("post.updated", () => void refreshAll());
-    source.addEventListener("post.deleted", () => void refreshAll());
-    source.addEventListener("doc.updated", () => void refreshAll());
-    source.addEventListener("media.updated", () => void refreshAll());
-    source.addEventListener("obsidian.synced", () => void refreshAll());
-    source.addEventListener("artifact.updated", () => void refreshAll());
-    source.addEventListener("reference.saved", () => void refreshAll());
-    source.addEventListener("portfolio.updated", () => void refreshAll());
+    source.addEventListener("post.updated", scheduleRefreshAll);
+    source.addEventListener("post.deleted", scheduleRefreshAll);
+    source.addEventListener("doc.updated", scheduleRefreshAll);
+    source.addEventListener("media.updated", scheduleRefreshAll);
+    source.addEventListener("obsidian.synced", scheduleRefreshAll);
+    source.addEventListener("artifact.updated", scheduleRefreshAll);
+    source.addEventListener("reference.saved", scheduleRefreshAll);
+    source.addEventListener("portfolio.updated", scheduleRefreshAll);
     source.addEventListener("resume.generated", (event) => {
       try {
         const parsed = z
@@ -377,7 +460,7 @@ export function App() {
         console.debug("Ignored malformed resume.generated SSE payload", err);
       }
 
-      void refreshAll();
+      scheduleRefreshAll();
     });
     source.addEventListener("publish.status", (event) => {
       try {
@@ -408,8 +491,12 @@ export function App() {
       }
     });
     source.addEventListener("site.published", (event) => {
-      void refreshAll();
-      void getPublishStatus().then(setPublishStatus);
+      scheduleRefreshAll();
+      void getPublishStatus()
+        .then(setPublishStatus)
+        .catch((err) => {
+          console.debug("Failed refreshing publish status", err);
+        });
 
       if (!manualPublishingRef.current) {
         try {
@@ -427,7 +514,11 @@ export function App() {
     });
     source.addEventListener("event.projected", handleEventsSse);
     source.addEventListener("event.deleted", handleEventsSse);
-    source.addEventListener("interest.updated", () => void refreshInterestOnly());
+    source.addEventListener("interest.updated", () => {
+      void refreshInterestOnly().catch((err) => {
+        console.debug("SSE refreshInterestOnly failed", err);
+      });
+    });
     source.addEventListener("vault.status", (event) => {
       try {
         const parsed = VaultStatusSchema.safeParse(JSON.parse(event.data));
@@ -456,6 +547,10 @@ export function App() {
         clearTimeout(sseEventsTimer);
       }
 
+      if (sseRefreshAllTimer !== null) {
+        clearTimeout(sseRefreshAllTimer);
+      }
+
       source.close();
     };
   }, [auth, refreshAll, refreshEventsOnly, refreshInterestOnly]);
@@ -466,7 +561,7 @@ export function App() {
     }
 
     const onMessage = (event: MessageEvent): void => {
-      if (!isAllowedEmbedParentOrigin(event.origin)) {
+      if (event.source !== window.parent || !isAllowedEmbedParentOrigin(event.origin)) {
         return;
       }
 
@@ -480,7 +575,14 @@ export function App() {
     window.addEventListener("message", onMessage);
 
     if (window.parent !== window) {
-      window.parent.postMessage({ type: "fleet:embed-ready" }, "*");
+      const targetOrigin = resolveAllowedParentOrigin(
+        document.referrer,
+        isAllowedEmbedParentOrigin,
+      );
+
+      if (targetOrigin !== null) {
+        window.parent.postMessage({ type: "fleet:embed-ready" }, targetOrigin);
+      }
     }
 
     return () => {
@@ -644,6 +746,27 @@ export function App() {
     }
   }
 
+  async function handleLogout() {
+    if (loggingOut) {
+      return;
+    }
+
+    setLoggingOut(true);
+
+    try {
+      await logout();
+      authExpiredRef.current = true;
+      refreshSeqRef.current += 1;
+      setAuth(null);
+      setSseConnected(false);
+      setLoadError("");
+    } catch (error) {
+      setStatusError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setLoggingOut(false);
+    }
+  }
+
   if (!authChecked) {
     return (
       <main className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">
@@ -653,6 +776,26 @@ export function App() {
   }
 
   if (auth === null) {
+    if (authError.length > 0) {
+      return (
+        <main className="flex min-h-screen flex-col items-center justify-center gap-4 p-6">
+          <div className="w-full max-w-md">
+            <AlertBanner variant="danger">
+              <span>Failed to verify Pocket ID session: {authError}</span>
+              <button
+                type="button"
+                onClick={() => void loadSession()}
+                className="btn btn-sm btn-primary"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Retry
+              </button>
+            </AlertBanner>
+          </div>
+        </main>
+      );
+    }
+
     if (isAssistantEmbed) {
       return (
         <main className="flex min-h-screen flex-col items-center justify-center gap-3 bg-background p-6 text-center">
@@ -768,6 +911,15 @@ export function App() {
                   ? "Publish Now"
                   : "Publish Public Site"}
             </button>
+            <button
+              type="button"
+              disabled={loggingOut}
+              onClick={() => void handleLogout()}
+              className="btn btn-sm"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              {loggingOut ? "Signing out..." : "Logout"}
+            </button>
           </div>
         </div>
       </header>
@@ -869,6 +1021,23 @@ export function App() {
       </nav>
 
       <main className="mx-auto max-w-7xl space-y-4 p-4">
+        {loadError.length > 0 && (
+          <AlertBanner variant="danger">
+            <span>Failed to load Studio data: {loadError}</span>
+            <button
+              type="button"
+              onClick={() => {
+                void refreshAll().catch((err) => {
+                  console.debug("Retry refreshAll failed", err);
+                });
+              }}
+              className="btn btn-sm btn-primary"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Retry
+            </button>
+          </AlertBanner>
+        )}
         {statusBanner.length > 0 && <AlertBanner variant="ok">{statusBanner}</AlertBanner>}
         {statusError.length > 0 && <AlertBanner variant="danger">{statusError}</AlertBanner>}
 

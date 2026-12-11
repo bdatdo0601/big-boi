@@ -2,6 +2,8 @@ import { z } from "zod";
 
 export const InfraStageSchema = z.enum(["staging", "prod"]);
 
+export const InfraStageWithDefaultSchema = InfraStageSchema.default("staging");
+
 export type InfraStage = z.infer<typeof InfraStageSchema>;
 
 export interface InfraConfig {
@@ -15,6 +17,10 @@ export interface InfraConfig {
 }
 
 export function resolveInfraConfig(stage: InfraStage, attachCustomDomains: boolean): InfraConfig {
+  if (stage === "staging" && attachCustomDomains) {
+    throw new Error("attachCustomDomains=true is only allowed when stage=prod");
+  }
+
   return {
     stage,
     account: "142037127835",

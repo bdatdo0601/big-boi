@@ -406,7 +406,10 @@ func runServe(args []string) error {
 			RedirectURI:   envOrDefault("POCKET_ID_REDIRECT_URI", "https://bigboi.fleet.datbdo.com/auth/callback"),
 			SessionSecret: sessionSecret,
 			DevBypassAuth: devBypass,
+			AllowedEmails: splitCSVEnv("BIGBOI_ALLOWED_EMAILS"),
+			AllowedSubs:   splitCSVEnv("BIGBOI_ALLOWED_SUBS"),
 		},
+		IngestWebhookSecret: strings.TrimSpace(os.Getenv("BIGBOI_INGEST_WEBHOOK_SECRET")),
 		ObsidianVaultDir:   effVault.VaultDir,
 		ObsidianDraftsDir:  effVault.DraftsDir,
 		ObsidianArchiveDir: effVault.ArchiveDir,
@@ -1032,4 +1035,19 @@ func runInterestPollerLoop(
 			}
 		}
 	}
+}
+
+func splitCSVEnv(key string) []string {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
