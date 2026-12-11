@@ -1,10 +1,10 @@
 import { queryAllHtml, queryHtml } from "./dom.js";
 
 const ACTIVE_PILL_CLASSES =
-  "cursor-pointer rounded-full border border-primary bg-primary px-3 py-1 text-xs font-semibold text-primary-foreground shadow-sm transition-colors";
+  "cursor-pointer rounded-md border border-primary bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground transition-colors";
 
 const INACTIVE_PILL_CLASSES =
-  "cursor-pointer rounded-full border border-border bg-surface px-3 py-1 text-xs font-semibold text-foreground transition-colors hover:border-primary hover:text-primary";
+  "cursor-pointer rounded-md border border-border-subtle bg-transparent px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:border-primary hover:text-foreground";
 
 export function interestCardMatches(
   source: string,
@@ -36,7 +36,7 @@ export function initInterestIsland(): void {
 
       void navigator.clipboard.writeText(fullUrl).then(
         () => {
-          const original = copyBtn.textContent ?? "Copy RSS URL";
+          const original = copyBtn.textContent ?? "Copy URL";
 
           copyBtn.textContent = "Copied!";
           window.setTimeout(() => {
