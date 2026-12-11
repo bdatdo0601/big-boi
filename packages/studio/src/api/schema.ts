@@ -1124,8 +1124,6 @@ export const MergedFeedItemSchema = z.object({
 export type MergedFeedItem = z.infer<typeof MergedFeedItemSchema>;
 
 export const InterestFeedURLsSchema = z.object({
-  privateRss: z.string().min(1),
-  privateJson: z.string().min(1),
   publicRss: z.string().min(1),
   publicJson: z.string().min(1),
   publicPage: z.string().min(1),
@@ -1147,19 +1145,10 @@ export const InterestStateResponseSchema = z.object({
     .array(MergedFeedItemSchema)
     .nullish()
     .transform((val) => val ?? []),
-  tokenConfigured: z.boolean(),
   feedUrls: InterestFeedURLsSchema,
 });
 
 export type InterestStateResponse = z.infer<typeof InterestStateResponseSchema>;
-
-export const InterestTokenRotateResponseSchema = z.object({
-  token: z.string().min(1),
-  rssUrl: z.string().min(1),
-  jsonUrl: z.string().min(1),
-});
-
-export type InterestTokenRotateResponse = z.infer<typeof InterestTokenRotateResponseSchema>;
 
 export const ObsidianSyncConfigSchema = z.object({
   enabled: z.boolean().default(false),

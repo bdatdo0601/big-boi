@@ -1,5 +1,4 @@
 import * as cdk from "aws-cdk-lib";
-import * as origins from "aws-cdk-lib/aws-cloudfront-origins";
 import type { Construct } from "constructs";
 
 import type { InfraConfig } from "../config.js";
@@ -30,9 +29,6 @@ export class BigBoiPublicStack extends cdk.Stack {
       distribution: this.publicSite.distribution,
       eventApi: this.realtimeEvents.eventApi,
     });
-
-    const ingestOrigin = new origins.FunctionUrlOrigin(this.ingestAndBackup.ingestFunctionUrl);
-    this.publicSite.addInterestFeedBehavior(ingestOrigin);
 
     new cdk.CfnOutput(this, "PublicSiteBucketName", {
       value: this.publicSite.siteBucket.bucketName,
@@ -70,16 +66,8 @@ export class BigBoiPublicStack extends cdk.Stack {
       value: this.realtimeEvents.eventApi.realtimeDns,
     });
 
-    new cdk.CfnOutput(this, "IngestFunctionUrl", {
-      value: this.ingestAndBackup.ingestFunctionUrl.url,
-    });
-
     new cdk.CfnOutput(this, "BackupBucketName", {
       value: this.ingestAndBackup.backupBucket.bucketName,
-    });
-
-    new cdk.CfnOutput(this, "InterestFeedTokensParamName", {
-      value: this.ingestAndBackup.interestFeedTokensParameter.parameterName,
     });
 
     new cdk.CfnOutput(this, "LighthousePublisherPolicyArn", {

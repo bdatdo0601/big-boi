@@ -3,35 +3,29 @@ package server
 import (
 	"cmp"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/bdatdo0601/big-boi/internal/auth"
 	"github.com/bdatdo0601/big-boi/internal/interest"
 	"github.com/bdatdo0601/big-boi/internal/model"
 )
 
 type interestFeedURLs struct {
-	PrivateRSS  string `json:"privateRss"`
-	PrivateJSON string `json:"privateJson"`
-	PublicRSS   string `json:"publicRss"`
-	PublicJSON  string `json:"publicJson"`
-	PublicPage  string `json:"publicPage"`
+	PublicRSS  string `json:"publicRss"`
+	PublicJSON string `json:"publicJson"`
+	PublicPage string `json:"publicPage"`
 }
 
 type interestStatePayload struct {
-	Config          model.InterestConfig   `json:"config"`
-	Sources         []model.FeedSource     `json:"sources"`
-	Items           []model.FeedItem       `json:"items"`
-	MergedItems     []model.MergedFeedItem `json:"mergedItems"`
-	TokenConfigured bool                   `json:"tokenConfigured"`
-	FeedURLs        interestFeedURLs       `json:"feedUrls"`
+	Config      model.InterestConfig   `json:"config"`
+	Sources     []model.FeedSource     `json:"sources"`
+	Items       []model.FeedItem       `json:"items"`
+	MergedItems []model.MergedFeedItem `json:"mergedItems"`
+	FeedURLs    interestFeedURLs       `json:"feedUrls"`
 }
 
 func registerInterestRoutes(
@@ -39,7 +33,6 @@ func registerInterestRoutes(
 	cfg Config,
 	broker *SSEBroker,
 	schedulePublish func(string),
-	scheduleInterestSync func(),
 	requireAuth func(http.HandlerFunc) http.HandlerFunc,
 ) {
 	poller := cfg.InterestPoller
@@ -49,10 +42,6 @@ func registerInterestRoutes(
 			HTTPClient: cfg.HTTPClient,
 			HostPace:   time.Second,
 		}
-	}
-	tokenStore := cfg.InterestTokens
-	if tokenStore == nil && strings.TrimSpace(cfg.DataDir) != "" {
-		tokenStore = interest.NewLocalTokenStore(cfg.DataDir)
 	}
 	publicOrigin := strings.TrimRight(cmp.Or(strings.TrimSpace(cfg.PublicSiteOrigin), "https://datbdo.com"), "/")
 
@@ -74,28 +63,19 @@ func registerInterestRoutes(
 		if err != nil {
 			return interestStatePayload{}, err
 		}
-		tokenConfigured := false
-		if tokenStore != nil {
-			if toks, tErr := tokenStore.GetTokens(ctx); tErr == nil && len(toks) > 0 {
-				tokenConfigured = true
-			}
-		}
 		merged := stream.Items
 		if merged == nil {
 			merged = []model.MergedFeedItem{}
 		}
 		return interestStatePayload{
-			Config:          stream.Config,
-			Sources:         sources,
-			Items:           items,
-			MergedItems:     merged,
-			TokenConfigured: tokenConfigured,
+			Config:      stream.Config,
+			Sources:     sources,
+			Items:       items,
+			MergedItems: merged,
 			FeedURLs: interestFeedURLs{
-				PrivateRSS:  publicOrigin + "/api/interest/rss.xml",
-				PrivateJSON: publicOrigin + "/api/interest/feed.json",
-				PublicRSS:   publicOrigin + "/interest/rss.xml",
-				PublicJSON:  publicOrigin + "/interest/feed.json",
-				PublicPage:  publicOrigin + "/interest/",
+				PublicRSS:  publicOrigin + "/interest/rss.xml",
+				PublicJSON: publicOrigin + "/interest/feed.json",
+				PublicPage: publicOrigin + "/interest/",
 			},
 		}, nil
 	}
@@ -129,7 +109,6 @@ func registerInterestRoutes(
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		scheduleInterestSync()
 		if saved.Visibility == "public" || prev.Visibility == "public" {
 			schedulePublish("interest.config")
 		}
@@ -198,7 +177,6 @@ func registerInterestRoutes(
 				saved = *refreshed
 			}
 		}
-		scheduleInterestSync()
 		if interestCfg, cErr := cfg.Repo.GetInterestConfig(r.Context()); cErr == nil && interestCfg.Visibility == "public" {
 			schedulePublish("interest.source_added")
 		}
@@ -258,7 +236,6 @@ func registerInterestRoutes(
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		scheduleInterestSync()
 		if interestCfg, cErr := cfg.Repo.GetInterestConfig(r.Context()); cErr == nil && interestCfg.Visibility == "public" {
 			schedulePublish("interest.source_updated")
 		}
@@ -276,7 +253,6 @@ func registerInterestRoutes(
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		scheduleInterestSync()
 		if interestCfg, cErr := cfg.Repo.GetInterestConfig(r.Context()); cErr == nil && interestCfg.Visibility == "public" {
 			schedulePublish("interest.source_deleted")
 		}
@@ -317,15 +293,6 @@ func registerInterestRoutes(
 			}
 		}
 
-		var syncRes interest.SyncResult
-		if cfg.InterestSyncer != nil {
-			var sErr error
-			syncRes, sErr = cfg.InterestSyncer.SyncNow(r.Context())
-			if sErr != nil {
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": sErr.Error()})
-				return
-			}
-		}
 		if interestCfg, cErr := cfg.Repo.GetInterestConfig(r.Context()); cErr == nil && interestCfg.Visibility == "public" {
 			schedulePublish("interest.refresh")
 		}
@@ -337,7 +304,6 @@ func registerInterestRoutes(
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"poll":  batch,
-			"sync":  syncRes,
 			"state": state,
 		})
 	}))
@@ -375,7 +341,6 @@ func registerInterestRoutes(
 			return
 		}
 		if mutedChanged {
-			scheduleInterestSync()
 			if interestCfg, cErr := cfg.Repo.GetInterestConfig(r.Context()); cErr == nil && interestCfg.Visibility == "public" {
 				schedulePublish("interest.item_muted")
 			}
@@ -383,131 +348,6 @@ func registerInterestRoutes(
 		broadcastUpdated()
 		writeJSON(w, http.StatusOK, map[string]any{"item": saved})
 	}))
-
-	mux.HandleFunc("POST /api/interest/token/rotate", requireAuth(func(w http.ResponseWriter, r *http.Request) {
-		if tokenStore == nil {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "interest token store is not configured"})
-			return
-		}
-		tok, err := tokenStore.RotateToken(r.Context())
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-		if cfg.InterestSyncer != nil {
-			_, _ = cfg.InterestSyncer.SyncNow(r.Context())
-		}
-		broadcastUpdated()
-		q := url.QueryEscape(tok)
-		writeJSON(w, http.StatusOK, map[string]any{
-			"token":   tok,
-			"rssUrl":  publicOrigin + "/api/interest/rss.xml?token=" + q,
-			"jsonUrl": publicOrigin + "/api/interest/feed.json?token=" + q + "&limit=15",
-		})
-	}))
-
-	authorizeFeedRequest := func(r *http.Request) bool {
-		if _, ok := auth.ResolveSessionUser(r, cfg.Auth); ok {
-			return true
-		}
-		if tokenStore == nil {
-			return false
-		}
-		for _, candidate := range extractFeedTokenCandidates(r) {
-			if ok, err := tokenStore.Validate(r.Context(), candidate); err == nil && ok {
-				return true
-			}
-		}
-		return false
-	}
-
-	serveFeed := func(isJSON bool) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			if !authorizeFeedRequest(r) {
-				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Unauthorized"})
-				return
-			}
-			limit := parseQueryLimit(r.URL.Query().Get("limit"))
-			stream, err := interest.BuildMergedStream(r.Context(), cfg.Repo, interest.BuildOptions{
-				ForcePublicOnly: false,
-				FeedBaseURL:     publicOrigin,
-				FleetFetcher:    cfg.FleetEventsFetcher,
-				Now:             time.Now().UTC(),
-			})
-			if err != nil {
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-				return
-			}
-
-			var out []byte
-			var contentType string
-			if isJSON {
-				contentType = "application/feed+json; charset=utf-8"
-				out, err = interest.RenderJSONFeed(stream, publicOrigin+"/api/interest/feed.json", limit)
-			} else {
-				contentType = "application/rss+xml; charset=utf-8"
-				out, err = interest.RenderRSSXML(stream, publicOrigin+"/api/interest/rss.xml", limit)
-			}
-			if err != nil {
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-				return
-			}
-			w.Header().Set("Content-Type", contentType)
-			w.Header().Set("Cache-Control", "private, no-store")
-			w.Header().Set("X-Robots-Tag", "noindex, nofollow")
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(out)
-		}
-	}
-
-	mux.HandleFunc("GET /api/interest/rss.xml", serveFeed(false))
-	mux.HandleFunc("GET /api/interest/rss", serveFeed(false))
-	mux.HandleFunc("GET /api/interest/feed.json", serveFeed(true))
-	mux.HandleFunc("GET /api/interest/json", serveFeed(true))
-}
-
-func extractFeedTokenCandidates(r *http.Request) []string {
-	var out []string
-	if tok := strings.TrimSpace(r.URL.Query().Get("token")); tok != "" {
-		out = append(out, tok)
-	}
-	authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
-	if strings.HasPrefix(authHeader, "Bearer ") {
-		if tok := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer ")); tok != "" {
-			out = append(out, tok)
-		}
-	} else if strings.HasPrefix(authHeader, "Basic ") {
-		encoded := strings.TrimSpace(strings.TrimPrefix(authHeader, "Basic "))
-		if decoded, err := base64.StdEncoding.DecodeString(encoded); err == nil {
-			s := string(decoded)
-			if idx := strings.IndexByte(s, ':'); idx >= 0 {
-				if pass := strings.TrimSpace(s[idx+1:]); pass != "" {
-					out = append(out, pass)
-				}
-				if user := strings.TrimSpace(s[:idx]); user != "" {
-					out = append(out, user)
-				}
-			} else if trimmed := strings.TrimSpace(s); trimmed != "" {
-				out = append(out, trimmed)
-			}
-		}
-	}
-	return out
-}
-
-func parseQueryLimit(raw string) int {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return 0
-	}
-	n, err := strconv.Atoi(trimmed)
-	if err != nil || n < 1 {
-		return 0
-	}
-	if n > 200 {
-		return 200
-	}
-	return n
 }
 
 func normalizeInterestTags(tags []string) []string {

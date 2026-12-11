@@ -23,7 +23,6 @@ import {
   FleetStreamReplaySchema,
   FleetStreamResponseSchema,
   InterestStateResponseSchema,
-  InterestTokenRotateResponseSchema,
   OutboundUpdateResponseSchema,
   VaultConfigResponseSchema,
   VaultStatusSchema,
@@ -47,7 +46,6 @@ import {
   type FleetStreamResponse,
   type InterestConfig,
   type InterestStateResponse,
-  type InterestTokenRotateResponse,
   type MediaReview,
   type ObsidianSyncResult,
   type OutboundEventSpec,
@@ -1104,12 +1102,6 @@ export async function patchFeedItem(id: string, patch: PatchFeedItemInput): Prom
     method: "PATCH",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(patch),
-  });
-}
-
-export async function rotateInterestToken(): Promise<InterestTokenRotateResponse> {
-  return fetchJson("/api/interest/token/rotate", InterestTokenRotateResponseSchema, {
-    method: "POST",
   });
 }
 

@@ -61,45 +61,16 @@ describe("BigBoiPublicStack", () => {
               "s3:PutObjectTagging",
             ]),
           }),
-          Match.objectLike({
-            Sid: "ManageInterestFeedTokens",
-            Action: ["ssm:GetParameter", "ssm:PutParameter"],
-          }),
         ]),
       },
     });
     template.resourceCountIs("AWS::AppSync::Api", 1);
     template.resourceCountIs("AWS::AppSync::ChannelNamespace", 1);
     template.resourceCountIs("AWS::SQS::Queue", 0);
-    // 1 interest-feed Lambda + 1 CDK Custom::S3AutoDeleteObjects handler in staging
-    template.resourceCountIs("AWS::Lambda::Function", 2);
-    template.resourceCountIs("AWS::SSM::Parameter", 1);
-    template.hasOutput("InterestFeedTokensParamName", {
-      Value: {
-        Ref: Match.stringLikeRegexp("IngestAndBackupInterestFeedTokensParameter.*"),
-      },
-    });
-    template.hasResourceProperties("AWS::CloudFront::Distribution", {
-      DistributionConfig: {
-        CacheBehaviors: Match.arrayWith([
-          Match.objectLike({
-            PathPattern: "/api/interest/*",
-          }),
-        ]),
-      },
-    });
-
-    template.hasResourceProperties("AWS::Lambda::Function", {
-      Architectures: ["arm64"],
-      Runtime: "nodejs22.x",
-      MemorySize: 256,
-      Timeout: 15,
-    });
-
-    template.hasResourceProperties("AWS::Logs::LogGroup", {
-      LogGroupName: "/aws/lambda/big-boi-ingest-staging",
-      RetentionInDays: 7,
-    });
+    // Only CDK Custom::S3AutoDeleteObjects handler in staging
+    template.resourceCountIs("AWS::Lambda::Function", 1);
+    template.resourceCountIs("AWS::SSM::Parameter", 0);
+    template.resourceCountIs("AWS::Logs::LogGroup", 0);
 
     template.hasResourceProperties("AWS::AppSync::ChannelNamespace", {
       Name: "public",
@@ -111,7 +82,7 @@ describe("BigBoiPublicStack", () => {
   it("attaches Route 53 records and ACM cert only for site domains when attachCustomDomains=true", () => {
     const template = synthTemplate("prod", true);
 
-    template.resourceCountIs("AWS::Lambda::Function", 1);
+    template.resourceCountIs("AWS::Lambda::Function", 0);
     template.resourceCountIs("AWS::CertificateManager::Certificate", 1);
     template.hasResourceProperties("AWS::CertificateManager::Certificate", {
       DomainName: "datbdo.com",

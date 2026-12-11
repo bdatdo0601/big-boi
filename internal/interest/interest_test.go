@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,9 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/ssm"
-	ssmtypes "github.com/aws/aws-sdk-go-v2/service/ssm/types"
 	"github.com/bdatdo0601/big-boi/internal/model"
 	"github.com/bdatdo0601/big-boi/internal/store"
 )
@@ -376,7 +372,7 @@ func TestBuildMergedStreamAndRenders(t *testing.T) {
 	}
 
 	// Render RSS and JSON Feed with limit=2.
-	rssBytes, err := RenderRSSXML(privStream, "https://datbdo.com/api/interest/rss.xml", 2)
+	rssBytes, err := RenderRSSXML(privStream, "https://datbdo.com/interest/rss.xml", 2)
 	if err != nil {
 		t.Fatalf("render rss: %v", err)
 	}
@@ -394,7 +390,7 @@ func TestBuildMergedStreamAndRenders(t *testing.T) {
 		t.Fatalf("expected 2 RSS items with limit=2, got %d", len(parsedRSS.Channel.Items))
 	}
 
-	jsonBytes, err := RenderJSONFeed(privStream, "https://datbdo.com/api/interest/feed.json", 2)
+	jsonBytes, err := RenderJSONFeed(privStream, "https://datbdo.com/interest/feed.json", 2)
 	if err != nil {
 		t.Fatalf("render json feed: %v", err)
 	}
@@ -417,126 +413,5 @@ func TestBuildMergedStreamAndRenders(t *testing.T) {
 	}
 	if len(pubStream.Items) != 3 {
 		t.Fatalf("expected 3 public items (RSS + pub evt + post), got %d: %+v", len(pubStream.Items), pubStream.Items)
-	}
-}
-
-type fakeSSM struct {
-	mu     sync.Mutex
-	values map[string]string
-}
-
-func (f *fakeSSM) GetParameter(_ context.Context, in *ssm.GetParameterInput, _ ...func(*ssm.Options)) (*ssm.GetParameterOutput, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	val, ok := f.values[aws.ToString(in.Name)]
-	if !ok {
-		return nil, &ssmtypes.ParameterNotFound{Message: aws.String("not found")}
-	}
-	return &ssm.GetParameterOutput{Parameter: &ssmtypes.Parameter{Value: aws.String(val)}}, nil
-}
-
-func (f *fakeSSM) PutParameter(_ context.Context, in *ssm.PutParameterInput, _ ...func(*ssm.Options)) (*ssm.PutParameterOutput, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.values[aws.ToString(in.Name)] = aws.ToString(in.Value)
-	return &ssm.PutParameterOutput{}, nil
-}
-
-type fakeObjectPutter struct {
-	mu      sync.Mutex
-	uploads []string
-	objects map[string][]byte
-}
-
-func (f *fakeObjectPutter) PutObject(_ context.Context, _, key, _, _ string, data []byte) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.uploads = append(f.uploads, key)
-	f.objects[key] = append([]byte{}, data...)
-	return nil
-}
-
-func TestTokensAndSyncDeduplication(t *testing.T) {
-	ctx := context.Background()
-
-	localTok := NewLocalTokenStore(t.TempDir())
-	if toks, err := localTok.GetTokens(ctx); err != nil || len(toks) != 0 {
-		t.Fatalf("expected empty local tokens initially, got %v err=%v", toks, err)
-	}
-	tok, err := localTok.RotateToken(ctx)
-	if err != nil || len(tok) < 32 {
-		t.Fatalf("rotate local token: %v", err)
-	}
-	if ok, _ := localTok.Validate(ctx, tok); !ok {
-		t.Fatal("expected rotated local token to validate")
-	}
-	if ok, _ := localTok.Validate(ctx, "wrong-token"); ok {
-		t.Fatal("expected wrong token to fail validation")
-	}
-
-	ssmClient := &fakeSSM{values: map[string]string{"/big-boi/prod/interest-feed-tokens": "UNCONFIGURED"}}
-	ssmStore := &SSMTokenStore{
-		Client:    ssmClient,
-		ParamName: "/big-boi/prod/interest-feed-tokens",
-	}
-	if toks, err := ssmStore.GetTokens(ctx); err != nil || len(toks) != 0 {
-		t.Fatalf("expected UNCONFIGURED marker to yield empty tokens, got %v err=%v", toks, err)
-	}
-	rotated, err := ssmStore.RotateToken(ctx)
-	if err != nil {
-		t.Fatalf("rotate ssm token: %v", err)
-	}
-	if ok, err := ssmStore.Validate(ctx, rotated); err != nil || !ok {
-		t.Fatalf("expected ssm rotated token to validate, err=%v", err)
-	}
-
-	// Test PrivateFeedSyncer deduping identical content across timestamps.
-	repo := openTestRepo(t)
-	_, _ = repo.UpsertEvent(ctx, model.Event{
-		ID:        "evt-1",
-		Kind:      "code",
-		Source:    "GitHub",
-		Title:     "Merged PR",
-		Public:    true,
-		Timestamp: "2026-12-11T10:00:00Z",
-	})
-	putter := &fakeObjectPutter{objects: make(map[string][]byte)}
-	tick := 0
-	syncer := NewPrivateFeedSyncer(repo, putter, "big-private-backup-prod", nil, "https://datbdo.com")
-	syncer.nowFn = func() time.Time {
-		tick++
-		return time.Date(2026, 12, 11, 12, tick, 0, 0, time.UTC)
-	}
-
-	res1, err := syncer.SyncNow(ctx)
-	if err != nil {
-		t.Fatalf("first sync: %v", err)
-	}
-	if !res1.UploadedRSS || !res1.UploadedJSON || res1.ItemCount != 1 {
-		t.Fatalf("expected initial upload of both feeds, got %+v", res1)
-	}
-	res2, err := syncer.SyncNow(ctx)
-	if err != nil {
-		t.Fatalf("second sync: %v", err)
-	}
-	if res2.UploadedRSS || res2.UploadedJSON {
-		t.Fatalf("expected second sync with identical items to skip uploads, got %+v", res2)
-	}
-	if len(putter.uploads) != 2 {
-		t.Fatalf("expected 2 total puts, got %d (%v)", len(putter.uploads), putter.uploads)
-	}
-
-	// Adding another item should trigger a fresh upload.
-	_, _ = repo.UpsertEvent(ctx, model.Event{
-		ID:        "evt-2",
-		Kind:      "release",
-		Source:    "GitHub",
-		Title:     fmt.Sprintf("Release %d", 2),
-		Public:    true,
-		Timestamp: "2026-12-11T11:00:00Z",
-	})
-	res3, err := syncer.SyncNow(ctx)
-	if err != nil || !res3.UploadedRSS || !res3.UploadedJSON {
-		t.Fatalf("expected third sync after mutation to upload, got res=%+v err=%v", res3, err)
 	}
 }

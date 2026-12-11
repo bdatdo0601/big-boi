@@ -83,14 +83,14 @@ describe("CloudFront subdomain router", () => {
   it("passes through shared static assets and API paths untouched", () => {
     const asset = invokeRouter("reference.datbdo.com", "/assets/logo.webp");
     const image = invokeRouter("blogs.datbdo.com", "/images/main_picture.jpg");
-    const api = invokeRouter("reference.datbdo.com", "/api/ingest/share");
+    const api = invokeRouter("reference.datbdo.com", "/api/health");
     const data = invokeRouter("blogs.datbdo.com", "/data/events/latest.json");
     const resumePdf = invokeRouter("datbdo.com", "/resume.pdf");
     const resumePage = invokeRouter("datbdo.com", "/resume");
 
     expect("uri" in asset && asset.uri).toBe("/assets/logo.webp");
     expect("uri" in image && image.uri).toBe("/images/main_picture.jpg");
-    expect("uri" in api && api.uri).toBe("/api/ingest/share");
+    expect("uri" in api && api.uri).toBe("/api/health");
     expect("uri" in data && data.uri).toBe("/data/events/latest.json");
     expect("uri" in resumePdf && resumePdf.uri).toBe("/resume.pdf");
     expect("uri" in resumePage && resumePage.uri).toBe("/resume/index.html");

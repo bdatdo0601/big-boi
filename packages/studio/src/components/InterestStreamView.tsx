@@ -4,7 +4,6 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
-  KeyRound,
   Plus,
   RefreshCw,
   Rss,
@@ -21,15 +20,9 @@ import {
   patchFeedItem,
   patchFeedSource,
   refreshInterestStream,
-  rotateInterestToken,
   updateInterestConfig,
 } from "../api/client.js";
-import type {
-  InterestConfig,
-  InterestStateResponse,
-  InterestTokenRotateResponse,
-  MergedFeedItem,
-} from "../api/schema.js";
+import type { InterestConfig, InterestStateResponse, MergedFeedItem } from "../api/schema.js";
 import { AlertBanner, Badge } from "./ui.js";
 
 export interface InterestStreamViewProps {
@@ -93,8 +86,6 @@ export function InterestStreamView(props: InterestStreamViewProps) {
 
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [localError, setLocalError] = useState("");
-  const [rotatedToken, setRotatedToken] = useState<InterestTokenRotateResponse | null>(null);
-  const [confirmRotate, setConfirmRotate] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const [draftConfig, setDraftConfig] = useState<InterestConfig | null>(null);
@@ -218,7 +209,7 @@ export function InterestStreamView(props: InterestStreamViewProps) {
       const next = await refreshInterestStream(sourceId);
 
       props.onStateChange(next);
-      props.onToast("Interest stream refreshed and synced.");
+      props.onToast("Interest stream refreshed.");
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : "Failed to refresh interest stream");
     } finally {
@@ -330,24 +321,6 @@ export function InterestStreamView(props: InterestStreamViewProps) {
     }
   }
 
-  async function handleRotateToken(): Promise<void> {
-    setBusyAction("rotate-token");
-    setLocalError("");
-
-    try {
-      const rotated = await rotateInterestToken();
-
-      setRotatedToken(rotated);
-      setConfirmRotate(false);
-      await props.onRefresh();
-      props.onToast("Generated new private feed token and synced S3.");
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : "Failed to rotate interest feed token");
-    } finally {
-      setBusyAction(null);
-    }
-  }
-
   async function handleCopyText(key: string, value: string): Promise<void> {
     try {
       await navigator.clipboard.writeText(value);
@@ -369,17 +342,8 @@ export function InterestStreamView(props: InterestStreamViewProps) {
     );
   }
 
+  const state = props.state;
   const isPublic = draftConfig.visibility === "public";
-
-  const displayRssUrl = isPublic
-    ? props.state.feedUrls.publicRss
-    : (rotatedToken?.rssUrl ?? `${props.state.feedUrls.privateRss}?token=<token>`);
-
-  const displayJsonUrl = isPublic
-    ? props.state.feedUrls.publicJson
-    : (rotatedToken?.jsonUrl ?? `${props.state.feedUrls.privateJson}?token=<token>&limit=15`);
-
-  const canCopyFeedUrl = isPublic || rotatedToken !== null;
 
   return (
     <div className="space-y-4">
@@ -392,8 +356,8 @@ export function InterestStreamView(props: InterestStreamViewProps) {
               <Rss className="h-4 w-4 text-primary" />
               <h2 className="text-sm font-bold text-primary">Interest Visual Reader</h2>
               <Badge variant="info">{String(readerItems.length)}</Badge>
-              <Badge variant={isPublic ? "ok" : "warn"}>
-                {isPublic ? "Public" : "Private (Token-gated)"}
+              <Badge variant={isPublic ? "ok" : "neutral"}>
+                {isPublic ? "Public" : "Studio only"}
               </Badge>
             </div>
             <button
@@ -405,7 +369,7 @@ export function InterestStreamView(props: InterestStreamViewProps) {
               <RefreshCw
                 className={`h-3.5 w-3.5${busyAction === "refresh" ? " animate-spin" : ""}`}
               />
-              <span>{busyAction === "refresh" ? "Refreshing..." : "Refresh & Sync"}</span>
+              <span>{busyAction === "refresh" ? "Refreshing..." : "Refresh"}</span>
             </button>
           </div>
 
@@ -542,9 +506,9 @@ export function InterestStreamView(props: InterestStreamViewProps) {
         <aside className="min-w-0 space-y-4 lg:col-span-4">
           <section className="space-y-3 rounded-lg border border-border bg-card p-4 shadow-md">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-bold text-primary">TRMNL &amp; Tool Connect</h3>
-              <Badge variant={props.state.tokenConfigured ? "ok" : "warn"}>
-                {props.state.tokenConfigured ? "Token active" : "No token"}
+              <h3 className="text-sm font-bold text-primary">Public Feed &amp; TRMNL</h3>
+              <Badge variant={isPublic ? "ok" : "neutral"}>
+                {isPublic ? "Published" : "Studio only"}
               </Badge>
             </div>
 
@@ -568,66 +532,19 @@ export function InterestStreamView(props: InterestStreamViewProps) {
                 }}
                 className="w-full rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground"
               >
-                <option value="private">Private — Token-gated (/api/interest/*)</option>
+                <option value="private">Studio only — Not published publicly</option>
                 <option value="public">Public — Open (/interest/rss.xml &amp; /interest/)</option>
               </select>
             </div>
 
-            {!isPublic && (
-              <div className="space-y-2">
-                {!props.state.tokenConfigured || !confirmRotate ? (
-                  <button
-                    type="button"
-                    disabled={busyAction === "rotate-token"}
-                    onClick={() => {
-                      if (!props.state?.tokenConfigured) {
-                        void handleRotateToken();
-                      } else {
-                        setConfirmRotate(true);
-                      }
-                    }}
-                    className="btn btn-sm btn-primary w-full justify-center"
-                  >
-                    <KeyRound className="h-3.5 w-3.5" />
-                    <span>
-                      {props.state.tokenConfigured ? "Rotate Feed Token" : "Generate Feed Token"}
-                    </span>
-                  </button>
-                ) : (
-                  <div className="space-y-2 rounded border border-border bg-popover/60 p-2.5 text-xs">
-                    <p className="text-muted-foreground">
-                      Rotating invalidates the previous token on TRMNL and other tools.
-                    </p>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        disabled={busyAction === "rotate-token"}
-                        onClick={() => void handleRotateToken()}
-                        className="btn btn-sm btn-primary flex-1 justify-center"
-                      >
-                        Confirm Rotate
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmRotate(false)}
-                        className="btn btn-sm"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div className="space-y-2 text-xs">
-              <div className="space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-foreground">RSS 2.0 URL</span>
-                  {canCopyFeedUrl && (
+            {isPublic ? (
+              <div className="space-y-2 text-xs">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-foreground">Public RSS 2.0 URL</span>
                     <button
                       type="button"
-                      onClick={() => void handleCopyText("rss", displayRssUrl)}
+                      onClick={() => void handleCopyText("rss", state.feedUrls.publicRss)}
                       className="inline-flex items-center gap-1 text-primary hover:underline"
                     >
                       {copiedKey === "rss" ? (
@@ -637,23 +554,21 @@ export function InterestStreamView(props: InterestStreamViewProps) {
                       )}
                       <span>{copiedKey === "rss" ? "Copied" : "Copy"}</span>
                     </button>
-                  )}
+                  </div>
+                  <input
+                    readOnly
+                    value={state.feedUrls.publicRss}
+                    aria-label="Public RSS 2.0 URL"
+                    className="w-full rounded border border-border bg-popover px-2 py-1 font-mono text-[11px] text-popover-foreground"
+                  />
                 </div>
-                <input
-                  readOnly
-                  value={displayRssUrl}
-                  aria-label="RSS feed URL"
-                  className="w-full rounded border border-border bg-popover px-2 py-1 font-mono text-[11px] text-popover-foreground"
-                />
-              </div>
 
-              <div className="space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-foreground">TRMNL JSON Feed URL</span>
-                  {canCopyFeedUrl && (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-foreground">Public JSON Feed URL</span>
                     <button
                       type="button"
-                      onClick={() => void handleCopyText("json", displayJsonUrl)}
+                      onClick={() => void handleCopyText("json", state.feedUrls.publicJson)}
                       className="inline-flex items-center gap-1 text-primary hover:underline"
                     >
                       {copiedKey === "json" ? (
@@ -663,26 +578,26 @@ export function InterestStreamView(props: InterestStreamViewProps) {
                       )}
                       <span>{copiedKey === "json" ? "Copied" : "Copy"}</span>
                     </button>
-                  )}
+                  </div>
+                  <input
+                    readOnly
+                    value={state.feedUrls.publicJson}
+                    aria-label="Public JSON Feed URL"
+                    className="w-full rounded border border-border bg-popover px-2 py-1 font-mono text-[11px] text-popover-foreground"
+                  />
                 </div>
-                <input
-                  readOnly
-                  value={displayJsonUrl}
-                  aria-label="JSON feed URL"
-                  className="w-full rounded border border-border bg-popover px-2 py-1 font-mono text-[11px] text-popover-foreground"
-                />
-              </div>
 
+                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                  For TRMNL Polling, point to the Public JSON Feed URL and read{" "}
+                  <code>items[].title</code>, <code>items[].source</code>, and{" "}
+                  <code>items[].summary</code>.
+                </p>
+              </div>
+            ) : (
               <p className="text-[11px] leading-relaxed text-muted-foreground">
-                For TRMNL Polling, use the JSON Feed URL with <code>?limit=15</code> and read{" "}
-                <code>items[].title</code>, <code>items[].source</code>, and{" "}
-                <code>items[].summary</code>.
-                {!isPublic &&
-                  rotatedToken === null &&
-                  props.state.tokenConfigured &&
-                  " Tokens are write-only; rotate to view and copy a fresh URL."}
+                The Interest Stream stays inside Studio only until visibility is switched to Public.
               </p>
-            </div>
+            )}
           </section>
 
           <section className="space-y-3 rounded-lg border border-border bg-card p-4 shadow-md">
@@ -807,7 +722,7 @@ export function InterestStreamView(props: InterestStreamViewProps) {
                     setDraftConfig({ ...draftConfig, includeFleetBusEvents: e.target.checked })
                   }
                 />
-                <span>All Fleet Bus Events {isPublic ? "(private mode only)" : ""}</span>
+                <span>All Fleet Bus Events {isPublic ? "(Studio-only mode)" : ""}</span>
               </label>
 
               <label className="flex cursor-pointer items-center gap-2">

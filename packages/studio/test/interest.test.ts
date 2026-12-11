@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  InterestStateResponseSchema,
-  InterestTokenRotateResponseSchema,
-} from "../src/api/schema.js";
+import { InterestStateResponseSchema } from "../src/api/schema.js";
 
 describe("Interest stream Studio schemas", () => {
   it("parses interest state with nullish lists defaulting to empty arrays", () => {
@@ -38,10 +35,7 @@ describe("Interest stream Studio schemas", () => {
           publishedAt: "2026-12-11T11:30:00Z",
         },
       ],
-      tokenConfigured: false,
       feedUrls: {
-        privateRss: "https://datbdo.com/api/interest/rss.xml",
-        privateJson: "https://datbdo.com/api/interest/feed.json",
         publicRss: "https://datbdo.com/interest/rss.xml",
         publicJson: "https://datbdo.com/interest/feed.json",
         publicPage: "https://datbdo.com/interest/",
@@ -57,16 +51,5 @@ describe("Interest stream Studio schemas", () => {
     expect(parsed.mergedItems[0]?.tags).toEqual([]);
     expect(parsed.mergedItems[0]?.read).toBe(false);
     expect(parsed.mergedItems[0]?.muted).toBe(false);
-  });
-
-  it("parses rotated TRMNL token response", () => {
-    const rotated = InterestTokenRotateResponseSchema.parse({
-      token: "abc123secret",
-      rssUrl: "https://datbdo.com/api/interest/rss.xml?token=abc123secret",
-      jsonUrl: "https://datbdo.com/api/interest/feed.json?token=abc123secret&limit=15",
-    });
-
-    expect(rotated.token).toBe("abc123secret");
-    expect(rotated.jsonUrl).toContain("limit=15");
   });
 });

@@ -383,24 +383,6 @@ func runServe(args []string) error {
 		}
 	}
 
-	var interestTokens interest.TokenStore
-	if !awsDisabled {
-		paramName := envOrDefault("BIGBOI_INTEREST_FEED_TOKENS_PARAM", "/big-boi/prod/interest-feed-tokens")
-		if ts, tErr := interest.NewSSMTokenStore(ctx, awsRegion, paramName, os.Getenv("BIGBOI_INTEREST_FEED_TOKENS")); tErr == nil {
-			interestTokens = ts
-		} else {
-			log.Printf("interest ssm token store init warning: %v", tErr)
-			interestTokens = interest.NewLocalTokenStore(dataDir)
-		}
-	} else {
-		interestTokens = interest.NewLocalTokenStore(dataDir)
-	}
-
-	backupBucket := envOrDefault("BIGBOI_BACKUP_BUCKET", "big-private-backup-prod")
-	var interestSyncer *interest.PrivateFeedSyncer
-	if putter, ok := s3Sync.(interest.ObjectPutter); ok && putter != nil && backupBucket != "" && backupBucket != "UNCONFIGURED" {
-		interestSyncer = interest.NewPrivateFeedSyncer(repo, putter, backupBucket, fleetEventsFetcher, publicSiteOrigin)
-	}
 	interestPoller := &interest.Poller{
 		Repo:     repo,
 		HostPace: time.Second,
@@ -461,8 +443,6 @@ func runServe(args []string) error {
 		FleetAssistant:     assistantClient,
 		ResumeAgent:        resumeAgent,
 		InterestPoller:     interestPoller,
-		InterestSyncer:     interestSyncer,
-		InterestTokens:     interestTokens,
 		FleetEventsFetcher: fleetEventsFetcher,
 		PublicSiteOrigin:   publicSiteOrigin,
 	})
@@ -474,7 +454,7 @@ func runServe(args []string) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			runInterestPollerLoop(ctx, repo, interestPoller, interestSyncer, sseBroker, autoPub.Schedule)
+			runInterestPollerLoop(ctx, repo, interestPoller, sseBroker, autoPub.Schedule)
 		}()
 	}
 
@@ -996,7 +976,6 @@ func runInterestPollerLoop(
 	ctx context.Context,
 	repo *store.Repository,
 	poller *interest.Poller,
-	syncer *interest.PrivateFeedSyncer,
 	broker *server.SSEBroker,
 	onPublicChange func(reason string),
 ) {
@@ -1019,11 +998,6 @@ func runInterestPollerLoop(
 				log.Printf("interest feed poll warning: %v", err)
 			} else if res.Changed {
 				changed = true
-			}
-		}
-		if syncer != nil {
-			if _, err := syncer.SyncNow(passCtx); err != nil {
-				log.Printf("interest private feed sync warning: %v", err)
 			}
 		}
 		if changed {

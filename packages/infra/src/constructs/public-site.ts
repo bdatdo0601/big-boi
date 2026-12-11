@@ -254,13 +254,4 @@ export class PublicSiteConstruct extends Construct {
       }
     }
   }
-
-  public addInterestFeedBehavior(feedOrigin: cloudfront.IOrigin): void {
-    this.distribution.addBehavior("/api/interest/*", feedOrigin, {
-      allowedMethods: cloudfront.AllowedMethods.ALLOW_GET_HEAD_OPTIONS,
-      viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
-      cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
-      originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
-    });
-  }
 }

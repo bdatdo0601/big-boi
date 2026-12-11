@@ -1,19 +1,11 @@
-import * as path from "node:path";
-import { fileURLToPath } from "node:url";
 import * as cdk from "aws-cdk-lib";
 import type * as appsync from "aws-cdk-lib/aws-appsync";
 import type * as cloudfront from "aws-cdk-lib/aws-cloudfront";
 import * as iam from "aws-cdk-lib/aws-iam";
-import * as lambda from "aws-cdk-lib/aws-lambda";
-import * as nodejs from "aws-cdk-lib/aws-lambda-nodejs";
-import * as logs from "aws-cdk-lib/aws-logs";
 import * as s3 from "aws-cdk-lib/aws-s3";
-import * as ssm from "aws-cdk-lib/aws-ssm";
 import { Construct } from "constructs";
 
 import type { InfraConfig } from "../config.js";
-
-const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
 
 export interface IngestAndBackupConstructProps {
   readonly config: InfraConfig;
@@ -25,9 +17,6 @@ export interface IngestAndBackupConstructProps {
 
 export class IngestAndBackupConstruct extends Construct {
   public readonly backupBucket: s3.Bucket;
-  public readonly interestFeedTokensParameter: ssm.StringParameter;
-  public readonly ingestFunction: nodejs.NodejsFunction;
-  public readonly ingestFunctionUrl: lambda.FunctionUrl;
   public readonly lighthousePublisherPolicy: iam.ManagedPolicy;
 
   constructor(scope: Construct, id: string, props: IngestAndBackupConstructProps) {
@@ -50,51 +39,6 @@ export class IngestAndBackupConstruct extends Construct {
           enabled: true,
         },
       ],
-    });
-
-    this.interestFeedTokensParameter = new ssm.StringParameter(
-      this,
-      "InterestFeedTokensParameter",
-      {
-        parameterName: `/big-boi/${config.stage}/interest-feed-tokens`,
-        stringValue: "UNCONFIGURED",
-        description: "Comma-separated revocable tokens for private Interest RSS/JSON feed access",
-        tier: ssm.ParameterTier.STANDARD,
-      },
-    );
-
-    const ingestLogGroup = new logs.LogGroup(this, "IngestLambdaLogGroup", {
-      logGroupName: `/aws/lambda/big-boi-ingest-${config.stage}`,
-      retention: logs.RetentionDays.ONE_WEEK,
-      removalPolicy: config.stage === "prod" ? cdk.RemovalPolicy.RETAIN : cdk.RemovalPolicy.DESTROY,
-    });
-
-    this.ingestFunction = new nodejs.NodejsFunction(this, "IngestFunction", {
-      functionName: `big-boi-ingest-${config.stage}`,
-      entry: path.join(CURRENT_DIR, "../lambdas/ingest.ts"),
-      handler: "handler",
-      runtime: lambda.Runtime.NODEJS_22_X,
-      architecture: lambda.Architecture.ARM_64,
-      memorySize: 256,
-      timeout: cdk.Duration.seconds(15),
-      logGroup: ingestLogGroup,
-      environment: {
-        BACKUP_BUCKET_NAME: this.backupBucket.bucketName,
-        INTEREST_FEED_TOKENS_PARAM_NAME: this.interestFeedTokensParameter.parameterName,
-      },
-      bundling: {
-        format: nodejs.OutputFormat.ESM,
-        minify: true,
-        sourceMap: true,
-        target: "node22",
-      },
-    });
-
-    this.backupBucket.grantRead(this.ingestFunction, "private-feeds/*");
-    this.interestFeedTokensParameter.grantRead(this.ingestFunction);
-
-    this.ingestFunctionUrl = this.ingestFunction.addFunctionUrl({
-      authType: lambda.FunctionUrlAuthType.NONE,
     });
 
     const stack = cdk.Stack.of(this);
@@ -141,11 +85,6 @@ export class IngestAndBackupConstruct extends Construct {
             "s3:PutObjectTagging",
           ],
           resources: [props.mediaBucket.bucketArn, props.mediaBucket.arnForObjects("*")],
-        }),
-        new iam.PolicyStatement({
-          sid: "ManageInterestFeedTokens",
-          actions: ["ssm:GetParameter", "ssm:PutParameter"],
-          resources: [this.interestFeedTokensParameter.parameterArn],
         }),
       ],
     });

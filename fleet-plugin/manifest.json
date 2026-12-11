@@ -18,8 +18,7 @@
       "BIGBOI_X_REDIRECT_URI": "https://bigboi.fleet.datbdo.com/api/events/x/oauth/callback",
       "FLEET_API_URL": "http://127.0.0.1:7443",
       "FLEET_UI_URL": "https://fleet.datbdo.com",
-      "TYPST_BIN": "${PLUGIN_DIR}/runtime/typst",
-      "BIGBOI_INTEREST_FEED_TOKENS_PARAM": "/big-boi/prod/interest-feed-tokens"
+      "TYPST_BIN": "${PLUGIN_DIR}/runtime/typst"
     }
   },
   "config": {
@@ -162,14 +161,6 @@
         "env": "BIGBOI_APPSYNC_API_KEY",
         "field": "appsync_api_key",
         "provider": "aws_cfn:AppSyncEventsApiKey"
-      },
-      {
-        "env": "BIGBOI_INTEREST_FEED_TOKENS",
-        "field": "interest_feed_tokens",
-        "provider": "aws_ssm:/big-boi/prod/interest-feed-tokens",
-        "required": false,
-        "concealed": true,
-        "description": "Revocable token for private Interest RSS/JSON feed access"
       },
       {
         "env": "POCKET_ID_CLIENT_ID",
