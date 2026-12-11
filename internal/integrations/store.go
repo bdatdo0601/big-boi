@@ -39,6 +39,10 @@ type EnvDefaults struct {
 	GoogleClientID       string
 	GoogleClientSecret   string
 	GoogleRedirectURI    string
+	GoogleMapsAPIKey     string
+	GoogleMapsMCPURL     string
+	GoogleMapsOPRef      string
+	GoogleFlightsMCPBin  string
 	GitHubClientID       string
 	GitHubClientSecret   string
 	GitHubRedirectURI    string

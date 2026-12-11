@@ -54,6 +54,24 @@ func newMCPHTTPHandler(
 	tools []mcpToolDefinition,
 	callFn func(ctx context.Context, name string, args json.RawMessage) (string, bool),
 ) http.Handler {
+	return newDynamicMCPHTTPHandler(
+		serverName,
+		func(context.Context) []mcpToolDefinition { return tools },
+		func(ctx context.Context, name string, args json.RawMessage) (any, *mcpRPCError) {
+			res, isErr := callFn(ctx, name, args)
+			return map[string]any{
+				"content": []map[string]any{{"type": "text", "text": res}},
+				"isError": isErr,
+			}, nil
+		},
+	)
+}
+
+func newDynamicMCPHTTPHandler(
+	serverName string,
+	listFn func(ctx context.Context) []mcpToolDefinition,
+	callFn func(ctx context.Context, name string, args json.RawMessage) (any, *mcpRPCError),
+) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			writeMCPJSON(w, http.StatusOK, map[string]any{
@@ -114,7 +132,7 @@ func newMCPHTTPHandler(
 				JSONRPC: "2.0",
 				ID:      req.ID,
 				Result: map[string]any{
-					"tools": tools,
+					"tools": listFn(r.Context()),
 				},
 			})
 		case "tools/call":
@@ -130,14 +148,19 @@ func newMCPHTTPHandler(
 				})
 				return
 			}
-			res, isErr := callFn(r.Context(), params.Name, params.Arguments)
+			res, rpcErr := callFn(r.Context(), params.Name, params.Arguments)
+			if rpcErr != nil {
+				writeMCPJSON(w, http.StatusOK, mcpRPCResponse{
+					JSONRPC: "2.0",
+					ID:      req.ID,
+					Error:   rpcErr,
+				})
+				return
+			}
 			writeMCPJSON(w, http.StatusOK, mcpRPCResponse{
 				JSONRPC: "2.0",
 				ID:      req.ID,
-				Result: map[string]any{
-					"content": []map[string]any{{"type": "text", "text": res}},
-					"isError": isErr,
-				},
+				Result:  res,
 			})
 		default:
 			writeMCPJSON(w, http.StatusOK, mcpRPCResponse{

@@ -25,6 +25,7 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/content"
 	"github.com/bdatdo0601/big-boi/internal/fleetassistant"
 	"github.com/bdatdo0601/big-boi/internal/ingest"
+	"github.com/bdatdo0601/big-boi/internal/integrations"
 	"github.com/bdatdo0601/big-boi/internal/interest"
 	"github.com/bdatdo0601/big-boi/internal/media"
 	"github.com/bdatdo0601/big-boi/internal/migrate"
@@ -396,6 +397,51 @@ func runServe(args []string) error {
 		ZDR:               true,
 	})
 
+	googleClientID := os.Getenv("BIGBOI_GOOGLE_CLIENT_ID")
+	googleClientSecret := os.Getenv("BIGBOI_GOOGLE_CLIENT_SECRET")
+	googleRedirectURI := envOrDefault("BIGBOI_GOOGLE_REDIRECT_URI", "https://bigboi.fleet.datbdo.com/api/integrations/gsuite/oauth/callback")
+	googleMapsAPIKey := firstNonEmptyEnv("BIGBOI_GOOGLE_MAPS_API_KEY", "GOOGLE_MAPS_API_KEY")
+	googleMapsMCPURL := os.Getenv("BIGBOI_GOOGLE_MAPS_MCP_URL")
+	googleMapsOPRef := resolveGoogleMapsOPRef(*local, os.Getenv("BIGBOI_GOOGLE_MAPS_OP_REF"))
+	googleFlightsMCPBin := firstNonEmptyEnv("BIGBOI_GOOGLE_FLIGHTS_MCP_BIN", "FLI_MCP_BIN")
+	githubClientID := os.Getenv("BIGBOI_GITHUB_CLIENT_ID")
+	githubClientSecret := os.Getenv("BIGBOI_GITHUB_CLIENT_SECRET")
+	githubRedirectURI := envOrDefault("BIGBOI_GITHUB_REDIRECT_URI", "https://bigboi.fleet.datbdo.com/api/integrations/github/oauth/callback")
+	githubToken := os.Getenv("BIGBOI_GITHUB_TOKEN")
+	githubWebhookSecret := os.Getenv("BIGBOI_GITHUB_WEBHOOK_SECRET")
+	githubUsername := os.Getenv("BIGBOI_GITHUB_USERNAME")
+	doorDashToken := os.Getenv("BIGBOI_DOORDASH_TOKEN")
+	doorDashMCPURL := os.Getenv("BIGBOI_DOORDASH_MCP_URL")
+	doorDashCLIBin := firstNonEmptyEnv("BIGBOI_DD_CLI_BIN", "DD_CLI_BIN")
+	doorDashBridgeSocket := firstNonEmptyEnv("BIGBOI_DOORDASH_BRIDGE_SOCKET", "DD_CLI_BRIDGE_SOCKET")
+	doorDashMCPEntry := os.Getenv("BIGBOI_DOORDASH_MCP_ENTRY")
+	doorDashTokenFile := firstNonEmptyEnv("BIGBOI_DOORDASH_TOKEN_FILE", "DD_CLI_TOKEN_FILE")
+
+	integrationsStore := integrations.NewStore(dataDir, sessionSecret, integrations.EnvDefaults{
+		GoogleClientID:       googleClientID,
+		GoogleClientSecret:   googleClientSecret,
+		GoogleRedirectURI:    googleRedirectURI,
+		GoogleMapsAPIKey:     googleMapsAPIKey,
+		GoogleMapsMCPURL:     googleMapsMCPURL,
+		GoogleMapsOPRef:      googleMapsOPRef,
+		GoogleFlightsMCPBin:  googleFlightsMCPBin,
+		GitHubClientID:       githubClientID,
+		GitHubClientSecret:   githubClientSecret,
+		GitHubRedirectURI:    githubRedirectURI,
+		GitHubToken:          githubToken,
+		GitHubWebhookSecret:  githubWebhookSecret,
+		GitHubUsername:       githubUsername,
+		DoorDashToken:        doorDashToken,
+		DoorDashMCPURL:       doorDashMCPURL,
+		DoorDashCLIBin:       doorDashCLIBin,
+		DoorDashBridgeSocket: doorDashBridgeSocket,
+		DoorDashMCPEntry:     doorDashMCPEntry,
+		DoorDashTokenFile:    doorDashTokenFile,
+		FleetAPIURL:          fleetAPIURL,
+	})
+	gsuiteClient := integrations.NewGSuiteClient(integrationsStore, sessionSecret, nil)
+	defer func() { _ = gsuiteClient.Close() }()
+
 	devBypass := *local || os.Getenv("BIGBOI_DEV_BYPASS_AUTH") == "true"
 	handler := server.NewHandler(server.Config{
 		Repo: repo,
@@ -448,22 +494,28 @@ func runServe(args []string) error {
 		InterestPoller:     interestPoller,
 		FleetEventsFetcher:   fleetEventsFetcher,
 		PublicSiteOrigin:     publicSiteOrigin,
-		GoogleClientID:       os.Getenv("BIGBOI_GOOGLE_CLIENT_ID"),
-		GoogleClientSecret:   os.Getenv("BIGBOI_GOOGLE_CLIENT_SECRET"),
-		GoogleRedirectURI:    envOrDefault("BIGBOI_GOOGLE_REDIRECT_URI", "https://bigboi.fleet.datbdo.com/api/integrations/gsuite/oauth/callback"),
-		GitHubClientID:       os.Getenv("BIGBOI_GITHUB_CLIENT_ID"),
-		GitHubClientSecret:   os.Getenv("BIGBOI_GITHUB_CLIENT_SECRET"),
-		GitHubRedirectURI:    envOrDefault("BIGBOI_GITHUB_REDIRECT_URI", "https://bigboi.fleet.datbdo.com/api/integrations/github/oauth/callback"),
-		GitHubToken:          os.Getenv("BIGBOI_GITHUB_TOKEN"),
-		GitHubWebhookSecret:  os.Getenv("BIGBOI_GITHUB_WEBHOOK_SECRET"),
-		GitHubUsername:       os.Getenv("BIGBOI_GITHUB_USERNAME"),
-		DoorDashToken:        os.Getenv("BIGBOI_DOORDASH_TOKEN"),
-		DoorDashMCPURL:       os.Getenv("BIGBOI_DOORDASH_MCP_URL"),
-		DoorDashCLIBin:       firstNonEmptyEnv("BIGBOI_DD_CLI_BIN", "DD_CLI_BIN"),
-		DoorDashBridgeSocket: firstNonEmptyEnv("BIGBOI_DOORDASH_BRIDGE_SOCKET", "DD_CLI_BRIDGE_SOCKET"),
-		DoorDashMCPEntry:     os.Getenv("BIGBOI_DOORDASH_MCP_ENTRY"),
-		DoorDashTokenFile:    firstNonEmptyEnv("BIGBOI_DOORDASH_TOKEN_FILE", "DD_CLI_TOKEN_FILE"),
+		GoogleClientID:       googleClientID,
+		GoogleClientSecret:   googleClientSecret,
+		GoogleRedirectURI:    googleRedirectURI,
+		GoogleMapsAPIKey:     googleMapsAPIKey,
+		GoogleMapsMCPURL:     googleMapsMCPURL,
+		GoogleMapsOPRef:      googleMapsOPRef,
+		GoogleFlightsMCPBin:  googleFlightsMCPBin,
+		GitHubClientID:       githubClientID,
+		GitHubClientSecret:   githubClientSecret,
+		GitHubRedirectURI:    githubRedirectURI,
+		GitHubToken:          githubToken,
+		GitHubWebhookSecret:  githubWebhookSecret,
+		GitHubUsername:       githubUsername,
+		DoorDashToken:        doorDashToken,
+		DoorDashMCPURL:       doorDashMCPURL,
+		DoorDashCLIBin:       doorDashCLIBin,
+		DoorDashBridgeSocket: doorDashBridgeSocket,
+		DoorDashMCPEntry:     doorDashMCPEntry,
+		DoorDashTokenFile:    doorDashTokenFile,
 		FleetAPIURL:          fleetAPIURL,
+		IntegrationsStore:    integrationsStore,
+		GSuiteClient:         gsuiteClient,
 	})
 
 	var wg sync.WaitGroup
@@ -1066,4 +1118,18 @@ func splitCSVEnv(key string) []string {
 		}
 	}
 	return out
+}
+
+func resolveGoogleMapsOPRef(local bool, explicit string) string {
+	trimmed := strings.TrimSpace(explicit)
+	if strings.EqualFold(trimmed, "none") || strings.EqualFold(trimmed, "disabled") {
+		return ""
+	}
+	if trimmed != "" {
+		return trimmed
+	}
+	if local {
+		return ""
+	}
+	return "op://FleetAgent/GoogleMaps/credential"
 }

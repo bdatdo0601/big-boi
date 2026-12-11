@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -42,6 +44,7 @@ func TestIntegrationRoutesMCPWebhookPullAndStudioCRUD(t *testing.T) {
 		GitHubToken:         "ghp_default",
 		GitHubWebhookSecret: "wh_secret_123",
 		GitHubUsername:      "bdatdo0601",
+		GoogleFlightsMCPBin: "none",
 	})
 
 	h := NewHandler(Config{
@@ -151,10 +154,11 @@ func TestIntegrationRoutesMCPWebhookPullAndStudioCRUD(t *testing.T) {
 		return `{"access_token":"dd_tok_srv","expires_at":"2026-12-14T00:00:00Z"}`, "", nil
 	}
 	intStore2 := integrations.NewStore(t.TempDir(), "s", integrations.EnvDefaults{
-		GitHubClientID:     "gh-cid",
-		GitHubClientSecret: "gh-csec",
-		GitHubRedirectURI:  "https://bigboi.fleet.datbdo.com/api/integrations/github/oauth/callback",
-		DoorDashCLIBin:     "/bin/sh",
+		GitHubClientID:      "gh-cid",
+		GitHubClientSecret:  "gh-csec",
+		GitHubRedirectURI:   "https://bigboi.fleet.datbdo.com/api/integrations/github/oauth/callback",
+		DoorDashCLIBin:      "/bin/sh",
+		GoogleFlightsMCPBin: "none",
 	})
 	ddClient2 := integrations.NewDoorDashClient(intStore2, nil)
 	ddClient2.ExecFn = ddClient.ExecFn
@@ -184,5 +188,96 @@ func TestIntegrationRoutesMCPWebhookPullAndStudioCRUD(t *testing.T) {
 	h2.ServeHTTP(ddFinishRec, newLocalJSONPost("/api/integrations/doordash/auth/finish", `{"accountId":"personal","label":"Personal DD","callbackUrl":"http://127.0.0.1:9999/cb?code=1"}`))
 	if ddFinishRec.Code != http.StatusOK || strings.Contains(ddFinishRec.Body.String(), "dd_tok_srv") || !strings.Contains(ddFinishRec.Body.String(), `"hasToken":true`) {
 		t.Fatalf("POST doordash auth finish unexpected: %d %s", ddFinishRec.Code, ddFinishRec.Body.String())
+	}
+}
+
+func TestGSuiteIntegrationsRouteWithMapsAndFlights(t *testing.T) {
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+
+	tmp := t.TempDir()
+	fakeFli := filepath.Join(tmp, "fli-mcp")
+	script := `#!/bin/sh
+while IFS= read -r line; do
+  case "$line" in
+    *'"method":"initialize"'*)
+      id=$(printf '%s\n' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{}}}}\n' "$id"
+      ;;
+    *'"method":"tools/list"'*)
+      id=$(printf '%s\n' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"search_flights","description":"Search flights","inputSchema":{"type":"object"}}]}}\n' "$id"
+      ;;
+  esac
+done
+`
+	if err := os.WriteFile(fakeFli, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	mapsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.Header().Set("Content-Type", "application/json")
+		switch req.Method {
+		case "initialize":
+			w.Header().Set("Mcp-Session-Id", "srv-sess")
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":` + string(req.ID) + `,"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{}}}}`))
+		case "notifications/initialized":
+			w.WriteHeader(http.StatusAccepted)
+		case "tools/list":
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":` + string(req.ID) + `,"result":{"tools":[{"name":"search_places","description":"Search places","inputSchema":{"type":"object"}}]}}`))
+		}
+	}))
+	defer mapsSrv.Close()
+
+	intStore := integrations.NewStore(tmp, "s", integrations.EnvDefaults{
+		GoogleMapsAPIKey:    "maps-test-key",
+		GoogleMapsMCPURL:    mapsSrv.URL,
+		GoogleFlightsMCPBin: fakeFli,
+	})
+	gsClient := integrations.NewGSuiteClient(intStore, "s", mapsSrv.Client())
+	defer func() { _ = gsClient.Close() }()
+
+	h := NewHandler(Config{
+		Repo: repo,
+		Auth: auth.Config{
+			SessionSecret: "s",
+			DevBypassAuth: true,
+		},
+		IntegrationsStore: intStore,
+		GSuiteClient:      gsClient,
+	})
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/integrations", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/integrations status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var listResp struct {
+		Providers []IntegrationProviderSummary `json:"providers"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(listResp.Providers) == 0 || listResp.Providers[0].ID != "gsuite" || listResp.Providers[0].GoogleExtras == nil {
+		t.Fatalf("expected gsuite provider with googleExtras, got %+v", listResp.Providers)
+	}
+	extras := listResp.Providers[0].GoogleExtras
+	if !extras.MapsConfigured || extras.MapsKeySource != "env" || !extras.FlightsFound {
+		t.Fatalf("unexpected googleExtras: %+v", extras)
+	}
+
+	mcpRec := httptest.NewRecorder()
+	h.ServeHTTP(mcpRec, newLocalJSONPost("/mcp/gsuite", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	if mcpRec.Code != http.StatusOK || !strings.Contains(mcpRec.Body.String(), "search_places") || !strings.Contains(mcpRec.Body.String(), "search_flights") {
+		t.Fatalf("expected proxied maps and flights tools in /mcp/gsuite, got %d %s", mcpRec.Code, mcpRec.Body.String())
 	}
 }
