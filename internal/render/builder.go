@@ -28,7 +28,7 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/store"
 )
 
-const templateEpochVersion = "v2.go.6"
+const templateEpochVersion = "v2.go.7"
 
 // BuildVersion is optionally stamped at build time via -ldflags
 // "-X github.com/bdatdo0601/big-boi/internal/render.BuildVersion=<tag>".
@@ -550,10 +550,6 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 	}
 	if err := renderTemplRoute("hall-of-media/index.html", []any{publicMedia, siteCfg},
 		templates.MediaPage(renderedMedia, siteCfg)); err != nil {
-		return report, err
-	}
-	if err := renderTemplRoute("portfolio/index.html", []any{publicPortfolio, siteCfg},
-		templates.PortfolioPage(publicPortfolio, siteCfg)); err != nil {
 		return report, err
 	}
 	if err := renderTemplRoute("resume/index.html", []any{resumeDoc, hasResumePDF, siteCfg},

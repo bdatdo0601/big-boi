@@ -740,7 +740,7 @@ func TestBuilderTranscodesPublicHEICGalleryAndPortfolioArtifacts(t *testing.T) {
 		t.Fatalf("expected transcoded JPEG at %s: err=%v len=%d", expectedRel, err, len(outAsset))
 	}
 
-	for _, relPath := range []string{"index.html", "data/gallery.json", "portfolio/index.html"} {
+	for _, relPath := range []string{"index.html", "data/gallery.json"} {
 		raw, rErr := os.ReadFile(filepath.Join(outDir, filepath.FromSlash(relPath)))
 		if rErr != nil {
 			t.Fatalf("read %s: %v", relPath, rErr)
@@ -752,6 +752,16 @@ func TestBuilderTranscodesPublicHEICGalleryAndPortfolioArtifacts(t *testing.T) {
 		if strings.Contains(text, ".heic") {
 			t.Fatalf("unexpected raw .heic URL in %s: %s", relPath, text)
 		}
+	}
+	portfolioJSON, rErr := os.ReadFile(filepath.Join(outDir, "data/portfolio.json"))
+	if rErr != nil {
+		t.Fatalf("read data/portfolio.json: %v", rErr)
+	}
+	if !strings.Contains(string(portfolioJSON), expectedURL) || strings.Contains(string(portfolioJSON), `"/media/gallery/old.heic"`) {
+		t.Fatalf("unexpected artifacts in data/portfolio.json: %s", string(portfolioJSON))
+	}
+	if _, err := os.Stat(filepath.Join(outDir, "portfolio", "index.html")); !os.IsNotExist(err) {
+		t.Fatalf("expected portfolio/index.html not to be emitted, err=%v", err)
 	}
 
 	// Second build should use cached HEIC conversion and be an incremental no-op.

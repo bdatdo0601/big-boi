@@ -14,7 +14,6 @@ var PASSTHROUGH_PREFIXES = [
 ];
 
 var APEX_ONLY_PREFIXES = [
-  "/portfolio",
   "/resume",
   "/faq",
   "/events",

@@ -61,7 +61,6 @@ var PrimaryNav = []NavItem{
 var NerdNav = []NavItem{
 	{Label: "Documentations", Path: "/docs"},
 	{Label: "Change Logs", Path: "/changelogs"},
-	{Label: "Portfolio", Path: "/portfolio"},
 }
 
 // RenderedPost pairs a published post with pre-rendered HTML and metadata.

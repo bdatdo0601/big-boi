@@ -639,3 +639,72 @@ func TestSocialReactionsLinkCardsAndQuotesRendering(t *testing.T) {
 		}
 	}
 }
+
+func TestPortfolioRouteRemovedAndRenderedOnHomePage(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	if err := store.SeedLocalStoreIfEmpty(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+
+	mp, _, err := repo.GetPortfolio(ctx)
+	if err != nil || mp == nil {
+		t.Fatalf("GetPortfolio: %v", err)
+	}
+	mp.Basic.Name = "Sample User"
+	mp.Basic.Email = "user@example.com"
+	mp.Artifacts = append(mp.Artifacts, model.Artifact{
+		ID:         "art-public-1",
+		AssetKey:   "asset://art-public-1",
+		Kind:       "image",
+		Title:      "System Architecture",
+		Caption:    "High-level pipeline overview",
+		URL:        "/media/uploads/arch-diagram.png",
+		Visibility: "public",
+		Gallery:    false,
+		CreatedAt:  "2026-12-10T10:00:00Z",
+	})
+	if _, err := repo.SavePortfolio(ctx, *mp); err != nil {
+		t.Fatal(err)
+	}
+
+	outDir := filepath.Join(t.TempDir(), "out")
+	if _, err := NewBuilder(repo).Build(ctx, BuildOptions{
+		OutDir:   outDir,
+		CacheDir: filepath.Join(t.TempDir(), "cache"),
+	}); err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+
+	if _, err := os.Stat(filepath.Join(outDir, "portfolio", "index.html")); !os.IsNotExist(err) {
+		t.Fatalf("expected portfolio/index.html to be removed, got err=%v", err)
+	}
+
+	homeBytes, err := os.ReadFile(filepath.Join(outDir, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	homeHTML := string(homeBytes)
+	if strings.Contains(homeHTML, `href="/portfolio"`) {
+		t.Fatalf("index.html must not link to removed /portfolio route")
+	}
+	for _, want := range []string{
+		"data-public-artifacts",
+		"Public Artifacts",
+		"/media/uploads/arch-diagram.png",
+		"System Architecture",
+		"High-level pipeline overview",
+		"Experiences",
+		"Projects",
+		"Competencies",
+	} {
+		if !strings.Contains(homeHTML, want) {
+			t.Fatalf("index.html missing %q", want)
+		}
+	}
+}

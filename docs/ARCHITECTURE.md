@@ -31,7 +31,7 @@ Big Boi v2 splits responsibilities strictly between a **Private Realm** (running
 │                                                                         │
 │  CloudFront (OAC + ACM TLS + viewer-request subdomain CF Function)      │
 │   ├── /*              -> S3: big-public-site-<stage>                    │
-│   │                      (Landing, Portfolio, Resume + /resume.pdf,     │
+│   │                      (Landing, Resume + /resume.pdf,                │
 │   │                       Blogs + Giscus + Pagefind + RSS,              │
 │   │                       Docs & Changelogs + Graph View,               │
 │   │                       /data/events/*.json, /data/references.json)   │
