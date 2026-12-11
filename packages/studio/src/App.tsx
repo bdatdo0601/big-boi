@@ -4,6 +4,7 @@ import {
   Briefcase,
   FileText,
   Film,
+  FolderKey,
   Images,
   Lock,
   MessageSquare,
@@ -19,6 +20,7 @@ import {
   getInterestState,
   getPortfolio,
   getPublishStatus,
+  getVaultConfig,
   listArtifacts,
   listCuratedEvents,
   listMediaReviews,
@@ -32,6 +34,7 @@ import {
 } from "./api/client.js";
 import {
   PublishStatusSchema,
+  VaultStatusSchema,
   type Artifact,
   type CuratedEvent,
   type InterestStateResponse,
@@ -42,6 +45,7 @@ import {
   type PublishStatus,
   type Reference,
   type ResumeVersion,
+  type VaultConfigResponse,
 } from "./api/schema.js";
 import { AssistantPanel, type StudioEmbedContext } from "./components/AssistantPanel.js";
 import { BlogEditorView } from "./components/BlogEditorView.js";
@@ -53,6 +57,7 @@ import { MediaView } from "./components/MediaView.js";
 import { PortfolioView } from "./components/PortfolioView.js";
 import { ReferencesEventsView } from "./components/ReferencesEventsView.js";
 import { ResumeStudioView } from "./components/ResumeStudioView.js";
+import { VaultSettingsView } from "./components/VaultSettingsView.js";
 
 type StudioTab =
   | "posts"
@@ -62,7 +67,8 @@ type StudioTab =
   | "resumes"
   | "references"
   | "events"
-  | "interest";
+  | "interest"
+  | "vault";
 
 const EmbedContextEventSchema = z.object({
   type: z.literal("fleet:embed-context"),
@@ -148,6 +154,7 @@ export function App() {
   const [curatedEvents, setCuratedEvents] = useState<CuratedEvent[]>([]);
   const [mediaReviews, setMediaReviews] = useState<MediaReview[]>([]);
   const [interestState, setInterestState] = useState<InterestStateResponse | null>(null);
+  const [vaultState, setVaultState] = useState<VaultConfigResponse | null>(null);
   const suppressEventsSseUntilRef = useRef<number>(0);
 
   const applyCuratedEventsUpdate = useCallback((nextCurated: CuratedEvent[]) => {
@@ -198,6 +205,16 @@ export function App() {
     setInterestState(nextInterest);
   }, []);
 
+  const refreshVaultOnly = useCallback(async () => {
+    try {
+      const nextVault = await getVaultConfig();
+
+      setVaultState(nextVault);
+    } catch (err) {
+      console.debug("Vault config unavailable", err);
+    }
+  }, []);
+
   const refreshAll = useCallback(async () => {
     const [
       nextPosts,
@@ -209,6 +226,7 @@ export function App() {
       nextCuratedEvents,
       nextMedia,
       nextInterest,
+      nextVault,
     ] = await Promise.all([
       listPosts(),
       getPortfolio(),
@@ -219,6 +237,7 @@ export function App() {
       listCuratedEvents(),
       listMediaReviews(),
       getInterestState(),
+      getVaultConfig().catch(() => null),
     ]);
 
     setPosts(nextPosts);
@@ -230,6 +249,10 @@ export function App() {
     setCuratedEvents(nextCuratedEvents);
     setMediaReviews(nextMedia);
     setInterestState(nextInterest);
+
+    if (nextVault !== null) {
+      setVaultState(nextVault);
+    }
   }, []);
 
   useEffect(() => {
@@ -340,6 +363,27 @@ export function App() {
     source.addEventListener("event.projected", handleEventsSse);
     source.addEventListener("event.deleted", handleEventsSse);
     source.addEventListener("interest.updated", () => void refreshInterestOnly());
+    source.addEventListener("vault.status", (event) => {
+      try {
+        const parsed = VaultStatusSchema.safeParse(JSON.parse(event.data));
+
+        if (parsed.success) {
+          setVaultState((prev) =>
+            prev !== null
+              ? {
+                  ...prev,
+                  effective: parsed.data.effective,
+                  source: parsed.data.source,
+                  configSource: parsed.data.configSource,
+                  status: parsed.data,
+                }
+              : null,
+          );
+        }
+      } catch (err) {
+        console.debug("Ignored malformed vault.status SSE payload", err);
+      }
+    });
     source.onerror = () => setSseConnected(false);
 
     return () => {
@@ -449,6 +493,19 @@ export function App() {
       };
     }
 
+    if (activeTab === "vault") {
+      return {
+        plugin: "big-boi",
+        view: "studio_vault",
+        title: "Personal Vault",
+        url: origin,
+        summary:
+          vaultState !== null
+            ? `${vaultState.status.enabled ? "enabled" : "disabled"}, ${String(vaultState.status.index.fileCount)} notes indexed`
+            : "Personal vault settings",
+      };
+    }
+
     return {
       plugin: "big-boi",
       view: "studio_references",
@@ -468,6 +525,7 @@ export function App() {
     references.length,
     events.length,
     curatedEvents.length,
+    vaultState,
   ]);
 
   const handleAskResumeAssistant = useCallback(
@@ -702,6 +760,19 @@ export function App() {
               <Badge variant="info">{String(interestState.mergedItems.length)}</Badge>
             )}
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("vault")}
+            className={tabBtnCls(activeTab === "vault")}
+          >
+            <FolderKey className="h-3.5 w-3.5" />
+            Vault
+            {vaultState !== null && (
+              <Badge variant={vaultState.status.enabled ? "ok" : "neutral"}>
+                {vaultState.status.enabled ? "on" : "off"}
+              </Badge>
+            )}
+          </button>
         </div>
       </nav>
 
@@ -756,6 +827,14 @@ export function App() {
             state={interestState}
             onStateChange={setInterestState}
             onRefresh={refreshInterestOnly}
+            onToast={setStatusBanner}
+          />
+        )}
+        {activeTab === "vault" && (
+          <VaultSettingsView
+            state={vaultState}
+            onStateChange={setVaultState}
+            onRefresh={refreshVaultOnly}
             onToast={setStatusBanner}
           />
         )}

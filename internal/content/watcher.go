@@ -23,12 +23,13 @@ type VaultChangeSet struct {
 	Media       bool
 	Docs        bool
 	Attachments bool
+	VaultFiles  bool
 	Full        bool
 }
 
 // IsEmpty reports whether no vault section flags are set.
 func (c VaultChangeSet) IsEmpty() bool {
-	return !c.Drafts && !c.Media && !c.Docs && !c.Attachments && !c.Full
+	return !c.Drafts && !c.Media && !c.Docs && !c.Attachments && !c.VaultFiles && !c.Full
 }
 
 // Merge combines another VaultChangeSet into c.
@@ -37,6 +38,7 @@ func (c *VaultChangeSet) Merge(other VaultChangeSet) {
 	c.Media = c.Media || other.Media
 	c.Docs = c.Docs || other.Docs
 	c.Attachments = c.Attachments || other.Attachments
+	c.VaultFiles = c.VaultFiles || other.VaultFiles
 	c.Full = c.Full || other.Full
 }
 
@@ -208,6 +210,7 @@ func (w *VaultWatcher) Run(ctx context.Context) error {
 				Media:       w.mediaDir != "",
 				Docs:        w.docsDir != "",
 				Attachments: w.attachmentsDir != "" || w.vaultRootDir != "" || w.draftsDir != "" || w.docsDir != "",
+				VaultFiles:  w.vaultRootDir != "",
 				Full:        true,
 			})
 		}
@@ -270,10 +273,16 @@ func (w *VaultWatcher) handleEvent(ev fsnotify.Event) (VaultChangeSet, bool) {
 			matchedAny = true
 		}
 	}
-	if w.vaultRootDir != "" && filepath.Dir(evPath) == w.vaultRootDir {
-		if !isHiddenDotName(filepath.Base(evPath)) && !isTempVaultFile(evPath) && !isDir && isAttachmentExt(filepath.Ext(evPath)) {
-			changes.Attachments = true
-			matchedAny = true
+	if w.vaultRootDir != "" && (evPath == w.vaultRootDir || IsPathWithin(evPath, w.vaultRootDir)) {
+		if !isIgnoredVaultRelPath(w.vaultRootDir, evPath) {
+			if isDir || isVaultMarkdownEntry(evPath, ev.Op) {
+				changes.VaultFiles = true
+				matchedAny = true
+			}
+			if filepath.Dir(evPath) == w.vaultRootDir && !isDir && isAttachmentExt(filepath.Ext(evPath)) {
+				changes.Attachments = true
+				matchedAny = true
+			}
 		}
 	}
 	return changes, matchedAny
@@ -283,8 +292,13 @@ func (w *VaultWatcher) shouldWatchCreatedDir(dirPath string) bool {
 	if isHiddenDotName(filepath.Base(dirPath)) {
 		return false
 	}
-	if w.vaultRootDir != "" && (dirPath == w.vaultRootDir || IsPathWithin(w.vaultRootDir, dirPath)) {
-		return true
+	if w.vaultRootDir != "" {
+		if dirPath == w.vaultRootDir || IsPathWithin(w.vaultRootDir, dirPath) {
+			return true
+		}
+		if IsPathWithin(dirPath, w.vaultRootDir) && !isIgnoredVaultRelPath(w.vaultRootDir, dirPath) {
+			return true
+		}
 	}
 	for _, root := range w.configuredRoots() {
 		if dirPath == root || IsPathWithin(dirPath, root) || IsPathWithin(root, dirPath) {
@@ -306,7 +320,7 @@ func (w *VaultWatcher) registerRoots() {
 	}
 	if w.vaultRootDir != "" {
 		if info, err := os.Stat(w.vaultRootDir); err == nil && info.IsDir() {
-			w.addWatch(w.vaultRootDir)
+			w.addWatchTree(w.vaultRootDir)
 		} else if ancestor := nearestExistingDir(w.vaultRootDir); ancestor != "" {
 			w.addWatch(ancestor)
 		}
@@ -424,6 +438,18 @@ func isAttachmentEntry(path string, op fsnotify.Op) bool {
 		return true
 	}
 	return ext == "" && op&(fsnotify.Remove|fsnotify.Rename) != 0
+}
+
+func isVaultMarkdownEntry(path string, op fsnotify.Op) bool {
+	ext := strings.ToLower(filepath.Ext(path))
+	switch ext {
+	case ".md", ".mdx":
+		return true
+	case "":
+		return op&(fsnotify.Remove|fsnotify.Rename) != 0
+	default:
+		return false
+	}
 }
 
 func isRelevantVaultEntry(path string, op fsnotify.Op) bool {

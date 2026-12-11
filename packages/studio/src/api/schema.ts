@@ -1157,3 +1157,93 @@ export const InterestTokenRotateResponseSchema = z.object({
 });
 
 export type InterestTokenRotateResponse = z.infer<typeof InterestTokenRotateResponseSchema>;
+
+export const ObsidianSyncConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  obBin: z.string().optional(),
+});
+
+export type ObsidianSyncConfig = z.infer<typeof ObsidianSyncConfigSchema>;
+
+export const VaultConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  path: z.string().default(""),
+  draftsSubpath: z.string().default("Drafts"),
+  archiveSubpath: z.string().default("Archive"),
+  mediaSubpath: z.string().default("Media"),
+  docsSubpath: z.string().default("Docs"),
+  readOnly: z.boolean().default(false),
+  autoWriteDirs: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? []),
+  obsidianSync: ObsidianSyncConfigSchema.optional().default({ enabled: false }),
+});
+
+export type VaultConfig = z.infer<typeof VaultConfigSchema>;
+
+export const EffectiveVaultConfigSchema = z.object({
+  enabled: z.boolean(),
+  source: z.string(),
+  vaultDir: z.string().default(""),
+  draftsDir: z.string().default(""),
+  archiveDir: z.string().default(""),
+  mediaDir: z.string().default(""),
+  docsDir: z.string().default(""),
+  readOnly: z.boolean(),
+  autoWriteDirs: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? []),
+  obsidianSync: ObsidianSyncConfigSchema.optional().default({ enabled: false }),
+});
+
+export type EffectiveVaultConfig = z.infer<typeof EffectiveVaultConfigSchema>;
+
+export const VaultIndexStatsSchema = z.object({
+  fileCount: z.number().int().min(0),
+  chunkCount: z.number().int().min(0),
+  lastIndexedAt: z.string().optional(),
+});
+
+export type VaultIndexStats = z.infer<typeof VaultIndexStatsSchema>;
+
+export const VaultSyncStatusSchema = z.object({
+  enabled: z.boolean(),
+  running: z.boolean(),
+  obBin: z.string().optional(),
+  obFound: z.boolean(),
+  hasDotObsidian: z.boolean(),
+  legacyLaunchAgentDetected: z.boolean(),
+  lastError: z.string().optional(),
+  restartCount: z.number().int().min(0),
+  lastStartedAt: z.string().optional(),
+  recentLogs: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? []),
+});
+
+export type VaultSyncStatus = z.infer<typeof VaultSyncStatusSchema>;
+
+export const VaultStatusSchema = z.object({
+  enabled: z.boolean(),
+  source: z.string(),
+  configSource: z.string(),
+  effective: EffectiveVaultConfigSchema,
+  index: VaultIndexStatsSchema,
+  sync: VaultSyncStatusSchema,
+  lastError: z.string().optional(),
+});
+
+export type VaultStatus = z.infer<typeof VaultStatusSchema>;
+
+export const VaultConfigResponseSchema = z.object({
+  config: VaultConfigSchema,
+  effective: EffectiveVaultConfigSchema,
+  source: z.string(),
+  configSource: z.string(),
+  status: VaultStatusSchema,
+});
+
+export type VaultConfigResponse = z.infer<typeof VaultConfigResponseSchema>;

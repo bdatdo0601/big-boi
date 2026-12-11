@@ -1,0 +1,406 @@
+import { FolderKey, RefreshCw, RotateCw, Save } from "lucide-react";
+import { useEffect, useState } from "react";
+
+import { restartVaultSync, resyncVault, updateVaultConfig } from "../api/client.js";
+import type { VaultConfig, VaultConfigResponse, VaultStatus } from "../api/schema.js";
+import { AlertBanner, Badge } from "./ui.js";
+
+export interface VaultSettingsViewProps {
+  readonly state: VaultConfigResponse | null;
+  readonly onStateChange: (next: VaultConfigResponse) => void;
+  readonly onRefresh: () => Promise<void>;
+  readonly onToast: (message: string) => void;
+}
+
+function parseAutoWriteDirs(raw: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+
+  for (const part of raw.split(/[\n,]/)) {
+    const trimmed = part.trim().replace(/^\/+|\/+$/g, "");
+
+    if (trimmed.length === 0 || trimmed === "." || seen.has(trimmed)) {
+      continue;
+    }
+
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+
+  return out;
+}
+
+export function VaultSettingsView(props: VaultSettingsViewProps) {
+  const [draft, setDraft] = useState<VaultConfig | null>(null);
+  const [autoWriteText, setAutoWriteText] = useState("");
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [localError, setLocalError] = useState("");
+
+  useEffect(() => {
+    if (props.state === null) {
+      return;
+    }
+
+    setDraft(props.state.config);
+    setAutoWriteText(props.state.config.autoWriteDirs.join("\n"));
+  }, [props.state]);
+
+  async function handleSave(): Promise<void> {
+    if (draft === null) {
+      return;
+    }
+
+    setBusyAction("save");
+    setLocalError("");
+
+    try {
+      const payload: VaultConfig = {
+        ...draft,
+        path: draft.path.trim(),
+        draftsSubpath: draft.draftsSubpath.trim(),
+        archiveSubpath: draft.archiveSubpath.trim(),
+        mediaSubpath: draft.mediaSubpath.trim(),
+        docsSubpath: draft.docsSubpath.trim(),
+        autoWriteDirs: parseAutoWriteDirs(autoWriteText),
+        obsidianSync: {
+          enabled: draft.obsidianSync.enabled,
+          obBin: (draft.obsidianSync.obBin ?? "").trim() || undefined,
+        },
+      };
+
+      const next = await updateVaultConfig(payload);
+
+      props.onStateChange(next);
+      props.onToast("Personal vault configuration saved.");
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to save vault configuration");
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleResync(): Promise<void> {
+    setBusyAction("resync");
+    setLocalError("");
+
+    try {
+      const nextStatus: VaultStatus = await resyncVault();
+
+      if (props.state !== null) {
+        props.onStateChange({
+          ...props.state,
+          effective: nextStatus.effective,
+          source: nextStatus.source,
+          status: nextStatus,
+        });
+      }
+
+      props.onToast("Vault content sync and FTS5 index rebuild completed.");
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to resync vault");
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleRestartSync(): Promise<void> {
+    setBusyAction("restart-sync");
+    setLocalError("");
+
+    try {
+      const nextStatus: VaultStatus = await restartVaultSync();
+
+      if (props.state !== null) {
+        props.onStateChange({
+          ...props.state,
+          effective: nextStatus.effective,
+          source: nextStatus.source,
+          status: nextStatus,
+        });
+      }
+
+      props.onToast("Restarted Obsidian Sync supervisor.");
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to restart Obsidian Sync");
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  const status = props.state?.status ?? null;
+  const effective = status?.effective ?? props.state?.effective ?? null;
+
+  return (
+    <div className="space-y-4">
+      {localError.length > 0 && <AlertBanner variant="danger">{localError}</AlertBanner>}
+
+      {status?.sync.legacyLaunchAgentDetected && (
+        <AlertBanner variant="warn">
+          Legacy Fleet LaunchAgent{" "}
+          <code>io.github.bdatdo0601.fleet.obsidian-sync.personal.plist</code> is still loaded. Run{" "}
+          <code>fleet assistant sync-uninstall --name personal</code> to prevent duplicate{" "}
+          <code>ob sync</code> processes.
+        </AlertBanner>
+      )}
+
+      {status?.lastError !== undefined && status.lastError.length > 0 && (
+        <AlertBanner variant="warn">Vault reload warning: {status.lastError}</AlertBanner>
+      )}
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <section className="card space-y-4 p-4 lg:col-span-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+            <div className="flex items-center gap-2">
+              <FolderKey className="h-4 w-4 text-accent-text" />
+              <h2 className="text-sm font-semibold text-foreground">
+                Personal Obsidian Vault Configuration
+              </h2>
+            </div>
+            <div className="flex items-center gap-2">
+              <Badge variant={status?.enabled ? "ok" : "neutral"}>
+                {status?.enabled ? "Enabled" : "Disabled"}
+              </Badge>
+              {props.state !== null && (
+                <Badge variant="info">
+                  Source: {status?.source ?? props.state.source} ({props.state.configSource})
+                </Badge>
+              )}
+            </div>
+          </div>
+
+          {draft === null ? (
+            <p className="text-xs text-muted-foreground">Loading personal vault configuration...</p>
+          ) : (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center gap-6">
+                <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
+                  <input
+                    type="checkbox"
+                    checked={draft.enabled}
+                    onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
+                  />
+                  Enable Personal Vault Ownership
+                </label>
+
+                <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
+                  <input
+                    type="checkbox"
+                    checked={draft.readOnly}
+                    onChange={(e) => setDraft({ ...draft, readOnly: e.target.checked })}
+                  />
+                  Read-Only Mode (block all MCP writes/deletes)
+                </label>
+              </div>
+
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-muted-foreground">Vault Path</span>
+                <input
+                  type="text"
+                  className="input w-full font-mono text-xs"
+                  placeholder="~/Obsidian/Personal"
+                  value={draft.path}
+                  onChange={(e) => setDraft({ ...draft, path: e.target.value })}
+                />
+              </label>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium text-muted-foreground">Drafts Subpath</span>
+                  <input
+                    type="text"
+                    className="input w-full font-mono text-xs"
+                    placeholder="Drafts"
+                    value={draft.draftsSubpath}
+                    onChange={(e) => setDraft({ ...draft, draftsSubpath: e.target.value })}
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium text-muted-foreground">Archive Subpath</span>
+                  <input
+                    type="text"
+                    className="input w-full font-mono text-xs"
+                    placeholder="Archive (empty deletes draft on publish)"
+                    value={draft.archiveSubpath}
+                    onChange={(e) => setDraft({ ...draft, archiveSubpath: e.target.value })}
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium text-muted-foreground">Media Subpath</span>
+                  <input
+                    type="text"
+                    className="input w-full font-mono text-xs"
+                    placeholder="Media"
+                    value={draft.mediaSubpath}
+                    onChange={(e) => setDraft({ ...draft, mediaSubpath: e.target.value })}
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium text-muted-foreground">Docs Subpath</span>
+                  <input
+                    type="text"
+                    className="input w-full font-mono text-xs"
+                    placeholder="Docs"
+                    value={draft.docsSubpath}
+                    onChange={(e) => setDraft({ ...draft, docsSubpath: e.target.value })}
+                  />
+                </label>
+              </div>
+
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-muted-foreground">
+                  Auto-Write Directories (one per line or comma-separated; leave empty to require
+                  interactive approval everywhere)
+                </span>
+                <textarea
+                  rows={3}
+                  className="input w-full font-mono text-xs"
+                  placeholder="Inbox"
+                  value={autoWriteText}
+                  onChange={(e) => setAutoWriteText(e.target.value)}
+                />
+              </label>
+
+              <div className="space-y-3 rounded-lg border border-border bg-surface-alt/40 p-3">
+                <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
+                  <input
+                    type="checkbox"
+                    checked={draft.obsidianSync.enabled}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        obsidianSync: { ...draft.obsidianSync, enabled: e.target.checked },
+                      })
+                    }
+                  />
+                  Supervise Headless Obsidian Sync (<code>ob sync --continuous</code>)
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium text-muted-foreground">
+                    Optional <code>ob</code> Binary Override
+                  </span>
+                  <input
+                    type="text"
+                    className="input w-full font-mono text-xs"
+                    placeholder="/opt/homebrew/bin/ob (auto-detected when empty)"
+                    value={draft.obsidianSync.obBin ?? ""}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        obsidianSync: { ...draft.obsidianSync, obBin: e.target.value },
+                      })
+                    }
+                  />
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={busyAction !== null}
+                  onClick={() => void handleSave()}
+                  className="btn btn-primary btn-sm"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  {busyAction === "save" ? "Saving..." : "Save Configuration"}
+                </button>
+                <button
+                  type="button"
+                  disabled={busyAction !== null}
+                  onClick={() => void props.onRefresh()}
+                  className="btn btn-sm"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Refresh
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+
+        <section className="card space-y-4 p-4">
+          <div className="border-b border-border pb-3">
+            <h2 className="text-sm font-semibold text-foreground">Runtime Status</h2>
+          </div>
+
+          {status === null ? (
+            <p className="text-xs text-muted-foreground">Status unavailable.</p>
+          ) : (
+            <div className="space-y-3 text-xs">
+              <div className="space-y-1">
+                <div className="font-medium text-muted-foreground">FTS5 Search Index</div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="info">{String(status.index.fileCount)} notes</Badge>
+                  <Badge variant="neutral">{String(status.index.chunkCount)} chunks</Badge>
+                </div>
+                {status.index.lastIndexedAt !== undefined && (
+                  <div className="font-mono text-[11px] text-muted-foreground">
+                    Last indexed: {status.index.lastIndexedAt}
+                  </div>
+                )}
+              </div>
+
+              {effective !== null && effective.vaultDir.length > 0 && (
+                <div className="space-y-1">
+                  <div className="font-medium text-muted-foreground">Effective Vault Root</div>
+                  <div className="break-all font-mono text-[11px] text-foreground">
+                    {effective.vaultDir}
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-1.5 border-t border-border pt-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-muted-foreground">Obsidian Sync</span>
+                  <Badge
+                    variant={status.sync.running ? "ok" : status.sync.enabled ? "warn" : "neutral"}
+                  >
+                    {status.sync.running ? "Running" : status.sync.enabled ? "Not Running" : "Off"}
+                  </Badge>
+                </div>
+                <div className="space-y-0.5 text-[11px] text-muted-foreground">
+                  <div>ob CLI: {status.sync.obFound ? status.sync.obBin : "missing"}</div>
+                  <div>.obsidian dir: {status.sync.hasDotObsidian ? "present" : "missing"}</div>
+                  <div>Restarts: {String(status.sync.restartCount)}</div>
+                  {status.sync.lastError !== undefined && status.sync.lastError.length > 0 && (
+                    <div className="text-danger">{status.sync.lastError}</div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={busyAction !== null || !status.enabled}
+                  onClick={() => void handleResync()}
+                  className="btn btn-sm"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  {busyAction === "resync" ? "Syncing..." : "Resync Vault & Index"}
+                </button>
+                <button
+                  type="button"
+                  disabled={busyAction !== null || !status.sync.enabled}
+                  onClick={() => void handleRestartSync()}
+                  className="btn btn-sm"
+                >
+                  <RotateCw className="h-3.5 w-3.5" />
+                  {busyAction === "restart-sync" ? "Restarting..." : "Restart Sync"}
+                </button>
+              </div>
+
+              {status.sync.recentLogs.length > 0 && (
+                <div className="space-y-1 border-t border-border pt-3">
+                  <div className="font-medium text-muted-foreground">Recent Sync Logs</div>
+                  <pre className="max-h-48 overflow-auto rounded bg-muted p-2 font-mono text-[10px] leading-relaxed text-foreground">
+                    {status.sync.recentLogs.join("\n")}
+                  </pre>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}

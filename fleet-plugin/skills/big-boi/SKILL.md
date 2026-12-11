@@ -40,3 +40,6 @@ Use `mcp__big-boi__bigboi_*` tools when Dat asks to save reading material, searc
   1. Call `mcp__big-boi__bigboi_list_events({ publicOnly: false })` to inspect events waiting in `private_review` vs already public events.
   2. Call `mcp__big-boi__bigboi_curate_event({ id, action })` with `"promote"` (publishes live via AppSync), `"demote"`, or `"delete"`. Never promote events from private repositories without explicit confirmation.
   3. Inspect or manage deterministic rules (`auto_public`, `private_review`, `ignore`) using `mcp__big-boi__bigboi_list_event_rules`, `mcp__big-boi__bigboi_upsert_event_rule`, and `mcp__big-boi__bigboi_delete_event_rule`.
+- **"Search, read, list, or edit notes in Dat's personal Obsidian vault"**:
+  1. Use `mcp__big-boi__bigboi_vault_search({ query, limit })`, `mcp__big-boi__bigboi_vault_list({ prefix, limit })`, and `mcp__big-boi__bigboi_vault_read({ path })` for read-only exploration of the personal vault.
+  2. Use `mcp__big-boi__bigboi_vault_write({ path, content })`, `mcp__big-boi__bigboi_vault_append({ path, content })`, and `mcp__big-boi__bigboi_vault_delete({ path })` for vault edits; writes inside configured `autoWriteDirs` (default `["Inbox"]`) run directly unless `readOnly` is enabled, while paths outside `autoWriteDirs` trigger interactive form elicitation before applying.

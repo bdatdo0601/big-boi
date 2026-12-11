@@ -20,12 +20,15 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/publish"
 	"github.com/bdatdo0601/big-boi/internal/resume"
 	"github.com/bdatdo0601/big-boi/internal/store"
+	"github.com/bdatdo0601/big-boi/internal/vault"
 )
 
 // Deps supplies dependencies for Big Boi MCP tool execution.
 type Deps struct {
-	Repo             *store.Repository
-	ObsidianVaultDir string
+	Repo              *store.Repository
+	VaultManager      *vault.Manager
+	ElicitationSecret []byte
+	ObsidianVaultDir  string
 	ObsidianPostsDir string
 	MediaDir         string
 	MediaStore       media.ObjectStore
@@ -56,14 +59,25 @@ type rpcError struct {
 	Message string `json:"message"`
 }
 
+type toolAnnotations struct {
+	ReadOnlyHint    bool `json:"readOnlyHint,omitempty"`
+	DestructiveHint bool `json:"destructiveHint,omitempty"`
+}
+
 type toolDefinition struct {
-	Name        string         `json:"name"`
-	Description string         `json:"description"`
-	InputSchema map[string]any `json:"inputSchema"`
+	Name        string           `json:"name"`
+	Description string           `json:"description"`
+	InputSchema map[string]any   `json:"inputSchema"`
+	Annotations *toolAnnotations `json:"annotations,omitempty"`
 }
 
 // Handler returns an http.Handler serving Streamable HTTP JSON-RPC 2.0 MCP requests at /mcp.
 func Handler(deps Deps) http.Handler {
+	if len(deps.ElicitationSecret) == 0 {
+		secret := make([]byte, 32)
+		_, _ = rand.Read(secret)
+		deps.ElicitationSecret = secret
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			writeJSON(w, http.StatusOK, map[string]any{
@@ -119,19 +133,40 @@ func Handler(deps Deps) http.Handler {
 				JSONRPC: "2.0",
 				ID:      req.ID,
 				Result: map[string]any{
-					"tools": toolCatalog(),
+					"tools": toolCatalog(deps),
 				},
 			})
 		case "tools/call":
 			var params struct {
-				Name      string          `json:"name"`
-				Arguments json.RawMessage `json:"arguments"`
+				Name           string                     `json:"name"`
+				Arguments      json.RawMessage            `json:"arguments"`
+				RequestState   string                     `json:"requestState"`
+				InputResponses map[string]json.RawMessage `json:"inputResponses"`
 			}
 			if err := json.Unmarshal(req.Params, &params); err != nil {
 				writeJSON(w, http.StatusOK, rpcResponse{
 					JSONRPC: "2.0",
 					ID:      req.ID,
 					Error:   &rpcError{Code: -32602, Message: "invalid tools/call params"},
+				})
+				return
+			}
+			if rawResult, textRes, isErr, handled := callVaultTool(r.Context(), deps, params.Name, params.Arguments, params.RequestState, params.InputResponses); handled {
+				if rawResult != nil {
+					writeJSON(w, http.StatusOK, rpcResponse{
+						JSONRPC: "2.0",
+						ID:      req.ID,
+						Result:  rawResult,
+					})
+					return
+				}
+				writeJSON(w, http.StatusOK, rpcResponse{
+					JSONRPC: "2.0",
+					ID:      req.ID,
+					Result: map[string]any{
+						"content": []map[string]any{{"type": "text", "text": textRes}},
+						"isError": isErr,
+					},
 				})
 				return
 			}
@@ -154,8 +189,8 @@ func Handler(deps Deps) http.Handler {
 	})
 }
 
-func toolCatalog() []toolDefinition {
-	return []toolDefinition{
+func toolCatalog(deps Deps) []toolDefinition {
+	tools := []toolDefinition{
 		{
 			Name:        "bigboi_search",
 			Description: "Full-text search across Big Boi posts, docs, references, resume variants, and artifacts.",
@@ -381,6 +416,10 @@ func toolCatalog() []toolDefinition {
 			}),
 		},
 	}
+	if deps.VaultManager != nil {
+		tools = append(tools, vaultToolDefinitions()...)
+	}
+	return tools
 }
 
 func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessage) (string, bool) {

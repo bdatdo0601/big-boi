@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -33,6 +34,7 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/resume"
 	"github.com/bdatdo0601/big-boi/internal/server"
 	"github.com/bdatdo0601/big-boi/internal/store"
+	"github.com/bdatdo0601/big-boi/internal/vault"
 )
 
 func main() {
@@ -153,13 +155,6 @@ func runServe(args []string) error {
 		}
 	}
 
-	vaultRoot := expandHome(os.Getenv("BIGBOI_OBSIDIAN_VAULT_DIR"))
-	draftsDir := resolveVaultDir(vaultRoot, firstNonEmptyEnv("BIGBOI_OBSIDIAN_DRAFTS_DIR", "BIGBOI_OBSIDIAN_POSTS_DIR"))
-	archiveDir := resolveVaultDir(vaultRoot, os.Getenv("BIGBOI_OBSIDIAN_ARCHIVE_DIR"))
-	mediaVaultDir := resolveVaultDir(vaultRoot, os.Getenv("BIGBOI_OBSIDIAN_MEDIA_DIR"))
-	docsDir := resolveVaultDir(vaultRoot, os.Getenv("BIGBOI_OBSIDIAN_DOCS_DIR"))
-	attRecursiveDir, attTopLevelDir := content.ResolveObsidianAttachmentDirs(vaultRoot)
-
 	repo, closeStore, err := openStoreAndRepo(ctx, *local, dataDir)
 	if err != nil {
 		return err
@@ -206,8 +201,6 @@ func runServe(args []string) error {
 		MediaStore:     mediaStore,
 		BlueskyBaseURL: os.Getenv("BIGBOI_BLUESKY_BASE_URL"),
 	}
-	log.Printf("obsidian sync config: drafts=%t media=%t docs=%t tmdbConfigured=%t",
-		draftsDir != "", mediaVaultDir != "", docsDir != "", strings.TrimSpace(os.Getenv("BIGBOI_TMDB_API_KEY")) != "")
 	obsidianSyncMu := &sync.Mutex{}
 	sseBroker := server.NewSSEBroker()
 
@@ -301,6 +294,51 @@ func runServe(args []string) error {
 		autoPub.Schedule("startup")
 	}
 
+	var initialSyncDone atomic.Bool
+	vaultCfgStore := newVaultConfigStore(*local, dataDir)
+	vaultManager, err := vault.NewManager(vault.ManagerOptions{
+		Store:            vaultCfgStore,
+		DataDir:          dataDir,
+		EnvLookup:        vaultEnvLookup,
+		Debounce:         watchDebounce,
+		FallbackInterval: fallbackSyncInterval,
+		Logf:             log.Printf,
+		OnContentSync: func(syncCtx context.Context, eff vault.EffectiveVaultConfig, changes content.VaultChangeSet) {
+			retryNotFound := initialSyncDone.CompareAndSwap(false, true)
+			runObsidianSyncPass(
+				syncCtx,
+				obsidianSyncMu,
+				eff.VaultDir,
+				eff.DraftsDir,
+				eff.MediaDir,
+				eff.DocsDir,
+				repo,
+				mediaStore,
+				posterFetcher,
+				sseBroker,
+				changes,
+				retryNotFound,
+				autoPub.Schedule,
+			)
+		},
+		OnStatusChange: func(st vault.Status) {
+			b, _ := json.Marshal(st)
+			sseBroker.Publish("vault.status", string(b))
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("init vault manager: %w", err)
+	}
+	if err := vaultManager.Start(ctx); err != nil {
+		log.Printf("vault manager initial reload warning: %v", err)
+	}
+	defer func() { _ = vaultManager.Close() }()
+	effVault := vaultManager.EffectiveConfig()
+	log.Printf("personal vault config: enabled=%t source=%s configStore=%s drafts=%t media=%t docs=%t obSync=%t tmdbConfigured=%t",
+		effVault.Enabled, effVault.Source, vaultCfgStore.Source(),
+		effVault.DraftsDir != "", effVault.MediaDir != "", effVault.DocsDir != "",
+		effVault.ObsidianSync.Enabled, strings.TrimSpace(os.Getenv("BIGBOI_TMDB_API_KEY")) != "")
+
 	if *local {
 		if _, err := render.NewBuilder(repo).Build(ctx, render.BuildOptions{
 			OutDir:        outDir,
@@ -376,11 +414,12 @@ func runServe(args []string) error {
 			SessionSecret: sessionSecret,
 			DevBypassAuth: devBypass,
 		},
-		ObsidianVaultDir:   vaultRoot,
-		ObsidianDraftsDir:  draftsDir,
-		ObsidianArchiveDir: archiveDir,
-		ObsidianMediaDir:   mediaVaultDir,
-		ObsidianDocsDir:    docsDir,
+		ObsidianVaultDir:   effVault.VaultDir,
+		ObsidianDraftsDir:  effVault.DraftsDir,
+		ObsidianArchiveDir: effVault.ArchiveDir,
+		ObsidianMediaDir:   effVault.MediaDir,
+		ObsidianDocsDir:    effVault.DocsDir,
+		VaultManager:       vaultManager,
 		DataDir:            dataDir,
 		MediaDir:           mediaDir,
 		MediaStore:          mediaStore,
@@ -474,85 +513,6 @@ func runServe(args []string) error {
 				} else {
 					autoPub.Schedule("social.meta_backfilled")
 				}
-			}
-		}()
-	}
-
-	if draftsDir != "" || mediaVaultDir != "" || docsDir != "" {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			runObsidianSyncPass(
-				ctx,
-				obsidianSyncMu,
-				vaultRoot,
-				draftsDir,
-				mediaVaultDir,
-				docsDir,
-				repo,
-				mediaStore,
-				posterFetcher,
-				sseBroker,
-				content.VaultChangeSet{Drafts: true, Media: true, Docs: true, Attachments: true, Full: true},
-				true,
-				autoPub.Schedule,
-			)
-			watcher, wErr := content.NewVaultWatcher(content.VaultWatcherConfig{
-				DraftsDir:        draftsDir,
-				MediaDir:         mediaVaultDir,
-				DocsDir:          docsDir,
-				AttachmentsDir:   attRecursiveDir,
-				VaultRootDir:     attTopLevelDir,
-				Debounce:         watchDebounce,
-				FallbackInterval: fallbackSyncInterval,
-				Logf:             log.Printf,
-				OnSync: func(syncCtx context.Context, changes content.VaultChangeSet) {
-					runObsidianSyncPass(
-						syncCtx,
-						obsidianSyncMu,
-						vaultRoot,
-						draftsDir,
-						mediaVaultDir,
-						docsDir,
-						repo,
-						mediaStore,
-						posterFetcher,
-						sseBroker,
-						changes,
-						false,
-						autoPub.Schedule,
-					)
-				},
-			})
-			if wErr != nil {
-				log.Printf("obsidian vault watcher init warning (falling back to 30s polling): %v", wErr)
-				ticker := time.NewTicker(30 * time.Second)
-				defer ticker.Stop()
-				for {
-					select {
-					case <-ctx.Done():
-						return
-					case <-ticker.C:
-						runObsidianSyncPass(
-							ctx,
-							obsidianSyncMu,
-							vaultRoot,
-							draftsDir,
-							mediaVaultDir,
-							docsDir,
-							repo,
-							mediaStore,
-							posterFetcher,
-							sseBroker,
-							content.VaultChangeSet{Drafts: true, Media: true, Docs: true, Attachments: true, Full: true},
-							false,
-							autoPub.Schedule,
-						)
-					}
-				}
-			}
-			if runErr := watcher.Run(ctx); runErr != nil && ctx.Err() == nil {
-				log.Printf("obsidian vault watcher stopped with error: %v", runErr)
 			}
 		}()
 	}
@@ -874,7 +834,30 @@ func runDoctor(_ []string) error {
 	fmt.Printf("[%s] fleet plugin store (%s): %s\n", okWarn(fleetStatus == "HTTP 200" || fleetStatus == "HTTP 401"), fleetURL, fleetStatus)
 	fmt.Printf("[%s] pocket-id oidc (%s): %s\n", okWarn(oidcStatus == "HTTP 200"), pocketIssuer, oidcStatus)
 	fmt.Printf("[%s] local daemon (127.0.0.1:%s): %s\n", okWarn(localStatus == "HTTP 200"), port, localStatus)
+
+	docCtx, docCancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer docCancel()
+	cfgStore := newVaultConfigStore(strings.TrimSpace(os.Getenv("FLEET_API_URL")) == "" && strings.TrimSpace(os.Getenv("FLEET_PLUGIN_CONFIG_PATH")) == "", defaultDataDir())
+	loadedCfg, cfgErr := cfgStore.Load(docCtx)
+	effVault := vault.ResolveEffective(loadedCfg, vaultEnvLookup)
+	vaultDetail := fmt.Sprintf("enabled=%t source=%s path=%q", effVault.Enabled, effVault.Source, effVault.VaultDir)
+	if cfgErr != nil {
+		vaultDetail += " loadErr=" + cfgErr.Error()
+	}
+	fmt.Printf("[%s] personal vault (%s): %s\n", okWarn(!effVault.Enabled || effVault.VaultDir != ""), cfgStore.Source(), vaultDetail)
+	obPath := vault.FindOBBinary(effVault.ObsidianSync.OBBin)
+	fmt.Printf("[%s] ob cli: %s\n", okWarn(!effVault.ObsidianSync.Enabled || obPath != ""), cmpOr(obPath, "not found"))
+	if vault.HasLegacyFleetPersonalSync() {
+		fmt.Printf("[warn] legacy fleet personal sync LaunchAgent detected (~Library/LaunchAgents/io.github.bdatdo0601.fleet.obsidian-sync.personal.plist); run `fleet assistant sync-uninstall --name personal`\n")
+	}
 	return nil
+}
+
+func cmpOr(v, fallback string) string {
+	if strings.TrimSpace(v) != "" {
+		return v
+	}
+	return fallback
 }
 
 func checkHTTP(target string) string {
@@ -934,34 +917,22 @@ func firstNonEmptyEnv(keys ...string) string {
 	return ""
 }
 
-func expandHome(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return ""
+func newVaultConfigStore(local bool, dataDir string) vault.ConfigStore {
+	fleetAPIURL := strings.TrimSpace(os.Getenv("FLEET_API_URL"))
+	if !local && fleetAPIURL == "" {
+		fleetAPIURL = "http://127.0.0.1:7443"
 	}
-	if trimmed == "~" {
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			return home
-		}
-		return trimmed
+	if fleetAPIURL != "" {
+		return vault.NewFleetConfigStore(fleetAPIURL, "big-boi", "", os.Getenv("FLEET_PLUGIN_CONFIG_PATH"))
 	}
-	if strings.HasPrefix(trimmed, "~/") || strings.HasPrefix(trimmed, `~\`) {
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			return filepath.Join(home, trimmed[2:])
-		}
-	}
-	return filepath.Clean(trimmed)
+	return vault.NewLocalConfigStore(filepath.Join(dataDir, "plugin-config.json"))
 }
 
-func resolveVaultDir(vaultRoot, configured string) string {
-	expanded := expandHome(configured)
-	if expanded == "" {
-		return ""
+func vaultEnvLookup(key string) string {
+	if key == "BIGBOI_OBSIDIAN_DRAFTS_DIR" {
+		return firstNonEmptyEnv("BIGBOI_OBSIDIAN_DRAFTS_DIR", "BIGBOI_OBSIDIAN_POSTS_DIR")
 	}
-	if filepath.IsAbs(expanded) || vaultRoot == "" {
-		return filepath.Clean(expanded)
-	}
-	return filepath.Join(vaultRoot, expanded)
+	return os.Getenv(key)
 }
 
 func runObsidianSyncPass(

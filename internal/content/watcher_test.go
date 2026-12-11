@@ -210,7 +210,8 @@ func TestVaultWatcherAttachmentsAndTopLevelVaultRoot(t *testing.T) {
 	vaultDir := filepath.Join(tmpDir, "vault")
 	attDir := filepath.Join(vaultDir, "Attachments")
 	nestedDir := filepath.Join(vaultDir, "RandomSub")
-	for _, dir := range []string{vaultDir, attDir, nestedDir} {
+	obsidianDir := filepath.Join(vaultDir, ".obsidian")
+	for _, dir := range []string{vaultDir, attDir, nestedDir, obsidianDir} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -237,17 +238,41 @@ func TestVaultWatcherAttachmentsAndTopLevelVaultRoot(t *testing.T) {
 		done <- w.Run(ctx)
 	}()
 
-	// Non-attachment .md in vault root and files in unrelated nested dir must be ignored.
-	if err := os.WriteFile(filepath.Join(vaultDir, "scratch.md"), []byte("# Scratch"), 0o644); err != nil {
+	// Non-attachment files in unrelated nested dir and dotdirs must be ignored.
+	if err := os.WriteFile(filepath.Join(nestedDir, "ignored.png"), []byte("png"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(nestedDir, "ignored.png"), []byte("png"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(obsidianDir, "ignored.md"), []byte("# Hidden"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	select {
 	case b := <-gotBatchCh:
-		t.Fatalf("expected root .md and unrelated nested files to be ignored, got %+v", b)
+		t.Fatalf("expected unrelated nested non-md files and .obsidian files to be ignored, got %+v", b)
 	case <-time.After(160 * time.Millisecond):
+	}
+
+	// Markdown files under vault root and nested subdirectories trigger VaultFiles=true only.
+	if err := os.WriteFile(filepath.Join(vaultDir, "scratch.md"), []byte("# Scratch"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case b := <-gotBatchCh:
+		if !b.VaultFiles || b.Attachments || b.Drafts || b.Docs || b.Media {
+			t.Fatalf("expected only VaultFiles=true for root .md, got %+v", b)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for root VaultFiles=true")
+	}
+	if err := os.WriteFile(filepath.Join(nestedDir, "deep.md"), []byte("# Deep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case b := <-gotBatchCh:
+		if !b.VaultFiles || b.Attachments || b.Drafts || b.Docs || b.Media {
+			t.Fatalf("expected only VaultFiles=true for nested .md, got %+v", b)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for nested VaultFiles=true")
 	}
 
 	// Top-level attachment in vaultRootDir triggers Attachments=true.

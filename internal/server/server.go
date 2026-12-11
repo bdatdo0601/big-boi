@@ -17,7 +17,9 @@ import (
 	"io/fs"
 	"log"
 	"mime"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path"
@@ -38,6 +40,7 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/publish"
 	"github.com/bdatdo0601/big-boi/internal/resume"
 	"github.com/bdatdo0601/big-boi/internal/store"
+	"github.com/bdatdo0601/big-boi/internal/vault"
 )
 
 // SSEEvent is pushed to connected Studio EventSource clients.
@@ -92,6 +95,7 @@ type Config struct {
 	Repo               *store.Repository
 	Auth               auth.Config
 	TokenVerifier      auth.TokenVerifier
+	VaultManager       *vault.Manager
 	ObsidianVaultDir   string
 	ObsidianPostsDir   string
 	ObsidianDraftsDir  string
@@ -207,6 +211,7 @@ func NewHandler(cfg Config) http.Handler {
 
 	mcpHandler := mcp.Handler(mcp.Deps{
 		Repo:             cfg.Repo,
+		VaultManager:     cfg.VaultManager,
 		ObsidianVaultDir: cfg.ObsidianVaultDir,
 		ObsidianPostsDir: draftsDir,
 		MediaDir:         cfg.MediaDir,
@@ -240,8 +245,39 @@ func NewHandler(cfg Config) http.Handler {
 
 	mux := http.NewServeMux()
 
+	effectiveObsidianDirs := func() (vaultRoot, effDrafts, effArchive, effMedia, effDocs string) {
+		if cfg.VaultManager != nil {
+			eff := cfg.VaultManager.EffectiveConfig()
+			return eff.VaultDir, eff.DraftsDir, eff.ArchiveDir, eff.MediaDir, eff.DocsDir
+		}
+		return cfg.ObsidianVaultDir, draftsDir, cfg.ObsidianArchiveDir, cfg.ObsidianMediaDir, cfg.ObsidianDocsDir
+	}
+
+	publishVaultStatus := func(st vault.Status) {
+		b, _ := json.Marshal(st)
+		broker.Publish("vault.status", string(b))
+	}
+
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "service": "big-boi-go"})
+	})
+
+	mux.HandleFunc("POST /internal/config-reload", func(w http.ResponseWriter, r *http.Request) {
+		if !isLoopbackRequest(r) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "loopback origin required"})
+			return
+		}
+		if cfg.VaultManager == nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "configured": false})
+			return
+		}
+		if err := cfg.VaultManager.Reload(r.Context()); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		st := cfg.VaultManager.Status(r.Context())
+		publishVaultStatus(st)
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": st})
 	})
 
 	mux.HandleFunc("OPTIONS /api/ping", func(w http.ResponseWriter, r *http.Request) {
@@ -456,6 +492,82 @@ func NewHandler(cfg Config) http.Handler {
 			next(w, r)
 		}
 	}
+
+	mux.HandleFunc("GET /api/config/vault", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if cfg.VaultManager == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "vault manager not initialized"})
+			return
+		}
+		st := cfg.VaultManager.Status(r.Context())
+		writeJSON(w, http.StatusOK, map[string]any{
+			"config":       cfg.VaultManager.PluginConfig().Vault,
+			"effective":    st.Effective,
+			"source":       st.Source,
+			"configSource": st.ConfigSource,
+			"status":       st,
+		})
+	}))
+
+	mux.HandleFunc("PUT /api/config/vault", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if cfg.VaultManager == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "vault manager not initialized"})
+			return
+		}
+		var req vault.VaultConfig
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid vault config JSON"})
+			return
+		}
+		if err := cfg.VaultManager.UpdateVaultConfig(r.Context(), req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		st := cfg.VaultManager.Status(r.Context())
+		publishVaultStatus(st)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"config":       cfg.VaultManager.PluginConfig().Vault,
+			"effective":    st.Effective,
+			"source":       st.Source,
+			"configSource": st.ConfigSource,
+			"status":       st,
+		})
+	}))
+
+	mux.HandleFunc("GET /api/vault/status", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if cfg.VaultManager == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "vault manager not initialized"})
+			return
+		}
+		writeJSON(w, http.StatusOK, cfg.VaultManager.Status(r.Context()))
+	}))
+
+	mux.HandleFunc("POST /api/vault/resync", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if cfg.VaultManager == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "vault manager not initialized"})
+			return
+		}
+		st, err := cfg.VaultManager.TriggerResync(r.Context())
+		publishVaultStatus(st)
+		if err != nil {
+			statusCode := http.StatusInternalServerError
+			if errors.Is(err, vault.ErrVaultNotConfigured) {
+				statusCode = http.StatusBadRequest
+			}
+			writeJSON(w, statusCode, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, st)
+	}))
+
+	mux.HandleFunc("POST /api/vault/sync/restart", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if cfg.VaultManager == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "vault manager not initialized"})
+			return
+		}
+		st := cfg.VaultManager.RestartSync(r.Context())
+		publishVaultStatus(st)
+		writeJSON(w, http.StatusOK, st)
+	}))
 
 	mux.HandleFunc("GET /api/sse", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
@@ -1495,10 +1607,11 @@ func NewHandler(cfg Config) http.Handler {
 		existing.UpdatedAt = nowISO
 		existing.HasUnpublishedChanges = true
 
+		curVaultRoot, curDraftsDir, curArchiveDir, _, curDocsDir := effectiveObsidianDirs()
 		attOpts := content.AttachmentSyncOptions{
-			VaultRoot:     cfg.ObsidianVaultDir,
-			PostsDir:      draftsDir,
-			DocsDir:       cfg.ObsidianDocsDir,
+			VaultRoot:     curVaultRoot,
+			PostsDir:      curDraftsDir,
+			DocsDir:       curDocsDir,
 			HEICConverter: heicConverter,
 		}
 		attRes, attErr := content.SyncPostAttachments(r.Context(), existing, linkedFile, attOpts, cfg.Repo, mediaStore)
@@ -1536,7 +1649,7 @@ func NewHandler(cfg Config) http.Handler {
 		}
 		if graduating {
 			syncMu.Lock()
-			mErr := content.MoveOrDeleteDraftFile(linkedFile, cfg.ObsidianArchiveDir)
+			mErr := content.MoveOrDeleteDraftFile(linkedFile, curArchiveDir)
 			syncMu.Unlock()
 			if mErr != nil {
 				log.Printf("graduate obsidian draft %s warning: %v", linkedFile, mErr)
@@ -1647,14 +1760,15 @@ func NewHandler(cfg Config) http.Handler {
 		syncMu.Lock()
 		defer syncMu.Unlock()
 
-		draftsRes, err := content.SyncObsidianDraftsFolder(r.Context(), draftsDir, cfg.Repo)
+		curVaultRoot, curDraftsDir, _, curMediaDir, curDocsDir := effectiveObsidianDirs()
+		draftsRes, err := content.SyncObsidianDraftsFolder(r.Context(), curDraftsDir, cfg.Repo)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
 		mediaRes, err := content.SyncObsidianMediaFolderWithOptions(
 			r.Context(),
-			cfg.ObsidianMediaDir,
+			curMediaDir,
 			cfg.Repo,
 			mediaStore,
 			posterFetcher,
@@ -1664,15 +1778,15 @@ func NewHandler(cfg Config) http.Handler {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		docsRes, _, err := content.SyncObsidianDocsFolderWithResult(r.Context(), cfg.ObsidianDocsDir, cfg.Repo, "")
+		docsRes, _, err := content.SyncObsidianDocsFolderWithResult(r.Context(), curDocsDir, cfg.Repo, "")
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
 		attRes, err := content.SyncObsidianAttachmentsWithOptions(r.Context(), content.AttachmentSyncOptions{
-			VaultRoot:     cfg.ObsidianVaultDir,
-			PostsDir:      draftsDir,
-			DocsDir:       cfg.ObsidianDocsDir,
+			VaultRoot:     curVaultRoot,
+			PostsDir:      curDraftsDir,
+			DocsDir:       curDocsDir,
 			HEICConverter: heicConverter,
 		}, cfg.Repo, mediaStore)
 		if err != nil {
@@ -4087,4 +4201,16 @@ func persistCompiledResume(
 		return model.ResumeVariant{}, model.StudioResumeVersion{}, err
 	}
 	return saved, saved.ToStudioResumeVersion(normDoc), nil
+}
+
+func isLoopbackRequest(r *http.Request) bool {
+	if strings.TrimSpace(r.Header.Get("X-Forwarded-For")) != "" {
+		return false
+	}
+	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
+	if err != nil {
+		host = strings.TrimSpace(r.RemoteAddr)
+	}
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr.IsLoopback()
 }

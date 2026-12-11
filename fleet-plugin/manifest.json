@@ -22,6 +22,10 @@
       "BIGBOI_INTEREST_FEED_TOKENS_PARAM": "/big-boi/prod/interest-feed-tokens"
     }
   },
+  "config": {
+    "schema": "schemas/config.schema.json",
+    "reload_url": "http://127.0.0.1:7810/internal/config-reload"
+  },
   "storage": {
     "collections": {
       "posts": {
@@ -204,41 +208,6 @@
         "field": "giscus_category_id",
         "required": false,
         "concealed": false
-      },
-      {
-        "env": "BIGBOI_OBSIDIAN_VAULT_DIR",
-        "field": "obsidian_vault_dir",
-        "required": false,
-        "concealed": false,
-        "description": "Root path of your Obsidian Sync vault on Lighthouse"
-      },
-      {
-        "env": "BIGBOI_OBSIDIAN_DRAFTS_DIR",
-        "field": "obsidian_drafts_dir",
-        "required": false,
-        "concealed": false,
-        "description": "Blog drafts folder inside Obsidian vault (relative to vault root or absolute path)"
-      },
-      {
-        "env": "BIGBOI_OBSIDIAN_ARCHIVE_DIR",
-        "field": "obsidian_archive_dir",
-        "required": false,
-        "concealed": false,
-        "description": "Optional folder to move published draft files into; leave blank to delete draft files on publish"
-      },
-      {
-        "env": "BIGBOI_OBSIDIAN_MEDIA_DIR",
-        "field": "obsidian_media_dir",
-        "required": false,
-        "concealed": false,
-        "description": "Hall of Media folder inside Obsidian vault (relative to vault root or absolute path)"
-      },
-      {
-        "env": "BIGBOI_OBSIDIAN_DOCS_DIR",
-        "field": "obsidian_docs_dir",
-        "required": false,
-        "concealed": false,
-        "description": "Optional Docs folder inside Obsidian vault (relative to vault root or absolute path)"
       },
       {
         "env": "BIGBOI_TMDB_API_KEY",

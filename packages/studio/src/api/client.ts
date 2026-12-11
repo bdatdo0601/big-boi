@@ -25,6 +25,8 @@ import {
   InterestStateResponseSchema,
   InterestTokenRotateResponseSchema,
   OutboundUpdateResponseSchema,
+  VaultConfigResponseSchema,
+  VaultStatusSchema,
   XDiagnosticsSchema,
   XPullResultSchema,
   type AssistantChannel,
@@ -50,6 +52,9 @@ import {
   type ObsidianSyncResult,
   type OutboundEventSpec,
   type PosterSearchResponse,
+  type VaultConfig,
+  type VaultConfigResponse,
+  type VaultStatus,
   type XDiagnostics,
   type XPullResult,
   type PublishStatus,
@@ -1065,4 +1070,28 @@ export async function rotateInterestToken(): Promise<InterestTokenRotateResponse
   return fetchJson("/api/interest/token/rotate", InterestTokenRotateResponseSchema, {
     method: "POST",
   });
+}
+
+export async function getVaultConfig(): Promise<VaultConfigResponse> {
+  return fetchJson("/api/config/vault", VaultConfigResponseSchema);
+}
+
+export async function updateVaultConfig(config: VaultConfig): Promise<VaultConfigResponse> {
+  return fetchJson("/api/config/vault", VaultConfigResponseSchema, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(config),
+  });
+}
+
+export async function getVaultStatus(): Promise<VaultStatus> {
+  return fetchJson("/api/vault/status", VaultStatusSchema);
+}
+
+export async function resyncVault(): Promise<VaultStatus> {
+  return fetchJson("/api/vault/resync", VaultStatusSchema, { method: "POST" });
+}
+
+export async function restartVaultSync(): Promise<VaultStatus> {
+  return fetchJson("/api/vault/sync/restart", VaultStatusSchema, { method: "POST" });
 }

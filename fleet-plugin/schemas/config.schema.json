@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Big Boi Plugin Configuration",
+  "description": "Configuration for the Big Boi plugin, including personal Obsidian vault sync, search index, and MCP tool guardrails.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "vault": {
+      "type": "object",
+      "title": "Personal Vault",
+      "description": "Personal Obsidian vault ownership, bidirectional content sync, full-text search, and MCP write policies.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "title": "Enable Personal Vault",
+          "description": "Enable personal vault sync, search indexing, and bigboi_vault_* MCP tools.",
+          "default": false
+        },
+        "path": {
+          "type": "string",
+          "title": "Vault Path",
+          "description": "Absolute path (or ~/... path) to the local personal Obsidian vault directory."
+        },
+        "draftsSubpath": {
+          "type": "string",
+          "title": "Drafts Subpath",
+          "description": "Subdirectory inside the vault synced to Big Boi drafts.",
+          "default": "Drafts"
+        },
+        "archiveSubpath": {
+          "type": "string",
+          "title": "Archive Subpath",
+          "description": "Subdirectory inside the vault synced to Big Boi archived posts.",
+          "default": "Archive"
+        },
+        "mediaSubpath": {
+          "type": "string",
+          "title": "Media Subpath",
+          "description": "Subdirectory inside the vault synced with Big Boi media assets.",
+          "default": "Media"
+        },
+        "docsSubpath": {
+          "type": "string",
+          "title": "Docs Subpath",
+          "description": "Subdirectory inside the vault synced with Big Boi docs.",
+          "default": "Docs"
+        },
+        "readOnly": {
+          "type": "boolean",
+          "title": "Read-Only Mode",
+          "description": "Block all MCP writes, appends, and deletes to the personal vault, even inside autoWriteDirs.",
+          "default": false
+        },
+        "autoWriteDirs": {
+          "type": "array",
+          "title": "Auto-Write Directories",
+          "description": "Vault folders or prefixes where AI assistants may write, append, or delete without interactive approval. Set to [] to require approval everywhere.",
+          "items": {
+            "type": "string"
+          },
+          "default": ["Inbox"]
+        },
+        "obsidianSync": {
+          "type": "object",
+          "title": "Obsidian Headless Sync",
+          "description": "Run `ob sync --continuous` inside Big Boi when the vault contains a .obsidian directory.",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "title": "Enable Obsidian Sync Supervisor",
+              "description": "Supervise `ob sync --continuous` for headless bidirectional Obsidian Sync.",
+              "default": false
+            },
+            "obBin": {
+              "type": "string",
+              "title": "Obsidian CLI Binary (ob)",
+              "description": "Optional explicit path to the `ob` binary. When empty, searches PATH and common install locations."
+            }
+          }
+        }
+      }
+    }
+  }
+}
