@@ -3,6 +3,7 @@ package render
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/color"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/bdatdo0601/big-boi/internal/media"
 	"github.com/bdatdo0601/big-boi/internal/model"
+	"github.com/bdatdo0601/big-boi/internal/render/templates"
 	"github.com/bdatdo0601/big-boi/internal/resume"
 	"github.com/bdatdo0601/big-boi/internal/store"
 )
@@ -777,5 +779,79 @@ func TestBuilderTranscodesPublicHEICGalleryAndPortfolioArtifacts(t *testing.T) {
 	}
 	if rep2.RenderedFiles != 0 || conv.calls.Load() != 1 {
 		t.Fatalf("expected incremental no-op with 1 total HEIC call, got rep=%+v calls=%d", rep2, conv.calls.Load())
+	}
+}
+
+func TestBuilderRendersEmbeddedChangelogsAndBuildVersion(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	if err := store.SeedLocalStoreIfEmpty(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+
+	outDir := filepath.Join(t.TempDir(), "site")
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+	builder := NewBuilder(repo)
+
+	rep1, err := builder.Build(ctx, BuildOptions{
+		OutDir:   outDir,
+		CacheDir: cacheDir,
+		Config: templates.SiteConfig{
+			BuildVersion: "develop-20261211000000-abc1234",
+		},
+		Now: time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("Build #1: %v", err)
+	}
+	if rep1.RenderedFiles == 0 {
+		t.Fatalf("expected initial build to render files")
+	}
+
+	changelogsHTML, err := os.ReadFile(filepath.Join(outDir, "changelogs/index.html"))
+	if err != nil {
+		t.Fatalf("read changelogs/index.html: %v", err)
+	}
+	htmlStr := string(changelogsHTML)
+	if !strings.Contains(htmlStr, "<ul>") || !strings.Contains(htmlStr, `<a href="https://github.com/bdatdo0601/big-boi/`) {
+		t.Fatalf("expected rendered markdown HTML and GitHub links on /changelogs, got:\n%s", htmlStr)
+	}
+	if !strings.Contains(htmlStr, "Legacy v1 Archive") || !strings.Contains(htmlStr, "v1.37.0") {
+		t.Fatalf("expected collapsible Legacy v1 Archive with v1.37.0 on /changelogs")
+	}
+	if !strings.Contains(htmlStr, "v2 · abc1234") {
+		t.Fatalf("expected formatted BuildVersion in sidebar footer")
+	}
+
+	changelogsJSON, err := os.ReadFile(filepath.Join(outDir, "data/changelogs.json"))
+	if err != nil {
+		t.Fatalf("read data/changelogs.json: %v", err)
+	}
+	var parsed []model.ChangelogEntry
+	if err := json.Unmarshal(changelogsJSON, &parsed); err != nil {
+		t.Fatalf("unmarshal data/changelogs.json: %v", err)
+	}
+	if len(parsed) < 10 {
+		t.Fatalf("expected multiple changelog entries in data/changelogs.json, got %d", len(parsed))
+	}
+
+	rep2, err := builder.Build(ctx, BuildOptions{
+		OutDir:   outDir,
+		CacheDir: cacheDir,
+		Config: templates.SiteConfig{
+			BuildVersion: "develop-20261211000000-abc1234",
+		},
+		Now: time.Date(2026, 12, 11, 12, 5, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("Build #2: %v", err)
+	}
+	if rep2.RenderedFiles != 0 {
+		t.Fatalf("expected incremental no-op on Build #2, got %+v", rep2)
 	}
 }

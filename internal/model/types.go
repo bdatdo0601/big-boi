@@ -575,13 +575,17 @@ type DocGraph struct {
 
 // ChangelogEntry represents a release changelog entry.
 type ChangelogEntry struct {
-	ID           string `json:"id"`
-	Repo         string `json:"repo"`
-	Version      string `json:"version"`
-	Title        string `json:"title"`
-	BodyMarkdown string `json:"bodyMarkdown"`
-	ReleaseURL   string `json:"releaseUrl"`
-	PublishedAt  string `json:"publishedAt"`
+	ID           string   `json:"id"`
+	Repo         string   `json:"repo"`
+	Series       string   `json:"series,omitempty"`
+	Version      string   `json:"version"`
+	Title        string   `json:"title"`
+	BodyMarkdown string   `json:"bodyMarkdown"`
+	ReleaseURL   string   `json:"releaseUrl"`
+	CompareURL   string   `json:"compareUrl,omitempty"`
+	PublishedAt  string   `json:"publishedAt"`
+	Categories   []string `json:"categories,omitempty"`
+	CommitCount  int      `json:"commitCount,omitempty"`
 }
 
 // GalleryPhoto represents one image displayed in the home masonry gallery.

@@ -12,3 +12,8 @@ var StaticFS embed.FS
 //
 //go:embed all:assets
 var AssetsFS embed.FS
+
+// EmbeddedChangelogsJSON embeds the generated release changelog entries.
+//
+//go:embed data/changelogs.json
+var EmbeddedChangelogsJSON []byte

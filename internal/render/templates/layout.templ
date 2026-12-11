@@ -206,8 +206,8 @@ templ SiteHeader(currentPath string, cfg SiteConfig) {
 					</button>
 				</div>
 				<div class="flex items-center justify-between gap-2 px-2 text-sm text-foreground">
-					<a href="/changelogs" class="hover:text-primary">
-						<span class="font-bold italic">v2.0.0</span> - Big Boi
+					<a href="/changelogs" class="hover:text-primary" title={ cfg.BuildVersion }>
+						<span class="font-bold italic">{ DisplayBuildVersion(cfg) }</span> - Big Boi
 					</a>
 					<a
 						href="/rss.xml"

@@ -167,6 +167,11 @@ async function main() {
     ],
     repoRoot,
   );
+  await runCmd(
+    "go",
+    ["run", "./cmd/gen-changelog", "--out", "internal/render/data/changelogs.json"],
+    repoRoot,
+  );
   await runCmd("go", ["tool", "templ", "generate"], repoRoot);
 
   // 3. Cross-compile single Go binary (zero Node runtime required on lighthouse).

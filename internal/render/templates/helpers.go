@@ -39,6 +39,7 @@ type SiteConfig struct {
 	FleetURL           string
 	SiteCSSPath        string
 	AppJSPath          string
+	BuildVersion       string
 }
 
 // NavItem represents a header/drawer navigation entry.
@@ -879,4 +880,112 @@ func appJSSrc(cfg SiteConfig) string {
 		return cfg.AppJSPath
 	}
 	return "/assets/app.js"
+}
+
+// RenderedChangelog pairs a ChangelogEntry with pre-rendered HTML and a formatted date.
+type RenderedChangelog struct {
+	Entry         model.ChangelogEntry
+	HTML          string
+	FormattedDate string
+}
+
+// DisplayBuildVersion formats cfg.BuildVersion for compact display in the sidebar footer.
+func DisplayBuildVersion(cfg SiteConfig) string {
+	v := strings.TrimSpace(cfg.BuildVersion)
+	if v == "" {
+		return "v2.0.0"
+	}
+	if strings.HasPrefix(v, "develop-") {
+		parts := strings.Split(v, "-")
+		if last := strings.TrimSpace(parts[len(parts)-1]); last != "" {
+			return "v2 · " + last
+		}
+	}
+	if strings.HasPrefix(v, "ci-") {
+		if sha := strings.TrimPrefix(v, "ci-"); sha != "" {
+			return "v2 · " + sha
+		}
+	}
+	return v
+}
+
+// ChangelogCategoryLabel returns the human-readable heading for a changelog category key.
+func ChangelogCategoryLabel(cat string) string {
+	switch cat {
+	case "feat":
+		return "Features"
+	case "fix":
+		return "Bug Fixes"
+	case "perf":
+		return "Performance"
+	case "improve":
+		return "Improvements"
+	case "chore":
+		return "Maintenance"
+	default:
+		return cat
+	}
+}
+
+// ChangelogCategoryBadgeClass returns the semantic badge CSS classes for a changelog category key.
+func ChangelogCategoryBadgeClass(cat string) string {
+	switch cat {
+	case "feat":
+		return "badge badge-ok"
+	case "fix":
+		return "badge badge-warn"
+	case "perf":
+		return "badge badge-info"
+	default:
+		return "badge badge-neutral"
+	}
+}
+
+// SplitChangelogsBySeries splits rendered changelog entries into v2 (current) and v1 (legacy) slices.
+func SplitChangelogsBySeries(items []RenderedChangelog) (v2, v1 []RenderedChangelog) {
+	for _, item := range items {
+		if item.Entry.Series == "v1" {
+			v1 = append(v1, item)
+		} else {
+			v2 = append(v2, item)
+		}
+	}
+	return v2, v1
+}
+
+// UniqueChangelogCategories returns distinct category keys present across items in canonical order.
+func UniqueChangelogCategories(items []RenderedChangelog) []string {
+	seen := make(map[string]bool)
+	for _, item := range items {
+		for _, cat := range item.Entry.Categories {
+			if cat != "" {
+				seen[cat] = true
+			}
+		}
+	}
+	order := []string{"feat", "fix", "perf", "improve", "chore"}
+	out := make([]string, 0, len(seen))
+	for _, cat := range order {
+		if seen[cat] {
+			out = append(out, cat)
+			delete(seen, cat)
+		}
+	}
+	for cat := range seen {
+		out = append(out, cat)
+	}
+	return out
+}
+
+// TotalChangelogCommits sums CommitCount across items (counting 1 when CommitCount is unset).
+func TotalChangelogCommits(items []RenderedChangelog) int {
+	total := 0
+	for _, item := range items {
+		if item.Entry.CommitCount > 0 {
+			total += item.Entry.CommitCount
+		} else {
+			total++
+		}
+	}
+	return total
 }

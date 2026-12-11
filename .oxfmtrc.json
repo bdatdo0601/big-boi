@@ -10,6 +10,7 @@
     "commons/**",
     "dist-release/**",
     "internal/render/assets/**",
+    "internal/render/data/**",
     "internal/render/static/**",
     "internal/server/studiodist/**",
     "CHANGELOG.md"

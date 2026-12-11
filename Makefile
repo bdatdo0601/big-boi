@@ -19,6 +19,7 @@ generate:
 	mkdir -p internal/render/assets
 	pnpm --filter @big-boi/islands build
 	pnpm --filter @big-boi/islands exec tailwindcss -i ../internal/render/styles/site.css -o ../$(SITE_CSS_OUT) --minify
+	go run ./cmd/gen-changelog --out internal/render/data/changelogs.json
 	go tool templ generate
 
 build: generate

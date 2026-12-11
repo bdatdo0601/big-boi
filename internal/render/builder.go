@@ -28,7 +28,7 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/store"
 )
 
-const templateEpochVersion = "v2.go.7"
+const templateEpochVersion = "v2.go.8"
 
 // BuildVersion is optionally stamped at build time via -ldflags
 // "-X github.com/bdatdo0601/big-boi/internal/render.BuildVersion=<tag>".
@@ -402,7 +402,19 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 
 	changelogs := opts.Changelogs
 	if len(changelogs) == 0 {
-		changelogs = defaultChangelogs()
+		changelogs = loadEmbeddedChangelogs()
+	}
+	renderedChangelogs := make([]templates.RenderedChangelog, 0, len(changelogs))
+	for _, entry := range changelogs {
+		htmlStr, rErr := b.md.RenderHTML(entry.BodyMarkdown, nil)
+		if rErr != nil {
+			return BuildReport{}, fmt.Errorf("render changelog %s: %w", entry.ID, rErr)
+		}
+		renderedChangelogs = append(renderedChangelogs, templates.RenderedChangelog{
+			Entry:         entry,
+			HTML:          htmlStr,
+			FormattedDate: templates.FormatReadableDate(entry.PublishedAt),
+		})
 	}
 
 	hasResumePDF := false
@@ -514,6 +526,9 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 	if siteCfg.AppJSPath == "" {
 		siteCfg.AppJSPath = "/" + appJSRel
 	}
+	if siteCfg.BuildVersion == "" && len(changelogs) > 0 {
+		siteCfg.BuildVersion = changelogs[0].Version
+	}
 
 	// HTML routes (directory index paths matching CloudFront router.js).
 	if err := renderTemplRoute("index.html", []any{publicPortfolio, firstFeed, galleryPhotos, siteCfg},
@@ -541,7 +556,7 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 		}
 	}
 	if err := renderTemplRoute("changelogs/index.html", []any{changelogs, siteCfg},
-		templates.ChangelogsPage(changelogs, siteCfg)); err != nil {
+		templates.ChangelogsPage(renderedChangelogs, siteCfg)); err != nil {
 		return report, err
 	}
 	if err := renderTemplRoute("reference/index.html", []any{publicRefs, siteCfg},
@@ -1024,16 +1039,25 @@ func emptyPublicPortfolio(nowISO string) model.PublicPortfolio {
 	}
 }
 
-func defaultChangelogs() []model.ChangelogEntry {
+func loadEmbeddedChangelogs() []model.ChangelogEntry {
+	if len(EmbeddedChangelogsJSON) > 0 {
+		var entries []model.ChangelogEntry
+		if err := json.Unmarshal(EmbeddedChangelogsJSON, &entries); err == nil && len(entries) > 0 {
+			return entries
+		}
+	}
 	return []model.ChangelogEntry{
 		{
 			ID:           "v2.0.0",
 			Repo:         "bdatdo0601/big-boi",
-			Version:      "2.0.0",
+			Series:       "v2",
+			Version:      "v2.0.0",
 			Title:        "Big Boi v2 Go + templ + Typst Cutover",
 			BodyMarkdown: "Single Go binary with Fleet Plugin Store, incremental Go SSG, Swup transitions, and 1-page US Letter Typst resumes.",
 			ReleaseURL:   "https://github.com/bdatdo0601/big-boi/releases",
 			PublishedAt:  "2026-12-09T12:00:00Z",
+			Categories:   []string{"feat"},
+			CommitCount:  1,
 		},
 	}
 }

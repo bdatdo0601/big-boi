@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { clampCarouselIndex, masonryColsForWidth, resolveBlogsColumnCount } from "../src/blogs.js";
+import { changelogCardMatchesCategory } from "../src/changelogs.js";
 import {
   isSearchShortcutKey,
   resolveViewportWidth,
@@ -286,5 +287,13 @@ describe("web-islands utilities", () => {
     );
     expect(findEventInsertIndex(existing, parseEventTimestampMs("2018-04-05T04:30:47Z"))).toBe(3);
     expect(findEventInsertIndex(existing, parseEventTimestampMs("invalid-ts"))).toBe(3);
+  });
+
+  it("matches changelog cards against selected category filters", () => {
+    expect(changelogCardMatchesCategory("feat,fix", "all")).toBe(true);
+    expect(changelogCardMatchesCategory("feat,fix", "feat")).toBe(true);
+    expect(changelogCardMatchesCategory("feat,fix", "fix")).toBe(true);
+    expect(changelogCardMatchesCategory("feat,fix", "perf")).toBe(false);
+    expect(changelogCardMatchesCategory("", "feat")).toBe(false);
   });
 });

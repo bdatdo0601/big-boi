@@ -10,6 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-go@v5
         with:
@@ -109,6 +111,8 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-go@v5
         with:
@@ -134,13 +138,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          PREV_TAG="$(git describe --tags --abbrev=0 "${GITHUB_SHA}^" 2>/dev/null || true)"
+          go run ./cmd/gen-changelog \
+            --release-notes \
+            --repo "${GITHUB_REPOSITORY}" \
+            --since "${PREV_TAG}" \
+            --until "${GITHUB_SHA}" \
+            --version "${RELEASE_TAG}" \
+            --out /tmp/release-notes.md
           gh release create "${RELEASE_TAG}" \
             "dist-release/big-boi-plugin-${RELEASE_TAG}.tar.gz" \
             "dist-release/SHA256SUMS" \
             --repo "${GITHUB_REPOSITORY}" \
             --target "${GITHUB_SHA}" \
             --title "${RELEASE_TAG}" \
-            --notes "Automated plugin build from ${GITHUB_SHA}." \
+            --notes-file /tmp/release-notes.md \
             --latest
           gh release list --repo "${GITHUB_REPOSITORY}" --limit 100 --json tagName,createdAt \
             --jq 'map(select(.tagName | startswith("develop-"))) | sort_by(.createdAt) | reverse | .[20:][] | .tagName' |

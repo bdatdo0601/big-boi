@@ -25,6 +25,7 @@ export default defineConfig({
     "commons/**",
     "temp/**",
     "internal/render/assets/**",
+    "internal/render/data/**",
     "internal/render/static/**",
     "internal/server/studiodist/**",
     "packages/infra/src/functions/router.js",

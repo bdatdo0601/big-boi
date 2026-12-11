@@ -1,6 +1,7 @@
 import Swup from "swup";
 
 import { initBlogsIsland, initCarousels } from "./blogs.js";
+import { initChangelogsIsland } from "./changelogs.js";
 import { initEventsIsland } from "./events.js";
 import { initGraphIsland } from "./graph.js";
 import { initHeader } from "./header.js";
@@ -15,6 +16,7 @@ function initPageIslands(): void {
   initHomePhysics();
   initBlogsIsland();
   initCarousels();
+  initChangelogsIsland();
   initMediaIsland();
   initReferencesIsland();
   initEventsIsland();
