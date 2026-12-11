@@ -14,6 +14,7 @@ import {
 
 import {
   deleteCuratedEvent,
+  disconnectXOAuth,
   getBlueskyStatus,
   getFleetBusEvents,
   getXStatus,
@@ -74,6 +75,19 @@ function extractFleetEventUrl(fe: FleetBusEvent): string | undefined {
   return rawUrl !== undefined && rawUrl.length > 0 ? rawUrl : undefined;
 }
 
+function formatXAuthModeLabel(authMode: string): string {
+  switch (authMode) {
+    case "oauth2":
+      return "OAuth 2.0";
+    case "oauth2_unconnected":
+      return "OAuth 2.0 (Not connected)";
+    case "bearer":
+      return "Bearer";
+    default:
+      return "Not configured";
+  }
+}
+
 export function EventCuratorView(props: EventCuratorViewProps): React.ReactElement {
   const {
     events,
@@ -92,6 +106,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
   const [pullingBluesky, setPullingBluesky] = useState(false);
   const [xStatus, setXStatus] = useState<XDiagnostics | null>(null);
   const [pullingX, setPullingX] = useState(false);
+  const [disconnectingX, setDisconnectingX] = useState(false);
 
   const [selectedEventType, setSelectedEventType] = useState<string | null>(null);
   const [pendingTypeAction, setPendingTypeAction] = useState<PendingTypeAction | null>(null);
@@ -229,6 +244,30 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
     void loadFleetBus();
   }, [loadBlueskyDiagnostics, loadXDiagnostics, loadFleetBus]);
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const oauthState = params.get("x_oauth");
+    const oauthErr = params.get("x_oauth_error");
+
+    if (oauthState === null && oauthErr === null) {
+      return;
+    }
+
+    if (oauthState === "connected") {
+      onToast("Connected X via OAuth 2.0 PKCE.");
+      void loadXDiagnostics();
+    } else if (oauthErr !== null && oauthErr.length > 0) {
+      onToast(`X OAuth error: ${oauthErr}`);
+    }
+
+    params.delete("x_oauth");
+    params.delete("x_oauth_error");
+    const nextSearch = params.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch.length > 0 ? `?${nextSearch}` : ""}${window.location.hash}`;
+
+    window.history.replaceState(null, "", nextUrl);
+  }, [loadXDiagnostics, onToast]);
+
   function triggerTypeAction(eventType: string, intent: PendingTypeAction["intent"]): void {
     actionNonceRef.current += 1;
     setPendingTypeAction({
@@ -311,6 +350,20 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
       onToast(err instanceof Error ? err.message : "Failed to test X pull.");
     } finally {
       setPullingX(false);
+    }
+  }
+
+  async function handleDisconnectX(): Promise<void> {
+    setDisconnectingX(true);
+
+    try {
+      await disconnectXOAuth();
+      await loadXDiagnostics();
+      onToast("Disconnected X OAuth 2.0 session.");
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Failed to disconnect X.");
+    } finally {
+      setDisconnectingX(false);
     }
   }
 
@@ -452,7 +505,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
             )}
             {xStatus !== null && (
               <span className="rounded border border-border bg-popover px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                {xStatus.authMode ? xStatus.authMode : "Not configured"}
+                {formatXAuthModeLabel(xStatus.authMode)}
               </span>
             )}
             {xStatus?.pullStatus?.last_sync_at && (
@@ -462,6 +515,11 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
               </span>
             )}
           </div>
+          {xStatus?.oauthConfigured && !xStatus.oauthConnected && xStatus.redirectUri && (
+            <p className="break-all font-mono text-[10px] text-muted-foreground">
+              Callback URI: {xStatus.redirectUri}
+            </p>
+          )}
           {xStatus?.pullStatus?.last_error && (
             <p className="break-words text-[11px] text-destructive">
               Last error: {xStatus.pullStatus.last_error}
@@ -474,15 +532,43 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
           )}
         </div>
 
-        <button
-          type="button"
-          disabled={pullingX}
-          onClick={() => void handleTestPullX()}
-          className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-popover px-2.5 py-1 text-xs font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
-        >
-          <RefreshCw className={`h-3 w-3 ${pullingX ? "animate-spin" : ""}`} />
-          {pullingX ? "Pulling..." : "Test & Pull X"}
-        </button>
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          {xStatus?.oauthConfigured && !xStatus.oauthConnected && (
+            <a
+              href="/api/events/x/oauth/start"
+              className="inline-flex items-center gap-1 rounded bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground hover:opacity-90"
+            >
+              Connect X
+            </a>
+          )}
+          {xStatus?.oauthConnected && (
+            <>
+              <a
+                href="/api/events/x/oauth/start"
+                className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2.5 py-1 text-xs font-semibold text-popover-foreground hover:border-primary"
+              >
+                Reconnect X
+              </a>
+              <button
+                type="button"
+                disabled={disconnectingX}
+                onClick={() => void handleDisconnectX()}
+                className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2.5 py-1 text-xs font-semibold text-destructive hover:border-destructive disabled:opacity-50"
+              >
+                {disconnectingX ? "Disconnecting..." : "Disconnect"}
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            disabled={pullingX}
+            onClick={() => void handleTestPullX()}
+            className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-popover px-2.5 py-1 text-xs font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3 w-3 ${pullingX ? "animate-spin" : ""}`} />
+            {pullingX ? "Pulling..." : "Test & Pull X"}
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">

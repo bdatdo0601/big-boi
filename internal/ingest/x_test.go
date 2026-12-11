@@ -2,9 +2,11 @@ package ingest
 
 import (
 	"context"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -106,26 +108,91 @@ func TestFetchXPostImages(t *testing.T) {
 	}
 }
 
-func TestPullXTimelineOAuth1AndUserCache(t *testing.T) {
+func TestXOAuth2PKCEFlowRefreshAndTimeline(t *testing.T) {
+	// 1. Authorize URL formatting.
+	authURL, err := BuildXOAuth2AuthorizeURL(XTimelinePullConfig{
+		ClientID: "client-id-123",
+	}, "https://bigboi.fleet.datbdo.com/api/events/x/oauth/callback", "st-1", "chal-1")
+	if err != nil {
+		t.Fatalf("BuildXOAuth2AuthorizeURL failed: %v", err)
+	}
+	if !strings.HasPrefix(authURL, "https://x.com/i/oauth2/authorize?") ||
+		!strings.Contains(authURL, "response_type=code") ||
+		!strings.Contains(authURL, "code_challenge_method=S256") ||
+		!strings.Contains(authURL, "scope=tweet.read%20users.read%20offline.access") {
+		t.Fatalf("unexpected authorize URL: %s", authURL)
+	}
+
+	// 2. Confidential vs Public client code exchange + refresh rotation + concurrent refresh serialization.
 	var usersMeCalls atomic.Int32
+	var refreshCalls atomic.Int32
 	var seenQueries []string
+	var seenQueryMu sync.Mutex
+	var arm401 atomic.Bool
+	var first401Fired atomic.Bool
+
+	expectedBasic := "Basic " + base64.StdEncoding.EncodeToString([]byte("client-id-123:client-secret-xyz"))
+	nowFixed := time.Date(2026, 12, 11, 14, 0, 0, 0, time.UTC)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		authHdr := r.Header.Get("Authorization")
-		if !strings.HasPrefix(authHdr, "OAuth ") ||
-			!strings.Contains(authHdr, `oauth_signature_method="HMAC-SHA1"`) ||
-			!strings.Contains(authHdr, `oauth_consumer_key="ckey"`) ||
-			!strings.Contains(authHdr, `oauth_token="atoken"`) ||
-			!strings.Contains(authHdr, `oauth_signature="`) {
-			t.Fatalf("expected valid OAuth 1.0a Authorization header, got %q", authHdr)
-		}
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
+		case "/2/oauth2/token":
+			if err := r.ParseForm(); err != nil {
+				t.Fatal(err)
+			}
+			grant := r.Form.Get("grant_type")
+			switch grant {
+			case "authorization_code":
+				if r.Form.Get("code") == "public-code" {
+					if r.Header.Get("Authorization") != "" || r.Form.Get("client_id") != "public-client" {
+						t.Fatalf("expected public client_id form param without Basic auth, hdr=%q form=%v", r.Header.Get("Authorization"), r.Form)
+					}
+					_, _ = w.Write([]byte(`{"token_type":"bearer","expires_in":7200,"access_token":"pub-access-1","refresh_token":"pub-refresh-1","scope":"tweet.read users.read offline.access"}`))
+					return
+				}
+				if r.Header.Get("Authorization") != expectedBasic || r.Form.Get("client_secret") != "" {
+					t.Fatalf("expected Basic auth and no client_secret in form body, hdr=%q form=%v", r.Header.Get("Authorization"), r.Form)
+				}
+				_, _ = w.Write([]byte(`{"token_type":"bearer","expires_in":7200,"access_token":"acc-1","refresh_token":"ref-1","scope":"tweet.read users.read offline.access"}`))
+			case "refresh_token":
+				if r.Header.Get("Authorization") != expectedBasic {
+					t.Fatalf("expected Basic auth on refresh, got %q", r.Header.Get("Authorization"))
+				}
+				n := refreshCalls.Add(1)
+				rt := r.Form.Get("refresh_token")
+				switch rt {
+				case "ref-1":
+					_, _ = w.Write([]byte(`{"token_type":"bearer","expires_in":7200,"access_token":"acc-2","refresh_token":"ref-2","scope":"tweet.read users.read offline.access"}`))
+				case "ref-2":
+					_, _ = w.Write([]byte(`{"token_type":"bearer","expires_in":7200,"access_token":"acc-3","refresh_token":"ref-3","scope":"tweet.read users.read offline.access"}`))
+				default:
+					t.Fatalf("unexpected stale/reused refresh_token #%d: %q", n, rt)
+				}
+			default:
+				t.Fatalf("unexpected grant_type: %q", grant)
+			}
+
 		case "/2/users/me":
+			if r.Header.Get("Authorization") != "Bearer acc-1" {
+				t.Fatalf("expected Bearer acc-1 on /2/users/me, got %q", r.Header.Get("Authorization"))
+			}
 			usersMeCalls.Add(1)
 			_, _ = w.Write([]byte(`{"data":{"id":"424242","username":"exampleuser"}}`))
+
 		case "/2/users/424242/tweets":
+			authHdr := r.Header.Get("Authorization")
+			if arm401.Load() && authHdr == "Bearer acc-2" && first401Fired.CompareAndSwap(false, true) {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"title":"Unauthorized","status":401,"detail":"Unauthorized"}`))
+				return
+			}
+			if authHdr != "Bearer acc-1" && authHdr != "Bearer acc-2" && authHdr != "Bearer acc-3" {
+				t.Fatalf("unexpected Authorization header on timeline fetch: %q", authHdr)
+			}
+			seenQueryMu.Lock()
 			seenQueries = append(seenQueries, r.URL.RawQuery)
+			seenQueryMu.Unlock()
 			sinceID := r.URL.Query().Get("since_id")
 			if sinceID == "2002" {
 				_, _ = w.Write([]byte(`{"meta":{"result_count":0}}`))
@@ -188,32 +255,55 @@ func TestPullXTimelineOAuth1AndUserCache(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	cacheDir := t.TempDir()
-	cache := NewXUserCache(cacheDir)
-	cfg := XTimelinePullConfig{
-		APIBaseURL:        srv.URL,
-		APIKey:            "ckey",
-		APISecret:         "csecret",
-		AccessToken:       "atoken",
-		AccessTokenSecret: "asecret",
-		UserCache:         cache,
-		HTTPClient:        srv.Client(),
-		Now:               func() time.Time { return time.Unix(1765450000, 0).UTC() },
-		Nonce:             func() string { return "fixednonce" },
+	// Public client exchange test.
+	pubTok, err := ExchangeXOAuth2Code(context.Background(), XTimelinePullConfig{
+		APIBaseURL: srv.URL,
+		ClientID:   "public-client",
+		HTTPClient: srv.Client(),
+	}, "public-code", "https://example.com/cb", "ver-pub")
+	if err != nil || pubTok.AccessToken != "pub-access-1" {
+		t.Fatalf("public ExchangeXOAuth2Code failed: %+v err=%v", pubTok, err)
 	}
-	if cfg.AuthMode() != "oauth1" {
-		t.Fatalf("expected oauth1 auth mode, got %q", cfg.AuthMode())
+
+	// Confidential client exchange + token store persistence.
+	dataDir := t.TempDir()
+	tokenStore := NewXOAuth2TokenStore(dataDir)
+	userCache := NewXUserCache(dataDir)
+	cfg := XTimelinePullConfig{
+		APIBaseURL:   srv.URL,
+		ClientID:     "client-id-123",
+		ClientSecret: "client-secret-xyz",
+		TokenStore:   tokenStore,
+		UserCache:    userCache,
+		HTTPClient:   srv.Client(),
+		Now:          func() time.Time { return nowFixed },
+	}
+	if cfg.AuthMode() != "oauth2_unconnected" {
+		t.Fatalf("expected oauth2_unconnected before token save, got %q", cfg.AuthMode())
+	}
+	// Unconnected OAuth 2.0 pull returns empty events without error.
+	unconnRes, err := PullXTimeline(context.Background(), cfg, XTimelinePullRequest{Cursor: "100"})
+	if err != nil || len(unconnRes.Events) != 0 || unconnRes.Cursor != "100" {
+		t.Fatalf("expected graceful empty response when oauth2_unconnected, got %+v err=%v", unconnRes, err)
+	}
+
+	tok, err := ExchangeXOAuth2Code(context.Background(), cfg, "conf-code", "https://example.com/cb", "ver-conf")
+	if err != nil || tok.AccessToken != "acc-1" || tok.RefreshToken != "ref-1" {
+		t.Fatalf("confidential ExchangeXOAuth2Code failed: %+v err=%v", tok, err)
+	}
+	if err := tokenStore.Save(tok); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AuthMode() != "oauth2" {
+		t.Fatalf("expected oauth2 auth mode after token save, got %q", cfg.AuthMode())
 	}
 
 	first, err := PullXTimeline(context.Background(), cfg, XTimelinePullRequest{})
 	if err != nil {
 		t.Fatalf("first PullXTimeline failed: %v", err)
 	}
-	if len(first.Events) != 2 {
-		t.Fatalf("expected 2 top-level/quote tweets, got %d: %+v", len(first.Events), first.Events)
-	}
-	if first.Cursor != "2002" {
-		t.Fatalf("expected cursor=2002, got %q", first.Cursor)
+	if len(first.Events) != 2 || first.Cursor != "2002" {
+		t.Fatalf("expected 2 top-level/quote tweets and cursor=2002, got %+v", first)
 	}
 	ev0 := first.Events[0]
 	if ev0.Type != "x.post" || ev0.EventType != "x.post" || ev0.Source != "x" || ev0.DedupeKey != "x:2002" || ev0.ExternalID != "2002" {
@@ -231,21 +321,62 @@ func TestPullXTimelineOAuth1AndUserCache(t *testing.T) {
 		t.Fatalf("expected 1 photo in payload.images, got %#v", ev0.Payload["images"])
 	}
 
-	// Second poll with cursor="2002" should hit cache (no extra /2/users/me call) and preserve cursor on empty data.
-	cfgReloaded := cfg
-	cfgReloaded.UserCache = NewXUserCache(cacheDir)
-	second, err := PullXTimeline(context.Background(), cfgReloaded, XTimelinePullRequest{Cursor: first.Cursor})
-	if err != nil {
-		t.Fatalf("second PullXTimeline failed: %v", err)
+	// Reload token store + user cache from disk and advance clock past expiry -> concurrent pulls must refresh ref-1 once to ref-2!
+	reloadedTokens := NewXOAuth2TokenStore(dataDir)
+	reloadedCache := NewXUserCache(dataDir)
+	cfgExpired := cfg
+	cfgExpired.TokenStore = reloadedTokens
+	cfgExpired.UserCache = reloadedCache
+	cfgExpired.Now = func() time.Time { return nowFixed.Add(119 * time.Minute) } // within 2m buffer -> triggers proactive refresh ref-1 -> acc-2/ref-2
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 3)
+	for range 3 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res, pErr := PullXTimeline(context.Background(), cfgExpired, XTimelinePullRequest{Cursor: first.Cursor})
+			if pErr != nil {
+				errs <- pErr
+				return
+			}
+			if len(res.Events) != 0 || res.Cursor != "2002" {
+				errs <- context.DeadlineExceeded
+			}
+		}()
 	}
-	if len(second.Events) != 0 || second.Cursor != "2002" {
-		t.Fatalf("expected empty events and preserved cursor=2002, got %+v", second)
+	wg.Wait()
+	close(errs)
+	for pErr := range errs {
+		t.Fatalf("concurrent PullXTimeline failed: %v", pErr)
+	}
+	if refreshCalls.Load() != 1 {
+		t.Fatalf("expected single serialized refresh call across concurrent pulls, got %d", refreshCalls.Load())
 	}
 	if usersMeCalls.Load() != 1 {
-		t.Fatalf("expected /2/users/me called once thanks to persisted user cache, got %d", usersMeCalls.Load())
+		t.Fatalf("expected /2/users/me called once across polls, got %d", usersMeCalls.Load())
 	}
-	if len(seenQueries) != 2 || !strings.Contains(seenQueries[1], "since_id=2002") {
-		t.Fatalf("expected since_id=2002 on second poll, queries=%+v", seenQueries)
+
+	// Force HTTP 401 on acc-2 -> triggers refresh ref-2 -> acc-3/ref-3 and retries timeline fetch.
+	arm401.Store(true)
+	cfgRetry := cfgExpired
+	cfgRetry.Now = func() time.Time { return nowFixed.Add(125 * time.Minute) } // acc-2 expires at +240m, so proactive check won't fire; 401 forces refresh!
+	retryRes, err := PullXTimeline(context.Background(), cfgRetry, XTimelinePullRequest{Cursor: first.Cursor})
+	if err != nil || retryRes.Cursor != "2002" {
+		t.Fatalf("401 retry PullXTimeline failed: %+v err=%v", retryRes, err)
+	}
+	if refreshCalls.Load() != 2 {
+		t.Fatalf("expected 401 retry to trigger second refresh, got %d", refreshCalls.Load())
+	}
+	latestTok, ok := NewXOAuth2TokenStore(dataDir).Get()
+	if !ok || latestTok.AccessToken != "acc-3" || latestTok.RefreshToken != "ref-3" || latestTok.UserID != "424242" {
+		t.Fatalf("expected rotated acc-3/ref-3 persisted on disk, got %+v ok=%v", latestTok, ok)
+	}
+	if err := reloadedTokens.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := NewXOAuth2TokenStore(dataDir).Get(); ok {
+		t.Fatalf("expected cleared token store to be empty on disk")
 	}
 }
 

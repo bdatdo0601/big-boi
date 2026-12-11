@@ -123,9 +123,13 @@ describe("Studio client helpers", () => {
   it("parses X diagnostics and pull result payloads", () => {
     const diag = XDiagnosticsSchema.parse({
       handle: "exampleuser",
-      handleSource: "env",
+      handleSource: "oauth2",
       userId: "112233",
-      authMode: "oauth1",
+      authMode: "oauth2",
+      oauthConfigured: true,
+      oauthConnected: true,
+      tokenExpiresAt: "2026-12-11T16:00:00Z",
+      redirectUri: "https://bigboi.fleet.datbdo.com/api/events/x/oauth/callback",
       fleetAvailable: true,
       pullStatus: {
         name: "x",
@@ -136,14 +140,18 @@ describe("Studio client helpers", () => {
       },
     });
 
-    expect(diag.authMode).toBe("oauth1");
+    expect(diag.authMode).toBe("oauth2");
+    expect(diag.oauthConfigured).toBe(true);
+    expect(diag.oauthConnected).toBe(true);
+    expect(diag.tokenExpiresAt).toBe("2026-12-11T16:00:00Z");
+    expect(diag.redirectUri).toBe("https://bigboi.fleet.datbdo.com/api/events/x/oauth/callback");
     expect(diag.pullStatus?.interval_minutes).toBe(3);
 
     const pullRes = XPullResultSchema.parse({
       handle: "exampleuser",
-      handleSource: "env",
+      handleSource: "oauth2",
       userId: "112233",
-      authMode: "bearer",
+      authMode: "oauth2",
       directCount: 1,
       sampleTitles: ["Hello from X"],
       fleetTriggered: true,

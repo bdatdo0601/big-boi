@@ -93,11 +93,21 @@ function isAllowedEmbedParentOrigin(origin: string): boolean {
   return false;
 }
 
+function resolveInitialStudioTab(): StudioTab {
+  const params = new URLSearchParams(window.location.search);
+
+  if (params.has("x_oauth") || params.has("x_oauth_error")) {
+    return "events";
+  }
+
+  return "posts";
+}
+
 export function App() {
   const isAssistantEmbed = window.location.pathname === "/assistant-embed";
   const [auth, setAuth] = useState<AuthMeResponse | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
-  const [activeTab, setActiveTab] = useState<StudioTab>("posts");
+  const [activeTab, setActiveTab] = useState<StudioTab>(resolveInitialStudioTab);
   const [selectedPostId, setSelectedPostId] = useState<string | null>(null);
   const [selectedResumeId, setSelectedResumeId] = useState<string | null>(null);
   const [assistantOpen, setAssistantOpen] = useState(false);

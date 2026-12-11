@@ -3,12 +3,9 @@ package ingest
 import (
 	"cmp"
 	"context"
-	"crypto/hmac"
-	"crypto/rand"
-	"crypto/sha1" //nolint:gosec // OAuth 1.0a (RFC 5849) requires HMAC-SHA1 per X API specification.
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -17,7 +14,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,6 +26,9 @@ const (
 	defaultXSyndicationBaseURL = "https://cdn.syndication.twimg.com"
 	fallbackXSyndicationToken  = "4c2mmul6mnh"
 	defaultXAPIBaseURL         = "https://api.x.com"
+	defaultXAuthorizeURL       = "https://x.com/i/oauth2/authorize"
+	// XOAuth2Scopes requests read-only timeline, profile, and refresh-token scopes for X API v2.
+	XOAuth2Scopes = "tweet.read users.read offline.access"
 )
 
 // XPullConfig configures public X/Twitter post media lookup.
@@ -308,34 +307,348 @@ func (c *XUserCache) Set(key string, u XCachedUser) {
 	_ = os.Rename(tmpPath, filePath)
 }
 
-// XTimelinePullConfig configures X API v2 own-timeline polling.
-type XTimelinePullConfig struct {
-	APIBaseURL        string
-	Handle            string
-	UserID            string
-	BearerToken       string
-	APIKey            string
-	APISecret         string
-	AccessToken       string
-	AccessTokenSecret string
-	UserCache         *XUserCache
-	HTTPClient        *http.Client
-	Now               func() time.Time
-	Nonce             func() string
+// XOAuth2Token stores X OAuth 2.0 PKCE user tokens and optional resolved identity.
+type XOAuth2Token struct {
+	AccessToken  string    `json:"access_token"`
+	RefreshToken string    `json:"refresh_token,omitempty"`
+	TokenType    string    `json:"token_type,omitempty"`
+	Scope        string    `json:"scope,omitempty"`
+	ExpiresAt    time.Time `json:"expires_at,omitempty"`
+	UserID       string    `json:"user_id,omitempty"`
+	Username     string    `json:"username,omitempty"`
+	UpdatedAt    time.Time `json:"updated_at,omitempty"`
 }
 
-// AuthMode reports "oauth1", "bearer", or "" when no credentials are configured.
+// XOAuth2TokenStore persists X OAuth 2.0 tokens and serializes single-use refresh rotations.
+type XOAuth2TokenStore struct {
+	mu        sync.RWMutex
+	refreshMu sync.Mutex
+	path      string
+	token     XOAuth2Token
+}
+
+// NewXOAuth2TokenStore initializes an XOAuth2TokenStore backed by dataDir/x-oauth2-token.json when dataDir is non-empty.
+func NewXOAuth2TokenStore(dataDir string) *XOAuth2TokenStore {
+	cleanDir := strings.TrimSpace(dataDir)
+	var tokenPath string
+	if cleanDir != "" {
+		tokenPath = filepath.Join(cleanDir, "x-oauth2-token.json")
+	}
+	s := &XOAuth2TokenStore{path: tokenPath}
+	if tokenPath != "" {
+		if raw, err := os.ReadFile(tokenPath); err == nil {
+			var persisted XOAuth2Token
+			if json.Unmarshal(raw, &persisted) == nil {
+				persisted.AccessToken = strings.TrimSpace(persisted.AccessToken)
+				persisted.RefreshToken = strings.TrimSpace(persisted.RefreshToken)
+				persisted.UserID = strings.TrimSpace(persisted.UserID)
+				persisted.Username = strings.TrimPrefix(strings.TrimSpace(persisted.Username), "@")
+				if persisted.AccessToken != "" || persisted.RefreshToken != "" {
+					s.token = persisted
+				}
+			}
+		}
+	}
+	return s
+}
+
+// Get returns the stored OAuth 2.0 token when either access or refresh token is present.
+func (s *XOAuth2TokenStore) Get() (XOAuth2Token, bool) {
+	if s == nil {
+		return XOAuth2Token{}, false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.token.AccessToken == "" && s.token.RefreshToken == "" {
+		return XOAuth2Token{}, false
+	}
+	return s.token, true
+}
+
+// Save stores tok in memory and writes it atomically to disk when backed by a file path.
+func (s *XOAuth2TokenStore) Save(tok XOAuth2Token) error {
+	if s == nil {
+		return nil
+	}
+	clean := XOAuth2Token{
+		AccessToken:  strings.TrimSpace(tok.AccessToken),
+		RefreshToken: strings.TrimSpace(tok.RefreshToken),
+		TokenType:    strings.TrimSpace(tok.TokenType),
+		Scope:        strings.TrimSpace(tok.Scope),
+		ExpiresAt:    tok.ExpiresAt.UTC(),
+		UserID:       strings.TrimSpace(tok.UserID),
+		Username:     strings.TrimPrefix(strings.TrimSpace(tok.Username), "@"),
+		UpdatedAt:    time.Now().UTC(),
+	}
+	s.mu.Lock()
+	s.token = clean
+	filePath := s.path
+	s.mu.Unlock()
+
+	if filePath == "" {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(filePath), 0o755); err != nil {
+		return err
+	}
+	raw, err := json.MarshalIndent(clean, "", "  ")
+	if err != nil {
+		return err
+	}
+	raw = append(raw, '\n')
+	tmpPath := filePath + ".tmp"
+	if err := os.WriteFile(tmpPath, raw, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmpPath, filePath)
+}
+
+// Clear removes the stored OAuth 2.0 token from memory and disk.
+func (s *XOAuth2TokenStore) Clear() error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	s.token = XOAuth2Token{}
+	filePath := s.path
+	s.mu.Unlock()
+
+	if filePath == "" {
+		return nil
+	}
+	if err := os.Remove(filePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// XTimelinePullConfig configures X API v2 own-timeline polling.
+type XTimelinePullConfig struct {
+	APIBaseURL   string
+	AuthorizeURL string
+	Handle       string
+	UserID       string
+	BearerToken  string
+	ClientID     string
+	ClientSecret string
+	RedirectURI  string
+	TokenStore   *XOAuth2TokenStore
+	UserCache    *XUserCache
+	HTTPClient   *http.Client
+	Now          func() time.Time
+}
+
+// OAuthConfigured reports whether an X OAuth 2.0 Client ID is configured.
+func (c XTimelinePullConfig) OAuthConfigured() bool {
+	return strings.TrimSpace(c.ClientID) != ""
+}
+
+// OAuthConnected reports whether OAuth 2.0 is configured and a user token is stored.
+func (c XTimelinePullConfig) OAuthConnected() bool {
+	if !c.OAuthConfigured() || c.TokenStore == nil {
+		return false
+	}
+	_, ok := c.TokenStore.Get()
+	return ok
+}
+
+// AuthMode reports "oauth2", "bearer", "oauth2_unconnected", or "" when unconfigured.
 func (c XTimelinePullConfig) AuthMode() string {
-	if strings.TrimSpace(c.APIKey) != "" &&
-		strings.TrimSpace(c.APISecret) != "" &&
-		strings.TrimSpace(c.AccessToken) != "" &&
-		strings.TrimSpace(c.AccessTokenSecret) != "" {
-		return "oauth1"
+	if c.OAuthConnected() {
+		return "oauth2"
 	}
 	if strings.TrimSpace(c.BearerToken) != "" {
 		return "bearer"
 	}
+	if c.OAuthConfigured() {
+		return "oauth2_unconnected"
+	}
 	return ""
+}
+
+type xOAuthTokenResponse struct {
+	TokenType        string `json:"token_type"`
+	ExpiresIn        int64  `json:"expires_in"`
+	AccessToken      string `json:"access_token"`
+	Scope            string `json:"scope"`
+	RefreshToken     string `json:"refresh_token"`
+	Error            string `json:"error"`
+	ErrorDescription string `json:"error_description"`
+}
+
+// BuildXOAuth2AuthorizeURL constructs the X OAuth 2.0 PKCE authorization URL.
+func BuildXOAuth2AuthorizeURL(cfg XTimelinePullConfig, redirectURI, state, codeChallenge string) (string, error) {
+	clientID := strings.TrimSpace(cfg.ClientID)
+	if clientID == "" {
+		return "", errors.New("x OAuth 2.0 client ID is required")
+	}
+	cleanRedirect := strings.TrimSpace(redirectURI)
+	if cleanRedirect == "" {
+		cleanRedirect = strings.TrimSpace(cfg.RedirectURI)
+	}
+	if cleanRedirect == "" {
+		return "", errors.New("x OAuth 2.0 redirect URI is required")
+	}
+	authURL := strings.TrimRight(strings.TrimSpace(cfg.AuthorizeURL), "/")
+	if authURL == "" {
+		authURL = defaultXAuthorizeURL
+	}
+	u, err := url.Parse(authURL)
+	if err != nil {
+		return "", err
+	}
+	q := u.Query()
+	q.Set("response_type", "code")
+	q.Set("client_id", clientID)
+	q.Set("redirect_uri", cleanRedirect)
+	q.Set("scope", XOAuth2Scopes)
+	q.Set("state", state)
+	q.Set("code_challenge", codeChallenge)
+	q.Set("code_challenge_method", "S256")
+	u.RawQuery = strings.ReplaceAll(q.Encode(), "+", "%20")
+	return u.String(), nil
+}
+
+// ExchangeXOAuth2Code exchanges an X OAuth 2.0 authorization code and PKCE verifier for access/refresh tokens.
+func ExchangeXOAuth2Code(ctx context.Context, cfg XTimelinePullConfig, code, redirectURI, codeVerifier string) (XOAuth2Token, error) {
+	cleanRedirect := strings.TrimSpace(redirectURI)
+	if cleanRedirect == "" {
+		cleanRedirect = strings.TrimSpace(cfg.RedirectURI)
+	}
+	form := url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {strings.TrimSpace(code)},
+		"redirect_uri":  {cleanRedirect},
+		"code_verifier": {strings.TrimSpace(codeVerifier)},
+	}
+	return postXOAuth2Token(ctx, cfg, form)
+}
+
+// RefreshXOAuth2Token exchanges a single-use X refresh token for fresh access and refresh tokens.
+func RefreshXOAuth2Token(ctx context.Context, cfg XTimelinePullConfig, refreshToken string) (XOAuth2Token, error) {
+	cleanRefresh := strings.TrimSpace(refreshToken)
+	if cleanRefresh == "" {
+		return XOAuth2Token{}, errors.New("x refresh_token is empty")
+	}
+	form := url.Values{
+		"grant_type":    {"refresh_token"},
+		"refresh_token": {cleanRefresh},
+	}
+	tok, err := postXOAuth2Token(ctx, cfg, form)
+	if err != nil {
+		return XOAuth2Token{}, err
+	}
+	if tok.RefreshToken == "" {
+		tok.RefreshToken = cleanRefresh
+	}
+	return tok, nil
+}
+
+func postXOAuth2Token(ctx context.Context, cfg XTimelinePullConfig, form url.Values) (XOAuth2Token, error) {
+	clientID := strings.TrimSpace(cfg.ClientID)
+	if clientID == "" {
+		return XOAuth2Token{}, errors.New("x OAuth 2.0 client ID is required")
+	}
+	clientSecret := strings.TrimSpace(cfg.ClientSecret)
+	baseURL := strings.TrimRight(strings.TrimSpace(cfg.APIBaseURL), "/")
+	if baseURL == "" {
+		baseURL = defaultXAPIBaseURL
+	}
+	if clientSecret == "" {
+		form.Set("client_id", clientID)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/2/oauth2/token", strings.NewReader(form.Encode()))
+	if err != nil {
+		return XOAuth2Token{}, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	if clientSecret != "" {
+		creds := base64.StdEncoding.EncodeToString([]byte(clientID + ":" + clientSecret))
+		req.Header.Set("Authorization", "Basic "+creds)
+	}
+
+	client := cfg.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: 10 * time.Second}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return XOAuth2Token{}, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return XOAuth2Token{}, err
+	}
+	var parsed xOAuthTokenResponse
+	_ = json.Unmarshal(bodyBytes, &parsed)
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		detail := strings.TrimSpace(cmp.Or(parsed.ErrorDescription, parsed.Error, string(bodyBytes)))
+		return XOAuth2Token{}, fmt.Errorf("x OAuth2 token HTTP %d: %s", resp.StatusCode, detail)
+	}
+	if strings.TrimSpace(parsed.AccessToken) == "" {
+		return XOAuth2Token{}, errors.New("x OAuth2 token response missing access_token")
+	}
+	now := time.Now().UTC()
+	if cfg.Now != nil {
+		now = cfg.Now().UTC()
+	}
+	var expiresAt time.Time
+	if parsed.ExpiresIn > 0 {
+		expiresAt = now.Add(time.Duration(parsed.ExpiresIn) * time.Second)
+	}
+	return XOAuth2Token{
+		AccessToken:  strings.TrimSpace(parsed.AccessToken),
+		RefreshToken: strings.TrimSpace(parsed.RefreshToken),
+		TokenType:    strings.TrimSpace(parsed.TokenType),
+		Scope:        strings.TrimSpace(parsed.Scope),
+		ExpiresAt:    expiresAt,
+	}, nil
+}
+
+// FetchXOAuth2Me fetches the authenticated X user's ID and username using an OAuth 2.0 user access token.
+func FetchXOAuth2Me(ctx context.Context, cfg XTimelinePullConfig, accessToken string) (XCachedUser, error) {
+	baseURL := strings.TrimRight(strings.TrimSpace(cfg.APIBaseURL), "/")
+	if baseURL == "" {
+		baseURL = defaultXAPIBaseURL
+	}
+	client := cfg.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: 10 * time.Second}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/2/users/me", nil)
+	if err != nil {
+		return XCachedUser{}, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(accessToken))
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return XCachedUser{}, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return XCachedUser{}, fmt.Errorf("x /2/users/me HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(bodyBytes)))
+	}
+	var parsed xUserLookupResponse
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&parsed); err != nil {
+		return XCachedUser{}, fmt.Errorf("decode x /2/users/me response: %w", err)
+	}
+	uid := strings.TrimSpace(parsed.Data.ID)
+	if !isASCIIDigits(uid) {
+		return XCachedUser{}, fmt.Errorf("x /2/users/me returned invalid user id %q", parsed.Data.ID)
+	}
+	return XCachedUser{
+		UserID:   uid,
+		Username: strings.TrimPrefix(strings.TrimSpace(parsed.Data.Username), "@"),
+	}, nil
 }
 
 type xUserLookupResponse struct {
@@ -432,7 +745,8 @@ func ExtractXHandle(profiles []model.Profile) string {
 
 // PullXTimeline fetches recent top-level posts newer than req.Cursor from the X API v2 user timeline.
 func PullXTimeline(ctx context.Context, cfg XTimelinePullConfig, req XTimelinePullRequest) (XTimelinePullResponse, error) {
-	if cfg.AuthMode() == "" {
+	mode := cfg.AuthMode()
+	if mode == "" || mode == "oauth2_unconnected" {
 		return XTimelinePullResponse{Cursor: req.Cursor, Events: []FleetPullItem{}}, nil
 	}
 
@@ -536,8 +850,16 @@ func resolveXUser(
 		return explicitID, handle, true, nil
 	}
 
+	if cfg.OAuthConnected() {
+		if tok, ok := cfg.TokenStore.Get(); ok && isASCIIDigits(tok.UserID) {
+			if handle == "" || strings.EqualFold(handle, tok.Username) {
+				return tok.UserID, cmp.Or(tok.Username, handle), true, nil
+			}
+		}
+	}
+
 	cacheKey := strings.ToLower(handle)
-	if cacheKey == "" && cfg.AuthMode() == "oauth1" {
+	if cacheKey == "" && cfg.AuthMode() == "oauth2" {
 		cacheKey = "me"
 	}
 	if cfg.UserCache != nil && cacheKey != "" {
@@ -548,7 +870,7 @@ func resolveXUser(
 
 	var lookupURL string
 	switch {
-	case cfg.AuthMode() == "oauth1" && handle == "":
+	case cfg.AuthMode() == "oauth2" && handle == "":
 		lookupURL = baseURL + "/2/users/me"
 	case handle != "":
 		lookupURL = fmt.Sprintf("%s/2/users/by/username/%s", baseURL, url.PathEscape(handle))
@@ -576,52 +898,83 @@ func resolveXUser(
 		}
 		cfg.UserCache.Set("id:"+resolvedID, entry)
 	}
+	if cfg.OAuthConnected() && handle == "" {
+		if tok, ok := cfg.TokenStore.Get(); ok && (tok.UserID == "" || tok.Username == "") {
+			tok.UserID = resolvedID
+			tok.Username = resolvedHandle
+			_ = cfg.TokenStore.Save(tok)
+		}
+	}
 	return resolvedID, resolvedHandle, true, nil
 }
 
-func doXAPIGet(ctx context.Context, cfg XTimelinePullConfig, client *http.Client, endpoint string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "big-boi/2.0 (x-timeline-sync; https://datbdo.com)")
+func resolveXBearerToken(ctx context.Context, cfg XTimelinePullConfig, forceRefresh bool, failedToken string) (string, bool, error) {
+	if cfg.OAuthConnected() {
+		cfg.TokenStore.refreshMu.Lock()
+		defer cfg.TokenStore.refreshMu.Unlock()
 
-	switch cfg.AuthMode() {
-	case "oauth1":
+		tok, ok := cfg.TokenStore.Get()
+		if !ok {
+			return "", false, errors.New("x OAuth 2.0 token not found")
+		}
 		now := time.Now().UTC()
 		if cfg.Now != nil {
 			now = cfg.Now().UTC()
 		}
-		var nonce string
-		if cfg.Nonce != nil {
-			nonce = cfg.Nonce()
+		expiring := !tok.ExpiresAt.IsZero() && !now.Add(2*time.Minute).Before(tok.ExpiresAt)
+		needRefresh := tok.AccessToken == "" || expiring || (forceRefresh && tok.AccessToken == failedToken)
+		if needRefresh {
+			if tok.RefreshToken == "" {
+				return "", true, errors.New("x OAuth 2.0 access token expired and no refresh_token is stored; reconnect X in Studio")
+			}
+			refreshed, err := RefreshXOAuth2Token(ctx, cfg, tok.RefreshToken)
+			if err != nil {
+				return "", true, err
+			}
+			refreshed.UserID = cmp.Or(refreshed.UserID, tok.UserID)
+			refreshed.Username = cmp.Or(refreshed.Username, tok.Username)
+			if err := cfg.TokenStore.Save(refreshed); err != nil {
+				return "", true, err
+			}
+			return refreshed.AccessToken, true, nil
 		}
-		if nonce == "" {
-			var rnd [16]byte
-			_, _ = rand.Read(rnd[:])
-			nonce = hex.EncodeToString(rnd[:])
+		return tok.AccessToken, true, nil
+	}
+	if bearer := strings.TrimSpace(cfg.BearerToken); bearer != "" {
+		return bearer, false, nil
+	}
+	return "", false, errors.New("x API credentials not configured")
+}
+
+func doXAPIGet(ctx context.Context, cfg XTimelinePullConfig, client *http.Client, endpoint string, out any) error {
+	token, isOAuth2, err := resolveXBearerToken(ctx, cfg, false, "")
+	if err != nil {
+		return err
+	}
+	resp, err := executeXGet(ctx, client, endpoint, token)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode == http.StatusUnauthorized && isOAuth2 {
+		_ = resp.Body.Close()
+		refreshedToken, _, rErr := resolveXBearerToken(ctx, cfg, true, token)
+		if rErr != nil {
+			return rErr
 		}
-		authHeader, err := signOAuth1Header(http.MethodGet, endpoint, cfg, now, nonce)
+		resp, err = executeXGet(ctx, client, endpoint, refreshedToken)
 		if err != nil {
 			return err
 		}
-		req.Header.Set("Authorization", authHeader)
-	case "bearer":
-		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(cfg.BearerToken))
-	default:
-		return fmt.Errorf("x API credentials not configured")
-	}
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("x API HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(bodyBytes)))
+		reqPath := endpoint
+		if u, pErr := url.Parse(endpoint); pErr == nil && u.Path != "" {
+			reqPath = u.Path
+		}
+		return fmt.Errorf("x API %s HTTP %d: %s", reqPath, resp.StatusCode, strings.TrimSpace(string(bodyBytes)))
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(out); err != nil {
 		return fmt.Errorf("decode x API response: %w", err)
@@ -629,90 +982,15 @@ func doXAPIGet(ctx context.Context, cfg XTimelinePullConfig, client *http.Client
 	return nil
 }
 
-func signOAuth1Header(method, rawURL string, cfg XTimelinePullConfig, now time.Time, nonce string) (string, error) {
-	u, err := url.Parse(rawURL)
+func executeXGet(ctx context.Context, client *http.Client, endpoint, bearerToken string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	basePath := u.Path
-	if basePath == "" {
-		basePath = "/"
-	}
-	baseURL := strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host) + basePath
-
-	oauthParams := map[string]string{
-		"oauth_consumer_key":     strings.TrimSpace(cfg.APIKey),
-		"oauth_nonce":            nonce,
-		"oauth_signature_method": "HMAC-SHA1",
-		"oauth_timestamp":        strconv.FormatInt(now.Unix(), 10),
-		"oauth_token":            strings.TrimSpace(cfg.AccessToken),
-		"oauth_version":          "1.0",
-	}
-
-	type kvPair struct {
-		k string
-		v string
-	}
-	pairs := make([]kvPair, 0, len(oauthParams)+len(u.Query()))
-	for k, v := range oauthParams {
-		pairs = append(pairs, kvPair{k: oauthPercentEncode(k), v: oauthPercentEncode(v)})
-	}
-	for k, vals := range u.Query() {
-		for _, v := range vals {
-			pairs = append(pairs, kvPair{k: oauthPercentEncode(k), v: oauthPercentEncode(v)})
-		}
-	}
-	sort.Slice(pairs, func(i, j int) bool {
-		if pairs[i].k != pairs[j].k {
-			return pairs[i].k < pairs[j].k
-		}
-		return pairs[i].v < pairs[j].v
-	})
-
-	paramParts := make([]string, len(pairs))
-	for i, p := range pairs {
-		paramParts[i] = p.k + "=" + p.v
-	}
-	paramString := strings.Join(paramParts, "&")
-	baseString := strings.ToUpper(method) + "&" + oauthPercentEncode(baseURL) + "&" + oauthPercentEncode(paramString)
-	signingKey := oauthPercentEncode(strings.TrimSpace(cfg.APISecret)) + "&" + oauthPercentEncode(strings.TrimSpace(cfg.AccessTokenSecret))
-
-	mac := hmac.New(sha1.New, []byte(signingKey))
-	_, _ = mac.Write([]byte(baseString))
-	oauthParams["oauth_signature"] = base64.StdEncoding.EncodeToString(mac.Sum(nil))
-
-	headerKeys := make([]string, 0, len(oauthParams))
-	for k := range oauthParams {
-		headerKeys = append(headerKeys, k)
-	}
-	sort.Strings(headerKeys)
-
-	headerParts := make([]string, len(headerKeys))
-	for i, k := range headerKeys {
-		headerParts[i] = fmt.Sprintf(`%s="%s"`, oauthPercentEncode(k), oauthPercentEncode(oauthParams[k]))
-	}
-	return "OAuth " + strings.Join(headerParts, ", "), nil
-}
-
-func oauthPercentEncode(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	const hexDigits = "0123456789ABCDEF"
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		isUnreserved := (c >= 'A' && c <= 'Z') ||
-			(c >= 'a' && c <= 'z') ||
-			(c >= '0' && c <= '9') ||
-			c == '-' || c == '.' || c == '_' || c == '~'
-		if isUnreserved {
-			b.WriteByte(c)
-		} else {
-			b.WriteByte('%')
-			b.WriteByte(hexDigits[c>>4])
-			b.WriteByte(hexDigits[c&0x0F])
-		}
-	}
-	return b.String()
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "big-boi/2.0 (x-timeline-sync; https://datbdo.com)")
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(bearerToken))
+	return client.Do(req)
 }
 
 func isTopLevelXTweet(tw xTweet) bool {

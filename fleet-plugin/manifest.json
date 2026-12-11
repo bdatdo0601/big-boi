@@ -15,6 +15,7 @@
       "AWS_REGION": "us-east-1",
       "POCKET_ID_ISSUER": "https://auth.fleet.datbdo.com",
       "POCKET_ID_REDIRECT_URI": "https://bigboi.fleet.datbdo.com/auth/callback",
+      "BIGBOI_X_REDIRECT_URI": "https://bigboi.fleet.datbdo.com/api/events/x/oauth/callback",
       "FLEET_API_URL": "http://127.0.0.1:7443",
       "FLEET_UI_URL": "https://fleet.datbdo.com",
       "TYPST_BIN": "${PLUGIN_DIR}/runtime/typst"
@@ -251,32 +252,18 @@
         "description": "Optional X API v2 Bearer Token (App-only read auth)"
       },
       {
-        "env": "BIGBOI_X_API_KEY",
-        "field": "x_api_key",
+        "env": "BIGBOI_X_CLIENT_ID",
+        "field": "x_client_id",
         "required": false,
-        "concealed": true,
-        "description": "Optional X API OAuth 1.0a Consumer Key (for Owned Reads)"
+        "concealed": false,
+        "description": "Optional X API OAuth 2.0 Client ID (PKCE for Owned Reads)"
       },
       {
-        "env": "BIGBOI_X_API_SECRET",
-        "field": "x_api_secret",
+        "env": "BIGBOI_X_CLIENT_SECRET",
+        "field": "x_client_secret",
         "required": false,
         "concealed": true,
-        "description": "Optional X API OAuth 1.0a Consumer Secret"
-      },
-      {
-        "env": "BIGBOI_X_ACCESS_TOKEN",
-        "field": "x_access_token",
-        "required": false,
-        "concealed": true,
-        "description": "Optional X API OAuth 1.0a Access Token"
-      },
-      {
-        "env": "BIGBOI_X_ACCESS_TOKEN_SECRET",
-        "field": "x_access_token_secret",
-        "required": false,
-        "concealed": true,
-        "description": "Optional X API OAuth 1.0a Access Token Secret"
+        "description": "Optional X API OAuth 2.0 Client Secret (for Confidential Web Apps)"
       }
     ]
   },

@@ -732,6 +732,12 @@ export async function triggerXPull(): Promise<XPullResult> {
   });
 }
 
+export async function disconnectXOAuth(): Promise<{ readonly ok: boolean }> {
+  return fetchJson("/api/events/x/oauth/disconnect", z.object({ ok: z.boolean() }), {
+    method: "POST",
+  });
+}
+
 export async function getFleetEventStream(): Promise<FleetStreamResponse> {
   return fetchJson("/api/event-stream", FleetStreamResponseSchema);
 }

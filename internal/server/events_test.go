@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1187,13 +1188,23 @@ func TestXTimelinePullDiagnosticsAndThoughtPromotion(t *testing.T) {
 		t.Fatalf("expected graceful directError when X unconfigured, got %d %s", recUnconfPull.Code, recUnconfPull.Body.String())
 	}
 
-	// 2. Configured X API + mock Fleet diagnostics + auto-promotion to Thought with Source="x".
+	// 2. Configured X API (OAuth 2.0 PKCE + Fleet diagnostics + auto-promotion to Thought with Source="x").
 	xSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
-		case "/2/users/by/username/exampleuser":
+		case "/2/oauth2/token":
+			_, _ = w.Write([]byte(`{"token_type":"bearer","expires_in":7200,"access_token":"x-oauth2-acc-1","refresh_token":"x-oauth2-ref-1","scope":"tweet.read users.read offline.access"}`))
+		case "/2/users/me":
+			if r.Header.Get("Authorization") != "Bearer x-oauth2-acc-1" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
 			_, _ = w.Write([]byte(`{"data":{"id":"112233","username":"exampleuser"}}`))
 		case "/2/users/112233/tweets":
+			if r.Header.Get("Authorization") != "Bearer x-oauth2-acc-1" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
 			_, _ = w.Write([]byte(`{
 				"data": [
 					{
@@ -1230,11 +1241,50 @@ func TestXTimelinePullDiagnosticsAndThoughtPromotion(t *testing.T) {
 			DevBypassAuth: true,
 		},
 		DataDir:        t.TempDir(),
-		XHandle:        "exampleuser",
 		XAPIBaseURL:    xSrv.URL,
-		XBearerToken:   "test-x-bearer",
+		XAuthorizeURL:  "https://x.com/i/oauth2/authorize",
+		XClientID:      "x-client-id-1",
+		XClientSecret:  "x-client-secret-1",
+		XRedirectURI:   "https://bigboi.fleet.datbdo.com/api/events/x/oauth/callback",
 		FleetAssistant: fleetassistant.NewClient(fleetSrv.URL, "adm-token"),
 	})
+
+	// Before connecting OAuth 2.0, status is oauth2_unconnected and /internal/pull/x returns empty gracefully.
+	recPreStatus := httptest.NewRecorder()
+	h.ServeHTTP(recPreStatus, httptest.NewRequest(http.MethodGet, "/api/events/x/status", nil))
+	if recPreStatus.Code != http.StatusOK ||
+		!strings.Contains(recPreStatus.Body.String(), `"authMode":"oauth2_unconnected"`) ||
+		!strings.Contains(recPreStatus.Body.String(), `"oauthConfigured":true`) ||
+		!strings.Contains(recPreStatus.Body.String(), `"oauthConnected":false`) {
+		t.Fatalf("expected oauth2_unconnected status, got %d %s", recPreStatus.Code, recPreStatus.Body.String())
+	}
+
+	// Start PKCE flow -> sets cookie and redirects to X authorize URL.
+	recStart := httptest.NewRecorder()
+	h.ServeHTTP(recStart, httptest.NewRequest(http.MethodGet, "/api/events/x/oauth/start", nil))
+	if recStart.Code != http.StatusFound {
+		t.Fatalf("expected 302 from /api/events/x/oauth/start, got %d %s", recStart.Code, recStart.Body.String())
+	}
+	loc := recStart.Header().Get("Location")
+	parsedLoc, lErr := url.Parse(loc)
+	if lErr != nil || parsedLoc.Query().Get("state") == "" || parsedLoc.Query().Get("code_challenge_method") != "S256" {
+		t.Fatalf("unexpected OAuth authorize redirect location: %q err=%v", loc, lErr)
+	}
+	cookies := recStart.Result().Cookies()
+	if len(cookies) == 0 {
+		t.Fatalf("expected %s cookie from oauth/start", xOAuthPKCECookieName)
+	}
+
+	// Callback exchanges code, fetches /2/users/me, persists token, and redirects to /?x_oauth=connected.
+	cbReq := httptest.NewRequest(http.MethodGet, "/api/events/x/oauth/callback?code=auth-code-1&state="+url.QueryEscape(parsedLoc.Query().Get("state")), nil)
+	for _, c := range cookies {
+		cbReq.AddCookie(c)
+	}
+	recCB := httptest.NewRecorder()
+	h.ServeHTTP(recCB, cbReq)
+	if recCB.Code != http.StatusFound || recCB.Header().Get("Location") != "/?x_oauth=connected" {
+		t.Fatalf("expected 302 to /?x_oauth=connected, got %d %q", recCB.Code, recCB.Header().Get("Location"))
+	}
 
 	recInternalPull := httptest.NewRecorder()
 	h.ServeHTTP(recInternalPull, httptest.NewRequest(http.MethodPost, "/internal/pull/x", strings.NewReader(`{}`)))
@@ -1246,7 +1296,8 @@ func TestXTimelinePullDiagnosticsAndThoughtPromotion(t *testing.T) {
 	h.ServeHTTP(recXStatus, httptest.NewRequest(http.MethodGet, "/api/events/x/status", nil))
 	if recXStatus.Code != http.StatusOK ||
 		!strings.Contains(recXStatus.Body.String(), `"handle":"exampleuser"`) ||
-		!strings.Contains(recXStatus.Body.String(), `"authMode":"bearer"`) ||
+		!strings.Contains(recXStatus.Body.String(), `"authMode":"oauth2"`) ||
+		!strings.Contains(recXStatus.Body.String(), `"oauthConnected":true`) ||
 		!strings.Contains(recXStatus.Body.String(), `"cursor":"987654"`) {
 		t.Fatalf("GET /api/events/x/status failed: %d %s", recXStatus.Code, recXStatus.Body.String())
 	}
@@ -1257,6 +1308,18 @@ func TestXTimelinePullDiagnosticsAndThoughtPromotion(t *testing.T) {
 		!strings.Contains(recXPull.Body.String(), `"directCount":1`) ||
 		!strings.Contains(recXPull.Body.String(), `"fleetTriggered":true`) {
 		t.Fatalf("POST /api/events/x/pull failed: %d %s", recXPull.Code, recXPull.Body.String())
+	}
+
+	// Disconnect clears stored token and reverts authMode to oauth2_unconnected.
+	recDisc := httptest.NewRecorder()
+	h.ServeHTTP(recDisc, httptest.NewRequest(http.MethodPost, "/api/events/x/oauth/disconnect", nil))
+	if recDisc.Code != http.StatusOK || !strings.Contains(recDisc.Body.String(), `"ok":true`) {
+		t.Fatalf("POST /api/events/x/oauth/disconnect failed: %d %s", recDisc.Code, recDisc.Body.String())
+	}
+	recAfterDisc := httptest.NewRecorder()
+	h.ServeHTTP(recAfterDisc, httptest.NewRequest(http.MethodGet, "/api/events/x/status", nil))
+	if recAfterDisc.Code != http.StatusOK || !strings.Contains(recAfterDisc.Body.String(), `"authMode":"oauth2_unconnected"`) {
+		t.Fatalf("expected oauth2_unconnected after disconnect, got %d %s", recAfterDisc.Code, recAfterDisc.Body.String())
 	}
 
 	// Stream webhook upsert with promote:thought tag stores public event and promotes Thought with source="x".
