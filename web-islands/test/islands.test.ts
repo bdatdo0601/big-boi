@@ -13,6 +13,7 @@ import {
   parseStackParam,
   pushStackSlug,
   removeStackSlug,
+  resolveInitialDocsViewMode,
   serializeStackParam,
 } from "../src/docs.js";
 import {
@@ -315,6 +316,10 @@ describe("web-islands utilities", () => {
   });
 
   it("manages stacked doc pane URLs, navigation, and instant doc search", () => {
+    expect(resolveInitialDocsViewMode("", null)).toBe("stack");
+    expect(resolveInitialDocsViewMode("", "single")).toBe("single");
+    expect(resolveInitialDocsViewMode("?stack=overview,v2/architecture", "single")).toBe("stack");
+
     expect(parseStackParam("?stack=v2/architecture,v1/welcome", "overview")).toEqual([
       "overview",
       "v2/architecture",

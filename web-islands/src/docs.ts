@@ -277,11 +277,22 @@ async function loadDocsPages(): Promise<DocPageItem[]> {
   return cachedPagesPromise;
 }
 
-function readStoredDocsViewMode(): "single" | "stack" {
+export function resolveInitialDocsViewMode(
+  search: string,
+  storedValue: string | null,
+): "single" | "stack" {
+  if (new URLSearchParams(search).has("stack")) {
+    return "stack";
+  }
+
+  return storedValue === "single" ? "single" : "stack";
+}
+
+function readStoredDocsViewModeRaw(): string | null {
   try {
-    return window.localStorage.getItem(DOCS_VIEW_MODE_KEY) === "stack" ? "stack" : "single";
+    return window.localStorage.getItem(DOCS_VIEW_MODE_KEY);
   } catch {
-    return "single";
+    return null;
   }
 }
 
@@ -347,8 +358,10 @@ function renderStackPaneHtml(page: DocPageItem, index: number, total: number): s
       ? `<button type="button" data-stack-close="${String(index)}" aria-label="Close pane" class="btn btn-ghost btn-sm px-2 py-0.5 text-xs">×</button>`
       : "";
 
+  const singlePaneClass = total === 1 ? " docs-stack-pane-single" : "";
+
   return `
-    <article class="docs-stack-pane" data-stack-pane-index="${String(index)}" data-stack-slug="${escapeHtml(page.slug)}" style="--pane-index: ${String(index)};">
+    <article class="docs-stack-pane${singlePaneClass}" data-stack-pane-index="${String(index)}" data-stack-slug="${escapeHtml(page.slug)}" style="--pane-index: ${String(index)};">
       <button type="button" data-stack-focus="${String(index)}" class="docs-stack-spine" title="${escapeHtml(page.title)}">${escapeHtml(page.title)}</button>
       <div class="docs-stack-body">
         <div class="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-2">
@@ -411,12 +424,11 @@ export function initDocsIsland(): void {
   const searchResultsEl = queryHtml("[data-docs-search-results]", workspace);
   const openStackBtn = queryHtml("[data-docs-open-stack]", workspace);
 
-  let mode: "single" | "stack" = "single";
+  let mode: "single" | "stack" = "stack";
   let stackSlugs: string[] = [];
 
   if (isDetailPage) {
-    const hasStackQuery = new URLSearchParams(window.location.search).has("stack");
-    mode = hasStackQuery || readStoredDocsViewMode() === "stack" ? "stack" : "single";
+    mode = resolveInitialDocsViewMode(window.location.search, readStoredDocsViewModeRaw());
     stackSlugs = parseStackParam(window.location.search, currentSlug);
   }
 
@@ -451,7 +463,7 @@ export function initDocsIsland(): void {
   const syncStackUrl = (): void => {
     const url = new URL(window.location.href);
 
-    if (mode === "stack" && stackSlugs.length > 0) {
+    if (mode === "stack" && stackSlugs.length > 1) {
       url.searchParams.set("stack", serializeStackParam(stackSlugs));
     } else {
       url.searchParams.delete("stack");
@@ -460,14 +472,31 @@ export function initDocsIsland(): void {
     window.history.replaceState(null, "", url.pathname + url.search + url.hash);
   };
 
+  const setVisiblePane = (activeMode: "single" | "stack"): void => {
+    if (singlePane !== null) {
+      const hideSingle = activeMode === "stack";
+      singlePane.hidden = hideSingle;
+      singlePane.classList.toggle("hidden", hideSingle);
+    }
+
+    if (stackViewport !== null) {
+      const hideStack = activeMode === "single";
+      stackViewport.hidden = hideStack;
+      stackViewport.classList.toggle("hidden", hideStack);
+
+      if (hideStack) {
+        stackViewport.innerHTML = "";
+      }
+    }
+  };
+
   const renderStack = async (focusIndex?: number): Promise<void> => {
     if (!isDetailPage || stackViewport === null || singlePane === null) {
       return;
     }
 
     if (mode === "single") {
-      singlePane.classList.remove("hidden");
-      stackViewport.classList.add("hidden");
+      setVisiblePane("single");
       updateTreeHighlights([currentSlug]);
       syncModeButtons();
       syncStackUrl();
@@ -499,14 +528,10 @@ export function initDocsIsland(): void {
     }
 
     if (activePages.length === 0) {
-      singlePane.classList.remove("hidden");
-      stackViewport.classList.add("hidden");
+      setVisiblePane("single");
 
       return;
     }
-
-    singlePane.classList.add("hidden");
-    stackViewport.classList.remove("hidden");
 
     const paneHtml: string[] = [];
 
@@ -518,6 +543,7 @@ export function initDocsIsland(): void {
       }
     }
 
+    setVisiblePane("stack");
     stackViewport.innerHTML = paneHtml.join("");
     const activeSlugList: string[] = [];
 

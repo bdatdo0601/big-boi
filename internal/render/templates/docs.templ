@@ -213,19 +213,19 @@ templ DocsWorkspaceShell(tree []DocTreeNode, graph model.DocGraph, activeSlug st
 					<div class="inline-flex rounded-lg border border-border bg-surface-alt p-0.5" role="group" aria-label="Reading mode">
 						<button
 							type="button"
-							data-docs-view-toggle="single"
+							data-docs-view-toggle="stack"
 							aria-pressed="true"
 							class="cursor-pointer rounded-md bg-card px-2.5 py-1 text-xs font-semibold text-foreground shadow-sm"
 						>
-							Single
+							Stack
 						</button>
 						<button
 							type="button"
-							data-docs-view-toggle="stack"
+							data-docs-view-toggle="single"
 							aria-pressed="false"
 							class="cursor-pointer rounded-md px-2.5 py-1 text-xs font-semibold text-muted-foreground hover:text-foreground"
 						>
-							Stack
+							Single
 						</button>
 					</div>
 				}
@@ -465,7 +465,7 @@ templ DocDetailPage(rd RenderedDoc, tree []DocTreeNode, graph model.DocGraph, cf
 				</section>
 				@DocGraphCard(graph, rd.Doc.ID, true)
 			</div>
-			<div data-docs-stack-viewport class="docs-stack-viewport hidden"></div>
+			<div data-docs-stack-viewport hidden class="docs-stack-viewport hidden"></div>
 		}
 	}
 }

@@ -1098,68 +1098,86 @@ html.is-animating .transition-fade {
 }
 
 /* Documentation workspace & Andy Matuschak-style stacked panes */
-.docs-stack-viewport {
-  display: flex;
-  align-items: stretch;
-  overflow-x: auto;
-  overflow-y: visible;
-  scroll-behavior: smooth;
-  min-height: calc(100vh - 13rem);
-  border: 1px solid var(--border-subtle);
-  border-radius: 12px;
-  background-color: var(--surface-alt);
-}
+@layer components {
+  .docs-stack-viewport {
+    display: flex;
+    align-items: stretch;
+    overflow-x: auto;
+    overflow-y: visible;
+    scroll-behavior: smooth;
+    min-height: calc(100vh - 13rem);
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+    background-color: var(--surface-alt);
+  }
 
-.docs-stack-pane {
-  position: sticky;
-  left: calc(var(--pane-index, 0) * 40px);
-  flex: 0 0 min(92vw, 620px);
-  max-width: 660px;
-  display: flex;
-  background-color: var(--surface);
-  border-right: 1px solid var(--border);
-  box-shadow: -8px 0 22px rgba(0, 0, 0, 0.08);
-  transition: box-shadow 150ms ease;
-}
+  .docs-stack-viewport[hidden],
+  .docs-stack-viewport.hidden {
+    display: none;
+  }
 
-.dark .docs-stack-pane {
-  box-shadow: -10px 0 26px rgba(0, 0, 0, 0.34);
-}
+  .docs-stack-pane {
+    position: sticky;
+    left: calc(var(--pane-index, 0) * 40px);
+    flex: 0 0 min(92vw, 620px);
+    max-width: 660px;
+    display: flex;
+    background-color: var(--surface);
+    border-right: 1px solid var(--border);
+    box-shadow: -8px 0 22px rgba(0, 0, 0, 0.08);
+    transition: box-shadow 150ms ease;
+  }
 
-.docs-stack-spine {
-  flex: 0 0 40px;
-  width: 40px;
-  writing-mode: vertical-rl;
-  text-orientation: mixed;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  padding: 1rem 0.5rem;
-  border-right: 1px solid var(--border-subtle);
-  background-color: color-mix(in srgb, var(--surface-alt) 85%, transparent);
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition:
-    color 150ms ease,
-    background-color 150ms ease;
-}
+  .docs-stack-pane-single {
+    flex: 1 1 auto;
+    max-width: 100%;
+    border-right: none;
+    box-shadow: none;
+  }
 
-.docs-stack-spine:hover {
-  color: var(--accent-text);
-  background-color: var(--surface-alt);
-}
+  .dark .docs-stack-pane {
+    box-shadow: -10px 0 26px rgba(0, 0, 0, 0.34);
+  }
 
-.docs-stack-body {
-  flex: 1 1 auto;
-  min-width: 0;
-  padding: 1.25rem 1.5rem 2rem;
-}
+  .dark .docs-stack-pane-single {
+    box-shadow: none;
+  }
 
-.docs-tree-active {
-  color: var(--accent-text);
-  background-color: var(--accent-soft);
+  .docs-stack-spine {
+    flex: 0 0 40px;
+    width: 40px;
+    writing-mode: vertical-rl;
+    text-orientation: mixed;
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    padding: 1rem 0.5rem;
+    border-right: 1px solid var(--border-subtle);
+    background-color: color-mix(in srgb, var(--surface-alt) 85%, transparent);
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition:
+      color 150ms ease,
+      background-color 150ms ease;
+  }
+
+  .docs-stack-spine:hover {
+    color: var(--accent-text);
+    background-color: var(--surface-alt);
+  }
+
+  .docs-stack-body {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 1.25rem 1.5rem 2rem;
+  }
+
+  .docs-tree-active {
+    color: var(--accent-text);
+    background-color: var(--accent-soft);
+  }
 }
 
 @media print {

@@ -581,7 +581,7 @@ func DocsWorkspaceShell(tree []DocTreeNode, graph model.DocGraph, activeSlug str
 			return templ_7745c5c3_Err
 		}
 		if isDetail {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 54, "<div class=\"inline-flex rounded-lg border border-border bg-surface-alt p-0.5\" role=\"group\" aria-label=\"Reading mode\"><button type=\"button\" data-docs-view-toggle=\"single\" aria-pressed=\"true\" class=\"cursor-pointer rounded-md bg-card px-2.5 py-1 text-xs font-semibold text-foreground shadow-sm\">Single</button> <button type=\"button\" data-docs-view-toggle=\"stack\" aria-pressed=\"false\" class=\"cursor-pointer rounded-md px-2.5 py-1 text-xs font-semibold text-muted-foreground hover:text-foreground\">Stack</button></div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 54, "<div class=\"inline-flex rounded-lg border border-border bg-surface-alt p-0.5\" role=\"group\" aria-label=\"Reading mode\"><button type=\"button\" data-docs-view-toggle=\"stack\" aria-pressed=\"true\" class=\"cursor-pointer rounded-md bg-card px-2.5 py-1 text-xs font-semibold text-foreground shadow-sm\">Stack</button> <button type=\"button\" data-docs-view-toggle=\"single\" aria-pressed=\"false\" class=\"cursor-pointer rounded-md px-2.5 py-1 text-xs font-semibold text-muted-foreground hover:text-foreground\">Single</button></div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1258,7 +1258,7 @@ func DocDetailPage(rd RenderedDoc, tree []DocTreeNode, graph model.DocGraph, cfg
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 121, "</div><div data-docs-stack-viewport class=\"docs-stack-viewport hidden\"></div>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 121, "</div><div data-docs-stack-viewport hidden class=\"docs-stack-viewport hidden\"></div>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
