@@ -20,6 +20,8 @@ import {
   ResumeDocumentSchema,
   ResumeRenderMetaSchema,
   ResumeVersionSchema,
+  XDiagnosticsSchema,
+  XPullResultSchema,
   type PostDocument,
 } from "../src/api/schema.js";
 import { RULE_PRESETS } from "../src/lib/eventRules.js";
@@ -113,6 +115,42 @@ describe("Studio client helpers", () => {
     const bskyPreset = RULE_PRESETS.find((p) => p.id === "preset-bluesky");
 
     expect(bskyPreset?.promoteToThought).toBe(true);
+    const xPreset = RULE_PRESETS.find((p) => p.id === "preset-x");
+
+    expect(xPreset?.promoteToThought).toBe(true);
+  });
+
+  it("parses X diagnostics and pull result payloads", () => {
+    const diag = XDiagnosticsSchema.parse({
+      handle: "exampleuser",
+      handleSource: "env",
+      userId: "112233",
+      authMode: "oauth1",
+      fleetAvailable: true,
+      pullStatus: {
+        name: "x",
+        kind: "plugin_pull",
+        interval_minutes: 3,
+        last_item_count: 2,
+        cursor: "987654",
+      },
+    });
+
+    expect(diag.authMode).toBe("oauth1");
+    expect(diag.pullStatus?.interval_minutes).toBe(3);
+
+    const pullRes = XPullResultSchema.parse({
+      handle: "exampleuser",
+      handleSource: "env",
+      userId: "112233",
+      authMode: "bearer",
+      directCount: 1,
+      sampleTitles: ["Hello from X"],
+      fleetTriggered: true,
+    });
+
+    expect(pullRes.directCount).toBe(1);
+    expect(pullRes.fleetTriggered).toBe(true);
   });
 
   it("parses live auto-publish status payloads", () => {

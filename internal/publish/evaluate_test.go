@@ -292,4 +292,15 @@ func TestReevaluatePreservesPublishedGitHubRelease(t *testing.T) {
 	if got := tsEvt.EffectiveTimestamp(); got != "2026-12-10T10:00:00Z" {
 		t.Fatalf("expected payload.timestamp fallback, got %q", got)
 	}
+
+	xEval := EvaluateFleetEvent(RawFleetBusEvent{
+		ID:        504,
+		Type:      "x.post",
+		Source:    "x",
+		Title:     "Hello from X",
+		Timestamp: "2026-12-11T10:00:00Z",
+	}, nil)
+	if xEval.Event == nil || xEval.Event.Kind != "thought.posted" {
+		t.Fatalf("expected x.post default public kind to map to thought.posted, got %+v", xEval)
+	}
 }

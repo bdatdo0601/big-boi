@@ -841,7 +841,8 @@ func TestEventCatalogAndOutboundEmitToggle(t *testing.T) {
 	if recCat.Code != http.StatusOK ||
 		!strings.Contains(recCat.Body.String(), `"bigboi.post.published"`) ||
 		!strings.Contains(recCat.Body.String(), `"github.pr.merged"`) ||
-		!strings.Contains(recCat.Body.String(), `"bluesky.post"`) {
+		!strings.Contains(recCat.Body.String(), `"bluesky.post"`) ||
+		!strings.Contains(recCat.Body.String(), `"x.post"`) {
 		t.Fatalf("GET /api/event-stream/catalog unexpected response: %d %s", recCat.Code, recCat.Body.String())
 	}
 
@@ -1155,5 +1156,157 @@ func TestSocialMediaEnrichOnPromoteAndSyncEndpoint(t *testing.T) {
 	xPost, err := repo.GetPost(ctx, "post-x-legacy")
 	if err != nil || xPost == nil || len(xPost.MediaAssetKeys) != 1 || xPost.EmbedStatus != "resolved" {
 		t.Fatalf("expected X post enriched by sync endpoint, got %+v err=%v", xPost, err)
+	}
+}
+
+func TestXTimelinePullDiagnosticsAndThoughtPromotion(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+
+	// 1. Unconfigured X handler returns authMode="" and graceful directError on POST /api/events/x/pull.
+	unconfHandler := NewHandler(Config{
+		Repo: repo,
+		Auth: auth.Config{
+			SessionSecret: "test-secret",
+			DevBypassAuth: true,
+		},
+	})
+	recUnconfStatus := httptest.NewRecorder()
+	unconfHandler.ServeHTTP(recUnconfStatus, httptest.NewRequest(http.MethodGet, "/api/events/x/status", nil))
+	if recUnconfStatus.Code != http.StatusOK || !strings.Contains(recUnconfStatus.Body.String(), `"authMode":""`) {
+		t.Fatalf("expected unconfigured X status, got %d %s", recUnconfStatus.Code, recUnconfStatus.Body.String())
+	}
+	recUnconfPull := httptest.NewRecorder()
+	unconfHandler.ServeHTTP(recUnconfPull, httptest.NewRequest(http.MethodPost, "/api/events/x/pull", nil))
+	if recUnconfPull.Code != http.StatusOK || !strings.Contains(recUnconfPull.Body.String(), `"directError":"X API credentials are not configured`) {
+		t.Fatalf("expected graceful directError when X unconfigured, got %d %s", recUnconfPull.Code, recUnconfPull.Body.String())
+	}
+
+	// 2. Configured X API + mock Fleet diagnostics + auto-promotion to Thought with Source="x".
+	xSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/2/users/by/username/exampleuser":
+			_, _ = w.Write([]byte(`{"data":{"id":"112233","username":"exampleuser"}}`))
+		case "/2/users/112233/tweets":
+			_, _ = w.Write([]byte(`{
+				"data": [
+					{
+						"id": "987654",
+						"text": "Fresh X thought from timeline",
+						"created_at": "2026-12-11T11:00:00Z"
+					}
+				],
+				"meta": {"newest_id": "987654"}
+			}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer xSrv.Close()
+
+	fleetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/assistant/status":
+			_, _ = w.Write([]byte(`{"inbox":{"enabled":true,"pull_statuses":[{"name":"x","kind":"plugin_pull","interval_minutes":3,"last_item_count":1,"cursor":"987654"}]}}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/assistant/pull-sources/x/trigger":
+			_, _ = w.Write([]byte(`{"ok":true,"fetched":1,"ingested":1}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer fleetSrv.Close()
+
+	h := NewHandler(Config{
+		Repo: repo,
+		Auth: auth.Config{
+			SessionSecret: "test-secret",
+			DevBypassAuth: true,
+		},
+		DataDir:        t.TempDir(),
+		XHandle:        "exampleuser",
+		XAPIBaseURL:    xSrv.URL,
+		XBearerToken:   "test-x-bearer",
+		FleetAssistant: fleetassistant.NewClient(fleetSrv.URL, "adm-token"),
+	})
+
+	recInternalPull := httptest.NewRecorder()
+	h.ServeHTTP(recInternalPull, httptest.NewRequest(http.MethodPost, "/internal/pull/x", strings.NewReader(`{}`)))
+	if recInternalPull.Code != http.StatusOK || !strings.Contains(recInternalPull.Body.String(), `"type":"x.post"`) {
+		t.Fatalf("POST /internal/pull/x failed: %d %s", recInternalPull.Code, recInternalPull.Body.String())
+	}
+
+	recXStatus := httptest.NewRecorder()
+	h.ServeHTTP(recXStatus, httptest.NewRequest(http.MethodGet, "/api/events/x/status", nil))
+	if recXStatus.Code != http.StatusOK ||
+		!strings.Contains(recXStatus.Body.String(), `"handle":"exampleuser"`) ||
+		!strings.Contains(recXStatus.Body.String(), `"authMode":"bearer"`) ||
+		!strings.Contains(recXStatus.Body.String(), `"cursor":"987654"`) {
+		t.Fatalf("GET /api/events/x/status failed: %d %s", recXStatus.Code, recXStatus.Body.String())
+	}
+
+	recXPull := httptest.NewRecorder()
+	h.ServeHTTP(recXPull, httptest.NewRequest(http.MethodPost, "/api/events/x/pull", nil))
+	if recXPull.Code != http.StatusOK ||
+		!strings.Contains(recXPull.Body.String(), `"directCount":1`) ||
+		!strings.Contains(recXPull.Body.String(), `"fleetTriggered":true`) {
+		t.Fatalf("POST /api/events/x/pull failed: %d %s", recXPull.Code, recXPull.Body.String())
+	}
+
+	// Stream webhook upsert with promote:thought tag stores public event and promotes Thought with source="x".
+	streamPayload := `{
+		"op": "upsert",
+		"plugin": "big-boi",
+		"stream_item": {
+			"id": "stream-x-thought-1",
+			"kind": "post",
+			"rawType": "x.post",
+			"displayLabel": "Post",
+			"displaySource": "X",
+			"source": "pull:x",
+			"title": "Fresh X thought from timeline",
+			"summary": "Fresh X thought from timeline",
+			"url": "https://x.com/exampleuser/status/987654",
+			"tags": ["x", "promote:thought"],
+			"ruleId": "public-x-post",
+			"fleetEventId": 9101,
+			"timestamp": "2026-12-11T11:00:00Z"
+		}
+	}`
+	recStream := httptest.NewRecorder()
+	h.ServeHTTP(recStream, httptest.NewRequest(http.MethodPost, "/internal/fleet-events", strings.NewReader(streamPayload)))
+	if recStream.Code != http.StatusOK || !strings.Contains(recStream.Body.String(), `"promotedPostId":"post-evt-`) {
+		t.Fatalf("expected auto-promoted X thought, got %d %s", recStream.Code, recStream.Body.String())
+	}
+
+	ev, err := repo.GetEvent(ctx, "stream-x-thought-1")
+	if err != nil || ev == nil || !ev.Public {
+		t.Fatalf("expected public stored stream event, got %+v err=%v", ev, err)
+	}
+	for _, tag := range ev.Tags {
+		if tag == promoteThoughtStreamTag {
+			t.Fatalf("internal tag %q leaked into stored tags: %+v", promoteThoughtStreamTag, ev.Tags)
+		}
+	}
+
+	posts, err := repo.ListPosts(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundThought := false
+	for _, p := range posts {
+		if p.Kind == "thought" && p.Source == "x" && p.Published && strings.Contains(p.Body, "Fresh X thought from timeline") {
+			foundThought = true
+			break
+		}
+	}
+	if !foundThought {
+		t.Fatalf("expected published X thought post with source=x, got %+v", posts)
 	}
 }

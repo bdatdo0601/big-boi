@@ -107,6 +107,15 @@ type Config struct {
 	FleetUIURL         string
 	BlueskyHandle      string
 	BlueskyBaseURL     string
+	XHandle            string
+	XUserID            string
+	XAPIBaseURL        string
+	XBearerToken       string
+	XAPIKey            string
+	XAPISecret         string
+	XAccessToken       string
+	XAccessTokenSecret string
+	XUserCache         *ingest.XUserCache
 	PublishConfig      publish.Config
 	AutoPublisher      *publish.AutoPublisher
 	FleetEmitter       publish.FleetEventEmitter
@@ -173,6 +182,13 @@ func NewHandler(cfg Config) http.Handler {
 	}
 
 	emitStore := cfg.EventEmitStore
+	if emitStore == nil {
+		emitStore = NewEventEmitStore(cfg.DataDir)
+	}
+	xUserCache := cfg.XUserCache
+	if xUserCache == nil {
+		xUserCache = ingest.NewXUserCache(cfg.DataDir)
+	}
 	if emitStore == nil {
 		emitStore = NewEventEmitStore(cfg.DataDir)
 	}
@@ -368,6 +384,46 @@ func NewHandler(cfg Config) http.Handler {
 	}
 	mux.HandleFunc("GET /internal/pull/bluesky", handlePullBluesky)
 	mux.HandleFunc("POST /internal/pull/bluesky", handlePullBluesky)
+
+	handlePullX := func(w http.ResponseWriter, r *http.Request) {
+		pullReq := ingest.XTimelinePullRequest{
+			Cursor: r.URL.Query().Get("cursor"),
+			Handle: r.URL.Query().Get("handle"),
+			UserID: r.URL.Query().Get("userId"),
+		}
+		if r.Method == http.MethodPost && r.Body != nil {
+			var bodyReq ingest.XTimelinePullRequest
+			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&bodyReq); err != nil && !errors.Is(err, io.EOF) {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+				return
+			}
+			if bodyReq.Cursor != "" {
+				pullReq.Cursor = bodyReq.Cursor
+			}
+			if bodyReq.Handle != "" {
+				pullReq.Handle = bodyReq.Handle
+			}
+			if bodyReq.UserID != "" {
+				pullReq.UserID = bodyReq.UserID
+			}
+			if bodyReq.Limit > 0 {
+				pullReq.Limit = bodyReq.Limit
+			}
+		}
+		handle, handleSource := resolveXHandle(r.Context(), cfg, pullReq.Handle)
+		pullReq.Handle = handle
+		xCfg := buildXTimelineConfig(cfg, handle, pullReq.UserID, xUserCache)
+		res, err := ingest.PullXTimeline(r.Context(), xCfg, pullReq)
+		if err != nil {
+			log.Printf("x pull failed (handle=%q userId=%q source=%s authMode=%q): %v", handle, xCfg.UserID, handleSource, xCfg.AuthMode(), err)
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		log.Printf("x pull completed (handle=%q userId=%q source=%s authMode=%q): events=%d cursor=%q", handle, xCfg.UserID, handleSource, xCfg.AuthMode(), len(res.Events), res.Cursor)
+		writeJSON(w, http.StatusOK, res)
+	}
+	mux.HandleFunc("GET /internal/pull/x", handlePullX)
+	mux.HandleFunc("POST /internal/pull/x", handlePullX)
 
 	requireAuth := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -2335,7 +2391,7 @@ func NewHandler(cfg Config) http.Handler {
 		writeJSON(w, http.StatusOK, resp)
 	}))
 
-	registerFleetEventStreamAndBlueskyRoutes(mux, cfg, emitStore, requireAuth)
+	registerFleetEventStreamAndBlueskyRoutes(mux, cfg, emitStore, xUserCache, requireAuth)
 
 	mux.HandleFunc("GET /api/search", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		q := strings.TrimSpace(r.URL.Query().Get("q"))
@@ -2866,7 +2922,7 @@ func normalizePostSourceForEvent(evt model.Event) string {
 		return "linkedin"
 	case strings.Contains(ls, "notion"):
 		return "notion"
-	case ls == "x" || ls == "twitter":
+	case ls == "x" || ls == "twitter" || ls == "pull:x" || strings.HasPrefix(lt, "x.") || strings.HasPrefix(lk, "x.") || strings.Contains(ls, "twitter"):
 		return "x"
 	default:
 		return "manual"
@@ -3277,10 +3333,47 @@ func resolveBlueskyHandle(ctx context.Context, cfg Config, explicit string) (str
 	return "", ""
 }
 
+func resolveXHandle(ctx context.Context, cfg Config, explicit string) (string, string) {
+	if h := strings.TrimPrefix(strings.TrimSpace(explicit), "@"); h != "" {
+		return h, "request"
+	}
+	if h := strings.TrimPrefix(strings.TrimSpace(cfg.XHandle), "@"); h != "" {
+		return h, "env"
+	}
+	if cfg.Repo != nil {
+		if portfolio, _, err := cfg.Repo.GetPortfolio(ctx); err == nil && portfolio != nil {
+			if h := ingest.ExtractXHandle(portfolio.Basic.Profiles); h != "" {
+				return h, "portfolio"
+			}
+		}
+	}
+	return "", ""
+}
+
+func buildXTimelineConfig(cfg Config, handle, explicitUserID string, cache *ingest.XUserCache) ingest.XTimelinePullConfig {
+	userID := strings.TrimSpace(explicitUserID)
+	if userID == "" {
+		userID = strings.TrimSpace(cfg.XUserID)
+	}
+	return ingest.XTimelinePullConfig{
+		APIBaseURL:        cfg.XAPIBaseURL,
+		Handle:            handle,
+		UserID:            userID,
+		BearerToken:       cfg.XBearerToken,
+		APIKey:            cfg.XAPIKey,
+		APISecret:         cfg.XAPISecret,
+		AccessToken:       cfg.XAccessToken,
+		AccessTokenSecret: cfg.XAccessTokenSecret,
+		UserCache:         cache,
+		HTTPClient:        cfg.HTTPClient,
+	}
+}
+
 func registerFleetEventStreamAndBlueskyRoutes(
 	mux *http.ServeMux,
 	cfg Config,
 	emitStore *EventEmitStore,
+	xUserCache *ingest.XUserCache,
 	requireAuth func(http.HandlerFunc) http.HandlerFunc,
 ) {
 	proxyStream := func(w http.ResponseWriter, r *http.Request, method, upstreamPath string, offlineFallback bool) {
@@ -3443,7 +3536,7 @@ func registerFleetEventStreamAndBlueskyRoutes(
 			statusMap, err := cfg.FleetAssistant.AssistantStatus(r.Context())
 			if err != nil {
 				resp["fleetError"] = err.Error()
-			} else if pullStatus := extractBlueskyPullStatus(statusMap); pullStatus != nil {
+			} else if pullStatus := extractPullStatus(statusMap, "bluesky"); pullStatus != nil {
 				resp["pullStatus"] = pullStatus
 			}
 		}
@@ -3490,6 +3583,79 @@ func registerFleetEventStreamAndBlueskyRoutes(
 		}
 		if cfg.FleetAssistant != nil {
 			trigRes, err := cfg.FleetAssistant.TriggerPullSource(r.Context(), "bluesky")
+			if err != nil {
+				resp["fleetError"] = err.Error()
+			} else {
+				resp["fleetTriggered"] = true
+				resp["fleetResult"] = trigRes
+			}
+		}
+		writeJSON(w, http.StatusOK, resp)
+	}))
+
+	mux.HandleFunc("GET /api/events/x/status", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		handle, source := resolveXHandle(r.Context(), cfg, "")
+		xCfg := buildXTimelineConfig(cfg, handle, "", xUserCache)
+		resp := map[string]any{
+			"handle":         handle,
+			"handleSource":   source,
+			"userId":         xCfg.UserID,
+			"authMode":       xCfg.AuthMode(),
+			"fleetAvailable": cfg.FleetAssistant != nil,
+		}
+		if cfg.FleetAssistant != nil {
+			statusMap, err := cfg.FleetAssistant.AssistantStatus(r.Context())
+			if err != nil {
+				resp["fleetError"] = err.Error()
+			} else if pullStatus := extractPullStatus(statusMap, "x"); pullStatus != nil {
+				resp["pullStatus"] = pullStatus
+			}
+		}
+		writeJSON(w, http.StatusOK, resp)
+	}))
+
+	mux.HandleFunc("POST /api/events/x/pull", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		var bodyReq struct {
+			Handle string `json:"handle"`
+			UserID string `json:"userId"`
+		}
+		if r.Body != nil {
+			_ = json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&bodyReq)
+		}
+		handle, source := resolveXHandle(r.Context(), cfg, bodyReq.Handle)
+		xCfg := buildXTimelineConfig(cfg, handle, bodyReq.UserID, xUserCache)
+		authMode := xCfg.AuthMode()
+		resp := map[string]any{
+			"handle":         handle,
+			"handleSource":   source,
+			"userId":         xCfg.UserID,
+			"authMode":       authMode,
+			"fleetTriggered": false,
+		}
+		if authMode == "" {
+			resp["directError"] = "X API credentials are not configured (set OAuth 1.0a keys or BIGBOI_X_BEARER_TOKEN in 1Password)"
+		} else {
+			res, err := ingest.PullXTimeline(r.Context(), xCfg, ingest.XTimelinePullRequest{
+				Handle: handle,
+				UserID: xCfg.UserID,
+				Limit:  10,
+			})
+			if err != nil {
+				resp["directError"] = err.Error()
+			} else {
+				resp["directCount"] = len(res.Events)
+				titles := make([]string, 0, min(5, len(res.Events)))
+				for i, ev := range res.Events {
+					if i >= 5 {
+						break
+					}
+					titles = append(titles, ev.Title)
+				}
+				resp["sampleTitles"] = titles
+			}
+		}
+		if cfg.FleetAssistant != nil {
+			trigRes, err := cfg.FleetAssistant.TriggerPullSource(r.Context(), "x")
 			if err != nil {
 				resp["fleetError"] = err.Error()
 			} else {
@@ -3556,7 +3722,7 @@ func emitReferenceEvent(ctx context.Context, emitter publish.FleetEventEmitter, 
 	})
 }
 
-func extractBlueskyPullStatus(statusMap map[string]any) map[string]any {
+func extractPullStatus(statusMap map[string]any, name string) map[string]any {
 	inbox, ok := statusMap["inbox"].(map[string]any)
 	if !ok {
 		return nil
@@ -3570,7 +3736,7 @@ func extractBlueskyPullStatus(statusMap map[string]any) map[string]any {
 		if !ok {
 			continue
 		}
-		if strings.EqualFold(fmt.Sprint(m["name"]), "bluesky") {
+		if strings.EqualFold(fmt.Sprint(m["name"]), name) {
 			return m
 		}
 	}

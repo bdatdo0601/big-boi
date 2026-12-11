@@ -600,7 +600,7 @@ func mapDefaultPublicKind(raw RawFleetBusEvent, evType string) (string, bool) {
 		return "", false
 	case "bigboi.post.published", "blog.published":
 		return "blog.published", true
-	case "bigboi.thought.posted", "bigboi.bluesky.posted", "thought.posted", "bluesky.post":
+	case "bigboi.thought.posted", "bigboi.bluesky.posted", "bigboi.x.posted", "thought.posted", "bluesky.post", "x.post":
 		return "thought.posted", true
 	case "bigboi.doc.published", "doc.updated":
 		return "doc.updated", true

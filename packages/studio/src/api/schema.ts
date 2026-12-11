@@ -599,6 +599,32 @@ export const BlueskyPullResultSchema = z.object({
 
 export type BlueskyPullResult = z.infer<typeof BlueskyPullResultSchema>;
 
+export const XDiagnosticsSchema = z.object({
+  handle: z.string().default(""),
+  handleSource: z.string().default(""),
+  userId: z.string().default(""),
+  authMode: z.string().default(""),
+  fleetAvailable: z.boolean().default(false),
+  pullStatus: BlueskyPullStatusSchema.optional(),
+  fleetError: z.string().optional(),
+});
+
+export type XDiagnostics = z.infer<typeof XDiagnosticsSchema>;
+
+export const XPullResultSchema = z.object({
+  handle: z.string().default(""),
+  handleSource: z.string().default(""),
+  userId: z.string().default(""),
+  authMode: z.string().default(""),
+  directCount: z.number().optional(),
+  directError: z.string().optional(),
+  sampleTitles: z.array(z.string()).optional(),
+  fleetTriggered: z.boolean().default(false),
+  fleetError: z.string().optional(),
+});
+
+export type XPullResult = z.infer<typeof XPullResultSchema>;
+
 export const FleetStreamRuleSchema = z.object({
   id: z.string(),
   name: z.string(),

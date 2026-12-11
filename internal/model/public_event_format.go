@@ -44,7 +44,7 @@ func EventTypeDisplayLabel(kind string) string {
 		return "Release"
 	case "github.push":
 		return "Code Update"
-	case "thought.posted", "bluesky.post", "bigboi.thought.posted", "bigboi.bluesky.posted":
+	case "thought.posted", "bluesky.post", "x.post", "bigboi.thought.posted", "bigboi.bluesky.posted", "bigboi.x.posted":
 		return "Note"
 	case "blog.published", "bigboi.post.published":
 		return "Blog Post"
@@ -91,6 +91,8 @@ func FormatEventSource(rawSource, rawRepo string) string {
 	switch strings.ToLower(candidate) {
 	case "bluesky", "pull:bluesky":
 		return "Bluesky"
+	case "x", "pull:x", "twitter":
+		return "X"
 	case "github", "github:webhook", "github:notifications":
 		return "GitHub"
 	case "rss":
@@ -170,7 +172,7 @@ func FormatPublicEvent(evt Event) (title, summary, displayLabel, displaySource s
 
 func isThoughtLikeType(evType string) bool {
 	switch evType {
-	case "thought.posted", "bluesky.post", "bigboi.thought.posted", "bigboi.bluesky.posted":
+	case "thought.posted", "bluesky.post", "x.post", "bigboi.thought.posted", "bigboi.bluesky.posted", "bigboi.x.posted":
 		return true
 	default:
 		return false

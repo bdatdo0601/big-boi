@@ -91,6 +91,13 @@ var catalogOutboundSpecs = []OutboundEventSpec{
 		Transport:   "pull",
 		Enabled:     true,
 	},
+	{
+		Type:        "x.post",
+		Label:       "X Posts (Pull)",
+		Description: "Pulled every 3 minutes by Fleet from /internal/pull/x.",
+		Transport:   "pull",
+		Enabled:     true,
+	},
 }
 
 var catalogKnownTypes = []KnownStreamEventType{
@@ -176,6 +183,19 @@ var catalogKnownTypes = []KnownStreamEventType{
 		DefaultDisplayLabel:  "Post",
 		DefaultDisplaySource: "Bluesky",
 		DefaultExpr:          "type == 'bluesky.post'",
+		SupportsAutoThought:  true,
+	},
+
+	// X
+	{
+		Type:                 "x.post",
+		Group:                "X",
+		Label:                "X Posts",
+		Description:          "Top-level posts pulled from your X timeline (can auto-promote into Thoughts).",
+		DefaultPublicKind:    "post",
+		DefaultDisplayLabel:  "Post",
+		DefaultDisplaySource: "X",
+		DefaultExpr:          "type == 'x.post'",
 		SupportsAutoThought:  true,
 	},
 

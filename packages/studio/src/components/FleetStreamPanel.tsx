@@ -42,6 +42,7 @@ const PROMOTE_THOUGHT_TAG = "promote:thought";
 const GROUP_ORDER: readonly string[] = [
   "Big Boi",
   "Bluesky",
+  "X",
   "GitHub",
   "Slack",
   "Agents & Fleet",
@@ -246,6 +247,15 @@ function inferGroupFromType(eventType: string, source: string): string {
 
   if (lowerType.startsWith("bluesky.") || lowerSource.includes("bluesky")) {
     return "Bluesky";
+  }
+
+  if (
+    lowerType.startsWith("x.") ||
+    lowerSource === "x" ||
+    lowerSource === "pull:x" ||
+    lowerSource.includes("twitter")
+  ) {
+    return "X";
   }
 
   if (lowerType.startsWith("github.") || lowerSource.includes("github")) {
@@ -1487,7 +1497,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
               type="text"
               value={typeSearch}
               onChange={(e) => setTypeSearch(e.target.value)}
-              placeholder="Filter event types, categories, or labels (e.g. github.pr, bluesky, bigboi)..."
+              placeholder="Filter event types, categories, or labels (e.g. github.pr, bluesky, x, bigboi)..."
               className="w-full rounded border border-border bg-background py-1.5 pl-8 pr-7 text-xs text-foreground"
             />
             {typeSearch.length > 0 && (

@@ -23,6 +23,8 @@ import {
   FleetStreamReplaySchema,
   FleetStreamResponseSchema,
   OutboundUpdateResponseSchema,
+  XDiagnosticsSchema,
+  XPullResultSchema,
   type AssistantChannel,
   type AssistantFeed,
   type BlueskyDiagnostics,
@@ -43,6 +45,8 @@ import {
   type ObsidianSyncResult,
   type OutboundEventSpec,
   type PosterSearchResponse,
+  type XDiagnostics,
+  type XPullResult,
   type PublishStatus,
   ReferenceSchema,
   ResumeCompilePreviewSchema,
@@ -710,6 +714,18 @@ export async function getBlueskyStatus(): Promise<BlueskyDiagnostics> {
 
 export async function triggerBlueskyPull(): Promise<BlueskyPullResult> {
   return fetchJson("/api/events/bluesky/pull", BlueskyPullResultSchema, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({}),
+  });
+}
+
+export async function getXStatus(): Promise<XDiagnostics> {
+  return fetchJson("/api/events/x/status", XDiagnosticsSchema);
+}
+
+export async function triggerXPull(): Promise<XPullResult> {
+  return fetchJson("/api/events/x/pull", XPullResultSchema, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({}),

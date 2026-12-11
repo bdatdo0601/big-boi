@@ -16,15 +16,18 @@ import {
   deleteCuratedEvent,
   getBlueskyStatus,
   getFleetBusEvents,
+  getXStatus,
   patchCuratedEvent,
   promoteEventToThought,
   triggerBlueskyPull,
+  triggerXPull,
 } from "../api/client.js";
 import type {
   BlueskyDiagnostics,
   CuratedEvent,
   FleetBusEvent,
   PublicEvent,
+  XDiagnostics,
 } from "../api/schema.js";
 import { FleetStreamPanel, type PendingTypeAction } from "./FleetStreamPanel.js";
 
@@ -87,6 +90,8 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
   const [rightTab, setRightTab] = useState<FeedTab>("preview");
   const [blueskyStatus, setBlueskyStatus] = useState<BlueskyDiagnostics | null>(null);
   const [pullingBluesky, setPullingBluesky] = useState(false);
+  const [xStatus, setXStatus] = useState<XDiagnostics | null>(null);
+  const [pullingX, setPullingX] = useState(false);
 
   const [selectedEventType, setSelectedEventType] = useState<string | null>(null);
   const [pendingTypeAction, setPendingTypeAction] = useState<PendingTypeAction | null>(null);
@@ -198,6 +203,15 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
     }
   }, []);
 
+  const loadXDiagnostics = useCallback(async () => {
+    try {
+      const diag = await getXStatus();
+      setXStatus(diag);
+    } catch {
+      // Ignore transient diagnostic fetch errors.
+    }
+  }, []);
+
   const loadFleetBus = useCallback(async () => {
     try {
       const res = await getFleetBusEvents({ limit: 100 });
@@ -211,8 +225,9 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
 
   useEffect(() => {
     void loadBlueskyDiagnostics();
+    void loadXDiagnostics();
     void loadFleetBus();
-  }, [loadBlueskyDiagnostics, loadFleetBus]);
+  }, [loadBlueskyDiagnostics, loadXDiagnostics, loadFleetBus]);
 
   function triggerTypeAction(eventType: string, intent: PendingTypeAction["intent"]): void {
     actionNonceRef.current += 1;
@@ -227,7 +242,12 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
     setRefreshing(true);
 
     try {
-      await Promise.all([onRefreshEvents(), loadBlueskyDiagnostics(), loadFleetBus()]);
+      await Promise.all([
+        onRefreshEvents(),
+        loadBlueskyDiagnostics(),
+        loadXDiagnostics(),
+        loadFleetBus(),
+      ]);
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Failed to refresh events.");
     } finally {
@@ -262,6 +282,35 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
       onToast(err instanceof Error ? err.message : "Failed to test Bluesky pull.");
     } finally {
       setPullingBluesky(false);
+    }
+  }
+
+  async function handleTestPullX(): Promise<void> {
+    setPullingX(true);
+    onLocalEventMutation();
+
+    try {
+      const res = await triggerXPull();
+      await Promise.all([loadXDiagnostics(), onRefreshEvents(), loadFleetBus()]);
+
+      if (res.directError) {
+        onToast(`X test pull error: ${res.directError}`);
+      } else if (res.fleetError) {
+        onToast(
+          `X timeline OK (${String(res.directCount ?? 0)} posts), Fleet trigger failed: ${res.fleetError}`,
+        );
+      } else if (res.fleetTriggered) {
+        onToast(
+          `X pull OK: fetched ${String(res.directCount ?? 0)} posts and triggered Fleet pull.`,
+        );
+      } else {
+        const identity = res.handle ? `@${res.handle}` : res.userId || "X";
+        onToast(`X timeline OK: fetched ${String(res.directCount ?? 0)} posts for ${identity}.`);
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Failed to test X pull.");
+    } finally {
+      setPullingX(false);
     }
   }
 
@@ -385,6 +434,54 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
         >
           <RefreshCw className={`h-3 w-3 ${pullingBluesky ? "animate-spin" : ""}`} />
           {pullingBluesky ? "Pulling..." : "Test & Pull Bluesky"}
+        </button>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-4 py-2.5 text-xs shadow-sm">
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-bold text-primary">X Pull Diagnostics</span>
+            {xStatus !== null && (
+              <span className="rounded border border-border bg-popover px-1.5 py-0.5 font-mono text-[10px] text-foreground">
+                {xStatus.handle
+                  ? `@${xStatus.handle}`
+                  : xStatus.userId
+                    ? `id:${xStatus.userId}`
+                    : "No handle configured"}
+              </span>
+            )}
+            {xStatus !== null && (
+              <span className="rounded border border-border bg-popover px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                {xStatus.authMode ? xStatus.authMode : "Not configured"}
+              </span>
+            )}
+            {xStatus?.pullStatus?.last_sync_at && (
+              <span className="text-[11px] text-muted-foreground">
+                Last sync {xStatus.pullStatus.last_sync_at.slice(0, 16).replace("T", " ")} (
+                {String(xStatus.pullStatus.last_item_count ?? 0)} items)
+              </span>
+            )}
+          </div>
+          {xStatus?.pullStatus?.last_error && (
+            <p className="break-words text-[11px] text-destructive">
+              Last error: {xStatus.pullStatus.last_error}
+            </p>
+          )}
+          {xStatus?.fleetError && (
+            <p className="break-words text-[11px] text-destructive">
+              Fleet status error: {xStatus.fleetError}
+            </p>
+          )}
+        </div>
+
+        <button
+          type="button"
+          disabled={pullingX}
+          onClick={() => void handleTestPullX()}
+          className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-popover px-2.5 py-1 text-xs font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
+        >
+          <RefreshCw className={`h-3 w-3 ${pullingX ? "animate-spin" : ""}`} />
+          {pullingX ? "Pulling..." : "Test & Pull X"}
         </button>
       </div>
 

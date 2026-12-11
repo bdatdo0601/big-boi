@@ -72,6 +72,28 @@ func TestFormatPublicEventAcrossTypes(t *testing.T) {
 		}
 	})
 
+	t.Run("short x post deduplicates summary", func(t *testing.T) {
+		pe := ToPublicEvent(Event{
+			ID:        "pub-evt-x-1",
+			Kind:      "thought.posted",
+			RawType:   "x.post",
+			Source:    "x",
+			Title:     "Shipping X timeline polling today!",
+			Summary:   "Shipping X timeline polling today!",
+			Public:    true,
+			Timestamp: "2026-12-11T09:00:00Z",
+		})
+		if pe == nil || pe.DisplayLabel != "Note" || pe.DisplaySource != "X" {
+			t.Fatalf("unexpected x labels: %+v", pe)
+		}
+		if pe.Summary != "" {
+			t.Fatalf("expected duplicate summary omitted on short x note, got %q", pe.Summary)
+		}
+		if got := FormatEventSource("pull:x", ""); got != "X" {
+			t.Fatalf("expected pull:x to format as X, got %q", got)
+		}
+	})
+
 	t.Run("custom publicKind preserves label and omits duplicate summary", func(t *testing.T) {
 		pe := ToPublicEvent(Event{
 			ID:        "pub-evt-4",
