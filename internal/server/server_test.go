@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"image"
 	"image/color"
+	"image/jpeg"
 	"image/png"
 	"mime/multipart"
 	"net/http"
@@ -271,6 +272,158 @@ func TestServerAuthCRUDTailorAndPingCORS(t *testing.T) {
 	}
 	if _, statErr := os.Stat(patchOut.Artifact.FilePath); !os.IsNotExist(statErr) {
 		t.Fatalf("expected deleted file %s to be removed, err=%v", patchOut.Artifact.FilePath, statErr)
+	}
+}
+
+type fakeServerHEICConverter struct {
+	out   []byte
+	calls atomic.Int32
+}
+
+func (f *fakeServerHEICConverter) ConvertToJPEG(_ context.Context, _ []byte) ([]byte, error) {
+	f.calls.Add(1)
+	return f.out, nil
+}
+
+func TestServerHEICUploadAndLegacyServe(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+
+	var jpgBuf bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 4, 3))
+	img.Set(0, 0, color.RGBA{R: 220, G: 80, B: 40, A: 255})
+	if err := jpeg.Encode(&jpgBuf, img, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	tmpDir := t.TempDir()
+	mediaDir := filepath.Join(tmpDir, "media")
+	conv := &fakeServerHEICConverter{out: jpgBuf.Bytes()}
+	h := NewHandler(Config{
+		Repo: repo,
+		Auth: auth.Config{
+			SessionSecret: "test-secret",
+			DevBypassAuth: true,
+		},
+		MediaDir:      mediaDir,
+		HEICConverter: conv,
+		StudioFS: fstest.MapFS{
+			"index.html": &fstest.MapFile{Data: []byte("<html><body>Studio</body></html>")},
+		},
+	})
+
+	// Minimal ISOBMFF ftypheic header bytes.
+	heicBytes := []byte{
+		0x00, 0x00, 0x00, 0x18,
+		'f', 't', 'y', 'p',
+		'h', 'e', 'i', 'c',
+		0x00, 0x00, 0x00, 0x00,
+		'm', 'i', 'f', '1',
+		'h', 'e', 'i', 'c',
+	}
+
+	// 1. Upload .HEIC with application/octet-stream content-type -> converted to .jpg + image/jpeg.
+	var mpBody bytes.Buffer
+	mpWriter := multipart.NewWriter(&mpBody)
+	_ = mpWriter.WriteField("visibility", "public")
+	_ = mpWriter.WriteField("gallery", "true")
+	fw, err := mpWriter.CreateFormFile("file", "IMG_4242.HEIC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = fw.Write(heicBytes)
+	_ = mpWriter.Close()
+
+	reqUpload := httptest.NewRequest(http.MethodPost, "/api/artifacts", &mpBody)
+	reqUpload.Header.Set("Content-Type", mpWriter.FormDataContentType())
+	recUpload := httptest.NewRecorder()
+	h.ServeHTTP(recUpload, reqUpload)
+	if recUpload.Code != http.StatusCreated {
+		t.Fatalf("POST /api/artifacts HEIC failed: %d %s", recUpload.Code, recUpload.Body.String())
+	}
+	var uploadOut struct {
+		Artifact struct {
+			ID         string `json:"id"`
+			Title      string `json:"title"`
+			MimeType   string `json:"mimeType"`
+			StorageKey string `json:"storageKey"`
+			Width      int    `json:"width"`
+			Height     int    `json:"height"`
+		} `json:"artifact"`
+	}
+	if err := json.Unmarshal(recUpload.Body.Bytes(), &uploadOut); err != nil {
+		t.Fatal(err)
+	}
+	if uploadOut.Artifact.Title != "IMG 4242" ||
+		uploadOut.Artifact.MimeType != "image/jpeg" ||
+		!strings.HasSuffix(uploadOut.Artifact.StorageKey, ".jpg") ||
+		uploadOut.Artifact.Width != 4 ||
+		uploadOut.Artifact.Height != 3 {
+		t.Fatalf("unexpected uploaded HEIC artifact: %+v", uploadOut.Artifact)
+	}
+	if conv.calls.Load() != 1 {
+		t.Fatalf("expected 1 converter call on upload, got %d", conv.calls.Load())
+	}
+
+	recFile := httptest.NewRecorder()
+	h.ServeHTTP(recFile, httptest.NewRequest(http.MethodGet, "/api/artifacts/"+uploadOut.Artifact.ID+"/file", nil))
+	if recFile.Code != http.StatusOK || recFile.Header().Get("Content-Type") != "image/jpeg" || !bytes.Equal(recFile.Body.Bytes(), jpgBuf.Bytes()) {
+		t.Fatalf("GET converted artifact file failed: code=%d ct=%q len=%d", recFile.Code, recFile.Header().Get("Content-Type"), recFile.Body.Len())
+	}
+
+	// 2. Pre-existing raw .heic artifact in store is converted on serve and cached in .heic-cache.
+	localStore := media.NewLocalObjectStore(mediaDir)
+	rawSHA := store.SHA256Hex(string(heicBytes))
+	storedRaw, err := localStore.Put(ctx, media.PutInput{
+		Category:    media.CategoryGallery,
+		Visibility:  "public",
+		SHA256:      rawSHA,
+		Ext:         ".heic",
+		ContentType: "image/heic",
+		Data:        heicBytes,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SaveArtifact(ctx, model.Artifact{
+		ID:         "art-legacy-heic",
+		AssetKey:   "asset://art-legacy-heic",
+		Kind:       "image",
+		Title:      "Legacy HEIC",
+		URL:        "/media/gallery/" + rawSHA + ".heic",
+		MimeType:   "image/heic",
+		FilePath:   storedRaw.LocalPath,
+		StorageKey: storedRaw.StorageKey,
+		SHA256:     "sha256:" + rawSHA,
+		Visibility: "public",
+		Gallery:    true,
+		CreatedAt:  time.Now().UTC().Format(time.RFC3339),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	recServe1 := httptest.NewRecorder()
+	h.ServeHTTP(recServe1, httptest.NewRequest(http.MethodGet, "/api/artifacts/art-legacy-heic/file", nil))
+	if recServe1.Code != http.StatusOK || recServe1.Header().Get("Content-Type") != "image/jpeg" || !bytes.Equal(recServe1.Body.Bytes(), jpgBuf.Bytes()) {
+		t.Fatalf("GET legacy HEIC artifact #1 failed: code=%d ct=%q len=%d", recServe1.Code, recServe1.Header().Get("Content-Type"), recServe1.Body.Len())
+	}
+	if conv.calls.Load() != 2 {
+		t.Fatalf("expected converter call #2 on uncached legacy HEIC, got %d", conv.calls.Load())
+	}
+
+	// Second request hits .heic-cache without re-running converter.
+	recServe2 := httptest.NewRecorder()
+	h.ServeHTTP(recServe2, httptest.NewRequest(http.MethodGet, "/api/artifacts/art-legacy-heic/file", nil))
+	if recServe2.Code != http.StatusOK || !bytes.Equal(recServe2.Body.Bytes(), jpgBuf.Bytes()) {
+		t.Fatalf("GET legacy HEIC artifact #2 failed: code=%d", recServe2.Code)
+	}
+	if conv.calls.Load() != 2 {
+		t.Fatalf("expected cache hit with still 2 converter calls, got %d", conv.calls.Load())
 	}
 }
 

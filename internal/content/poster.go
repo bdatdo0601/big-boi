@@ -156,6 +156,15 @@ func StorePosterUpload(
 		return PosterResult{}, fmt.Errorf("poster image exceeds 10 MB limit")
 	}
 
+	if media.IsHEIC(data, filename, "") {
+		norm, err := media.NormalizeImageForWeb(ctx, nil, data, filename, "")
+		if err != nil {
+			return PosterResult{}, fmt.Errorf("convert HEIC poster image: %w", err)
+		}
+		data = norm.Data
+		filename = strings.TrimSuffix(filename, filepath.Ext(filename)) + norm.Ext
+	}
+
 	mimeType := http.DetectContentType(data)
 	var ext string
 	switch mimeType {
@@ -168,7 +177,7 @@ func StorePosterUpload(
 	case "image/gif":
 		ext = ".gif"
 	default:
-		return PosterResult{}, fmt.Errorf("unsupported poster image format %q (expected JPEG, PNG, WebP, or GIF)", mimeType)
+		return PosterResult{}, fmt.Errorf("unsupported poster image format %q (expected JPEG, PNG, WebP, GIF, or HEIC)", mimeType)
 	}
 
 	cleanTitle := strings.TrimSpace(title)

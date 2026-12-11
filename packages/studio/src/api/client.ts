@@ -282,6 +282,28 @@ export async function savePortfolio(portfolio: MasterPortfolio): Promise<void> {
   });
 }
 
+export const IMAGE_FILE_ACCEPT = "image/*,.heic,.heif,image/heic,image/heif";
+
+export const POSTER_FILE_ACCEPT =
+  "image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,.heic,.heif";
+
+export function isHeicFile(filename: string, mimeType = ""): boolean {
+  const lowerName = filename.trim().toLowerCase();
+
+  if (lowerName.endsWith(".heic") || lowerName.endsWith(".heif") || lowerName.endsWith(".hif")) {
+    return true;
+  }
+
+  const baseMime = mimeType.split(";")[0]?.trim().toLowerCase() ?? "";
+
+  return (
+    baseMime === "image/heic" ||
+    baseMime === "image/heif" ||
+    baseMime === "image/heic-sequence" ||
+    baseMime === "image/heif-sequence"
+  );
+}
+
 export function artifactFileUrl(id: string): string {
   return `/api/artifacts/${encodeURIComponent(id)}/file`;
 }

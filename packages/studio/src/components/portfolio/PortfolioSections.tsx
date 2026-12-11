@@ -5,6 +5,8 @@ import {
   artifactFileUrl,
   deleteArtifact,
   deriveImageTitle,
+  IMAGE_FILE_ACCEPT,
+  isHeicFile,
   uploadArtifact,
 } from "../../api/client.js";
 import type { Artifact, MasterPortfolio } from "../../api/schema.js";
@@ -2555,11 +2557,16 @@ export function ArtifactsSection(props: SectionEditorProps) {
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/*"
+              accept={IMAGE_FILE_ACCEPT}
               onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
               className="min-w-0 flex-1 text-xs text-foreground"
             />
           </div>
+          {selectedFile !== null && isHeicFile(selectedFile.name, selectedFile.type) && (
+            <p className="text-[11px] text-muted-foreground">
+              HEIC image will be converted to JPEG on upload.
+            </p>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="flex items-center gap-2 text-xs text-foreground">
               <input

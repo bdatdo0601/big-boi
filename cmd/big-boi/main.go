@@ -239,6 +239,7 @@ func runServe(args []string) error {
 
 	siteCfg := siteConfigFromEnv(*local, "http://127.0.0.1:"+*publicPort)
 	typstRunner := resume.NewCLITypstRunner(os.Getenv("TYPST_BIN"))
+	heicConverter := media.NewCLIHEICConverter()
 	pubCfg := publish.Config{
 		Repo:           repo,
 		OutDir:         outDir,
@@ -252,6 +253,7 @@ func runServe(args []string) error {
 		FleetEmitter:   fleetEmitter,
 		TypstRunner:    typstRunner,
 		MediaStore:     mediaStore,
+		HEICConverter:  heicConverter,
 	}
 
 	autoPublishEnabled := envBoolDefault("BIGBOI_AUTO_PUBLISH", true)
@@ -292,11 +294,12 @@ func runServe(args []string) error {
 
 	if *local {
 		if _, err := render.NewBuilder(repo).Build(ctx, render.BuildOptions{
-			OutDir:      outDir,
-			CacheDir:    cacheDir,
-			Config:      siteCfg,
-			TypstRunner: typstRunner,
-			MediaStore:  mediaStore,
+			OutDir:        outDir,
+			CacheDir:      cacheDir,
+			Config:        siteCfg,
+			TypstRunner:   typstRunner,
+			MediaStore:    mediaStore,
+			HEICConverter: heicConverter,
 		}); err != nil {
 			return fmt.Errorf("initial local public build: %w", err)
 		}
@@ -341,6 +344,7 @@ func runServe(args []string) error {
 		DataDir:            dataDir,
 		MediaDir:           mediaDir,
 		MediaStore:          mediaStore,
+		HEICConverter:       heicConverter,
 		PosterFetcher:       posterFetcher,
 		SocialMediaEnricher: socialMediaEnricher,
 		SyncMutex:           obsidianSyncMu,
@@ -361,7 +365,7 @@ func runServe(args []string) error {
 	if !*local && os.Getenv("BIGBOI_DISABLE_SQS_WORKER") != "true" {
 		if queueURL := os.Getenv("BIGBOI_INGEST_QUEUE_URL"); queueURL != "" {
 			backupBucket := envOrDefault("BIGBOI_BACKUP_BUCKET", "big-private-backup-prod")
-			startSQSWorker(ctx, repo, mediaDir, awsRegion, queueURL, backupBucket, fleetEmitter, autoPub.Schedule)
+			startSQSWorker(ctx, repo, mediaDir, awsRegion, queueURL, backupBucket, heicConverter, fleetEmitter, autoPub.Schedule)
 		}
 	}
 
@@ -387,11 +391,12 @@ func runServe(args []string) error {
 				sseBroker.Publish("post.updated", "{}")
 				if *local {
 					if _, bErr := render.NewBuilder(repo).Build(ctx, render.BuildOptions{
-						OutDir:      outDir,
-						CacheDir:    cacheDir,
-						Config:      siteCfg,
-						TypstRunner: typstRunner,
-						MediaStore:  mediaStore,
+						OutDir:        outDir,
+						CacheDir:      cacheDir,
+						Config:        siteCfg,
+						TypstRunner:   typstRunner,
+						MediaStore:    mediaStore,
+						HEICConverter: heicConverter,
 					}); bErr != nil {
 						log.Printf("local rebuild after social media backfill warning: %v", bErr)
 					}
@@ -573,6 +578,7 @@ func startSQSWorker(
 	ctx context.Context,
 	repo *store.Repository,
 	mediaDir, region, queueURL, backupBucket string,
+	heicConverter media.HEICConverter,
 	emitter publish.FleetEventEmitter,
 	onPublicChange func(reason string),
 ) {
@@ -600,6 +606,7 @@ func startSQSWorker(
 				MediaDir:       mediaDir,
 				BackupBucket:   backupBucket,
 				QueueURL:       queueURL,
+				HEICConverter:  heicConverter,
 				FleetEmitter:   emitter,
 				OnPublicChange: onPublicChange,
 			})
@@ -631,8 +638,9 @@ func runBuild(args []string) error {
 	defer func() { _ = closeStore() }()
 
 	report, err := render.NewBuilder(repo).Build(ctx, render.BuildOptions{
-		OutDir: *outDir,
-		Config: siteConfigFromEnv(*local, ""),
+		OutDir:        *outDir,
+		Config:        siteConfigFromEnv(*local, ""),
+		HEICConverter: media.NewCLIHEICConverter(),
 	})
 	if err != nil {
 		return err
@@ -783,7 +791,14 @@ func runDoctor(_ []string) error {
 	oidcStatus := checkHTTP(strings.TrimRight(pocketIssuer, "/") + "/.well-known/openid-configuration")
 	localStatus := checkHTTP("http://127.0.0.1:" + port + "/healthz")
 
+	heicKind, heicPath := media.ResolveHEICConverter()
+	heicStatus := "missing (install sips, heif-convert, magick, or ffmpeg)"
+	if heicKind != "" && heicPath != "" {
+		heicStatus = heicKind + " (" + heicPath + ")"
+	}
+
 	fmt.Printf("[%s] typst: %s\n", okWarn(typstVer != "missing"), typstVer)
+	fmt.Printf("[%s] heic converter: %s\n", okWarn(heicKind != ""), heicStatus)
 	fmt.Printf("[%s] public stack: bucket=%s media=%s distribution=%s\n", okWarn(siteBucket != "UNCONFIGURED" && distID != "UNCONFIGURED"), siteBucket, mediaBucket, distID)
 	fmt.Printf("[%s] fleet plugin store (%s): %s\n", okWarn(fleetStatus == "HTTP 200" || fleetStatus == "HTTP 401"), fleetURL, fleetStatus)
 	fmt.Printf("[%s] pocket-id oidc (%s): %s\n", okWarn(oidcStatus == "HTTP 200"), pocketIssuer, oidcStatus)

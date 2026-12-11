@@ -508,6 +508,12 @@ func inferContentType(key string) string {
 		return "image/jpeg"
 	case ".webp":
 		return "image/webp"
+	case ".heic":
+		return "image/heic"
+	case ".heif":
+		return "image/heif"
+	case ".avif":
+		return "image/avif"
 	case ".gif":
 		return "image/gif"
 	case ".ico":

@@ -16,6 +16,8 @@ import {
   artifactFileUrl,
   deleteArtifact,
   deriveImageTitle,
+  IMAGE_FILE_ACCEPT,
+  isHeicFile,
   runMediaGC,
   updateArtifact,
   uploadArtifact,
@@ -41,6 +43,7 @@ export function GalleryView(props: GalleryViewProps) {
   const queuedUrlsRef = useRef<string[]>([]);
 
   const [queue, setQueue] = useState<QueuedUpload[]>([]);
+  const [failedPreviewIds, setFailedPreviewIds] = useState<ReadonlySet<string>>(() => new Set());
   const [titleInput, setTitleInput] = useState("");
   const [captionInput, setCaptionInput] = useState("");
   const [visibilityInput, setVisibilityInput] = useState<"public" | "private">("public");
@@ -174,6 +177,16 @@ export function GalleryView(props: GalleryViewProps) {
 
       return kept;
     });
+    setFailedPreviewIds((prev) => {
+      if (!prev.has(id)) {
+        return prev;
+      }
+
+      const next = new Set(prev);
+      next.delete(id);
+
+      return next;
+    });
   }
 
   function clearQueue(): void {
@@ -184,6 +197,7 @@ export function GalleryView(props: GalleryViewProps) {
 
       return [];
     });
+    setFailedPreviewIds(new Set());
 
     if (fileInputRef.current !== null) {
       fileInputRef.current.value = "";
@@ -434,12 +448,13 @@ export function GalleryView(props: GalleryViewProps) {
             Drag &amp; drop images here, or choose files from your device
           </p>
           <p className="mt-1 text-[11px] text-muted-foreground">
-            Supports JPG, PNG, WebP, GIF, and SVG (up to 25 MB per image)
+            Supports JPG, PNG, WebP, GIF, SVG, and HEIC/HEIF (auto-converted to JPEG, up to 25 MB
+            per image)
           </p>
           <input
             ref={fileInputRef}
             type="file"
-            accept="image/*"
+            accept={IMAGE_FILE_ACCEPT}
             multiple
             onChange={(e) => addFilesToQueue(e.target.files)}
             className="mt-3 text-xs text-foreground file:mr-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-secondary file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-secondary-foreground hover:file:opacity-90"
@@ -449,27 +464,54 @@ export function GalleryView(props: GalleryViewProps) {
         {queue.length > 0 && (
           <div className="mt-4 space-y-3 rounded-lg border border-border bg-popover/50 p-3">
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 md:grid-cols-6">
-              {queue.map((item) => (
-                <div
-                  key={item.id}
-                  className="relative overflow-hidden rounded-lg border border-border bg-background"
-                >
-                  <img
-                    src={item.previewUrl}
-                    alt={item.file.name}
-                    className="h-24 w-full object-cover"
-                  />
-                  <button
-                    type="button"
-                    aria-label={`Remove ${item.file.name}`}
-                    onClick={() => removeQueuedItem(item.id)}
-                    className="absolute right-1 top-1 rounded-full bg-black/70 p-1 text-white hover:bg-destructive"
+              {queue.map((item) => {
+                const previewFailed = failedPreviewIds.has(item.id);
+                const heic = isHeicFile(item.file.name, item.file.type);
+
+                return (
+                  <div
+                    key={item.id}
+                    className="relative overflow-hidden rounded-lg border border-border bg-background"
                   >
-                    <X className="h-3 w-3" />
-                  </button>
-                  <p className="truncate px-2 py-1 text-[10px] text-foreground">{item.file.name}</p>
-                </div>
-              ))}
+                    {previewFailed ? (
+                      <div className="flex h-24 w-full flex-col items-center justify-center gap-1 bg-popover px-2 text-center">
+                        <ImagePlus className="h-5 w-5 text-primary" />
+                        <span className="text-[10px] font-semibold text-foreground">
+                          {heic ? "HEIC" : "Image"}
+                        </span>
+                        <span className="text-[9px] leading-tight text-muted-foreground">
+                          {heic ? "Converts to JPEG on upload" : "Preview unavailable"}
+                        </span>
+                      </div>
+                    ) : (
+                      <img
+                        src={item.previewUrl}
+                        alt={item.file.name}
+                        onError={() => {
+                          setFailedPreviewIds((prev) => {
+                            const next = new Set(prev);
+                            next.add(item.id);
+
+                            return next;
+                          });
+                        }}
+                        className="h-24 w-full object-cover"
+                      />
+                    )}
+                    <button
+                      type="button"
+                      aria-label={`Remove ${item.file.name}`}
+                      onClick={() => removeQueuedItem(item.id)}
+                      className="absolute right-1 top-1 rounded-full bg-black/70 p-1 text-white hover:bg-destructive"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                    <p className="truncate px-2 py-1 text-[10px] text-foreground">
+                      {item.file.name}
+                    </p>
+                  </div>
+                );
+              })}
             </div>
 
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { artifactFileUrl, deriveImageTitle, resolvePostBadge } from "../src/api/client.js";
+import {
+  artifactFileUrl,
+  deriveImageTitle,
+  isHeicFile,
+  resolvePostBadge,
+} from "../src/api/client.js";
 import {
   EventStreamCatalogSchema,
   FleetBusEventsResponseSchema,
@@ -70,9 +75,20 @@ describe("Studio client helpers", () => {
 
   it("derives readable image titles and artifact file URLs", () => {
     expect(deriveImageTitle("PXL_2026-sunset_beach.jpg")).toBe("PXL 2026 sunset beach");
+    expect(deriveImageTitle("IMG_1234.HEIC")).toBe("IMG 1234");
     expect(deriveImageTitle("vacation")).toBe("vacation");
     expect(deriveImageTitle(".png")).toBe("Untitled Image");
     expect(artifactFileUrl("art-123/4")).toBe("/api/artifacts/art-123%2F4/file");
+  });
+
+  it("detects HEIC and HEIF files by extension or MIME type", () => {
+    expect(isHeicFile("IMG_1234.HEIC")).toBe(true);
+    expect(isHeicFile("photo.heif")).toBe(true);
+    expect(isHeicFile("camera.hif")).toBe(true);
+    expect(isHeicFile("upload.bin", "image/heic")).toBe(true);
+    expect(isHeicFile("upload.bin", "image/heif; charset=binary")).toBe(true);
+    expect(isHeicFile("photo.jpg", "image/jpeg")).toBe(false);
+    expect(isHeicFile("photo.avif", "image/avif")).toBe(false);
   });
 
   it("parses Hall of Media reviews and exposes the Bluesky thought preset", () => {

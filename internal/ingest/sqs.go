@@ -10,12 +10,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
+	"github.com/bdatdo0601/big-boi/internal/media"
 	"github.com/bdatdo0601/big-boi/internal/model"
 	"github.com/bdatdo0601/big-boi/internal/publish"
 	"github.com/bdatdo0601/big-boi/internal/store"
@@ -135,6 +137,7 @@ type WorkerDeps struct {
 	MediaDir       string
 	BackupBucket   string
 	QueueURL       string
+	HEICConverter  media.HEICConverter
 	FleetEmitter   publish.FleetEventEmitter
 	OnPublicChange func(reason string)
 	HTTPClient     *http.Client
@@ -202,6 +205,14 @@ func processOne(ctx context.Context, deps WorkerDeps, msg PolledMessage, nowFn f
 				return err
 			}
 			filename := filepath.Base(key)
+			mimeType := ""
+			if media.IsHEIC(raw, filename, "") {
+				if norm, convErr := media.NormalizeImageForWeb(ctx, deps.HEICConverter, raw, filename, ""); convErr == nil {
+					raw = norm.Data
+					mimeType = norm.MimeType
+					filename = strings.TrimSuffix(filename, filepath.Ext(filename)) + norm.Ext
+				}
+			}
 			localPath := filepath.Join(deps.MediaDir, filename)
 			if err := os.WriteFile(localPath, raw, 0o644); err != nil {
 				return err
@@ -219,6 +230,7 @@ func processOne(ctx context.Context, deps WorkerDeps, msg PolledMessage, nowFn f
 				AssetKey:   assetKey,
 				Kind:       "image",
 				Title:      title,
+				MimeType:   mimeType,
 				FilePath:   localPath,
 				Visibility: vis,
 				CreatedAt:  nowISO,

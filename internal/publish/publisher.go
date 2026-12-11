@@ -141,9 +141,10 @@ type Config struct {
 	CloudFront     CloudFrontInvalidator
 	AppSync      AppSyncPublisher
 	FleetEmitter FleetEventEmitter
-	TypstRunner  resume.TypstRunner
-	MediaStore   media.ObjectStore
-	Now          time.Time
+	TypstRunner   resume.TypstRunner
+	MediaStore    media.ObjectStore
+	HEICConverter media.HEICConverter
+	Now           time.Time
 }
 
 // Outcome summarizes a public site publish run.
@@ -181,13 +182,14 @@ func PublishSite(ctx context.Context, cfg Config) (Outcome, error) {
 
 	builder := render.NewBuilder(cfg.Repo)
 	buildReport, err := builder.Build(ctx, render.BuildOptions{
-		OutDir:      cfg.OutDir,
-		CacheDir:    cfg.CacheDir,
-		Config:      cfg.SiteConfig,
-		Changelogs:  cfg.Changelogs,
-		TypstRunner: cfg.TypstRunner,
-		MediaStore:  cfg.MediaStore,
-		Now:         now,
+		OutDir:        cfg.OutDir,
+		CacheDir:      cfg.CacheDir,
+		Config:        cfg.SiteConfig,
+		Changelogs:    cfg.Changelogs,
+		TypstRunner:   cfg.TypstRunner,
+		MediaStore:    cfg.MediaStore,
+		HEICConverter: cfg.HEICConverter,
+		Now:           now,
 	})
 	if err != nil {
 		return Outcome{}, err

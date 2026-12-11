@@ -1,15 +1,21 @@
 package render
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/bdatdo0601/big-boi/internal/media"
 	"github.com/bdatdo0601/big-boi/internal/model"
 	"github.com/bdatdo0601/big-boi/internal/resume"
 	"github.com/bdatdo0601/big-boi/internal/store"
@@ -609,5 +615,157 @@ func TestBuilderInvalidatesCacheOnBuildVersionChange(t *testing.T) {
 	}
 	if rep3.RenderedFiles == 0 {
 		t.Fatalf("expected RenderedFiles > 0 after BuildVersion change, got %+v", rep3)
+	}
+}
+
+type countingHEICConverter struct {
+	out   []byte
+	calls atomic.Int32
+}
+
+func (c *countingHEICConverter) ConvertToJPEG(_ context.Context, _ []byte) ([]byte, error) {
+	c.calls.Add(1)
+	return c.out, nil
+}
+
+func TestBuilderTranscodesPublicHEICGalleryAndPortfolioArtifacts(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+
+	var jpgBuf bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 8, 6))
+	img.Set(0, 0, color.RGBA{R: 120, G: 200, B: 80, A: 255})
+	if err := jpeg.Encode(&jpgBuf, img, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	heicBytes := []byte{
+		0x00, 0x00, 0x00, 0x18,
+		'f', 't', 'y', 'p',
+		'h', 'e', 'i', 'c',
+		0x00, 0x00, 0x00, 0x00,
+		'm', 'i', 'f', '1',
+		'h', 'e', 'i', 'c',
+	}
+	srcHash := sha256HexBytes(heicBytes)
+	expectedRel := "assets/heic-" + srcHash[:16] + ".jpg"
+	expectedURL := "/" + expectedRel
+
+	mediaDir := t.TempDir()
+	mediaStore := media.NewLocalObjectStore(mediaDir)
+	storedHeic, err := mediaStore.Put(ctx, media.PutInput{
+		Category:    media.CategoryGallery,
+		Visibility:  "public",
+		SHA256:      "old",
+		Ext:         ".heic",
+		ContentType: "image/heic",
+		Data:        heicBytes,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	heicArt := model.Artifact{
+		ID:         "art-heic-1",
+		AssetKey:   "asset://art-heic-1",
+		Kind:       "image",
+		Title:      "HEIC Gallery Photo",
+		URL:        "/media/gallery/old.heic",
+		MimeType:   "image/heic",
+		FilePath:   storedHeic.LocalPath,
+		StorageKey: "public/media/gallery/old.heic",
+		SHA256:     "sha256:" + srcHash,
+		Visibility: "public",
+		Gallery:    true,
+		CreatedAt:  "2026-12-10T12:00:00Z",
+	}
+	// Ensure mediaStore.Get resolves StorageKey "public/media/gallery/old.heic".
+	if err := os.MkdirAll(filepath.Join(mediaDir, "public/media/gallery"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mediaDir, "public/media/gallery/old.heic"), heicBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SaveArtifact(ctx, heicArt); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.SeedLocalStoreIfEmpty(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+	mp, _, err := repo.GetPortfolio(ctx)
+	if err != nil || mp == nil {
+		t.Fatalf("GetPortfolio: %v", err)
+	}
+	mp.Artifacts = append(mp.Artifacts, model.Artifact{
+		ID:         heicArt.ID,
+		AssetKey:   heicArt.AssetKey,
+		Kind:       heicArt.Kind,
+		Title:      heicArt.Title,
+		URL:        heicArt.URL,
+		StorageKey: heicArt.StorageKey,
+		Visibility: heicArt.Visibility,
+		CreatedAt:  heicArt.CreatedAt,
+	})
+	if _, err := repo.SavePortfolio(ctx, *mp); err != nil {
+		t.Fatal(err)
+	}
+
+	outDir := filepath.Join(t.TempDir(), "site")
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+	conv := &countingHEICConverter{out: jpgBuf.Bytes()}
+	builder := NewBuilder(repo)
+
+	rep1, err := builder.Build(ctx, BuildOptions{
+		OutDir:        outDir,
+		CacheDir:      cacheDir,
+		MediaStore:    mediaStore,
+		HEICConverter: conv,
+		Now:           time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("Build #1: %v", err)
+	}
+	if rep1.RenderedFiles == 0 || conv.calls.Load() != 1 {
+		t.Fatalf("expected initial build with 1 HEIC conversion, got rep=%+v calls=%d", rep1, conv.calls.Load())
+	}
+
+	outAsset, err := os.ReadFile(filepath.Join(outDir, filepath.FromSlash(expectedRel)))
+	if err != nil || !bytes.Equal(outAsset, jpgBuf.Bytes()) {
+		t.Fatalf("expected transcoded JPEG at %s: err=%v len=%d", expectedRel, err, len(outAsset))
+	}
+
+	for _, relPath := range []string{"index.html", "data/gallery.json", "portfolio/index.html"} {
+		raw, rErr := os.ReadFile(filepath.Join(outDir, filepath.FromSlash(relPath)))
+		if rErr != nil {
+			t.Fatalf("read %s: %v", relPath, rErr)
+		}
+		text := string(raw)
+		if !strings.Contains(text, expectedURL) {
+			t.Fatalf("expected %s in %s, got %s", expectedURL, relPath, text)
+		}
+		if strings.Contains(text, ".heic") {
+			t.Fatalf("unexpected raw .heic URL in %s: %s", relPath, text)
+		}
+	}
+
+	// Second build should use cached HEIC conversion and be an incremental no-op.
+	rep2, err := builder.Build(ctx, BuildOptions{
+		OutDir:        outDir,
+		CacheDir:      cacheDir,
+		MediaStore:    mediaStore,
+		HEICConverter: conv,
+		Now:           time.Date(2026, 12, 10, 12, 5, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("Build #2: %v", err)
+	}
+	if rep2.RenderedFiles != 0 || conv.calls.Load() != 1 {
+		t.Fatalf("expected incremental no-op with 1 total HEIC call, got rep=%+v calls=%d", rep2, conv.calls.Load())
 	}
 }

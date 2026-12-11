@@ -5,6 +5,7 @@ import (
 	"context"
 	"image"
 	"image/color"
+	"image/jpeg"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -509,5 +510,103 @@ func TestResolveObsidianAttachmentDirsRootFallback(t *testing.T) {
 	rec, top = ResolveObsidianAttachmentDirs(tmpDir)
 	if rec != "" || top != "" {
 		t.Fatalf("expected note-relative './assets' to return empty dirs, got rec=%q top=%q", rec, top)
+	}
+}
+
+type fakeObsidianHEICConverter struct {
+	out   []byte
+	calls int
+}
+
+func (f *fakeObsidianHEICConverter) ConvertToJPEG(_ context.Context, _ []byte) ([]byte, error) {
+	f.calls++
+	return f.out, nil
+}
+
+func TestObsidianHEICAttachmentConvertsToJPEGAndIsIdempotent(t *testing.T) {
+	ctx := context.Background()
+	tmpDir := t.TempDir()
+	vaultDir := filepath.Join(tmpDir, "vault")
+	draftsDir := filepath.Join(vaultDir, "Blog", "Drafts")
+	docsDir := filepath.Join(vaultDir, "Docs")
+	attDir := filepath.Join(draftsDir, "attachments")
+	for _, dir := range []string{draftsDir, docsDir, attDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var jpgBuf bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 5, 7))
+	img.Set(0, 0, color.RGBA{R: 100, G: 180, B: 220, A: 255})
+	if err := jpeg.Encode(&jpgBuf, img, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	heicBytes := []byte{
+		0x00, 0x00, 0x00, 0x18,
+		'f', 't', 'y', 'p',
+		'h', 'e', 'i', 'c',
+		0x00, 0x00, 0x00, 0x00,
+		'm', 'i', 'f', '1',
+		'h', 'e', 'i', 'c',
+	}
+	rawSHA := store.SHA256Hex(string(heicBytes))[:12]
+	if err := os.WriteFile(filepath.Join(attDir, "photo.heic"), heicBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	draftPath := filepath.Join(draftsDir, "heic-note.md")
+	draftRaw := `---
+id: post-heic-note
+title: HEIC Note
+slug: heic-note
+kind: article
+publish: false
+updatedAt: "2026-12-10T12:00:00Z"
+---
+
+Look: ![[photo.heic]]
+`
+	if err := os.WriteFile(draftPath, []byte(draftRaw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	mediaStore := media.NewLocalObjectStore(filepath.Join(tmpDir, "media"))
+
+	if _, err := SyncObsidianDraftsFolder(ctx, draftsDir, repo); err != nil {
+		t.Fatal(err)
+	}
+
+	conv := &fakeObsidianHEICConverter{out: jpgBuf.Bytes()}
+	opts := AttachmentSyncOptions{
+		VaultRoot:     vaultDir,
+		PostsDir:      draftsDir,
+		DocsDir:       docsDir,
+		HEICConverter: conv,
+	}
+
+	res1, err := SyncObsidianAttachmentsWithOptions(ctx, opts, repo, mediaStore)
+	if err != nil || res1.Uploaded != 1 || res1.RewrittenPosts != 1 || conv.calls != 1 {
+		t.Fatalf("SyncObsidianAttachmentsWithOptions #1 failed: res=%+v calls=%d err=%v", res1, conv.calls, err)
+	}
+
+	art, err := repo.GetArtifactByKey(ctx, "asset://obs-"+rawSHA)
+	if err != nil || art == nil {
+		t.Fatalf("expected artifact for asset://obs-%s, err=%v", rawSHA, err)
+	}
+	if art.Title != "photo.heic" || art.MimeType != "image/jpeg" || !strings.HasSuffix(art.StorageKey, ".jpg") || art.Width != 5 || art.Height != 7 || art.Visibility != "private" {
+		t.Fatalf("unexpected HEIC attachment artifact: %+v", art)
+	}
+
+	// Second run must be idempotent without re-converting.
+	res2, err := SyncObsidianAttachmentsWithOptions(ctx, opts, repo, mediaStore)
+	if err != nil || res2 != (AttachmentSyncResult{}) || conv.calls != 1 {
+		t.Fatalf("expected idempotent second run, got res=%+v calls=%d err=%v", res2, conv.calls, err)
 	}
 }

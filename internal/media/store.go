@@ -291,12 +291,12 @@ func (s *S3ObjectStore) Move(ctx context.Context, oldKey, newKey, contentType st
 func (s *S3ObjectStore) Get(ctx context.Context, storageKey, fallbackFilePath string) ([]byte, string, error) {
 	if cp, ok := keyFilePath(s.CacheDir, storageKey); ok {
 		if raw, err := os.ReadFile(cp); err == nil {
-			return raw, http.DetectContentType(raw), nil
+			return raw, DetectContentType(raw, storageKey, ""), nil
 		}
 	}
 	if fallbackFilePath != "" {
 		if raw, err := os.ReadFile(fallbackFilePath); err == nil {
-			return raw, http.DetectContentType(raw), nil
+			return raw, DetectContentType(raw, nonEmpty(storageKey, fallbackFilePath), ""), nil
 		}
 	}
 	if storageKey == "" {
@@ -320,7 +320,7 @@ func (s *S3ObjectStore) Get(ctx context.Context, storageKey, fallbackFilePath st
 	if out.ContentType != nil {
 		ct = *out.ContentType
 	}
-	ct = detectContentType(raw, ct)
+	ct = DetectContentType(raw, storageKey, ct)
 
 	if cp, ok := keyFilePath(s.CacheDir, storageKey); ok {
 		if os.MkdirAll(filepath.Dir(cp), 0o755) == nil {
@@ -473,15 +473,22 @@ func (l *LocalObjectStore) Move(_ context.Context, oldKey, newKey, _ string) (St
 func (l *LocalObjectStore) Get(_ context.Context, storageKey, fallbackFilePath string) ([]byte, string, error) {
 	if fp, ok := keyFilePath(l.BaseDir, storageKey); ok {
 		if raw, err := os.ReadFile(fp); err == nil {
-			return raw, http.DetectContentType(raw), nil
+			return raw, DetectContentType(raw, storageKey, ""), nil
 		}
 	}
 	if fallbackFilePath != "" {
 		if raw, err := os.ReadFile(fallbackFilePath); err == nil {
-			return raw, http.DetectContentType(raw), nil
+			return raw, DetectContentType(raw, fallbackFilePath, ""), nil
 		}
 	}
 	return nil, "", os.ErrNotExist
+}
+
+func nonEmpty(v, fallback string) string {
+	if strings.TrimSpace(v) != "" {
+		return v
+	}
+	return fallback
 }
 
 // Delete removes any local files for storageKey or fallbackFilePath inside BaseDir.

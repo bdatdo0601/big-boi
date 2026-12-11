@@ -98,8 +98,9 @@ type Config struct {
 	ObsidianMediaDir   string
 	ObsidianDocsDir    string
 	DataDir            string
-	MediaDir           string
+	MediaDir            string
 	MediaStore          media.ObjectStore
+	HEICConverter       media.HEICConverter
 	PosterFetcher       content.PosterFetcher
 	SocialMediaEnricher *ingest.SocialMediaEnricher
 	SyncMutex           *sync.Mutex
@@ -140,6 +141,10 @@ func NewHandler(cfg Config) http.Handler {
 	mediaStore := cfg.MediaStore
 	if mediaStore == nil {
 		mediaStore = media.NewLocalObjectStore(cfg.MediaDir)
+	}
+	heicConverter := cfg.HEICConverter
+	if heicConverter == nil {
+		heicConverter = media.DefaultHEICConverter()
 	}
 	draftsDir := cmp.Or(strings.TrimSpace(cfg.ObsidianDraftsDir), strings.TrimSpace(cfg.ObsidianPostsDir))
 	syncMu := cfg.SyncMutex
@@ -503,9 +508,19 @@ func NewHandler(cfg Config) http.Handler {
 
 		mimeType := strings.TrimSpace(hdr.Header.Get("Content-Type"))
 		if mimeType == "" || mimeType == "application/octet-stream" {
-			mimeType = http.DetectContentType(data)
+			mimeType = media.DetectContentType(data, hdr.Filename, mimeType)
 		}
 		ext := safeFileExt(hdr.Filename, mimeType)
+		if (kind == "image" || kind == "diagram") && media.IsHEIC(data, hdr.Filename, mimeType) {
+			norm, convErr := media.NormalizeImageForWeb(r.Context(), heicConverter, data, hdr.Filename, mimeType)
+			if convErr != nil {
+				writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "Failed to convert HEIC image: " + convErr.Error()})
+				return
+			}
+			data = norm.Data
+			mimeType = norm.MimeType
+			ext = norm.Ext
+		}
 
 		var width, height int
 		if cfgImg, _, decErr := image.DecodeConfig(bytes.NewReader(data)); decErr == nil {
@@ -577,11 +592,39 @@ func NewHandler(cfg Config) http.Handler {
 		if art.StorageKey != "" || art.FilePath != "" {
 			if data, detectedCT, gErr := mediaStore.Get(r.Context(), art.StorageKey, art.FilePath); gErr == nil {
 				ct := nonEmpty(art.MimeType, detectedCT)
+				etag := art.SHA256
+				if media.IsHEIC(data, nonEmpty(art.StorageKey, art.FilePath), ct) {
+					var jpegBytes []byte
+					var cachePath string
+					if cfg.MediaDir != "" {
+						cachePath = filepath.Join(cfg.MediaDir, ".heic-cache", store.SHA256Hex(string(data))+".jpg")
+						if cached, cErr := os.ReadFile(cachePath); cErr == nil && len(cached) > 0 {
+							jpegBytes = cached
+						}
+					}
+					if len(jpegBytes) == 0 {
+						if convBytes, convErr := heicConverter.ConvertToJPEG(r.Context(), data); convErr == nil && len(convBytes) > 0 {
+							jpegBytes = convBytes
+							if cachePath != "" && os.MkdirAll(filepath.Dir(cachePath), 0o755) == nil {
+								_ = os.WriteFile(cachePath, jpegBytes, 0o644)
+							}
+						}
+					}
+					if len(jpegBytes) > 0 {
+						data = jpegBytes
+						ct = "image/jpeg"
+						if etag != "" {
+							etag += "-jpg"
+						}
+					} else {
+						ct = media.DetectContentType(data, nonEmpty(art.StorageKey, art.FilePath), ct)
+					}
+				}
 				if ct != "" {
 					w.Header().Set("Content-Type", ct)
 				}
-				if art.SHA256 != "" {
-					w.Header().Set("ETag", fmt.Sprintf("%q", art.SHA256))
+				if etag != "" {
+					w.Header().Set("ETag", fmt.Sprintf("%q", etag))
 				}
 				w.Header().Set("Cache-Control", "private, no-cache")
 				_, _ = w.Write(data)
@@ -1375,9 +1418,10 @@ func NewHandler(cfg Config) http.Handler {
 		existing.HasUnpublishedChanges = true
 
 		attOpts := content.AttachmentSyncOptions{
-			VaultRoot: cfg.ObsidianVaultDir,
-			PostsDir:  draftsDir,
-			DocsDir:   cfg.ObsidianDocsDir,
+			VaultRoot:     cfg.ObsidianVaultDir,
+			PostsDir:      draftsDir,
+			DocsDir:       cfg.ObsidianDocsDir,
+			HEICConverter: heicConverter,
 		}
 		attRes, attErr := content.SyncPostAttachments(r.Context(), existing, linkedFile, attOpts, cfg.Repo, mediaStore)
 		if attErr != nil {
@@ -1526,9 +1570,10 @@ func NewHandler(cfg Config) http.Handler {
 			return
 		}
 		attRes, err := content.SyncObsidianAttachmentsWithOptions(r.Context(), content.AttachmentSyncOptions{
-			VaultRoot: cfg.ObsidianVaultDir,
-			PostsDir:  draftsDir,
-			DocsDir:   cfg.ObsidianDocsDir,
+			VaultRoot:     cfg.ObsidianVaultDir,
+			PostsDir:      draftsDir,
+			DocsDir:       cfg.ObsidianDocsDir,
+			HEICConverter: heicConverter,
 		}, cfg.Repo, mediaStore)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -3589,6 +3634,10 @@ func safeFileExt(filename, mimeType string) string {
 		return ".gif"
 	case "image/svg+xml":
 		return ".svg"
+	case "image/heic", "image/heic-sequence":
+		return ".heic"
+	case "image/heif", "image/heif-sequence":
+		return ".heif"
 	case "application/pdf":
 		return ".pdf"
 	default:

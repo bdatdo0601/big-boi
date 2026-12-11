@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime/debug"
+	"sort"
 	"strings"
 	"time"
 
@@ -62,13 +63,14 @@ func effectiveTemplateEpoch() string {
 
 // BuildOptions configures one incremental SSG build run.
 type BuildOptions struct {
-	OutDir      string
-	CacheDir    string
-	Config      templates.SiteConfig
-	Changelogs  []model.ChangelogEntry
-	TypstRunner resume.TypstRunner
-	MediaStore  media.ObjectStore
-	Now         time.Time
+	OutDir        string
+	CacheDir      string
+	Config        templates.SiteConfig
+	Changelogs    []model.ChangelogEntry
+	TypstRunner   resume.TypstRunner
+	MediaStore    media.ObjectStore
+	HEICConverter media.HEICConverter
+	Now           time.Time
 }
 
 // BuildReport summarizes what an incremental build wrote or skipped.
@@ -204,7 +206,54 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 	if err != nil {
 		return BuildReport{}, err
 	}
+
+	heicConv := opts.HEICConverter
+	if heicConv == nil {
+		heicConv = media.DefaultHEICConverter()
+	}
+	convertedAssets := make(map[string][]byte)
+	convertedArtifactIDs := make(map[string]bool)
+	for i, art := range artifacts {
+		if art.Kind != "image" {
+			continue
+		}
+		nameHint := art.StorageKey
+		if nameHint == "" {
+			nameHint = art.FilePath
+		}
+		if nameHint == "" {
+			nameHint = art.URL
+		}
+		if !media.IsHEIC(nil, nameHint, art.MimeType) {
+			continue
+		}
+		raw, rErr := readArtifactBytes(ctx, opts.MediaStore, art)
+		if rErr != nil || len(raw) == 0 {
+			continue
+		}
+		srcHash := sha256HexBytes(raw)
+		heicCachePath := filepath.Join(cacheDir, "heic", srcHash+".jpg")
+		var jpegBytes []byte
+		if cached, cErr := os.ReadFile(heicCachePath); cErr == nil && len(cached) > 0 {
+			jpegBytes = cached
+		} else if convBytes, convErr := heicConv.ConvertToJPEG(ctx, raw); convErr == nil && len(convBytes) > 0 {
+			jpegBytes = convBytes
+			if os.MkdirAll(filepath.Dir(heicCachePath), 0o755) == nil {
+				_ = os.WriteFile(heicCachePath, jpegBytes, 0o644)
+			}
+		}
+		if len(jpegBytes) == 0 {
+			continue
+		}
+		rel := "assets/heic-" + srcHash[:16] + ".jpg"
+		convertedAssets[rel] = jpegBytes
+		convertedArtifactIDs[art.ID] = true
+		artifacts[i].URL = "/" + rel
+		artifacts[i].MimeType = "image/jpeg"
+	}
+
 	artifactURLByKey := buildArtifactURLMap(artifacts)
+	rewritePortfolioHEICArtifacts(&publicPortfolio, artifactURLByKey, convertedArtifactIDs)
 
 	galleryPhotos := make([]model.GalleryPhoto, 0)
 	publicAssetURLs := make(map[string]string, len(artifacts)*4)
@@ -591,10 +640,24 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 		return report, err
 	}
 
+	if len(convertedAssets) > 0 {
+		relKeys := make([]string, 0, len(convertedAssets))
+		for rel := range convertedAssets {
+			relKeys = append(relKeys, rel)
+		}
+		sort.Strings(relKeys)
+		for _, rel := range relKeys {
+			jpegBytes := convertedAssets[rel]
+			if err := recordWrite(rel, jpegBytes, sha256HexBytes(jpegBytes)); err != nil {
+				return report, err
+			}
+		}
+	}
+
 	// Public local-only disk artifacts -> assets/<basename>.
 	// S3-backed media artifacts carry a /media/... URL served directly by CloudFront.
 	for _, art := range artifacts {
-		if art.FilePath == "" || art.URL != "" {
+		if convertedArtifactIDs[art.ID] || art.FilePath == "" || art.URL != "" {
 			continue
 		}
 		raw, rErr := os.ReadFile(art.FilePath)
@@ -737,6 +800,42 @@ func readArtifactBytes(ctx context.Context, mediaStore media.ObjectStore, art mo
 		return os.ReadFile(art.FilePath)
 	}
 	return nil, os.ErrNotExist
+}
+
+func rewriteArtifactSliceForWeb(items []model.Artifact, urlByKey map[string]string, convertedIDs map[string]bool) {
+	for i := range items {
+		a := &items[i]
+		resolved := urlByKey[a.AssetKey]
+		if resolved == "" {
+			resolved = urlByKey[a.ID]
+		}
+		if resolved == "" {
+			continue
+		}
+		wasHEIC := convertedIDs[a.ID] || media.IsHEIC(nil, a.URL, a.MimeType) || media.IsHEIC(nil, a.StorageKey, a.MimeType)
+		if a.URL == "" || wasHEIC {
+			a.URL = resolved
+			if wasHEIC {
+				a.MimeType = "image/jpeg"
+			}
+		}
+	}
+}
+
+func rewritePortfolioHEICArtifacts(pub *model.PublicPortfolio, urlByKey map[string]string, convertedIDs map[string]bool) {
+	if pub == nil {
+		return
+	}
+	rewriteArtifactSliceForWeb(pub.Artifacts, urlByKey, convertedIDs)
+	for i := range pub.Work {
+		rewriteArtifactSliceForWeb(pub.Work[i].Artifacts, urlByKey, convertedIDs)
+	}
+	for i := range pub.Projects {
+		rewriteArtifactSliceForWeb(pub.Projects[i].Artifacts, urlByKey, convertedIDs)
+	}
+	for i := range pub.Awards {
+		rewriteArtifactSliceForWeb(pub.Awards[i].Artifacts, urlByKey, convertedIDs)
+	}
 }
 
 func sha256HexBytes(b []byte) string {

@@ -6,6 +6,7 @@ import {
   createPost,
   deletePost,
   deriveImageTitle,
+  IMAGE_FILE_ACCEPT,
   resolvePostBadge,
   syncObsidianVault,
   updatePost,
@@ -437,7 +438,7 @@ export function BlogEditorView(props: BlogEditorViewProps) {
                     <input
                       ref={imageInputRef}
                       type="file"
-                      accept="image/*"
+                      accept={IMAGE_FILE_ACCEPT}
                       disabled={uploadingImage}
                       onChange={(e) => {
                         void handleUploadAndInsertImage(e.target.files?.[0] ?? null);

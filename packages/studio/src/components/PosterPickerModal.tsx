@@ -1,7 +1,13 @@
 import { Check, Film, ImagePlus, Link2, Loader2, Search, Upload, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { applyMediaPosterUrl, searchMediaPosters, uploadMediaPoster } from "../api/client.js";
+import {
+  applyMediaPosterUrl,
+  isHeicFile,
+  POSTER_FILE_ACCEPT,
+  searchMediaPosters,
+  uploadMediaPoster,
+} from "../api/client.js";
 import type { MediaReview, PosterOption } from "../api/schema.js";
 
 export interface PosterPickerModalProps {
@@ -90,6 +96,7 @@ export function PosterPickerModal(props: PosterPickerModalProps) {
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
+  const [previewFailed, setPreviewFailed] = useState(false);
   const [dragOver, setDragOver] = useState(false);
 
   const [customUrl, setCustomUrl] = useState("");
@@ -172,6 +179,7 @@ export function PosterPickerModal(props: PosterPickerModalProps) {
       return file !== null ? URL.createObjectURL(file) : null;
     });
     setSelectedFile(file);
+    setPreviewFailed(false);
     setErrorMessage("");
   }, []);
 
@@ -506,11 +514,26 @@ export function PosterPickerModal(props: PosterPickerModalProps) {
                 >
                   {filePreviewUrl !== null && selectedFile !== null ? (
                     <div className="flex flex-col items-center gap-2">
-                      <img
-                        src={filePreviewUrl}
-                        alt={selectedFile.name}
-                        className="aspect-[2/3] h-44 rounded border border-border object-cover shadow"
-                      />
+                      {previewFailed ? (
+                        <div className="flex aspect-[2/3] h-44 flex-col items-center justify-center gap-1 rounded border border-border bg-popover px-3 text-center shadow">
+                          <ImagePlus className="h-6 w-6 text-primary" />
+                          <span className="text-xs font-semibold text-foreground">
+                            {isHeicFile(selectedFile.name, selectedFile.type) ? "HEIC" : "Image"}
+                          </span>
+                          <span className="text-[11px] text-muted-foreground">
+                            {isHeicFile(selectedFile.name, selectedFile.type)
+                              ? "Converts to JPEG on upload"
+                              : "Preview unavailable"}
+                          </span>
+                        </div>
+                      ) : (
+                        <img
+                          src={filePreviewUrl}
+                          alt={selectedFile.name}
+                          onError={() => setPreviewFailed(true)}
+                          className="aspect-[2/3] h-44 rounded border border-border object-cover shadow"
+                        />
+                      )}
                       <p className="text-xs font-medium text-foreground">{selectedFile.name}</p>
                     </div>
                   ) : (
@@ -520,14 +543,14 @@ export function PosterPickerModal(props: PosterPickerModalProps) {
                         Drop image here, paste from clipboard, or choose a file
                       </p>
                       <p className="mt-1 text-[11px] text-muted-foreground">
-                        Supports JPEG, PNG, WebP, and GIF (up to 10 MB)
+                        Supports JPEG, PNG, WebP, GIF, and HEIC/HEIF (up to 10 MB)
                       </p>
                     </>
                   )}
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept="image/jpeg,image/png,image/webp,image/gif"
+                    accept={POSTER_FILE_ACCEPT}
                     onChange={(event) => {
                       const nextFile = event.target.files?.[0] ?? null;
                       chooseFile(nextFile);

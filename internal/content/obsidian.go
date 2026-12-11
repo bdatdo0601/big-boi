@@ -737,9 +737,10 @@ func nonEmpty(v, fallback string) string {
 
 // AttachmentSyncOptions configures Obsidian attachment resolution roots.
 type AttachmentSyncOptions struct {
-	VaultRoot string
-	PostsDir  string
-	DocsDir   string
+	VaultRoot     string
+	PostsDir      string
+	DocsDir       string
+	HEICConverter media.HEICConverter
 }
 
 // AttachmentSyncResult summarizes one Obsidian attachment upload, promotion, and rewrite pass.
@@ -1006,7 +1007,7 @@ func SyncObsidianAttachmentsWithOptions(
 		}
 	}
 
-	if err := persistStagedAttachments(ctx, stagedByPath, publicAssetKeys, repo, mediaStore, &res); err != nil {
+	if err := persistStagedAttachments(ctx, stagedByPath, publicAssetKeys, repo, mediaStore, opts.HEICConverter, &res); err != nil {
 		return res, err
 	}
 
@@ -1057,7 +1058,7 @@ func SyncPostAttachments(
 		res.RewrittenPosts = 1
 	}
 
-	if err := persistStagedAttachments(ctx, stagedByPath, publicAssetKeys, repo, mediaStore, &res); err != nil {
+	if err := persistStagedAttachments(ctx, stagedByPath, publicAssetKeys, repo, mediaStore, opts.HEICConverter, &res); err != nil {
 		return res, err
 	}
 
@@ -1285,6 +1286,7 @@ func persistStagedAttachments(
 	publicAssetKeys map[string]bool,
 	repo *store.Repository,
 	mediaStore media.ObjectStore,
+	heicConv media.HEICConverter,
 	res *AttachmentSyncResult,
 ) error {
 	if len(stagedByPath) == 0 {
@@ -1309,7 +1311,15 @@ func persistStagedAttachments(
 			if existing.Visibility == "public" || !wantPublic {
 				continue
 			}
-			newKey := media.BuildKey(media.CategoryUploads, "public", att.sha, att.ext, "")
+			promoteExt := filepath.Ext(existing.StorageKey)
+			if promoteExt == "" {
+				promoteExt = att.ext
+			}
+			promoteSHA := strings.TrimPrefix(existing.SHA256, "sha256:")
+			if promoteSHA == "" {
+				promoteSHA = att.sha
+			}
+			newKey := media.BuildKey(media.CategoryUploads, "public", promoteSHA, promoteExt, "")
 			moved, mErr := mediaStore.Move(ctx, existing.StorageKey, newKey, nonEmpty(existing.MimeType, att.mimeType))
 			if mErr != nil {
 				return mErr
@@ -1326,6 +1336,24 @@ func persistStagedAttachments(
 			continue
 		}
 
+		data := att.data
+		sha := att.sha
+		ext := att.ext
+		mimeType := att.mimeType
+		width := att.width
+		height := att.height
+		if att.kind == "image" && media.IsHEIC(data, att.filePath, mimeType) {
+			norm, convErr := media.NormalizeImageForWeb(ctx, heicConv, data, att.filePath, mimeType)
+			if convErr != nil {
+				return fmt.Errorf("convert obsidian HEIC attachment %s: %w", filepath.Base(att.filePath), convErr)
+			}
+			data = norm.Data
+			ext = norm.Ext
+			mimeType = norm.MimeType
+			sha = store.SHA256Hex(string(data))
+			width, height = readImageDimensions(data)
+		}
+
 		vis := "private"
 		if wantPublic {
 			vis = "public"
@@ -1333,10 +1361,10 @@ func persistStagedAttachments(
 		stored, pErr := mediaStore.Put(ctx, media.PutInput{
 			Category:    media.CategoryUploads,
 			Visibility:  vis,
-			SHA256:      att.sha,
-			Ext:         att.ext,
-			ContentType: att.mimeType,
-			Data:        att.data,
+			SHA256:      sha,
+			Ext:         ext,
+			ContentType: mimeType,
+			Data:        data,
 		})
 		if pErr != nil {
 			return pErr
@@ -1351,12 +1379,12 @@ func persistStagedAttachments(
 			Kind:       att.kind,
 			Title:      filepath.Base(att.filePath),
 			URL:        stored.PublicURL,
-			MimeType:   att.mimeType,
+			MimeType:   mimeType,
 			FilePath:   stored.LocalPath,
 			StorageKey: stored.StorageKey,
-			SHA256:     "sha256:" + att.sha,
-			Width:      att.width,
-			Height:     att.height,
+			SHA256:     "sha256:" + sha,
+			Width:      width,
+			Height:     height,
 			Visibility: vis,
 			CreatedAt:  createdAt,
 		}
@@ -1609,7 +1637,7 @@ func isFenceClose(trimmedLine string, fenceChar byte, minLen int) bool {
 
 func attachmentKindForExt(ext string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(ext)) {
-	case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg":
+	case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".heic", ".heif":
 		return "image", true
 	case ".mp4", ".webm", ".mov":
 		return "video", true
@@ -1626,6 +1654,10 @@ func detectAttachmentMIME(ext string, data []byte) string {
 		return "image/svg+xml"
 	case ".webp":
 		return "image/webp"
+	case ".heic":
+		return "image/heic"
+	case ".heif":
+		return "image/heif"
 	case ".pdf":
 		return "application/pdf"
 	case ".mp4":
@@ -1652,6 +1684,10 @@ func extForMIME(mimeType string) string {
 		return ".gif"
 	case "image/svg+xml":
 		return ".svg"
+	case "image/heic", "image/heic-sequence":
+		return ".heic"
+	case "image/heif", "image/heif-sequence":
+		return ".heif"
 	case "application/pdf":
 		return ".pdf"
 	case "video/mp4":
