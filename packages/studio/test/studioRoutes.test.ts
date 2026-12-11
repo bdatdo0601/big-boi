@@ -94,6 +94,11 @@ describe("studioRoutes", () => {
       canonicalPath: "/integrations",
       needsReplace: true,
     });
+    expect(resolveStudioRoute("/", "?github=connected")).toEqual({
+      tab: "integrations",
+      canonicalPath: "/integrations",
+      needsReplace: true,
+    });
   });
 
   it("identifies the assistant embed path with or without trailing slash", () => {

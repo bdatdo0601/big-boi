@@ -139,20 +139,28 @@ type Config struct {
 	ResumeAgent        resume.TailorAgent
 	InterestPoller     *interest.Poller
 	FleetEventsFetcher interest.FleetEventsFetcher
-	PublicSiteOrigin    string
-	GoogleClientID      string
-	GoogleClientSecret  string
-	GoogleRedirectURI   string
-	GitHubToken         string
-	GitHubWebhookSecret string
-	GitHubUsername      string
-	DoorDashToken       string
-	DoorDashMCPURL      string
-	IntegrationsStore   *integrations.Store
-	GSuiteClient        *integrations.GSuiteClient
-	GitHubClient        *integrations.GitHubClient
-	DoorDashClient      *integrations.DoorDashClient
-	HTTPClient          *http.Client
+	PublicSiteOrigin     string
+	GoogleClientID       string
+	GoogleClientSecret   string
+	GoogleRedirectURI    string
+	GitHubClientID       string
+	GitHubClientSecret   string
+	GitHubRedirectURI    string
+	GitHubToken          string
+	GitHubWebhookSecret  string
+	GitHubUsername       string
+	DoorDashToken        string
+	DoorDashMCPURL       string
+	DoorDashCLIBin       string
+	DoorDashBridgeSocket string
+	DoorDashMCPEntry     string
+	DoorDashTokenFile    string
+	FleetAPIURL          string
+	IntegrationsStore    *integrations.Store
+	GSuiteClient         *integrations.GSuiteClient
+	GitHubClient         *integrations.GitHubClient
+	DoorDashClient       *integrations.DoorDashClient
+	HTTPClient           *http.Client
 	SSEBroker          *SSEBroker
 	OnPublish          func(ctx context.Context)
 	StudioFS           fs.FS

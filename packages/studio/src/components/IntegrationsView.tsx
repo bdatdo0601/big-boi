@@ -1,10 +1,13 @@
-import { Check, ExternalLink, Plug, Plus, RefreshCw, Shield, Trash2 } from "lucide-react";
+import { Check, ExternalLink, Plug, Plus, RefreshCw, Shield, Terminal, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import {
+  buildGitHubOAuthStartUrl,
   buildGSuiteOAuthStartUrl,
   deleteIntegrationAccount,
+  finishDoorDashCLISignIn,
   patchIntegrationAccount,
+  startDoorDashCLISignIn,
   testIntegrationAccount,
   upsertIntegrationAccount,
   type UpsertIntegrationAccountInput,
@@ -32,6 +35,12 @@ interface AccountDraft {
   readonly setDefault: boolean;
 }
 
+interface DoorDashPendingAuth {
+  readonly authorizeUrl: string;
+  readonly accountId: string;
+  readonly label: string;
+}
+
 const EMPTY_DRAFT: AccountDraft = {
   id: "",
   label: "",
@@ -42,6 +51,22 @@ const EMPTY_DRAFT: AccountDraft = {
   apiBaseUrl: "",
   setDefault: false,
 };
+
+function providerOAuthStartUrl(providerId: string, accountId?: string, label?: string): string {
+  if (providerId === "github") {
+    return buildGitHubOAuthStartUrl(accountId, label);
+  }
+
+  return buildGSuiteOAuthStartUrl(accountId, label);
+}
+
+function providerOAuthConnectLabel(providerId: string): string {
+  return providerId === "github" ? "Connect with GitHub" : "Connect with Google";
+}
+
+function providerOAuthSaveConnectLabel(providerId: string): string {
+  return providerId === "github" ? "Save & Connect GitHub" : "Save & Connect Google";
+}
 
 function testResultSummary(
   providerId: string,
@@ -59,8 +84,18 @@ function testResultSummary(
     return `Connected to Google Workspace (${result.emailAddress}).`;
   }
 
-  if (providerId === "doordash" && result.orderCount !== undefined) {
-    return `Connected to DoorDash (${String(result.orderCount)} order(s)).`;
+  if (providerId === "doordash") {
+    if (result.authSource === "keychain-bridge") {
+      return "DoorDash verified via macOS Keychain Bridge (dd-cli).";
+    }
+
+    if (result.authSource === "dd-cli") {
+      return "DoorDash verified via dd-cli session.";
+    }
+
+    if (result.orderCount !== undefined) {
+      return `Connected to DoorDash (${String(result.orderCount)} order(s)).`;
+    }
   }
 
   return "Connection test succeeded.";
@@ -73,6 +108,8 @@ export function IntegrationsView(props: IntegrationsViewProps) {
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string>("");
   const [localError, setLocalError] = useState<string>("");
   const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [ddPendingAuth, setDdPendingAuth] = useState<DoorDashPendingAuth | null>(null);
+  const [ddCallbackUrl, setDdCallbackUrl] = useState<string>("");
 
   const domainProviders: IntegrationProvider[] = [];
   const platformProviders: IntegrationProvider[] = [];
@@ -153,6 +190,58 @@ export function IntegrationsView(props: IntegrationsViewProps) {
       props.onToast(`Saved ${providerId} account "${cleanId}".`);
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : "Failed to save integration account");
+    } finally {
+      setBusyKey("");
+    }
+  }
+
+  async function handleStartDoorDashSignIn(accountId?: string, label?: string): Promise<void> {
+    setBusyKey("dd-auth-start");
+    setLocalError("");
+
+    try {
+      const res = await startDoorDashCLISignIn({ accountId, label });
+
+      setDdPendingAuth(res);
+      setDdCallbackUrl("");
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to start DoorDash sign-in");
+    } finally {
+      setBusyKey("");
+    }
+  }
+
+  async function handleFinishDoorDashSignIn(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+
+    if (ddPendingAuth === null) {
+      return;
+    }
+
+    const cleanUrl = ddCallbackUrl.trim();
+
+    if (cleanUrl.length === 0) {
+      setLocalError("Paste the callback URL after signing in to DoorDash.");
+
+      return;
+    }
+
+    setBusyKey("dd-auth-finish");
+    setLocalError("");
+
+    try {
+      const saved = await finishDoorDashCLISignIn({
+        accountId: ddPendingAuth.accountId,
+        label: ddPendingAuth.label,
+        callbackUrl: cleanUrl,
+      });
+
+      await props.onRefresh();
+      setDdPendingAuth(null);
+      setDdCallbackUrl("");
+      props.onToast(`Connected DoorDash account "${saved.id}" via dd-cli.`);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to complete DoorDash sign-in");
     } finally {
       setBusyKey("");
     }
@@ -255,8 +344,8 @@ export function IntegrationsView(props: IntegrationsViewProps) {
               </h1>
             </div>
             <p className="mt-1 mb-0 text-xs text-muted-foreground">
-              Manage multi-account personal connectors, OAuth logins, and webhook secrets owned by
-              Big Boi. Live assistant MCP health and skill bindings appear in Fleet.
+              Connect multiple accounts via Google OAuth, GitHub OAuth, or DoorDash CLI (`dd-cli`).
+              Live MCP health and skill bindings appear in Fleet.
             </p>
           </div>
 
@@ -283,6 +372,7 @@ export function IntegrationsView(props: IntegrationsViewProps) {
       <div className="grid grid-cols-1 gap-4">
         {domainProviders.map((prov) => {
           const isAdding = openAddProvider === prov.id;
+          const cli = prov.cliStatus;
 
           return (
             <section
@@ -302,14 +392,38 @@ export function IntegrationsView(props: IntegrationsViewProps) {
                     {prov.mcpServer && <Badge variant="info">MCP: {prov.mcpServer}</Badge>}
                     {prov.skillName && <Badge variant="neutral">Skill: {prov.skillName}</Badge>}
                     {prov.eventSource && <Badge variant="neutral">Event: {prov.eventSource}</Badge>}
+                    {cli && (
+                      <>
+                        <Badge variant={cli.cliFound ? "ok" : "neutral"}>
+                          {cli.cliFound ? "dd-cli ready" : "dd-cli missing"}
+                        </Badge>
+                        <Badge variant={cli.bridgeConnected ? "ok" : "neutral"}>
+                          {cli.bridgeConnected ? "Keychain bridge active" : "Keychain bridge off"}
+                        </Badge>
+                        <Badge variant={cli.mcpWrapperFound ? "ok" : "neutral"}>
+                          {cli.mcpWrapperFound ? "doordash-mcp active" : "doordash-mcp not built"}
+                        </Badge>
+                      </>
+                    )}
                   </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
                   {prov.supportsOAuth && prov.oauthConfigured && (
-                    <a href={buildGSuiteOAuthStartUrl()} className="btn btn-sm btn-primary">
-                      Connect Google OAuth
+                    <a href={providerOAuthStartUrl(prov.id)} className="btn btn-sm btn-primary">
+                      {providerOAuthConnectLabel(prov.id)}
                     </a>
+                  )}
+                  {prov.id === "doordash" && cli?.cliFound && (
+                    <button
+                      type="button"
+                      disabled={busyKey === "dd-auth-start"}
+                      onClick={() => void handleStartDoorDashSignIn()}
+                      className="btn btn-sm btn-primary"
+                    >
+                      <Terminal className="h-3.5 w-3.5" />
+                      {busyKey === "dd-auth-start" ? "Starting..." : "Sign in to DoorDash"}
+                    </button>
                   )}
                   <button type="button" onClick={() => startAdding(prov.id)} className="btn btn-sm">
                     <Plus className="h-3.5 w-3.5" />
@@ -320,9 +434,63 @@ export function IntegrationsView(props: IntegrationsViewProps) {
 
               {prov.supportsOAuth && !prov.oauthConfigured && (
                 <div className="mt-3 rounded-[8px] border border-border bg-surface-alt px-3 py-2 text-xs text-muted-foreground">
-                  Set <code>google_client_id</code> and <code>google_client_secret</code> via{" "}
-                  <code>fleet plugin setup big-boi</code> to enable Google OAuth login.
+                  Set{" "}
+                  <code>
+                    {prov.id === "github"
+                      ? "github_client_id / github_client_secret"
+                      : "google_client_id / google_client_secret"}
+                  </code>{" "}
+                  via <code>fleet plugin setup big-boi</code> to enable 1-click browser sign-in.
                 </div>
+              )}
+
+              {prov.id === "doordash" && ddPendingAuth !== null && (
+                <form
+                  onSubmit={(ev) => void handleFinishDoorDashSignIn(ev)}
+                  className="mt-3 space-y-3 rounded-[10px] border border-border bg-surface-alt p-3"
+                >
+                  <div className="text-xs font-semibold text-foreground">
+                    DoorDash CLI Sign-In ({ddPendingAuth.accountId})
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    <span>
+                      1. Sign in with DoorDash in a new tab, then copy the final redirect URL.
+                    </span>
+                    <a
+                      href={ddPendingAuth.authorizeUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn btn-sm btn-primary"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      Open DoorDash Sign-In
+                    </a>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="url"
+                      required
+                      placeholder="2. Paste redirect callback URL here (https://... or doordash://...)"
+                      value={ddCallbackUrl}
+                      onChange={(e) => setDdCallbackUrl(e.target.value)}
+                      className="min-w-[260px] flex-1 rounded-[8px] border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+                    />
+                    <button
+                      type="submit"
+                      disabled={busyKey === "dd-auth-finish"}
+                      className="btn btn-sm btn-primary"
+                    >
+                      {busyKey === "dd-auth-finish" ? "Completing..." : "Complete Sign-In"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDdPendingAuth(null)}
+                      className="btn btn-sm"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
               )}
 
               {isAdding && (
@@ -382,7 +550,9 @@ export function IntegrationsView(props: IntegrationsViewProps) {
                     {prov.id !== "gsuite" && (
                       <label className="space-y-1 text-xs">
                         <span className="font-medium text-foreground">
-                          {prov.id === "github" ? "Personal Access Token" : "API / Session Token"}
+                          {prov.id === "github"
+                            ? "Personal Access Token (optional with OAuth)"
+                            : "API / Session Token"}
                         </span>
                         <input
                           type="password"
@@ -436,11 +606,22 @@ export function IntegrationsView(props: IntegrationsViewProps) {
                     <div className="flex flex-wrap items-center gap-2">
                       {prov.supportsOAuth && prov.oauthConfigured && draft.id.trim().length > 0 && (
                         <a
-                          href={buildGSuiteOAuthStartUrl(draft.id, draft.label)}
+                          href={providerOAuthStartUrl(prov.id, draft.id, draft.label)}
                           className="btn btn-sm btn-primary"
                         >
-                          Save &amp; Connect Google OAuth
+                          {providerOAuthSaveConnectLabel(prov.id)}
                         </a>
+                      )}
+                      {prov.id === "doordash" && cli?.cliFound && draft.id.trim().length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleStartDoorDashSignIn(draft.id.trim(), draft.label.trim())
+                          }
+                          className="btn btn-sm"
+                        >
+                          Sign in via dd-cli
+                        </button>
                       )}
                       <button
                         type="submit"
@@ -458,8 +639,12 @@ export function IntegrationsView(props: IntegrationsViewProps) {
                 {prov.accounts.length === 0 ? (
                   <div className="rounded-[8px] border border-dashed border-border px-3 py-3 text-xs text-muted-foreground">
                     No {prov.name} accounts connected yet. Use{" "}
-                    {prov.supportsOAuth ? "Connect Google OAuth or " : ""}
-                    <strong>Add Account</strong> above to connect your first account.
+                    {prov.supportsOAuth
+                      ? `${providerOAuthConnectLabel(prov.id)} or `
+                      : prov.id === "doordash" && cli?.cliFound
+                        ? "Sign in to DoorDash, `dd-cli login`, or "
+                        : ""}
+                    <strong>Add Account</strong> above.
                   </div>
                 ) : (
                   prov.accounts.map((acct) => {
@@ -486,7 +671,7 @@ export function IntegrationsView(props: IntegrationsViewProps) {
                             {acct.connected && <Badge variant="ok">connected</Badge>}
                             {acct.hasToken && <Badge variant="neutral">token</Badge>}
                             {acct.hasWebhookSecret && <Badge variant="neutral">webhook</Badge>}
-                            {acct.envManaged && <Badge variant="neutral">env fallback</Badge>}
+                            {acct.envManaged && <Badge variant="neutral">auto bridge / env</Badge>}
                           </div>
 
                           <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
@@ -503,7 +688,7 @@ export function IntegrationsView(props: IntegrationsViewProps) {
                         <div className="flex flex-wrap items-center gap-1.5">
                           {prov.supportsOAuth && prov.oauthConfigured && !acct.envManaged && (
                             <a
-                              href={buildGSuiteOAuthStartUrl(acct.id, acct.label)}
+                              href={providerOAuthStartUrl(prov.id, acct.id, acct.label)}
                               className="btn btn-sm"
                             >
                               {acct.connected ? "Reconnect" : "Authorize"}

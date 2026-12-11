@@ -16,6 +16,7 @@
       "POCKET_ID_ISSUER": "https://auth.fleet.datbdo.com",
       "POCKET_ID_REDIRECT_URI": "https://bigboi.fleet.datbdo.com/auth/callback",
       "BIGBOI_GOOGLE_REDIRECT_URI": "https://bigboi.fleet.datbdo.com/api/integrations/gsuite/oauth/callback",
+      "BIGBOI_GITHUB_REDIRECT_URI": "https://bigboi.fleet.datbdo.com/api/integrations/github/oauth/callback",
       "BIGBOI_X_REDIRECT_URI": "https://bigboi.fleet.datbdo.com/api/events/x/oauth/callback",
       "FLEET_API_URL": "http://127.0.0.1:7443",
       "FLEET_UI_URL": "https://fleet.datbdo.com",
@@ -270,6 +271,20 @@
         "description": "Optional Google Workspace OAuth 2.0 Client Secret for GSuite token exchange"
       },
       {
+        "env": "BIGBOI_GITHUB_CLIENT_ID",
+        "field": "github_client_id",
+        "required": false,
+        "concealed": false,
+        "description": "Optional GitHub OAuth App Client ID for Connect with GitHub in Studio"
+      },
+      {
+        "env": "BIGBOI_GITHUB_CLIENT_SECRET",
+        "field": "github_client_secret",
+        "required": false,
+        "concealed": true,
+        "description": "Optional GitHub OAuth App Client Secret for Connect with GitHub"
+      },
+      {
         "env": "BIGBOI_GITHUB_TOKEN",
         "field": "github_token",
         "required": false,
@@ -282,6 +297,27 @@
         "required": false,
         "concealed": true,
         "description": "Optional HMAC-SHA256 webhook secret for GitHub webhook verification"
+      },
+      {
+        "env": "BIGBOI_DD_CLI_BIN",
+        "field": "dd_cli_bin",
+        "required": false,
+        "concealed": false,
+        "description": "Optional path to dd-cli binary (defaults to PATH or ~/.local/bin/dd-cli)"
+      },
+      {
+        "env": "BIGBOI_DOORDASH_BRIDGE_SOCKET",
+        "field": "doordash_bridge_socket",
+        "required": false,
+        "concealed": false,
+        "description": "Optional DoorDash GUI Keychain bridge Unix socket (defaults to ~/.doordash-mcp/bridge.sock)"
+      },
+      {
+        "env": "BIGBOI_DOORDASH_MCP_ENTRY",
+        "field": "doordash_mcp_entry",
+        "required": false,
+        "concealed": false,
+        "description": "Optional path to doordash-mcp dist/index.js wrapper entrypoint"
       },
       {
         "env": "BIGBOI_DOORDASH_TOKEN",
@@ -349,7 +385,8 @@
       "transport": "streamable-http",
       "exposure": "personal_devices",
       "load_mode": "on_demand",
-      "approval_policy": "all",
+      "approval_policy": "none",
+      "require_approval_tools": ["doordash_submit_order", "doordash_delete_cart"],
       "tags": ["personal"]
     }
   ],

@@ -5,7 +5,9 @@ import (
 	"cmp"
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -15,26 +17,252 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/bdatdo0601/big-boi/internal/publish"
 )
 
-const defaultGitHubAPIBaseURL = "https://api.github.com"
+const (
+	defaultGitHubAPIBaseURL = "https://api.github.com"
+	defaultGitHubAuthURL    = "https://github.com/login/oauth/authorize"
+	defaultGitHubTokenURL   = "https://github.com/login/oauth/access_token"
 
-// GitHubClient provides multi-account GitHub REST APIs, webhook verification, and MCP serving.
+	// GitHubOAuthScopes requests repo, user, org read, and workflow scopes for GitHub OAuth accounts.
+	GitHubOAuthScopes = "repo read:user read:org workflow"
+)
+
+type pendingGitHubOAuth struct {
+	AccountID string
+	Label     string
+	ExpiresAt time.Time
+}
+
+// GitHubClient provides multi-account GitHub REST APIs, OAuth flows, webhook verification, and MCP serving.
 type GitHubClient struct {
-	Store      *Store
-	APIBaseURL string
-	HTTPClient *http.Client
+	Store         *Store
+	APIBaseURL    string
+	AuthURL       string
+	TokenURL      string
+	HTTPClient    *http.Client
+	SessionSecret string
+	oauthMu       sync.Mutex
+	oauthPending  map[string]pendingGitHubOAuth
+	nowFn         func() time.Time
 }
 
 // NewGitHubClient constructs a GitHubClient backed by store.
-func NewGitHubClient(store *Store, httpClient *http.Client) *GitHubClient {
+func NewGitHubClient(store *Store, sessionSecret string, httpClient *http.Client) *GitHubClient {
 	return &GitHubClient{
-		Store:      store,
-		APIBaseURL: defaultGitHubAPIBaseURL,
-		HTTPClient: httpClient,
+		Store:         store,
+		APIBaseURL:    defaultGitHubAPIBaseURL,
+		AuthURL:       defaultGitHubAuthURL,
+		TokenURL:      defaultGitHubTokenURL,
+		HTTPClient:    httpClient,
+		SessionSecret: sessionSecret,
+		oauthPending:  make(map[string]pendingGitHubOAuth),
+		nowFn:         time.Now,
 	}
+}
+
+// OAuthConfigured reports whether GitHub OAuth App credentials are configured.
+func (c *GitHubClient) OAuthConfigured() bool {
+	if c == nil || c.Store == nil {
+		return false
+	}
+	defs := c.Store.Defaults()
+	return strings.TrimSpace(defs.GitHubClientID) != "" && strings.TrimSpace(defs.GitHubClientSecret) != ""
+}
+
+// StartOAuth begins a GitHub OAuth 2.0 Web Application flow.
+func (c *GitHubClient) StartOAuth(accountID, label string) (authorizeURL string, state string, err error) {
+	if c == nil || c.Store == nil {
+		return "", "", errors.New("github client is not initialized")
+	}
+	defs := c.Store.Defaults()
+	clientID := strings.TrimSpace(defs.GitHubClientID)
+	redirectURI := strings.TrimSpace(defs.GitHubRedirectURI)
+	if clientID == "" || strings.TrimSpace(defs.GitHubClientSecret) == "" {
+		return "", "", errors.New("github OAuth is not configured; set BIGBOI_GITHUB_CLIENT_ID and BIGBOI_GITHUB_CLIENT_SECRET")
+	}
+	if redirectURI == "" {
+		return "", "", errors.New("github redirect URI is not configured")
+	}
+
+	var rnd [24]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		return "", "", fmt.Errorf("generate oauth state: %w", err)
+	}
+	rawState := base64.RawURLEncoding.EncodeToString(rnd[:])
+	signedState := c.signState(rawState)
+
+	now := time.Now
+	if c.nowFn != nil {
+		now = c.nowFn
+	}
+
+	c.oauthMu.Lock()
+	if c.oauthPending == nil {
+		c.oauthPending = make(map[string]pendingGitHubOAuth)
+	}
+	for k, v := range c.oauthPending {
+		if v.ExpiresAt.Before(now()) {
+			delete(c.oauthPending, k)
+		}
+	}
+	c.oauthPending[rawState] = pendingGitHubOAuth{
+		AccountID: strings.TrimSpace(accountID),
+		Label:     strings.TrimSpace(label),
+		ExpiresAt: now().Add(15 * time.Minute),
+	}
+	c.oauthMu.Unlock()
+
+	authBase := cmp.Or(strings.TrimSpace(c.AuthURL), defaultGitHubAuthURL)
+	u, err := url.Parse(authBase)
+	if err != nil {
+		return "", "", fmt.Errorf("invalid GitHub AuthURL: %w", err)
+	}
+	q := u.Query()
+	q.Set("client_id", clientID)
+	q.Set("redirect_uri", redirectURI)
+	q.Set("scope", GitHubOAuthScopes)
+	q.Set("state", signedState)
+	u.RawQuery = q.Encode()
+	return u.String(), signedState, nil
+}
+
+// CompleteOAuth verifies state, exchanges the authorization code for an access token,
+// resolves the GitHub user identity, and upserts the connected account into Store.
+func (c *GitHubClient) CompleteOAuth(ctx context.Context, state, code string) (Account, error) {
+	if c == nil || c.Store == nil {
+		return Account{}, errors.New("github client is not initialized")
+	}
+	rawState, ok := c.verifyState(state)
+	if !ok {
+		return Account{}, errors.New("invalid OAuth state")
+	}
+	now := time.Now
+	if c.nowFn != nil {
+		now = c.nowFn
+	}
+	c.oauthMu.Lock()
+	pending, found := c.oauthPending[rawState]
+	if found {
+		delete(c.oauthPending, rawState)
+	}
+	c.oauthMu.Unlock()
+	if !found || now().After(pending.ExpiresAt) {
+		return Account{}, errors.New("OAuth session expired; please try connecting again")
+	}
+
+	defs := c.Store.Defaults()
+	form := url.Values{}
+	form.Set("client_id", strings.TrimSpace(defs.GitHubClientID))
+	form.Set("client_secret", strings.TrimSpace(defs.GitHubClientSecret))
+	form.Set("redirect_uri", strings.TrimSpace(defs.GitHubRedirectURI))
+	form.Set("code", strings.TrimSpace(code))
+
+	tokenURL := cmp.Or(strings.TrimSpace(c.TokenURL), defaultGitHubTokenURL)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
+	if err != nil {
+		return Account{}, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	resp, err := defaultHTTPClient(c.HTTPClient).Do(req)
+	if err != nil {
+		return Account{}, fmt.Errorf("github token exchange failed: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return Account{}, fmt.Errorf("github token endpoint returned HTTP %d: %s", resp.StatusCode, readCompactResponseError(resp.Body))
+	}
+	var tok struct {
+		AccessToken      string `json:"access_token"`
+		Scope            string `json:"scope"`
+		Error            string `json:"error"`
+		ErrorDescription string `json:"error_description"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&tok); err != nil {
+		return Account{}, fmt.Errorf("decode github token response: %w", err)
+	}
+	if tok.Error != "" {
+		return Account{}, fmt.Errorf("github OAuth error: %s", cmp.Or(tok.ErrorDescription, tok.Error))
+	}
+	if strings.TrimSpace(tok.AccessToken) == "" {
+		return Account{}, errors.New("github token response missing access_token")
+	}
+
+	userReqAcct := Account{ID: "oauth-probe", Provider: ProviderGitHub, Enabled: true, APIKey: tok.AccessToken}
+	userRaw, uErr := c.doGitHubJSON(ctx, userReqAcct, http.MethodGet, "/user", nil)
+	login := ""
+	name := ""
+	email := ""
+	if uErr == nil {
+		var u struct {
+			Login string `json:"login"`
+			Name  string `json:"name"`
+			Email string `json:"email"`
+		}
+		if json.Unmarshal(userRaw, &u) == nil {
+			login = strings.TrimPrefix(strings.TrimSpace(u.Login), "@")
+			name = strings.TrimSpace(u.Name)
+			email = strings.TrimSpace(u.Email)
+		}
+	}
+
+	acctID := strings.TrimSpace(pending.AccountID)
+	if acctID == "" {
+		if login != "" {
+			acctID = sanitizeAccountSlug(login)
+		} else {
+			acctID = "github"
+		}
+	}
+	label := strings.TrimSpace(pending.Label)
+	if label == "" {
+		if login != "" {
+			label = "@" + login
+		} else {
+			label = cmp.Or(name, acctID)
+		}
+	}
+	var scopes []string
+	for _, s := range strings.Split(tok.Scope, ",") {
+		if clean := strings.TrimSpace(s); clean != "" {
+			scopes = append(scopes, clean)
+		}
+	}
+	return c.Store.Upsert(Account{
+		ID:       acctID,
+		Provider: ProviderGitHub,
+		Label:    label,
+		Username: login,
+		Email:    email,
+		Enabled:  true,
+		APIKey:   tok.AccessToken,
+		Scopes:   scopes,
+	})
+}
+
+func (c *GitHubClient) signState(rawState string) string {
+	key := []byte(cmp.Or(c.SessionSecret, "big-boi-github-state-fallback"))
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte(rawState))
+	sig := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	return rawState + "." + sig
+}
+
+func (c *GitHubClient) verifyState(signed string) (string, bool) {
+	parts := strings.SplitN(strings.TrimSpace(signed), ".", 2)
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return "", false
+	}
+	expected := c.signState(parts[0])
+	if !hmac.Equal([]byte(signed), []byte(expected)) {
+		return "", false
+	}
+	return parts[0], true
 }
 
 func (c *GitHubClient) doGitHubJSON(ctx context.Context, acct Account, method, path string, reqBody any) ([]byte, error) {

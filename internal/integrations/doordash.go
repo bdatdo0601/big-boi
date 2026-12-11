@@ -17,11 +17,13 @@ import (
 
 const defaultDoorDashAPIBaseURL = "https://api.doordash.com"
 
-// DoorDashClient provides multi-account DoorDash API/MCP access, order pull events, and MCP serving.
+// DoorDashClient provides multi-account DoorDash API/MCP access, CLI sign-in, order pull events, and MCP serving.
 type DoorDashClient struct {
 	Store      *Store
 	APIBaseURL string
 	HTTPClient *http.Client
+	ExecFn     DoorDashExecFn
+	stdioProxy *doorDashStdioProxy
 	nowFn      func() time.Time
 }
 
@@ -31,8 +33,17 @@ func NewDoorDashClient(store *Store, httpClient *http.Client) *DoorDashClient {
 		Store:      store,
 		APIBaseURL: defaultDoorDashAPIBaseURL,
 		HTTPClient: httpClient,
+		ExecFn:     defaultDoorDashExec,
+		stdioProxy: &doorDashStdioProxy{},
 		nowFn:      time.Now,
 	}
+}
+
+func (c *DoorDashClient) execRunner() DoorDashExecFn {
+	if c != nil && c.ExecFn != nil {
+		return c.ExecFn
+	}
+	return defaultDoorDashExec
 }
 
 func (c *DoorDashClient) resolveBaseURL(acct Account) string {
@@ -78,12 +89,93 @@ func (c *DoorDashClient) doDoorDashGET(ctx context.Context, acct Account, path s
 	return raw, nil
 }
 
-// TestAccount verifies connectivity for the resolved DoorDash account.
+// TestAccount verifies connectivity for the resolved DoorDash account (custom API, Keychain bridge, or dd-cli).
 func (c *DoorDashClient) TestAccount(ctx context.Context, accountID string) (map[string]any, error) {
+	status := c.CLIStatus(ctx)
+	if accountID == "keychain-bridge" && status.BridgeConnected {
+		detail, err := execViaBridge(ctx, status.BridgeSocket, []string{"--json-output", "auth", "status"}, "")
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{
+			"ok":         true,
+			"account":    "keychain-bridge",
+			"authSource": "keychain-bridge",
+			"detail":     detail,
+		}, nil
+	}
+
 	acct, err := c.Store.Resolve(ProviderDoorDash, accountID)
 	if err != nil {
+		if status.BridgeConnected && accountID == "" {
+			detail, bErr := execViaBridge(ctx, status.BridgeSocket, []string{"--json-output", "auth", "status"}, "")
+			if bErr != nil {
+				return nil, bErr
+			}
+			return map[string]any{
+				"ok":         true,
+				"account":    "keychain-bridge",
+				"authSource": "keychain-bridge",
+				"detail":     detail,
+			}, nil
+		}
 		return nil, err
 	}
+
+	if strings.TrimSpace(acct.Metadata["api_base_url"]) != "" {
+		orders, oErr := c.ListOrders(ctx, acct.ID)
+		if oErr != nil {
+			c.Store.UpdateSyncState(ProviderDoorDash, acct.ID, "", oErr.Error())
+			return nil, oErr
+		}
+		c.Store.UpdateSyncState(ProviderDoorDash, acct.ID, "", "")
+		return map[string]any{
+			"ok":         true,
+			"account":    acct.ID,
+			"authSource": "api",
+			"orderCount": len(orders),
+		}, nil
+	}
+
+	if status.BridgeConnected {
+		detail, bErr := execViaBridge(ctx, status.BridgeSocket, []string{"--json-output", "auth", "status"}, acct.APIKey)
+		if bErr != nil {
+			c.Store.UpdateSyncState(ProviderDoorDash, acct.ID, "", bErr.Error())
+			return nil, bErr
+		}
+		c.Store.UpdateSyncState(ProviderDoorDash, acct.ID, "", "")
+		return map[string]any{
+			"ok":         true,
+			"account":    acct.ID,
+			"authSource": "keychain-bridge",
+			"detail":     detail,
+		}, nil
+	}
+
+	if status.CLIFound {
+		var env []string
+		if tok := strings.TrimSpace(acct.APIKey); tok != "" {
+			env = append(env, "DD_CLI_ACCESS_TOKEN="+tok)
+		}
+		stdout, stderr, cliErr := c.execRunner()(ctx, status.CLIPath, []string{"--json-output", "auth", "status"}, env)
+		if cliErr != nil {
+			msg := cmp.Or(strings.TrimSpace(stderr), cliErr.Error())
+			c.Store.UpdateSyncState(ProviderDoorDash, acct.ID, "", msg)
+			return nil, fmt.Errorf("dd-cli auth status failed: %s", msg)
+		}
+		var detail map[string]any
+		if json.Unmarshal([]byte(strings.TrimSpace(stdout)), &detail) != nil {
+			detail = map[string]any{"raw": strings.TrimSpace(stdout)}
+		}
+		c.Store.UpdateSyncState(ProviderDoorDash, acct.ID, "", "")
+		return map[string]any{
+			"ok":         true,
+			"account":    acct.ID,
+			"authSource": "dd-cli",
+			"detail":     detail,
+		}, nil
+	}
+
 	orders, err := c.ListOrders(ctx, acct.ID)
 	if err != nil {
 		c.Store.UpdateSyncState(ProviderDoorDash, acct.ID, "", err.Error())
@@ -93,6 +185,7 @@ func (c *DoorDashClient) TestAccount(ctx context.Context, accountID string) (map
 	return map[string]any{
 		"ok":         true,
 		"account":    acct.ID,
+		"authSource": "api",
 		"orderCount": len(orders),
 	}, nil
 }
@@ -220,9 +313,154 @@ func (c *DoorDashClient) PullEvents(ctx context.Context, cursor string) (PullRes
 	return out, nil
 }
 
-// MCPHandler serves the Streamable HTTP MCP server for DoorDash (big-boi-doordash).
+// MCPHandler serves the Streamable HTTP MCP server for DoorDash (big-boi-doordash),
+// transparently fronting the local doordash-mcp wrapper when installed or falling back to REST tools.
 func (c *DoorDashClient) MCPHandler() http.Handler {
-	return newMCPHTTPHandler("big-boi-doordash", doordashToolCatalog(), c.callMCPTool)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		wrapperPath := c.resolveMCPWrapperEntry()
+		if wrapperPath == "" {
+			newMCPHTTPHandler("big-boi-doordash", doordashToolCatalog(), c.callMCPTool).ServeHTTP(w, r)
+			return
+		}
+		if r.Method == http.MethodGet {
+			writeMCPJSON(w, http.StatusOK, map[string]any{
+				"name":      "big-boi-doordash",
+				"version":   "2.0.0",
+				"transport": "streamable-http",
+				"wrapper":   wrapperPath,
+			})
+			return
+		}
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		var req mcpRPCRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&req); err != nil {
+			writeMCPJSON(w, http.StatusBadRequest, mcpRPCResponse{
+				JSONRPC: "2.0",
+				Error:   &mcpRPCError{Code: -32700, Message: "invalid JSON"},
+			})
+			return
+		}
+		if strings.HasPrefix(req.Method, "notifications/") {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+
+		switch req.Method {
+		case "initialize":
+			writeMCPJSON(w, http.StatusOK, mcpRPCResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Result: map[string]any{
+					"protocolVersion": "2025-03-26",
+					"capabilities":    map[string]any{"tools": map[string]any{}},
+					"serverInfo":      map[string]any{"name": "big-boi-doordash", "version": "2.0.0"},
+				},
+			})
+		case "ping":
+			writeMCPJSON(w, http.StatusOK, mcpRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{}})
+		case "tools/list":
+			rawRes, err := c.stdioProxy.call(wrapperPath, c.wrapperEnv(), "tools/list", map[string]any{})
+			if err != nil {
+				writeMCPJSON(w, http.StatusOK, mcpRPCResponse{
+					JSONRPC: "2.0",
+					ID:      req.ID,
+					Result:  map[string]any{"tools": doordashToolCatalog()},
+				})
+				return
+			}
+			var decoded struct {
+				Tools []mcpToolDefinition `json:"tools"`
+			}
+			if json.Unmarshal(rawRes, &decoded) != nil {
+				writeMCPJSON(w, http.StatusOK, mcpRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: json.RawMessage(rawRes)})
+				return
+			}
+			hasListAcct := false
+			for _, t := range decoded.Tools {
+				if t.Name == "doordash_list_accounts" {
+					hasListAcct = true
+					break
+				}
+			}
+			if !hasListAcct {
+				decoded.Tools = append([]mcpToolDefinition{doordashToolCatalog()[0]}, decoded.Tools...)
+			}
+			writeMCPJSON(w, http.StatusOK, mcpRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: decoded})
+		case "tools/call":
+			var params struct {
+				Name      string         `json:"name"`
+				Arguments map[string]any `json:"arguments"`
+			}
+			if err := json.Unmarshal(req.Params, &params); err != nil {
+				writeMCPJSON(w, http.StatusOK, mcpRPCResponse{
+					JSONRPC: "2.0",
+					ID:      req.ID,
+					Error:   &mcpRPCError{Code: -32602, Message: "invalid tools/call params"},
+				})
+				return
+			}
+			if params.Name == "doordash_list_accounts" {
+				txt, isErr := marshalMCPText(map[string]any{
+					"accounts":  c.Store.ListPublic(ProviderDoorDash),
+					"cliStatus": c.CLIStatus(r.Context()),
+				})
+				writeMCPJSON(w, http.StatusOK, mcpRPCResponse{
+					JSONRPC: "2.0",
+					ID:      req.ID,
+					Result: map[string]any{
+						"content": []map[string]any{{"type": "text", "text": txt}},
+						"isError": isErr,
+					},
+				})
+				return
+			}
+			rawRes, err := c.stdioProxy.call(wrapperPath, c.wrapperEnv(), "tools/call", params)
+			if err != nil {
+				writeMCPJSON(w, http.StatusOK, mcpRPCResponse{
+					JSONRPC: "2.0",
+					ID:      req.ID,
+					Result: map[string]any{
+						"content": []map[string]any{{"type": "text", "text": err.Error()}},
+						"isError": true,
+					},
+				})
+				return
+			}
+			writeMCPJSON(w, http.StatusOK, mcpRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: json.RawMessage(rawRes)})
+		default:
+			writeMCPJSON(w, http.StatusOK, mcpRPCResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Error:   &mcpRPCError{Code: -32601, Message: "method not found: " + req.Method},
+			})
+		}
+	})
+}
+
+func (c *DoorDashClient) wrapperEnv() []string {
+	var env []string
+	if cliPath := c.resolveDDCLIBin(); cliPath != "" {
+		env = append(env, "DD_CLI_BIN="+cliPath)
+	}
+	if sock := c.resolveBridgeSocket(); sock != "" {
+		env = append(env, "DD_CLI_BRIDGE_SOCKET="+sock)
+	}
+	if tokFile := c.resolveTokenFile(); tokFile != "" {
+		env = append(env, "DD_CLI_TOKEN_FILE="+tokFile)
+	}
+	if c != nil && c.Store != nil {
+		if fleetURL := strings.TrimSpace(c.Store.Defaults().FleetAPIURL); fleetURL != "" {
+			env = append(env, "FLEET_API_URL="+fleetURL)
+		}
+		if acct, err := c.Store.Resolve(ProviderDoorDash, ""); err == nil && strings.TrimSpace(acct.APIKey) != "" {
+			env = append(env, "DD_CLI_ACCESS_TOKEN="+acct.APIKey)
+		}
+	}
+	env = append(env, "DOORDASH_ORDER_MODE=submit")
+	return env
 }
 
 func doordashToolCatalog() []mcpToolDefinition {

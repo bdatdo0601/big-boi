@@ -140,4 +140,49 @@ func TestIntegrationRoutesMCPWebhookPullAndStudioCRUD(t *testing.T) {
 	if delRec.Code != http.StatusOK {
 		t.Fatalf("DELETE account unexpected: %d %s", delRec.Code, delRec.Body.String())
 	}
+
+	// 7. GitHub OAuth start & DoorDash CLI sign-in endpoints.
+	ddClient := integrations.NewDoorDashClient(intStore, nil)
+	ddClient.ExecFn = func(_ context.Context, _ string, args []string, _ []string) (string, string, error) {
+		joined := strings.Join(args, " ")
+		if strings.Contains(joined, "export-token --start") {
+			return `{"authorize_url":"https://identity.doordash.com/start"}`, "", nil
+		}
+		return `{"access_token":"dd_tok_srv","expires_at":"2026-12-14T00:00:00Z"}`, "", nil
+	}
+	intStore2 := integrations.NewStore(t.TempDir(), "s", integrations.EnvDefaults{
+		GitHubClientID:     "gh-cid",
+		GitHubClientSecret: "gh-csec",
+		GitHubRedirectURI:  "https://bigboi.fleet.datbdo.com/api/integrations/github/oauth/callback",
+		DoorDashCLIBin:     "/bin/sh",
+	})
+	ddClient2 := integrations.NewDoorDashClient(intStore2, nil)
+	ddClient2.ExecFn = ddClient.ExecFn
+	h2 := NewHandler(Config{
+		Repo: repo,
+		Auth: auth.Config{
+			SessionSecret: "s",
+			DevBypassAuth: true,
+		},
+		IntegrationsStore: intStore2,
+		DoorDashClient:    ddClient2,
+	})
+
+	ghStartRec := httptest.NewRecorder()
+	h2.ServeHTTP(ghStartRec, httptest.NewRequest(http.MethodGet, "/api/integrations/github/oauth/start?format=json", nil))
+	if ghStartRec.Code != http.StatusOK || !strings.Contains(ghStartRec.Body.String(), "github.com/login/oauth/authorize") {
+		t.Fatalf("GET github oauth start unexpected: %d %s", ghStartRec.Code, ghStartRec.Body.String())
+	}
+
+	ddStartRec := httptest.NewRecorder()
+	h2.ServeHTTP(ddStartRec, newLocalJSONPost("/api/integrations/doordash/auth/start", `{"accountId":"personal","label":"Personal DD"}`))
+	if ddStartRec.Code != http.StatusOK || !strings.Contains(ddStartRec.Body.String(), "https://identity.doordash.com/start") {
+		t.Fatalf("POST doordash auth start unexpected: %d %s", ddStartRec.Code, ddStartRec.Body.String())
+	}
+
+	ddFinishRec := httptest.NewRecorder()
+	h2.ServeHTTP(ddFinishRec, newLocalJSONPost("/api/integrations/doordash/auth/finish", `{"accountId":"personal","label":"Personal DD","callbackUrl":"http://127.0.0.1:9999/cb?code=1"}`))
+	if ddFinishRec.Code != http.StatusOK || strings.Contains(ddFinishRec.Body.String(), "dd_tok_srv") || !strings.Contains(ddFinishRec.Body.String(), `"hasToken":true`) {
+		t.Fatalf("POST doordash auth finish unexpected: %d %s", ddFinishRec.Code, ddFinishRec.Body.String())
+	}
 }

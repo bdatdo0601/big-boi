@@ -4,10 +4,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import {
+  buildGitHubOAuthStartUrl,
   buildGSuiteOAuthStartUrl,
   deleteIntegrationAccount,
+  finishDoorDashCLISignIn,
   getIntegrations,
   patchIntegrationAccount,
+  startDoorDashCLISignIn,
   testIntegrationAccount,
   upsertIntegrationAccount,
 } from "../src/api/client.js";
@@ -75,13 +78,47 @@ describe("Studio integrations client", () => {
                   skillName: "big-boi-github",
                   eventSource: "push:github",
                   eventTransport: "push",
-                  supportsOAuth: false,
-                  oauthConfigured: false,
+                  supportsOAuth: true,
+                  oauthConfigured: true,
                   readOnly: false,
                   statusSummary: `${String(accounts.length)}/${String(accounts.length)} enabled`,
                   accounts,
                 },
               ],
+            }),
+          );
+
+          return;
+        }
+
+        if (req.method === "POST" && url.pathname === "/api/integrations/doordash/auth/start") {
+          res.end(
+            JSON.stringify({
+              authorizeUrl: "https://identity.doordash.com/auth?state=test",
+              accountId: "personal",
+              label: "DoorDash (personal)",
+            }),
+          );
+
+          return;
+        }
+
+        if (req.method === "POST" && url.pathname === "/api/integrations/doordash/auth/finish") {
+          res.end(
+            JSON.stringify({
+              account: {
+                id: "personal",
+                provider: "doordash",
+                label: "DoorDash (personal)",
+                enabled: true,
+                default: true,
+                scopes: [],
+                hasToken: true,
+                hasRefreshToken: false,
+                hasWebhookSecret: false,
+                connected: true,
+                envManaged: false,
+              },
             }),
           );
 
@@ -223,5 +260,20 @@ describe("Studio integrations client", () => {
     expect(buildGSuiteOAuthStartUrl("work", "Work Email")).toBe(
       "/api/integrations/gsuite/oauth/start?accountId=work&label=Work+Email",
     );
+    expect(buildGitHubOAuthStartUrl("work", "Work GH")).toBe(
+      "/api/integrations/github/oauth/start?accountId=work&label=Work+GH",
+    );
+
+    const ddStart = await startDoorDashCLISignIn({ accountId: "personal" }, baseUrl);
+
+    expect(ddStart.authorizeUrl).toBe("https://identity.doordash.com/auth?state=test");
+
+    const ddDone = await finishDoorDashCLISignIn(
+      { accountId: "personal", callbackUrl: "http://127.0.0.1:9999/cb?code=1" },
+      baseUrl,
+    );
+
+    expect(ddDone.hasToken).toBe(true);
+    expect(ddDone.connected).toBe(true);
   });
 });
