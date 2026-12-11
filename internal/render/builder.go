@@ -29,7 +29,7 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/store"
 )
 
-const templateEpochVersion = "v2.go.8"
+const templateEpochVersion = "v2.go.9"
 
 // BuildVersion is optionally stamped at build time via -ldflags
 // "-X github.com/bdatdo0601/big-boi/internal/render.BuildVersion=<tag>".

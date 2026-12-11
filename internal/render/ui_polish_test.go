@@ -694,11 +694,6 @@ func TestPortfolioRouteRemovedAndRenderedOnHomePage(t *testing.T) {
 		t.Fatalf("index.html must not link to removed /portfolio route")
 	}
 	for _, want := range []string{
-		"data-public-artifacts",
-		"Public Artifacts",
-		"/media/uploads/arch-diagram.png",
-		"System Architecture",
-		"High-level pipeline overview",
 		"Experiences",
 		"Projects",
 		"Competencies",
@@ -706,5 +701,23 @@ func TestPortfolioRouteRemovedAndRenderedOnHomePage(t *testing.T) {
 		if !strings.Contains(homeHTML, want) {
 			t.Fatalf("index.html missing %q", want)
 		}
+	}
+	for _, unwanted := range []string{
+		"data-public-artifacts",
+		"Public Artifacts",
+		"System Architecture",
+		"High-level pipeline overview",
+	} {
+		if strings.Contains(homeHTML, unwanted) {
+			t.Fatalf("index.html must not contain %q", unwanted)
+		}
+	}
+
+	portfolioJSON, err := os.ReadFile(filepath.Join(outDir, "data", "portfolio.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(portfolioJSON), "/media/uploads/arch-diagram.png") {
+		t.Fatalf("data/portfolio.json missing public artifact URL: %s", string(portfolioJSON))
 	}
 }

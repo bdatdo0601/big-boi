@@ -288,23 +288,6 @@ templ HomePage(
 								</div>
 							}
 						}
-						if len(portfolio.Artifacts) > 0 {
-							@ProfileCard("Public Artifacts", "") {
-								<div data-public-artifacts class="grid grid-cols-1 gap-4 sm:grid-cols-3">
-									for _, art := range portfolio.Artifacts {
-										<figure class="rounded-[12px] border border-border-subtle bg-muted/50 p-4 shadow-sm">
-											if artURL := ResolveArtifactURL(portfolio, art.AssetKey); artURL != "" {
-												<img src={ artURL } alt={ art.Title } class="mb-2 h-24 w-full rounded border border-border bg-popover object-contain p-1"/>
-											}
-											<figcaption class="text-sm font-medium text-foreground">{ art.Title }</figcaption>
-											if art.Caption != "" {
-												<p class="mt-1 text-sm text-muted-foreground">{ art.Caption }</p>
-											}
-										</figure>
-									}
-								</div>
-							}
-						}
 					</div>
 				</div>
 			</section>
