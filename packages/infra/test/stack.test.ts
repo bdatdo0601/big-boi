@@ -70,10 +70,10 @@ describe("BigBoiPublicStack", () => {
     });
     template.resourceCountIs("AWS::AppSync::Api", 1);
     template.resourceCountIs("AWS::AppSync::ChannelNamespace", 1);
-    template.resourceCountIs("AWS::SQS::Queue", 2);
-    // 1 ingest Lambda + 1 CDK Custom::S3AutoDeleteObjects handler in staging
+    template.resourceCountIs("AWS::SQS::Queue", 0);
+    // 1 interest-feed Lambda + 1 CDK Custom::S3AutoDeleteObjects handler in staging
     template.resourceCountIs("AWS::Lambda::Function", 2);
-    template.resourceCountIs("AWS::SSM::Parameter", 2);
+    template.resourceCountIs("AWS::SSM::Parameter", 1);
     template.hasOutput("InterestFeedTokensParamName", {
       Value: {
         Ref: Match.stringLikeRegexp("IngestAndBackupInterestFeedTokensParameter.*"),

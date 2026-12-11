@@ -21,6 +21,10 @@
     "description": { "type": "string" },
     "notes": { "type": "string" },
     "imageUrl": { "type": "string" },
+    "faviconUrl": { "type": "string" },
+    "siteName": { "type": "string" },
+    "contentKind": { "type": "string" },
+    "excerpt": { "type": "string" },
     "mediaAssetKeys": {
       "type": "array",
       "items": { "type": "string", "minLength": 1 }
@@ -32,7 +36,15 @@
     "category": { "type": "string" },
     "source": {
       "type": "string",
-      "enum": ["mobile-share", "studio", "assistant", "obsidian", "import"]
+      "enum": [
+        "mobile-share",
+        "share-target",
+        "discord",
+        "studio",
+        "assistant",
+        "obsidian",
+        "import"
+      ]
     },
     "read": { "type": "boolean" },
     "readState": {

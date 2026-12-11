@@ -184,63 +184,102 @@ templ ReferencesPage(refs []model.PublicReference, cfg SiteConfig) {
 		CurrentPath: "/reference",
 		EmbedJSON:   BuildEmbedJSON("reference", "Curated References", "/reference", "", "Public reference bookmarks"),
 	}, cfg) {
+		{{ tagCount := len(UniqueRefTags(refs)) }}
 		<div class="space-y-6">
 			<header class="flex flex-wrap items-center justify-between gap-3">
-				<div>
+				<div class="space-y-1">
 					<h1 class="fn-heading text-4xl font-bold text-foreground">Curated References</h1>
-					<p class="text-base text-muted-foreground">Public bookmarks, articles, and tools updated live via AppSync Events.</p>
+					<p class="text-base text-muted-foreground">Public bookmarks, articles, and tools — scraped and organized by tag.</p>
 				</div>
 				<a href="/share-target" class="btn btn-sm">
-					@UIcon("share", "h-4 w-4 shrink-0")
-					<span>Mobile Share Target</span>
+					@UIcon("plus", "h-4 w-4 shrink-0")
+					<span>Quick Capture</span>
 				</a>
 			</header>
 			<div data-references-view class="space-y-4">
 				@templ.Raw(ReferencesJSONScript(refs))
-				<div class="overflow-hidden rounded-[12px] border border-border-subtle bg-card shadow-card">
-					<div class="space-y-3 border-b border-border/60 bg-popover/55 px-4 py-3 sm:px-5">
-						<div class="flex flex-wrap items-center justify-between gap-3">
-							<div class="flex flex-wrap items-center gap-5 sm:gap-7">
-								<button type="button" data-ref-tab="tags" class="cursor-pointer border-b-2 border-primary pb-1.5 text-sm font-black text-primary">Tag Based</button>
-								<button type="button" data-ref-tab="recent" class="cursor-pointer pb-1.5 text-sm font-black text-muted-foreground transition-colors hover:text-primary">Recently Updated</button>
-								<button type="button" data-ref-tab="all" class="cursor-pointer pb-1.5 text-sm font-black text-muted-foreground transition-colors hover:text-primary">All ({ fmt.Sprintf("%d", len(refs)) })</button>
-							</div>
-							<button type="button" data-toggle-tree aria-pressed="true" class="btn btn-sm">
+				<div class="space-y-2.5">
+					<div class="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 pb-2">
+						<div class="flex flex-wrap items-center gap-3 sm:gap-5">
+							<button type="button" data-ref-view="tree" aria-pressed="true" class="inline-flex cursor-pointer items-center gap-1.5 border-b-2 border-primary pb-1.5 text-sm font-bold text-primary transition-colors">
 								@UIcon("tree", "h-3.5 w-3.5 shrink-0")
-								<span>Tree View</span>
+								<span>Tree</span>
+							</button>
+							<button type="button" data-ref-view="rows" aria-pressed="false" class="inline-flex cursor-pointer items-center gap-1.5 pb-1.5 text-sm font-bold text-muted-foreground transition-colors hover:text-primary">
+								@UIcon("list", "h-3.5 w-3.5 shrink-0")
+								<span>Rows</span>
+							</button>
+							<span class="font-mono text-xs text-muted-foreground tabular-nums">
+								{ fmt.Sprintf("%d items", len(refs)) }
+								if tagCount > 0 {
+									{ fmt.Sprintf(" · %d tags", tagCount) }
+								}
+							</span>
+							<button type="button" data-ref-sort="recent" class="hidden cursor-pointer rounded-md border border-border-subtle bg-surface px-2 py-0.5 font-mono text-[11px] font-medium text-muted-foreground transition-colors hover:border-primary hover:text-foreground">
+								Recent
+							</button>
+							<button type="button" data-ref-active-tag class="hidden cursor-pointer items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary hover:bg-primary/20">
+								<span data-ref-active-tag-label></span>
+								@UIcon("close", "h-3 w-3 shrink-0")
 							</button>
 						</div>
-						<div class="flex flex-col gap-2 sm:flex-row">
+						<button
+							type="button"
+							data-ref-search-toggle
+							aria-expanded="false"
+							aria-controls="ref-search-panel"
+							aria-label="Toggle search"
+							title="Search references (press /)"
+							class="btn btn-sm"
+						>
+							@UIcon("search", "h-3.5 w-3.5 shrink-0")
+							<span class="hidden sm:inline">Search</span>
+							<span data-ref-search-dot class="hidden h-2 w-2 rounded-full bg-primary"></span>
+						</button>
+					</div>
+					<div id="ref-search-panel" data-ref-search-panel class="hidden">
+						<div class="flex items-center gap-2 sm:ml-auto sm:max-w-md">
 							<div class="relative flex-1">
 								<span class="pointer-events-none absolute inset-y-0 left-3 flex items-center text-muted-foreground">
 									@UIcon("search", "h-4 w-4")
 								</span>
-								<input data-ref-search type="search" placeholder="Search references, notes, or tags..." class="w-full rounded-lg border border-border/80 bg-background/80 py-1.5 pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"/>
+								<input
+									type="search"
+									data-ref-search
+									placeholder="Search titles, domains, summaries, or #tags..."
+									class="w-full rounded-lg border border-border-subtle bg-card py-1.5 pl-9 pr-8 text-sm text-foreground shadow-card placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+								/>
+								<button
+									type="button"
+									data-ref-search-clear
+									aria-label="Clear search"
+									class="hidden absolute inset-y-0 right-2 cursor-pointer items-center text-muted-foreground hover:text-foreground"
+								>
+									@UIcon("close", "h-3.5 w-3.5")
+								</button>
 							</div>
-							<select data-ref-tag aria-label="Filter by tag" class="rounded-lg border border-border/80 bg-background/80 px-3 py-1.5 text-sm text-foreground focus:border-primary focus:outline-none">
-								<option value="all">All tags</option>
-								for _, tag := range UniqueRefTags(refs) {
-									<option value={ tag }>{ tag }</option>
+							<button
+								type="button"
+								data-ref-search-close
+								aria-label="Collapse search"
+								class="btn btn-sm btn-ghost px-2"
+							>
+								@UIcon("close", "h-4 w-4")
+							</button>
+						</div>
+					</div>
+				</div>
+				<div data-references-list class="min-w-0">
+					<div class="flex min-w-0 flex-wrap items-start gap-2 overflow-hidden">
+						for _, r := range refs {
+							<div class="inline-flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 text-xs font-medium text-foreground">
+								if r.URL != "" {
+									<a href={ templ.SafeURL(r.URL) } target="_blank" rel="noreferrer" class="block truncate underline-offset-2 hover:text-primary hover:underline">{ r.Title }</a>
+								} else {
+									<span class="block truncate">{ r.Title }</span>
 								}
-							</select>
-						</div>
-					</div>
-					<div data-drop-remove class="mx-4 mt-4 hidden h-12 items-center justify-center gap-2 rounded-lg border-2 border-dashed border-destructive/60 bg-destructive/5 text-sm font-bold text-destructive flex sm:mx-5">
-						Drop here to remove tag
-					</div>
-					<div data-ref-status class="mx-4 mt-4 hidden rounded-lg border border-border bg-popover px-4 py-2 text-xs font-semibold text-popover-foreground shadow-sm sm:mx-5"></div>
-					<div data-references-list class="p-4 sm:p-6">
-						<div class="flex min-w-0 flex-wrap items-start gap-2.5 overflow-hidden">
-							for _, r := range refs {
-								<div class="inline-flex min-w-0 max-w-full items-center gap-2 overflow-hidden rounded-2xl bg-secondary px-3 py-2 text-left text-secondary-foreground shadow-md">
-									if r.URL != "" {
-										<a href={ templ.SafeURL(r.URL) } target="_blank" rel="noreferrer" class="block truncate text-sm font-semibold text-secondary-foreground underline">{ r.Title }</a>
-									} else {
-										<span class="block truncate text-sm font-semibold">{ r.Title }</span>
-									}
-								</div>
-							}
-						</div>
+							</div>
+						}
 					</div>
 				</div>
 			</div>

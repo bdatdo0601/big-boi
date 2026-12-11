@@ -159,14 +159,13 @@ AWS_REGION=us-east-1
 BIGBOI_SITE_BUCKET=big-public-site-prod
 BIGBOI_DISTRIBUTION_ID=E27S979RGN208F
 BIGBOI_BACKUP_BUCKET=${BACKUP_BUCKET}
-BIGBOI_INGEST_QUEUE_URL=https://sqs.us-east-1.amazonaws.com/142037127835/big-ingest-queue-prod
 BIGBOI_APPSYNC_HTTP_DNS=5ub3o45ndbdcjfrxgb2qn3iqme.appsync-api.us-east-1.amazonaws.com
 BIGBOI_APPSYNC_REALTIME_DNS=5ub3o45ndbdcjfrxgb2qn3iqme.appsync-realtime-api.us-east-1.amazonaws.com
 
 # Secrets resolved in memory at runtime via 1Password (${OP_VAULT}/${OP_ITEM})
 BIGBOI_SESSION_SECRET=op://${OP_VAULT}/${OP_ITEM}/session_secret
 BIGBOI_APPSYNC_API_KEY=op-optional://${OP_VAULT}/${OP_ITEM}/appsync_api_key
-BIGBOI_INGEST_DEVICE_TOKENS=op-optional://${OP_VAULT}/${OP_ITEM}/ingest_device_tokens
+BIGBOI_OPENROUTER_API_KEY=op-optional://${OP_VAULT}/${OP_ITEM}/openrouter_api_key
 AWS_ACCESS_KEY_ID=op-optional://${OP_VAULT}/${OP_ITEM}/aws_access_key_id
 AWS_SECRET_ACCESS_KEY=op-optional://${OP_VAULT}/${OP_ITEM}/aws_secret_access_key
 POCKET_ID_CLIENT_SECRET=op-optional://${OP_VAULT}/${OP_ITEM}/pocket_id_client_secret
@@ -201,7 +200,6 @@ AWS_REGION=us-east-1
 BIGBOI_SITE_BUCKET=big-public-site-prod
 BIGBOI_DISTRIBUTION_ID=E27S979RGN208F
 BIGBOI_BACKUP_BUCKET=${BACKUP_BUCKET}
-BIGBOI_INGEST_QUEUE_URL=https://sqs.us-east-1.amazonaws.com/142037127835/big-ingest-queue-prod
 BIGBOI_APPSYNC_HTTP_DNS=5ub3o45ndbdcjfrxgb2qn3iqme.appsync-api.us-east-1.amazonaws.com
 BIGBOI_APPSYNC_REALTIME_DNS=5ub3o45ndbdcjfrxgb2qn3iqme.appsync-realtime-api.us-east-1.amazonaws.com
 

@@ -850,7 +850,75 @@ func ShareTargetPage(cfg SiteConfig) templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 89, "<form data-share-form class=\"mx-auto max-w-xl space-y-4 rounded-[12px] border border-border-subtle bg-card p-6 shadow-card\"><h1 class=\"fn-heading text-2xl font-bold text-foreground\">Share to Big Boi</h1><div class=\"space-y-2\"><label class=\"block text-xs font-medium text-muted-foreground\">URL</label> <input name=\"url\" placeholder=\"https://...\" class=\"w-full rounded border border-border bg-popover px-3 py-2 text-sm text-popover-foreground\"></div><div class=\"space-y-2\"><label class=\"block text-xs font-medium text-muted-foreground\">Title</label> <input name=\"title\" placeholder=\"Title\" class=\"w-full rounded border border-border bg-popover px-3 py-2 text-sm text-popover-foreground\"></div><div class=\"space-y-2\"><label class=\"block text-xs font-medium text-muted-foreground\">Note / Highlighted Text</label> <textarea name=\"text\" rows=\"4\" class=\"w-full rounded border border-border bg-popover p-3 text-sm text-popover-foreground\"></textarea></div><div class=\"grid grid-cols-1 gap-3 sm:grid-cols-2\"><input name=\"tags\" placeholder=\"Tags (comma-separated)\" class=\"rounded border border-border bg-popover px-3 py-2 text-sm text-popover-foreground\"> <select name=\"visibility\" class=\"rounded border border-border bg-popover px-3 py-2 text-sm text-popover-foreground\"><option value=\"private\">Private (default)</option> <option value=\"public\">Public</option></select></div><div class=\"space-y-1\"><label class=\"block text-xs font-medium text-muted-foreground\">Off-VPN Device Token</label> <input name=\"deviceToken\" type=\"password\" placeholder=\"Bearer device token\" class=\"w-full rounded border border-border bg-popover px-3 py-2 text-sm text-popover-foreground\"></div><p data-share-status class=\"hidden text-xs font-medium text-success\"></p><button type=\"submit\" class=\"btn btn-primary w-full\">Save Reference</button></form>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 89, "<div class=\"mx-auto max-w-xl space-y-6\"><form data-share-form data-studio-url=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var36 string
+			templ_7745c5c3_Var36, templ_7745c5c3_Err = templruntime.NewAttributeExpression(meshStudioURL(cfg)).ResolveURL(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/pages.templ`, Line: 234, Col: 40}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var36)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 90, "\" data-ping-url=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var37 string
+			templ_7745c5c3_Var37, templ_7745c5c3_Err = templruntime.NewAttributeExpression(meshPingURL(cfg)).ResolveURL(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/pages.templ`, Line: 235, Col: 36}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var37)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 91, "\" class=\"space-y-4\"><div class=\"flex flex-wrap items-center justify-between gap-2\"><h1 class=\"fn-heading text-2xl font-bold text-foreground\">Quick Capture</h1><span data-share-conn class=\"inline-flex items-center gap-1.5 rounded-full border border-border-subtle bg-surface px-2.5 py-1 text-xs font-medium text-muted-foreground\"><span class=\"h-2 w-2 rounded-full bg-muted-foreground/50\"></span> <span>Checking Nebula…</span></span></div><div class=\"space-y-1.5\"><label class=\"block text-xs font-medium text-muted-foreground\">URL</label> <input name=\"url\" placeholder=\"https://...\" class=\"w-full rounded-lg border border-border-subtle bg-card px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none\"></div><div class=\"space-y-1.5\"><label class=\"block text-xs font-medium text-muted-foreground\">Title <span class=\"font-normal opacity-75\">(optional — auto-scraped)</span></label> <input name=\"title\" placeholder=\"Leave blank to scrape page title\" class=\"w-full rounded-lg border border-border-subtle bg-card px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none\"></div><div class=\"space-y-1.5\"><label class=\"block text-xs font-medium text-muted-foreground\">Note / Excerpt</label> <textarea name=\"text\" rows=\"3\" placeholder=\"Why this is interesting...\" class=\"w-full rounded-lg border border-border-subtle bg-card p-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none\"></textarea></div><div class=\"flex flex-wrap items-center gap-2.5\"><input name=\"tags\" placeholder=\"Tags (auto-tagged via Jev if blank)\" class=\"min-w-0 flex-1 rounded-lg border border-border-subtle bg-card px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none\"> <input type=\"hidden\" name=\"visibility\" value=\"private\"> <button type=\"button\" data-vis-toggle aria-pressed=\"false\" class=\"inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-xs font-semibold text-foreground transition-colors hover:border-primary\">")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = UIcon("eye", "h-3.5 w-3.5 shrink-0").Render(ctx, templ_7745c5c3_Buffer)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 92, "<span data-vis-label>Private</span></button></div><p data-share-status class=\"hidden rounded-lg border border-border-subtle bg-surface px-3 py-2 text-xs font-medium text-foreground\"></p><div data-share-login-prompt class=\"hidden flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/40 bg-primary/10 px-3 py-2 text-xs text-foreground\"><span>Sign in to Studio once to enable direct VPN capture.</span> <a data-share-login-link href=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var38 string
+			templ_7745c5c3_Var38, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL(meshStudioURL(cfg) + "/auth/login?next=/references")).ResolveURL(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/pages.templ`, Line: 273, Col: 103}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var38)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 93, "\" class=\"btn btn-sm btn-primary\">Sign in to Studio</a></div><button type=\"submit\" class=\"btn btn-primary w-full\">")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = UIcon("bookmark", "h-4 w-4 shrink-0").Render(ctx, templ_7745c5c3_Buffer)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 94, "<span>Save Reference</span></button></form><div data-share-outbox class=\"hidden space-y-2 border-t border-border/50 pt-4\"><div class=\"flex items-center justify-between gap-2\"><h2 class=\"text-xs font-bold uppercase tracking-wider text-muted-foreground\">Pending Device Outbox</h2><button type=\"button\" data-share-sync-now class=\"btn btn-sm\">Sync now</button></div><div data-share-outbox-list class=\"divide-y divide-border-subtle/70\"></div></div><details class=\"border-t border-border/50 pt-4 text-xs text-muted-foreground\"><summary class=\"cursor-pointer font-semibold text-foreground hover:text-primary\">Capture everywhere (Android PWA, iOS Shortcuts &amp; Off-VPN Discord)</summary><div class=\"mt-3 space-y-2 leading-relaxed\"><p><strong class=\"text-foreground\">On Nebula VPN (Android / Desktop):</strong> Install <code>datbdo.com</code> as an app to share directly here from any app. Saves go straight to Lighthouse with zero tokens.</p><p><strong class=\"text-foreground\">Off-VPN (Local Outbox):</strong> Captures submitted off-VPN are stored on this device and auto-sync the next time you visit <code>datbdo.com</code> on Nebula.</p><p><strong class=\"text-foreground\">iOS &amp; Instant Off-VPN:</strong> Safari does not support PWA share targets. Share links straight to your Fleet Discord <code>#references</code> channel (append <code>#public</code> to publish), or create an Apple Shortcut with &ldquo;Show in Share Sheet&rdquo; that POSTs <code>")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var39 string
+			templ_7745c5c3_Var39, templ_7745c5c3_Err = templ.JoinStringErrs(`{"url": "..."}`)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/pages.templ`, Line: 296, Col: 338}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var39))
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 95, "</code> to your Discord webhook or <code>https://bigboi.fleet.datbdo.com/api/references</code>.</p></div></details></div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -858,9 +926,9 @@ func ShareTargetPage(cfg SiteConfig) templ.Component {
 		})
 		templ_7745c5c3_Err = Layout(PageMeta{
 			Title:       "Share to Big Boi",
-			Description: "Save a bookmark or note from mobile.",
+			Description: "Quickly capture links and notes from mobile or desktop.",
 			CurrentPath: "/share-target",
-			EmbedJSON:   BuildEmbedJSON("share_target", "Share to Big Boi", "/share-target", "", "Mobile share ingest"),
+			EmbedJSON:   BuildEmbedJSON("share_target", "Share to Big Boi", "/share-target", "", "Mobile share capture"),
 		}, cfg).Render(templ.WithChildren(ctx, templ_7745c5c3_Var35), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
@@ -886,7 +954,7 @@ func NotFoundPage(cfg SiteConfig) templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Var37 := templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
+		templ_7745c5c3_Var41 := templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 			templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 			templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
 			if !templ_7745c5c3_IsBuffer {
@@ -898,7 +966,7 @@ func NotFoundPage(cfg SiteConfig) templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 90, "<div class=\"mx-auto max-w-xl py-20 text-center space-y-4\"><h1 class=\"fn-heading text-5xl font-bold text-foreground\">404</h1><p class=\"text-base text-muted-foreground\">This route does not exist on Big Boi.</p><a href=\"/\" class=\"btn btn-primary\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 96, "<div class=\"mx-auto max-w-xl py-20 text-center space-y-4\"><h1 class=\"fn-heading text-5xl font-bold text-foreground\">404</h1><p class=\"text-base text-muted-foreground\">This route does not exist on Big Boi.</p><a href=\"/\" class=\"btn btn-primary\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -906,7 +974,7 @@ func NotFoundPage(cfg SiteConfig) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 91, "<span>Return Home</span></a></div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 97, "<span>Return Home</span></a></div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -916,7 +984,7 @@ func NotFoundPage(cfg SiteConfig) templ.Component {
 			Title:       "404 — Not Found",
 			Description: "Page not found",
 			CurrentPath: "/404",
-		}, cfg).Render(templ.WithChildren(ctx, templ_7745c5c3_Var37), templ_7745c5c3_Buffer)
+		}, cfg).Render(templ.WithChildren(ctx, templ_7745c5c3_Var41), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

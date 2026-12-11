@@ -607,9 +607,26 @@ export async function createReference(input: {
   ).reference;
 }
 
+const EnrichReferenceResultSchema = z.object({
+  reference: ReferenceSchema,
+  updated: z.boolean().default(false),
+});
+
+const EnrichBatchResultSchema = z.object({
+  processed: z.number().default(0),
+  updated: z.number().default(0),
+  skipped: z.number().default(0),
+  failed: z.number().default(0),
+});
+
+export type EnrichBatchResult = z.infer<typeof EnrichBatchResultSchema>;
+
 export async function patchReference(
   id: string,
   patch: {
+    readonly title?: string | undefined;
+    readonly note?: string | undefined;
+    readonly tags?: readonly string[] | undefined;
     readonly readState?: "unread" | "reading" | "archived" | undefined;
     readonly visibility?: "private" | "public" | undefined;
   },
@@ -621,6 +638,30 @@ export async function patchReference(
       body: JSON.stringify(patch),
     })
   ).reference;
+}
+
+export async function deleteReference(id: string): Promise<void> {
+  await fetchJson(`/api/references/${encodeURIComponent(id)}`, ArtifactDeleteSchema, {
+    method: "DELETE",
+  });
+}
+
+export async function enrichReference(
+  id: string,
+): Promise<{ readonly reference: Reference; readonly updated: boolean }> {
+  return fetchJson(
+    `/api/references/${encodeURIComponent(id)}/enrich`,
+    EnrichReferenceResultSchema,
+    {
+      method: "POST",
+    },
+  );
+}
+
+export async function enrichUntaggedReferences(): Promise<EnrichBatchResult> {
+  return fetchJson("/api/references/enrich-untagged", EnrichBatchResultSchema, {
+    method: "POST",
+  });
 }
 
 export async function listPublicEventsPreview(): Promise<PublicEvent[]> {

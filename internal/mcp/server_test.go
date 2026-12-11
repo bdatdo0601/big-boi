@@ -67,8 +67,8 @@ func TestMCPToolsAndHITLGuard(t *testing.T) {
 
 	listRes := callMCP(t, h, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
 	tools := listRes["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 22 {
-		t.Fatalf("expected 22 MCP tools, got %d", len(tools))
+	if len(tools) != 23 {
+		t.Fatalf("expected 23 MCP tools, got %d", len(tools))
 	}
 
 	// HITL guard on bigboi_publish_site without confirmPublic=true.
@@ -247,5 +247,36 @@ func TestMCPToolsAndHITLGuard(t *testing.T) {
 	}
 	if _, err := os.Stat(storedObj.LocalPath); !os.IsNotExist(err) {
 		t.Fatalf("expected stored media file removed, err=%v", err)
+	}
+
+	// Save reference with URL normalization, deterministic auto-tagging, deduplication, and enrich tool.
+	saveRefRes := callMCP(t, h, `{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"bigboi_save_reference","arguments":{"url":"https://go.dev/doc/effective_go?utm_source=rss","title":"Effective Go","source":"discord"}}}`)
+	saveRefTxt := saveRefRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(saveRefTxt, `"dev.go"`) || !strings.Contains(saveRefTxt, `"source": "discord"`) {
+		t.Fatalf("expected auto-tagged discord reference, got %s", saveRefTxt)
+	}
+
+	dupRefRes := callMCP(t, h, `{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"bigboi_save_reference","arguments":{"url":"https://go.dev/doc/effective_go","notes":"Must re-read"}}}`)
+	dupRefTxt := dupRefRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(dupRefTxt, `"Must re-read"`) {
+		t.Fatalf("expected merged note on duplicate URL save, got %s", dupRefTxt)
+	}
+
+	if _, err := repo.UpsertReference(ctx, model.Reference{
+		ID:         "ref-mcp-untagged",
+		URL:        "https://arxiv.org/abs/2501.00001",
+		Title:      "Sample Paper",
+		Source:     "studio",
+		ReadState:  "unread",
+		Visibility: "private",
+		CreatedAt:  "2026-12-10T10:00:00Z",
+		UpdatedAt:  "2026-12-10T10:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	enrichRes := callMCP(t, h, `{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"bigboi_enrich_references","arguments":{"id":"ref-mcp-untagged"}}}`)
+	enrichTxt := enrichRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(enrichTxt, `"updated": true`) || !strings.Contains(enrichTxt, `"paper.research"`) {
+		t.Fatalf("expected bigboi_enrich_references to tag paper.research, got %s", enrichTxt)
 	}
 }

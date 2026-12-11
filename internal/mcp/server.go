@@ -34,10 +34,11 @@ type Deps struct {
 	MediaStore       media.ObjectStore
 	PublishConfig    publish.Config
 	AutoPublisher    *publish.AutoPublisher
-	FleetEmitter     publish.FleetEventEmitter
-	TypstRunner      resume.TypstRunner
-	HTTPClient       *http.Client
-	OnStudioEvent    func(eventType, dataJSON string)
+	FleetEmitter      publish.FleetEventEmitter
+	TypstRunner       resume.TypstRunner
+	ReferenceEnricher ingest.ReferenceEnricher
+	HTTPClient        *http.Client
+	OnStudioEvent     func(eventType, dataJSON string)
 }
 
 type rpcRequest struct {
@@ -250,7 +251,7 @@ func toolCatalog(deps Deps) []toolDefinition {
 		},
 		{
 			Name:        "bigboi_save_reference",
-			Description: "Save a URL or note to Big Boi references (private by default) with automatic metadata extraction.",
+			Description: "Save a URL or note to Big Boi references (private by default) with automatic metadata scraping, deduplication, and Jev auto-tagging.",
 			InputSchema: objSchema(map[string]any{
 				"url":        map[string]any{"type": "string"},
 				"title":      map[string]any{"type": "string"},
@@ -258,6 +259,15 @@ func toolCatalog(deps Deps) []toolDefinition {
 				"category":   map[string]any{"type": "string"},
 				"tags":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 				"visibility": map[string]any{"type": "string", "enum": []string{"private", "public"}},
+				"source":     map[string]any{"type": "string", "enum": []string{"assistant", "discord", "share-target", "studio", "obsidian", "import"}},
+			}),
+		},
+		{
+			Name:        "bigboi_enrich_references",
+			Description: "Re-scrape URL metadata and auto-tag one reference by ID or batch-enrich untagged references.",
+			InputSchema: objSchema(map[string]any{
+				"id":           map[string]any{"type": "string"},
+				"untaggedOnly": map[string]any{"type": "boolean"},
 			}),
 		},
 		{
@@ -613,42 +623,27 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 			Category   string   `json:"category"`
 			Tags       []string `json:"tags"`
 			Visibility string   `json:"visibility"`
+			Source     string   `json:"source"`
 		}
 		if err := json.Unmarshal(rawArgs, &in); err != nil {
 			return errJSON(err), true
 		}
-		vis := in.Visibility
-		if vis != "public" {
-			vis = "private"
+		src := strings.TrimSpace(in.Source)
+		if src == "" {
+			src = "assistant"
 		}
-		var meta ingest.URLMetadata
-		if in.URL != "" {
-			meta = ingest.ResolveURLMetadata(ctx, in.URL, deps.HTTPClient)
-		}
-		title := in.Title
-		if title == "" {
-			title = meta.Title
-		}
-		if title == "" {
-			title = in.URL
-		}
-		if title == "" {
-			title = "Saved Note"
-		}
-		ref, err := deps.Repo.UpsertReference(ctx, model.Reference{
-			ID:          "ref-" + randHex(6),
-			URL:         in.URL,
-			Title:       title,
-			Description: meta.Description,
-			Notes:       in.Notes,
-			ImageURL:    meta.ImageURL,
-			Tags:        in.Tags,
-			Category:    in.Category,
-			Source:      "assistant",
-			ReadState:   "unread",
-			Visibility:  vis,
-			CreatedAt:   nowISO,
-			UpdatedAt:   nowISO,
+		ref, _, err := ingest.SaveAndEnrichReference(ctx, ingest.ReferenceServiceDeps{
+			Repo:       deps.Repo,
+			Enricher:   deps.ReferenceEnricher,
+			HTTPClient: deps.HTTPClient,
+		}, ingest.SaveReferenceInput{
+			URL:        in.URL,
+			Title:      in.Title,
+			Note:       in.Notes,
+			Tags:       in.Tags,
+			Category:   in.Category,
+			Visibility: in.Visibility,
+			Source:     src,
 		})
 		if err != nil {
 			return errJSON(err), true
@@ -658,6 +653,49 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 			scheduleAutoPublish(deps, "mcp.reference_published")
 		}
 		return prettyJSON(ref), false
+
+	case "bigboi_enrich_references":
+		var in struct {
+			ID           string `json:"id"`
+			UntaggedOnly bool   `json:"untaggedOnly"`
+		}
+		_ = json.Unmarshal(rawArgs, &in)
+		refDeps := ingest.ReferenceServiceDeps{
+			Repo:       deps.Repo,
+			Enricher:   deps.ReferenceEnricher,
+			HTTPClient: deps.HTTPClient,
+		}
+		if id := strings.TrimSpace(in.ID); id != "" {
+			existing, err := deps.Repo.GetReference(ctx, id)
+			if err != nil {
+				return errJSON(err), true
+			}
+			if existing == nil {
+				return errJSON(fmt.Errorf("reference %q not found", id)), true
+			}
+			saved, updated, err := ingest.EnrichExistingReference(ctx, refDeps, *existing, nil)
+			if err != nil {
+				return errJSON(err), true
+			}
+			if updated {
+				emitStudio(deps, "reference.saved", saved.ToStudioReference())
+				if saved.Visibility == "public" {
+					scheduleAutoPublish(deps, "mcp.reference_enriched")
+				}
+			}
+			return prettyJSON(map[string]any{"reference": saved, "updated": updated}), false
+		}
+		batchRes, err := ingest.EnrichUntaggedReferences(ctx, refDeps, 50)
+		if err != nil {
+			return errJSON(err), true
+		}
+		if batchRes.Updated > 0 {
+			emitStudio(deps, "reference.enriched", batchRes)
+			if batchRes.PublicChanged {
+				scheduleAutoPublish(deps, "mcp.reference_enriched")
+			}
+		}
+		return prettyJSON(batchRes), false
 
 	case "bigboi_get_portfolio":
 		mp, hash, err := deps.Repo.GetPortfolio(ctx)

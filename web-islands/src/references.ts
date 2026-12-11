@@ -1,11 +1,16 @@
 import { z } from "zod";
 
-import { escapeHtml, queryAllHtml, queryHtml } from "./dom.js";
+import {
+  escapeHtml,
+  isEditableTarget,
+  isSearchShortcutKey,
+  queryAllHtml,
+  queryHtml,
+} from "./dom.js";
 import { uiIconSvg } from "./icons.js";
 import { fuzzyTextMatches } from "./media.js";
 
-const TREE_PREF_KEY = "bigboi:referenceTreeView";
-const OVERRIDES_KEY = "bigboi:referenceTagOverrides";
+const VIEW_PREF_KEY = "bigboi:referenceViewMode";
 
 const PublicReferenceItemSchema = z.object({
   id: z.string(),
@@ -13,6 +18,9 @@ const PublicReferenceItemSchema = z.object({
   title: z.string(),
   description: z.string().optional(),
   note: z.string().optional(),
+  faviconUrl: z.string().optional(),
+  siteName: z.string().optional(),
+  contentKind: z.string().optional(),
   tags: z.array(z.string()).default([]),
   category: z.string().optional(),
   source: z.string(),
@@ -138,20 +146,85 @@ export function buildReferenceTree(refs: readonly PublicReferenceItem[]): Refere
   return { tagless, nodes };
 }
 
-function readLocalOverrides(): Record<string, string[]> {
-  try {
-    const raw = window.localStorage.getItem(OVERRIDES_KEY);
+export function extractDomain(rawUrl: string | undefined): string {
+  if (rawUrl === undefined || rawUrl.length === 0) {
+    return "";
+  }
 
-    if (raw === null) {
-      return {};
+  try {
+    return new URL(rawUrl).hostname.replace(/^www\./i, "");
+  } catch {
+    return "";
+  }
+}
+
+export function matchesReferenceQuery(
+  ref: PublicReferenceItem,
+  rawQuery: string,
+  selectedTag: string,
+): boolean {
+  if (selectedTag.length > 0 && selectedTag !== "all") {
+    const target = selectedTag.toLowerCase();
+
+    const hasTag = ref.tags.some((t) => {
+      const lower = t.toLowerCase();
+
+      return lower === target || lower.startsWith(`${target}.`);
+    });
+
+    if (!hasTag) {
+      return false;
+    }
+  }
+
+  const trimmed = rawQuery.trim();
+
+  if (trimmed.length === 0) {
+    return true;
+  }
+
+  const domain = extractDomain(ref.url);
+  const fullHay = `${ref.title} ${ref.description ?? ""} ${ref.note ?? ""} ${ref.url ?? ""} ${domain} ${ref.siteName ?? ""} ${ref.contentKind ?? ""} ${ref.tags.join(" ")}`;
+  const tagsHay = ref.tags.join(" ");
+
+  for (const token of trimmed.split(/\s+/)) {
+    if (token.startsWith("#")) {
+      const tagNeedle = token.slice(1);
+
+      if (tagNeedle.length > 0 && !fuzzyTextMatches(tagNeedle, tagsHay)) {
+        return false;
+      }
+
+      continue;
     }
 
-    const parsed = z.record(z.string(), z.array(z.string())).safeParse(JSON.parse(raw));
-
-    return parsed.success ? parsed.data : {};
-  } catch {
-    return {};
+    if (!fuzzyTextMatches(token, fullHay)) {
+      return false;
+    }
   }
+
+  return true;
+}
+
+export function sortReferences(
+  refs: readonly PublicReferenceItem[],
+  sortMode: "recent" | "alpha",
+): PublicReferenceItem[] {
+  const copy = [...refs];
+
+  if (sortMode === "alpha") {
+    return copy.sort((a, b) => a.title.localeCompare(b.title));
+  }
+
+  return copy.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+function isSafeMediaUrl(rawUrl: string | undefined): boolean {
+  if (rawUrl === undefined || rawUrl.length === 0) {
+    return false;
+  }
+
+  return rawUrl.startsWith("https://") || rawUrl.startsWith("http://") || rawUrl.startsWith("/");
 }
 
 function parseReferencesJson(raw: string): PublicReferenceItem[] {
@@ -165,51 +238,86 @@ function parseReferencesJson(raw: string): PublicReferenceItem[] {
   }
 }
 
-function renderPillHtml(
-  ref: PublicReferenceItem,
-  sourceTag: string,
-  draggable: boolean,
-  showTags: boolean,
-): string {
+function renderFaviconHtml(ref: PublicReferenceItem): string {
+  if (isSafeMediaUrl(ref.faviconUrl)) {
+    return `<img src="${escapeHtml(ref.faviconUrl ?? "")}" alt="" loading="lazy" referrerpolicy="no-referrer" class="h-3.5 w-3.5 shrink-0 rounded-xs object-contain" />`;
+  }
+
+  return `<span class="inline-flex shrink-0 text-muted-foreground">${uiIconSvg("bookmark", "h-3 w-3")}</span>`;
+}
+
+function renderBadgeHtml(ref: PublicReferenceItem): string {
   const titleText = escapeHtml(ref.title);
+  const domain = extractDomain(ref.url);
   const tooltip = escapeHtml(ref.description ?? ref.note ?? ref.url ?? ref.title);
 
   const linkHtml =
     ref.url !== undefined && ref.url.length > 0
-      ? `<a href="${escapeHtml(ref.url)}" target="_blank" rel="noreferrer" draggable="false" class="block truncate text-sm font-semibold text-secondary-foreground underline hover:opacity-90">${titleText}</a>`
-      : `<span class="block truncate text-sm font-semibold">${titleText}</span>`;
+      ? `<a href="${escapeHtml(ref.url)}" target="_blank" rel="noreferrer" class="truncate text-xs font-medium text-foreground underline-offset-2 transition-colors hover:text-primary hover:underline">${titleText}</a>`
+      : `<span class="truncate text-xs font-medium text-foreground">${titleText}</span>`;
+
+  const domainHtml =
+    domain.length > 0
+      ? `<span class="hidden shrink-0 font-mono text-[10px] text-muted-foreground/80 sm:inline">${escapeHtml(domain)}</span>`
+      : "";
 
   const copyBtn =
     ref.url !== undefined && ref.url.length > 0
-      ? `<button type="button" data-copy-url="${escapeHtml(ref.url)}" title="Copy link" aria-label="Copy link for ${titleText}" class="inline-flex shrink-0 cursor-pointer items-center justify-center rounded p-1 text-secondary-foreground/80 transition-colors hover:bg-primary hover:text-primary-foreground">${uiIconSvg("copy", "h-3.5 w-3.5")}</button>`
+      ? `<button type="button" data-copy-url="${escapeHtml(ref.url)}" title="Copy link" aria-label="Copy link for ${titleText}" class="inline-flex shrink-0 cursor-pointer items-center justify-center rounded p-0.5 text-muted-foreground/70 transition-colors hover:text-primary">${uiIconSvg("copy", "h-3 w-3")}</button>`
       : "";
 
-  const grip = draggable
-    ? `<span title="Drag to retag" aria-label="Drag to retag" class="inline-flex shrink-0 cursor-move items-center opacity-70">${uiIconSvg("grip", "h-3.5 w-3.5")}</span>`
-    : "";
+  return `<div title="${tooltip}" class="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 transition-colors hover:border-primary/60">${renderFaviconHtml(ref)}${linkHtml}${domainHtml}${copyBtn}</div>`;
+}
 
-  let tagsHtml = "";
+function renderRowHtml(ref: PublicReferenceItem): string {
+  const titleText = escapeHtml(ref.title);
+  const domain = extractDomain(ref.url);
+  const siteLabel = escapeHtml(ref.siteName ?? domain);
+  const summaryText = ref.description ?? ref.note ?? "";
 
-  if (showTags && ref.tags.length > 0) {
-    const spans: string[] = [];
+  const linkHtml =
+    ref.url !== undefined && ref.url.length > 0
+      ? `<a href="${escapeHtml(ref.url)}" target="_blank" rel="noreferrer" class="min-w-0 truncate text-sm font-medium text-foreground underline-offset-2 transition-colors hover:text-primary hover:underline">${titleText}</a>`
+      : `<span class="min-w-0 truncate text-sm font-medium text-foreground">${titleText}</span>`;
 
-    for (const tag of ref.tags) {
-      spans.push(
-        `<span class="rounded-xl bg-muted px-2 py-0.5 text-[11px] font-medium italic text-muted-foreground">${escapeHtml(tag)}</span>`,
-      );
-    }
+  const copyBtn =
+    ref.url !== undefined && ref.url.length > 0
+      ? `<button type="button" data-copy-url="${escapeHtml(ref.url)}" title="Copy link" aria-label="Copy link for ${titleText}" class="inline-flex shrink-0 cursor-pointer items-center justify-center rounded p-1 text-muted-foreground/75 transition-colors hover:text-primary">${uiIconSvg("copy", "h-3.5 w-3.5")}</button>`
+      : "";
 
-    tagsHtml = `<div class="mt-1 flex flex-wrap gap-1">${spans.join("")}</div>`;
+  const metaChips: string[] = [];
+
+  for (const tag of ref.tags) {
+    metaChips.push(
+      `<button type="button" data-filter-tag="${escapeHtml(tag)}" class="cursor-pointer rounded-md border border-border-subtle bg-surface px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground transition-colors hover:border-primary hover:text-primary">#${escapeHtml(tag)}</button>`,
+    );
   }
 
-  return `<div draggable="${draggable ? "true" : "false"}" data-ref-pill="${escapeHtml(ref.id)}" data-source-tag="${escapeHtml(sourceTag)}" title="${tooltip}" class="inline-flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden rounded-2xl bg-secondary px-3 py-1.5 text-left text-secondary-foreground shadow-md transition-all">${grip}${copyBtn}<div class="min-w-0 flex-1 overflow-hidden">${linkHtml}${tagsHtml}</div></div>`;
+  const sublineParts: string[] = [];
+
+  if (summaryText.length > 0) {
+    sublineParts.push(
+      `<p class="line-clamp-1 min-w-0 flex-1 text-xs text-muted-foreground">${escapeHtml(summaryText)}</p>`,
+    );
+  }
+
+  if (metaChips.length > 0) {
+    sublineParts.push(`<div class="flex flex-wrap items-center gap-1">${metaChips.join("")}</div>`);
+  }
+
+  const sublineHtml =
+    sublineParts.length > 0
+      ? `<div class="mt-1 flex flex-wrap items-center justify-between gap-2 pl-5">${sublineParts.join("")}</div>`
+      : "";
+
+  return `<article class="py-2.5 transition-colors hover:bg-surface/35"><div class="flex items-center justify-between gap-3"><div class="flex min-w-0 flex-1 items-center gap-2">${renderFaviconHtml(ref)}${linkHtml}</div><div class="flex shrink-0 items-center gap-2">${siteLabel.length > 0 ? `<span class="hidden font-mono text-[11px] text-muted-foreground sm:inline">${siteLabel}</span>` : ""}${copyBtn}</div></div>${sublineHtml}</article>`;
 }
 
 function renderTreeNodeHtml(node: TreeNode, depth: number): string {
   const pills: string[] = [];
 
   for (const ref of node.references) {
-    pills.push(renderPillHtml(ref, node.rawTag, true, false));
+    pills.push(renderBadgeHtml(ref));
   }
 
   const children: string[] = [];
@@ -218,19 +326,28 @@ function renderTreeNodeHtml(node: TreeNode, depth: number): string {
     children.push(renderTreeNodeHtml(child, depth + 1));
   }
 
-  const borderCls = depth > 0 ? "border-l-2 border-border pl-4" : "";
+  const borderCls = depth > 0 ? "border-l border-border/60 pl-3.5" : "";
+  const totalInBranch = countBranchItems(node);
 
   const refsBlock =
     pills.length > 0
-      ? `<div class="mb-4 flex min-w-0 max-w-full flex-wrap gap-2.5">${pills.join("")}</div>`
+      ? `<div class="mt-2 flex min-w-0 max-w-full flex-wrap gap-2">${pills.join("")}</div>`
       : "";
 
   const kidsBlock =
-    children.length > 0
-      ? `<div class="mt-2 flex min-w-0 max-w-full flex-wrap items-start gap-6">${children.join("")}</div>`
-      : "";
+    children.length > 0 ? `<div class="mt-2.5 space-y-3">${children.join("")}</div>` : "";
 
-  return `<div data-drop-tag="${escapeHtml(node.rawTag)}" class="min-w-0 max-w-full rounded-lg py-1 transition-colors ${borderCls}"><div class="mb-2 flex items-center gap-2"><span class="rounded-lg bg-popover px-2.5 py-1 text-sm font-bold text-foreground shadow-sm">${escapeHtml(node.name)}</span><span class="text-xs text-muted-foreground">(${String(node.references.length)})</span></div>${refsBlock}${kidsBlock}</div>`;
+  return `<details open class="min-w-0 max-w-full ${borderCls}"><summary class="flex cursor-pointer list-none items-center gap-2 py-0.5 text-sm font-bold text-foreground hover:text-primary"><span>${escapeHtml(node.name)}</span><span class="font-mono text-xs font-normal text-muted-foreground">(${String(totalInBranch)})</span><button type="button" data-filter-tag="${escapeHtml(node.rawTag)}" title="Filter by #${escapeHtml(node.rawTag)}" class="ml-1 cursor-pointer rounded px-1.5 py-0.5 font-mono text-[10px] font-normal text-muted-foreground hover:bg-surface hover:text-primary">#${escapeHtml(node.rawTag)}</button></summary>${refsBlock}${kidsBlock}</details>`;
+}
+
+function countBranchItems(node: TreeNode): number {
+  let count = node.references.length;
+
+  for (const child of node.children) {
+    count += countBranchItems(child);
+  }
+
+  return count;
 }
 
 export function initReferencesIsland(): void {
@@ -242,211 +359,262 @@ export function initReferencesIsland(): void {
 
   root.dataset["wired"] = "true";
   const dataEl = queryHtml("[data-references-json]", root);
-  let references: PublicReferenceItem[] = [];
+  const references = dataEl !== null ? parseReferencesJson(dataEl.textContent ?? "") : [];
 
-  if (dataEl !== null) {
-    const rawRefs = parseReferencesJson(dataEl.textContent ?? "");
-    const overrides = readLocalOverrides();
-
-    references = rawRefs.map((r) =>
-      overrides[r.id] !== undefined ? { ...r, tags: overrides[r.id] ?? r.tags } : r,
-    );
-  }
-
-  let activeTab = "tags";
-  let treeView = true;
+  let viewMode: "tree" | "rows" = "tree";
 
   try {
-    treeView = window.localStorage.getItem(TREE_PREF_KEY) !== "false";
+    if (window.localStorage.getItem(VIEW_PREF_KEY) === "rows") {
+      viewMode = "rows";
+    }
   } catch {
-    treeView = true;
+    viewMode = "tree";
   }
 
+  let sortMode: "recent" | "alpha" = "recent";
   let query = "";
   let selectedTag = "all";
-  let dragPayload: { refId: string; sourceTag: string } | null = null;
+  let searchOpen = false;
 
   const container = queryHtml("[data-references-list]", root);
-  const dropRemove = queryHtml("[data-drop-remove]", root);
-  const statusEl = queryHtml("[data-ref-status]", root);
   const searchInput = root.querySelector("input[data-ref-search]");
-  const tagSelect = root.querySelector("select[data-ref-tag]");
-  const treeToggle = queryHtml("[data-toggle-tree]", root);
+  const searchToggle = queryHtml("[data-ref-search-toggle]", root);
+  const searchPanel = queryHtml("[data-ref-search-panel]", root);
+  const searchClear = queryHtml("[data-ref-search-clear]", root);
+  const searchClose = queryHtml("[data-ref-search-close]", root);
+  const searchDot = queryHtml("[data-ref-search-dot]", root);
+  const sortBtn = queryHtml("[data-ref-sort]", root);
+  const activeTagChip = queryHtml("[data-ref-active-tag]", root);
+  const activeTagLabel = queryHtml("[data-ref-active-tag-label]", root);
+  const viewBtns = queryAllHtml("[data-ref-view]", root);
+
+  const syncSearchIndicators = (): void => {
+    const hasQuery = query.trim().length > 0;
+    const rawHasText = query.length > 0;
+
+    if (searchDot !== null) {
+      searchDot.classList.toggle("hidden", searchOpen || !hasQuery);
+    }
+
+    if (searchClear !== null) {
+      searchClear.classList.toggle("hidden", !rawHasText);
+      searchClear.classList.toggle("flex", rawHasText);
+    }
+
+    if (searchToggle !== null) {
+      const highlighted = searchOpen || hasQuery;
+      searchToggle.className = highlighted
+        ? "btn btn-sm border-primary text-primary"
+        : "btn btn-sm";
+    }
+  };
+
+  const openSearch = (): void => {
+    searchOpen = true;
+    searchPanel?.classList.remove("hidden");
+    searchToggle?.setAttribute("aria-expanded", "true");
+    syncSearchIndicators();
+
+    if (searchInput instanceof HTMLInputElement) {
+      searchInput.focus();
+    }
+  };
+
+  const closeSearch = (): void => {
+    searchOpen = false;
+    searchPanel?.classList.add("hidden");
+    searchToggle?.setAttribute("aria-expanded", "false");
+    syncSearchIndicators();
+  };
+
+  const syncToolbar = (): void => {
+    for (const btn of viewBtns) {
+      const selected = (btn.dataset["refView"] ?? "tree") === viewMode;
+      btn.setAttribute("aria-pressed", selected ? "true" : "false");
+      btn.className = selected
+        ? "inline-flex cursor-pointer items-center gap-1.5 border-b-2 border-primary pb-1.5 text-sm font-bold text-primary transition-colors"
+        : "inline-flex cursor-pointer items-center gap-1.5 pb-1.5 text-sm font-bold text-muted-foreground transition-colors hover:text-primary";
+    }
+
+    if (sortBtn !== null) {
+      sortBtn.classList.toggle("hidden", viewMode !== "rows");
+      sortBtn.textContent = sortMode === "recent" ? "Sort: Recent" : "Sort: A–Z";
+    }
+
+    if (activeTagChip !== null && activeTagLabel !== null) {
+      const hasTag = selectedTag !== "all" && selectedTag.length > 0;
+      activeTagChip.classList.toggle("hidden", !hasTag);
+      activeTagChip.classList.toggle("inline-flex", hasTag);
+      activeTagLabel.textContent = hasTag ? `#${selectedTag}` : "";
+    }
+  };
 
   const render = (): void => {
+    syncToolbar();
+
     if (container === null) {
       return;
     }
 
-    const q = query.trim();
     const filtered: PublicReferenceItem[] = [];
 
     for (const ref of references) {
-      if (selectedTag !== "all" && !ref.tags.includes(selectedTag)) {
-        continue;
+      if (matchesReferenceQuery(ref, query, selectedTag)) {
+        filtered.push(ref);
       }
-
-      if (q.length > 0) {
-        const hay = `${ref.title} ${ref.description ?? ""} ${ref.note ?? ""} ${ref.tags.join(" ")}`;
-
-        if (!fuzzyTextMatches(q, hay)) {
-          continue;
-        }
-      }
-
-      filtered.push(ref);
-    }
-
-    if (treeToggle !== null) {
-      treeToggle.innerHTML = `${uiIconSvg(treeView ? "tree" : "list", "h-3.5 w-3.5 shrink-0")}<span>${treeView ? "Tree View" : "Flat View"}</span>`;
-      treeToggle.setAttribute("aria-pressed", treeView ? "true" : "false");
-      treeToggle.classList.toggle("hidden", activeTab !== "tags");
     }
 
     if (filtered.length === 0) {
       container.innerHTML =
-        '<p class="py-8 text-center text-sm text-muted-foreground">No references match your current filters.</p>';
+        '<p class="py-10 text-center text-sm text-muted-foreground">No references match your current filter.</p>';
 
       return;
     }
 
-    if (activeTab === "tags" && treeView) {
+    if (viewMode === "tree") {
       const tree = buildReferenceTree(filtered);
       const blocks: string[] = [];
+
+      if (tree.nodes.length > 0) {
+        const nodesHtml: string[] = [];
+
+        for (const node of tree.nodes) {
+          nodesHtml.push(renderTreeNodeHtml(node, 0));
+        }
+
+        blocks.push(
+          `<div class="grid grid-cols-1 gap-6 md:grid-cols-2">${nodesHtml.join("")}</div>`,
+        );
+      }
 
       if (tree.tagless.length > 0) {
         const pills: string[] = [];
 
         for (const ref of tree.tagless) {
-          pills.push(renderPillHtml(ref, "", true, false));
+          pills.push(renderBadgeHtml(ref));
         }
 
         blocks.push(
-          `<div data-drop-tag="" class="min-w-0 max-w-full rounded-lg border-l-2 border-border pl-4"><div class="mb-2 flex items-center gap-2"><span class="rounded-lg bg-popover px-2.5 py-1 text-sm font-bold text-foreground shadow-sm">Tagless</span><span class="text-xs text-muted-foreground">(${String(tree.tagless.length)})</span></div><div class="flex min-w-0 max-w-full flex-wrap gap-2.5">${pills.join("")}</div></div>`,
+          `<details open class="border-t border-border/50 pt-4"><summary class="flex cursor-pointer list-none items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground"><span>Uncategorized</span><span class="font-mono font-normal">(${String(tree.tagless.length)})</span></summary><div class="mt-2.5 flex min-w-0 max-w-full flex-wrap gap-2">${pills.join("")}</div></details>`,
         );
       }
 
-      const nodesHtml: string[] = [];
+      container.innerHTML = `<div class="min-w-0 space-y-6">${blocks.join("")}</div>`;
 
-      for (const node of tree.nodes) {
-        nodesHtml.push(renderTreeNodeHtml(node, 0));
-      }
-
-      blocks.push(
-        `<div class="flex min-w-0 max-w-full flex-wrap items-start gap-8">${nodesHtml.join("")}</div>`,
-      );
-      container.innerHTML = `<div class="min-w-0 space-y-8 overflow-hidden">${blocks.join("")}</div>`;
-    } else {
-      const items =
-        activeTab === "recent"
-          ? [...filtered].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-          : filtered;
-
-      const pills: string[] = [];
-
-      for (const ref of items) {
-        pills.push(renderPillHtml(ref, "flat", false, true));
-      }
-
-      container.innerHTML = `<div class="flex min-w-0 flex-wrap items-start gap-2.5 overflow-hidden">${pills.join("")}</div>`;
+      return;
     }
+
+    const items = sortReferences(filtered, sortMode);
+    const rows: string[] = [];
+
+    for (const ref of items) {
+      rows.push(renderRowHtml(ref));
+    }
+
+    container.innerHTML = `<div class="divide-y divide-border-subtle/70">${rows.join("")}</div>`;
   };
 
-  for (const tabBtn of queryAllHtml("[data-ref-tab]", root)) {
-    tabBtn.addEventListener("click", () => {
-      activeTab = tabBtn.dataset["refTab"] ?? "tags";
+  for (const btn of viewBtns) {
+    btn.addEventListener("click", () => {
+      const mode = btn.dataset["refView"] === "rows" ? "rows" : "tree";
+      viewMode = mode;
 
-      for (const btn of queryAllHtml("[data-ref-tab]", root)) {
-        const selected = btn === tabBtn;
-        btn.className = `cursor-pointer pb-1.5 text-sm font-black transition-colors ${
-          selected
-            ? "border-b-2 border-primary text-primary"
-            : "text-muted-foreground hover:text-primary"
-        }`;
+      try {
+        window.localStorage.setItem(VIEW_PREF_KEY, viewMode);
+      } catch {
+        // Ignore storage error.
       }
 
       render();
     });
   }
 
-  treeToggle?.addEventListener("click", () => {
-    treeView = !treeView;
+  sortBtn?.addEventListener("click", () => {
+    sortMode = sortMode === "recent" ? "alpha" : "recent";
+    render();
+  });
 
-    try {
-      window.localStorage.setItem(TREE_PREF_KEY, JSON.stringify(treeView));
-    } catch {
-      // Ignore storage error.
+  activeTagChip?.addEventListener("click", () => {
+    selectedTag = "all";
+    render();
+  });
+
+  searchToggle?.addEventListener("click", () => {
+    if (searchOpen) {
+      closeSearch();
+    } else {
+      openSearch();
+    }
+  });
+
+  searchClose?.addEventListener("click", () => {
+    closeSearch();
+  });
+
+  searchClear?.addEventListener("click", () => {
+    query = "";
+
+    if (searchInput instanceof HTMLInputElement) {
+      searchInput.value = "";
+      searchInput.focus();
     }
 
+    syncSearchIndicators();
     render();
   });
 
   if (searchInput instanceof HTMLInputElement) {
     searchInput.addEventListener("input", () => {
       query = searchInput.value;
+      syncSearchIndicators();
       render();
     });
   }
 
-  if (tagSelect instanceof HTMLSelectElement) {
-    tagSelect.addEventListener("change", () => {
-      selectedTag = tagSelect.value;
-      render();
-    });
-  }
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (!root.isConnected) {
+      window.removeEventListener("keydown", onKeyDown);
 
-  const updateTags = (refId: string, targetTag: string, sourceTag: string): void => {
-    const idx = references.findIndex((r) => r.id === refId);
-
-    if (idx < 0) {
       return;
     }
 
-    const current = references[idx];
+    const hasModifier = event.metaKey || event.ctrlKey || event.altKey;
 
-    if (current === undefined || sourceTag === targetTag) {
+    if (isSearchShortcutKey(event.key, hasModifier, isEditableTarget(event.target))) {
+      event.preventDefault();
+      openSearch();
+
       return;
     }
 
-    const nextTags = current.tags.filter((t) => t !== sourceTag);
-
-    if (targetTag.length > 0 && !nextTags.includes(targetTag)) {
-      nextTags.push(targetTag);
+    if (event.key === "Escape") {
+      if (searchOpen) {
+        closeSearch();
+      } else if (selectedTag !== "all") {
+        selectedTag = "all";
+        render();
+      }
     }
-
-    references[idx] = { ...current, tags: nextTags };
-
-    try {
-      const overrides = readLocalOverrides();
-      overrides[refId] = nextTags;
-      window.localStorage.setItem(OVERRIDES_KEY, JSON.stringify(overrides));
-    } catch {
-      // Ignore storage error.
-    }
-
-    if (statusEl !== null) {
-      statusEl.textContent =
-        targetTag.length > 0
-          ? `Moved "${current.title}" → #${targetTag}`
-          : `Removed tag from "${current.title}"`;
-      statusEl.classList.remove("hidden");
-    }
-
-    fetch(`https://bigboi.fleet.datbdo.com/api/references/${encodeURIComponent(refId)}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tags: nextTags }),
-    }).catch((error: Error) => {
-      console.debug("Reference mesh tag sync skipped", error.message);
-    });
-
-    render();
   };
+
+  window.addEventListener("keydown", onKeyDown);
 
   root.addEventListener("click", (e) => {
     const target = e.target;
 
     if (!(target instanceof Element)) {
+      return;
+    }
+
+    const tagBtn = target.closest("[data-filter-tag]");
+
+    if (tagBtn instanceof HTMLElement) {
+      e.preventDefault();
+      e.stopPropagation();
+      const clickedTag = tagBtn.dataset["filterTag"] ?? "";
+      selectedTag = selectedTag === clickedTag ? "all" : clickedTag;
+      render();
+
       return;
     }
 
@@ -457,74 +625,15 @@ export function initReferencesIsland(): void {
 
       if (url.length > 0 && navigator.clipboard !== undefined) {
         void navigator.clipboard.writeText(url).then(() => {
-          copyBtn.innerHTML = uiIconSvg("check", "h-3.5 w-3.5 text-success");
+          copyBtn.innerHTML = uiIconSvg("check", "h-3 w-3 text-success");
           window.setTimeout(() => {
-            copyBtn.innerHTML = uiIconSvg("copy", "h-3.5 w-3.5");
+            copyBtn.innerHTML = uiIconSvg("copy", "h-3 w-3");
           }, 1200);
         });
       }
     }
   });
 
-  root.addEventListener("dragstart", (e) => {
-    const target = e.target;
-
-    if (!(target instanceof HTMLElement)) {
-      return;
-    }
-
-    const pill = target.closest("[data-ref-pill]");
-
-    if (pill instanceof HTMLElement) {
-      dragPayload = {
-        refId: pill.dataset["refPill"] ?? "",
-        sourceTag: pill.dataset["sourceTag"] ?? "",
-      };
-      dropRemove?.classList.remove("hidden");
-    }
-  });
-
-  root.addEventListener("dragend", () => {
-    dragPayload = null;
-    dropRemove?.classList.add("hidden");
-  });
-
-  root.addEventListener("dragover", (e) => {
-    const target = e.target;
-
-    if (
-      target instanceof Element &&
-      (target.closest("[data-drop-tag]") !== null || target.closest("[data-drop-remove]") !== null)
-    ) {
-      e.preventDefault();
-    }
-  });
-
-  root.addEventListener("drop", (e) => {
-    const target = e.target;
-
-    if (!(target instanceof Element) || dragPayload === null) {
-      return;
-    }
-
-    const payload = dragPayload;
-    dragPayload = null;
-    dropRemove?.classList.add("hidden");
-
-    if (target.closest("[data-drop-remove]") !== null) {
-      e.preventDefault();
-      updateTags(payload.refId, "", payload.sourceTag);
-
-      return;
-    }
-
-    const dropNode = target.closest("[data-drop-tag]");
-
-    if (dropNode instanceof HTMLElement) {
-      e.preventDefault();
-      updateTags(payload.refId, dropNode.dataset["dropTag"] ?? "", payload.sourceTag);
-    }
-  });
-
+  syncSearchIndicators();
   render();
 }

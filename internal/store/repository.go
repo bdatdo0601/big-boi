@@ -405,6 +405,29 @@ func (r *Repository) UpsertReference(ctx context.Context, ref model.Reference) (
 	return decodeRecord[model.Reference](rec)
 }
 
+// DeleteReference deletes one reference by ID.
+func (r *Repository) DeleteReference(ctx context.Context, id string) error {
+	return r.store.Delete(ctx, CollectionReferences, id)
+}
+
+// FindReferenceByURL scans references and returns the first entry whose normalized URL matches.
+func (r *Repository) FindReferenceByURL(ctx context.Context, rawURL string) (*model.Reference, error) {
+	target := model.NormalizeReferenceURL(rawURL)
+	if target == "" {
+		return nil, nil
+	}
+	refs, err := r.ListReferences(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	for i := range refs {
+		if model.NormalizeReferenceURL(refs[i].URL) == target {
+			return &refs[i], nil
+		}
+	}
+	return nil, nil
+}
+
 // ListEvents returns events sorted newest-first; set publicOnly=true for public feed.
 func (r *Repository) ListEvents(ctx context.Context, publicOnly bool) ([]model.Event, error) {
 	var filters map[string]string

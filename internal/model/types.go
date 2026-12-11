@@ -436,6 +436,10 @@ type Reference struct {
 	Description    string   `json:"description,omitempty"`
 	Notes          string   `json:"notes,omitempty"`
 	ImageURL       string   `json:"imageUrl,omitempty"`
+	FaviconURL     string   `json:"faviconUrl,omitempty"`
+	SiteName       string   `json:"siteName,omitempty"`
+	ContentKind    string   `json:"contentKind,omitempty"`
+	Excerpt        string   `json:"excerpt,omitempty"`
 	MediaAssetKeys []string `json:"mediaAssetKeys,omitempty"`
 	Tags           []string `json:"tags,omitempty"`
 	Category       string   `json:"category,omitempty"`
@@ -455,6 +459,9 @@ type PublicReference struct {
 	Description    string   `json:"description,omitempty"`
 	Note           string   `json:"note,omitempty"`
 	ImageURL       string   `json:"imageUrl,omitempty"`
+	FaviconURL     string   `json:"faviconUrl,omitempty"`
+	SiteName       string   `json:"siteName,omitempty"`
+	ContentKind    string   `json:"contentKind,omitempty"`
 	MediaAssetKeys []string `json:"mediaAssetKeys"`
 	Tags           []string `json:"tags"`
 	Category       string   `json:"category,omitempty"`

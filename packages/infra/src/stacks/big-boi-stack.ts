@@ -32,7 +32,6 @@ export class BigBoiPublicStack extends cdk.Stack {
     });
 
     const ingestOrigin = new origins.FunctionUrlOrigin(this.ingestAndBackup.ingestFunctionUrl);
-    this.publicSite.addIngestBehavior(ingestOrigin);
     this.publicSite.addInterestFeedBehavior(ingestOrigin);
 
     new cdk.CfnOutput(this, "PublicSiteBucketName", {
@@ -69,10 +68,6 @@ export class BigBoiPublicStack extends cdk.Stack {
 
     new cdk.CfnOutput(this, "AppSyncEventsRealtimeDns", {
       value: this.realtimeEvents.eventApi.realtimeDns,
-    });
-
-    new cdk.CfnOutput(this, "IngestQueueUrl", {
-      value: this.ingestAndBackup.ingestQueue.queueUrl,
     });
 
     new cdk.CfnOutput(this, "IngestFunctionUrl", {

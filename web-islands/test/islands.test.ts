@@ -32,7 +32,8 @@ import {
   matchesMediaFilter,
   mediaMasonryColsForWidth,
 } from "../src/media.js";
-import { buildReferenceTree } from "../src/references.js";
+import { buildReferenceTree, matchesReferenceQuery, sortReferences } from "../src/references.js";
+import { extractShareFields } from "../src/share.js";
 import { resolveCardDismissDirection } from "../src/spring.js";
 
 describe("web-islands utilities", () => {
@@ -430,5 +431,46 @@ describe("web-islands utilities", () => {
 
     const energy = stepForceSimulation(simNodes, [{ source: "a", target: "b" }]);
     expect(energy).toBeGreaterThan(0);
+  });
+
+  it("matches multi-token reference queries, #tags, and domains", () => {
+    const item = {
+      id: "r1",
+      url: "https://github.com/acme/nebula-cli",
+      title: "Acme Nebula CLI",
+      description: "Mesh networking helper written in Go",
+      siteName: "GitHub",
+      contentKind: "repo",
+      tags: ["dev.go", "dev.infra"],
+      source: "share-target",
+      visibility: "public",
+      createdAt: "2026-12-10T10:00:00Z",
+      updatedAt: "2026-12-11T10:00:00Z",
+    };
+
+    expect(matchesReferenceQuery(item, "github #dev.go", "all")).toBe(true);
+    expect(matchesReferenceQuery(item, "mesh cli", "dev")).toBe(true);
+    expect(matchesReferenceQuery(item, "mesh cli", "ai.llm")).toBe(false);
+    expect(matchesReferenceQuery(item, "#rust", "all")).toBe(false);
+
+    const sorted = sortReferences(
+      [item, { ...item, id: "r2", title: "Alpha Note", updatedAt: "2026-12-09T10:00:00Z" }],
+      "alpha",
+    );
+
+    expect(sorted[0]?.id).toBe("r1");
+  });
+
+  it("extracts URLs embedded inside Android share text payloads", () => {
+    const extracted = extractShareFields(
+      new URLSearchParams({
+        title: "Interesting post",
+        text: "Worth reading later https://example.com/posts/hello. Check section 2!",
+      }),
+    );
+
+    expect(extracted.url).toBe("https://example.com/posts/hello");
+    expect(extracted.title).toBe("Interesting post");
+    expect(extracted.text).toBe("Worth reading later Check section 2!");
   });
 });

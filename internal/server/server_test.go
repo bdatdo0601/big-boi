@@ -1356,3 +1356,122 @@ func TestAuthLoginPreservesSafeNextPath(t *testing.T) {
 		t.Fatalf("expected OIDC callback 302 to /resumes, got %d %q", recCB.Code, recCB.Header().Get("Location"))
 	}
 }
+
+func TestReferencesReworkCORSAndEnrich(t *testing.T) {
+	pageSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<html><head><title>Go Reference</title><meta name="description" content="Helpful Go guide." /><meta name="keywords" content="golang" /></head><body><p>Go reference content.</p></body></html>`))
+	}))
+	defer pageSrv.Close()
+
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+
+	h := NewHandler(Config{
+		Repo: repo,
+		Auth: auth.Config{
+			SessionSecret: "test-secret",
+			DevBypassAuth: true,
+		},
+		HTTPClient: pageSrv.Client(),
+		StudioFS: fstest.MapFS{
+			"index.html": &fstest.MapFile{Data: []byte("<html></html>")},
+		},
+	})
+
+	// 1. OPTIONS /api/references returns CORS credentials + Private Network Access headers.
+	optReq := httptest.NewRequest(http.MethodOptions, "/api/references", nil)
+	optReq.Header.Set("Origin", "https://reference.datbdo.com")
+	optRec := httptest.NewRecorder()
+	h.ServeHTTP(optRec, optReq)
+	if optRec.Code != http.StatusNoContent {
+		t.Fatalf("expected 204 on OPTIONS /api/references, got %d", optRec.Code)
+	}
+	if optRec.Header().Get("Access-Control-Allow-Credentials") != "true" {
+		t.Fatalf("expected Access-Control-Allow-Credentials=true, got %q", optRec.Header().Get("Access-Control-Allow-Credentials"))
+	}
+	if optRec.Header().Get("Access-Control-Allow-Origin") != "https://reference.datbdo.com" {
+		t.Fatalf("expected reflected origin, got %q", optRec.Header().Get("Access-Control-Allow-Origin"))
+	}
+
+	// 2. POST /api/references scrapes metadata, auto-tags, and deduplicates repeat URLs.
+	postBody1 := `{"url":"` + pageSrv.URL + `/guide?utm_source=test","source":"share-target"}`
+	postReq1 := httptest.NewRequest(http.MethodPost, "/api/references", strings.NewReader(postBody1))
+	postReq1.Header.Set("Origin", "https://datbdo.com")
+	postRec1 := httptest.NewRecorder()
+	h.ServeHTTP(postRec1, postReq1)
+	if postRec1.Code != http.StatusCreated {
+		t.Fatalf("expected 201 on first POST /api/references, got %d body=%s", postRec1.Code, postRec1.Body.String())
+	}
+	if postRec1.Header().Get("Access-Control-Allow-Credentials") != "true" {
+		t.Fatalf("expected CORS credentials on POST /api/references")
+	}
+	var res1 struct {
+		Created   bool                  `json:"created"`
+		Reference model.StudioReference `json:"reference"`
+	}
+	if err := json.Unmarshal(postRec1.Body.Bytes(), &res1); err != nil {
+		t.Fatalf("decode first POST response: %v", err)
+	}
+	if !res1.Created || res1.Reference.Title != "Go Reference" || len(res1.Reference.Tags) == 0 || res1.Reference.Tags[0] != "dev.go" {
+		t.Fatalf("unexpected scraped/auto-tagged reference: %+v", res1)
+	}
+
+	postBody2 := `{"url":"` + pageSrv.URL + `/guide","note":"Added note","visibility":"public"}`
+	postReq2 := httptest.NewRequest(http.MethodPost, "/api/references", strings.NewReader(postBody2))
+	postRec2 := httptest.NewRecorder()
+	h.ServeHTTP(postRec2, postReq2)
+	if postRec2.Code != http.StatusOK {
+		t.Fatalf("expected 200 on duplicate URL POST /api/references, got %d body=%s", postRec2.Code, postRec2.Body.String())
+	}
+	var res2 struct {
+		Created   bool                  `json:"created"`
+		Reference model.StudioReference `json:"reference"`
+	}
+	if err := json.Unmarshal(postRec2.Body.Bytes(), &res2); err != nil {
+		t.Fatalf("decode duplicate POST response: %v", err)
+	}
+	if res2.Created || res2.Reference.ID != res1.Reference.ID || res2.Reference.Visibility != "public" || res2.Reference.Note != "Added note" {
+		t.Fatalf("expected deduped merged reference, got %+v", res2)
+	}
+
+	// 3. Seed an untagged reference and run batch enrich-untagged + per-item enrich + DELETE.
+	if _, err := repo.UpsertReference(context.Background(), model.Reference{
+		ID:         "ref-untagged-1",
+		URL:        pageSrv.URL + "/another",
+		Title:      pageSrv.URL + "/another",
+		Source:     "studio",
+		ReadState:  "unread",
+		Visibility: "private",
+		CreatedAt:  "2026-12-11T10:00:00Z",
+		UpdatedAt:  "2026-12-11T10:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	batchRec := httptest.NewRecorder()
+	h.ServeHTTP(batchRec, httptest.NewRequest(http.MethodPost, "/api/references/enrich-untagged", nil))
+	if batchRec.Code != http.StatusOK || !strings.Contains(batchRec.Body.String(), `"updated":1`) {
+		t.Fatalf("unexpected enrich-untagged response: code=%d body=%s", batchRec.Code, batchRec.Body.String())
+	}
+
+	oneRec := httptest.NewRecorder()
+	h.ServeHTTP(oneRec, httptest.NewRequest(http.MethodPost, "/api/references/"+res1.Reference.ID+"/enrich", nil))
+	if oneRec.Code != http.StatusOK {
+		t.Fatalf("unexpected single enrich response: code=%d body=%s", oneRec.Code, oneRec.Body.String())
+	}
+
+	delRec := httptest.NewRecorder()
+	h.ServeHTTP(delRec, httptest.NewRequest(http.MethodDelete, "/api/references/"+res1.Reference.ID, nil))
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on DELETE /api/references/{id}, got %d body=%s", delRec.Code, delRec.Body.String())
+	}
+	gotDeleted, err := repo.GetReference(context.Background(), res1.Reference.ID)
+	if err != nil || gotDeleted != nil {
+		t.Fatalf("expected deleted reference removed, got %+v err=%v", gotDeleted, err)
+	}
+}

@@ -48,7 +48,16 @@
       },
       "references": {
         "schema": "schemas/reference.schema.json",
-        "search_fields": ["title", "url", "notes", "category", "tags"],
+        "search_fields": [
+          "title",
+          "url",
+          "description",
+          "notes",
+          "siteName",
+          "excerpt",
+          "category",
+          "tags"
+        ],
         "filter_fields": ["category", "tags", "read", "visibility"]
       },
       "events": {
@@ -104,7 +113,7 @@
         "field": "aws_access_key_id",
         "provider": "aws_iam",
         "concealed": false,
-        "description": "IAM access key ID for S3 publish, CloudFront invalidation, SQS, and AppSync"
+        "description": "IAM access key ID for S3 publish, CloudFront invalidation, and AppSync"
       },
       {
         "env": "AWS_SECRET_ACCESS_KEY",
@@ -138,12 +147,6 @@
         "concealed": false
       },
       {
-        "env": "BIGBOI_INGEST_QUEUE_URL",
-        "field": "ingest_queue_url",
-        "provider": "aws_cfn:IngestQueueUrl",
-        "concealed": false
-      },
-      {
         "env": "BIGBOI_APPSYNC_HTTP_DNS",
         "field": "appsync_http_dns",
         "provider": "aws_cfn:AppSyncEventsHttpDns",
@@ -159,11 +162,6 @@
         "env": "BIGBOI_APPSYNC_API_KEY",
         "field": "appsync_api_key",
         "provider": "aws_cfn:AppSyncEventsApiKey"
-      },
-      {
-        "env": "BIGBOI_INGEST_DEVICE_TOKENS",
-        "field": "ingest_device_tokens",
-        "provider": "aws_ssm:/big-boi/prod/ingest-device-tokens"
       },
       {
         "env": "BIGBOI_INTEREST_FEED_TOKENS",
@@ -257,6 +255,13 @@
         "required": false,
         "concealed": true,
         "description": "Optional X API OAuth 2.0 Client Secret (for Confidential Web Apps)"
+      },
+      {
+        "env": "BIGBOI_OPENROUTER_API_KEY",
+        "field": "openrouter_api_key",
+        "required": false,
+        "concealed": true,
+        "description": "Optional OpenRouter API key for Jev (typesafe/jev-1.14) reference auto-tagging and summary fallback"
       }
     ]
   },

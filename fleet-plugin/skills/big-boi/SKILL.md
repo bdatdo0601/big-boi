@@ -21,8 +21,10 @@ Use `mcp__big-boi__bigboi_*` tools when Dat asks to save reading material, searc
 - **Proofreading or editing the active view (`EmbedContext`)**:
   1. Read `plugin`, `view`, `entity_id`, and `title` from the active `EmbedContext` line.
   2. Fetch the full item via `mcp__big-boi__bigboi_get_post({ idOrSlug })` or `mcp__big-boi__bigboi_get_portfolio()` and return targeted edits or call `mcp__big-boi__bigboi_upsert_post` with `published: false`.
-- **"Record this so I can read later"**:
-  Call `mcp__big-boi__bigboi_save_reference({ url, title, notes, tags, visibility: "private" })` and reply with the saved title, tags, and Studio link.
+- **"Record this so I can read later" / Discord `#references` capture**:
+  Call `mcp__big-boi__bigboi_save_reference({ url, title, notes, tags, visibility, source })` (`visibility: "private"` by default unless `#public` or explicit public request is present; omit `tags` to let Big Boi scrape metadata and auto-tag via deterministic rules + Jev; pass `source: "discord"` when triggered from `#references`), then reply concisely with the saved title, assigned tags, and Studio link.
+- **"Auto-tag or backfill untagged references"**:
+  Call `mcp__big-boi__bigboi_enrich_references({ untaggedOnly: true })` (or `{ id }`) to re-scrape metadata and apply deterministic + Jev auto-tagging.
 - **"Draft a blog post idea around X"**:
   1. Call `mcp__big-boi__bigboi_search({ query: "<topic>" })` to pull related references and Obsidian context.
   2. Call `mcp__big-boi__bigboi_upsert_post({ title, kind: "article", summary, tags, body, published: false })`.

@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { queryAllHtml, queryHtml } from "./dom.js";
+import { flushPendingShares } from "./share.js";
 
 const MeshPingSchema = z.object({
   ok: z.boolean(),
@@ -153,6 +154,7 @@ export function initMeshBanner(): void {
 
     drawer.dataset["studioUrl"] = studioUrl;
     drawer.dataset["fleetUrl"] = fleetUrl;
+    void flushPendingShares(studioUrl);
   };
 
   if (cachedProbe !== null) {

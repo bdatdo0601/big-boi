@@ -73,6 +73,9 @@ type StudioReference struct {
 	Description    string   `json:"description,omitempty"`
 	Note           string   `json:"note,omitempty"`
 	ImageURL       string   `json:"imageUrl,omitempty"`
+	FaviconURL     string   `json:"faviconUrl,omitempty"`
+	SiteName       string   `json:"siteName,omitempty"`
+	ContentKind    string   `json:"contentKind,omitempty"`
 	MediaAssetKeys []string `json:"mediaAssetKeys"`
 	Tags           []string `json:"tags"`
 	Category       string   `json:"category,omitempty"`
@@ -92,6 +95,9 @@ func (r Reference) ToStudioReference() StudioReference {
 		Description:    r.Description,
 		Note:           r.Notes,
 		ImageURL:       r.ImageURL,
+		FaviconURL:     r.FaviconURL,
+		SiteName:       r.SiteName,
+		ContentKind:    r.ContentKind,
 		MediaAssetKeys: nonNilStrings(r.MediaAssetKeys),
 		Tags:           nonNilStrings(r.Tags),
 		Category:       r.Category,

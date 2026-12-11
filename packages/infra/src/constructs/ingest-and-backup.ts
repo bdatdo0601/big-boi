@@ -8,7 +8,6 @@ import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as nodejs from "aws-cdk-lib/aws-lambda-nodejs";
 import * as logs from "aws-cdk-lib/aws-logs";
 import * as s3 from "aws-cdk-lib/aws-s3";
-import * as sqs from "aws-cdk-lib/aws-sqs";
 import * as ssm from "aws-cdk-lib/aws-ssm";
 import { Construct } from "constructs";
 
@@ -26,9 +25,6 @@ export interface IngestAndBackupConstructProps {
 
 export class IngestAndBackupConstruct extends Construct {
   public readonly backupBucket: s3.Bucket;
-  public readonly ingestDeadLetterQueue: sqs.Queue;
-  public readonly ingestQueue: sqs.Queue;
-  public readonly deviceTokensParameter: ssm.StringParameter;
   public readonly interestFeedTokensParameter: ssm.StringParameter;
   public readonly ingestFunction: nodejs.NodejsFunction;
   public readonly ingestFunctionUrl: lambda.FunctionUrl;
@@ -49,42 +45,11 @@ export class IngestAndBackupConstruct extends Construct {
       autoDeleteObjects: config.stage !== "prod",
       lifecycleRules: [
         {
-          id: "expire-ingest-staging-media",
-          prefix: "ingest-tmp/",
-          expiration: cdk.Duration.days(7),
-          enabled: true,
-        },
-        {
           id: "expire-old-backup-versions",
           noncurrentVersionExpiration: cdk.Duration.days(30),
           enabled: true,
         },
       ],
-    });
-
-    this.ingestDeadLetterQueue = new sqs.Queue(this, "IngestDeadLetterQueue", {
-      queueName: `big-ingest-dlq-${config.stage}`,
-      retentionPeriod: cdk.Duration.days(14),
-      encryption: sqs.QueueEncryption.SQS_MANAGED,
-    });
-
-    this.ingestQueue = new sqs.Queue(this, "IngestQueue", {
-      queueName: `big-ingest-queue-${config.stage}`,
-      retentionPeriod: cdk.Duration.days(14),
-      receiveMessageWaitTime: cdk.Duration.seconds(20),
-      visibilityTimeout: cdk.Duration.seconds(60),
-      encryption: sqs.QueueEncryption.SQS_MANAGED,
-      deadLetterQueue: {
-        queue: this.ingestDeadLetterQueue,
-        maxReceiveCount: 5,
-      },
-    });
-
-    this.deviceTokensParameter = new ssm.StringParameter(this, "DeviceTokensParameter", {
-      parameterName: `/big-boi/${config.stage}/ingest-device-tokens`,
-      stringValue: "UNCONFIGURED",
-      description: "Comma-separated revocable Bearer tokens for off-VPN mobile share-target",
-      tier: ssm.ParameterTier.STANDARD,
     });
 
     this.interestFeedTokensParameter = new ssm.StringParameter(
@@ -114,9 +79,7 @@ export class IngestAndBackupConstruct extends Construct {
       timeout: cdk.Duration.seconds(15),
       logGroup: ingestLogGroup,
       environment: {
-        INGEST_QUEUE_URL: this.ingestQueue.queueUrl,
         BACKUP_BUCKET_NAME: this.backupBucket.bucketName,
-        DEVICE_TOKENS_PARAM_NAME: this.deviceTokensParameter.parameterName,
         INTEREST_FEED_TOKENS_PARAM_NAME: this.interestFeedTokensParameter.parameterName,
       },
       bundling: {
@@ -127,10 +90,7 @@ export class IngestAndBackupConstruct extends Construct {
       },
     });
 
-    this.ingestQueue.grantSendMessages(this.ingestFunction);
-    this.backupBucket.grantPut(this.ingestFunction, "ingest-tmp/*");
     this.backupBucket.grantRead(this.ingestFunction, "private-feeds/*");
-    this.deviceTokensParameter.grantRead(this.ingestFunction);
     this.interestFeedTokensParameter.grantRead(this.ingestFunction);
 
     this.ingestFunctionUrl = this.ingestFunction.addFunctionUrl({
@@ -165,16 +125,6 @@ export class IngestAndBackupConstruct extends Construct {
           sid: "PublishAppSyncPublicEvents",
           actions: ["appsync:EventPublish"],
           resources: [props.eventApi.apiArn, `${props.eventApi.apiArn}/*`],
-        }),
-        new iam.PolicyStatement({
-          sid: "ConsumeIngestQueue",
-          actions: [
-            "sqs:ReceiveMessage",
-            "sqs:DeleteMessage",
-            "sqs:ChangeMessageVisibility",
-            "sqs:GetQueueAttributes",
-          ],
-          resources: [this.ingestQueue.queueArn],
         }),
         new iam.PolicyStatement({
           sid: "ManagePrivateBackupBucket",

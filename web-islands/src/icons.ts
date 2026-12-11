@@ -1,6 +1,14 @@
 import { escapeHtml } from "./dom.js";
 
-export type UIIconName = "copy" | "check" | "grip" | "external-link" | "tree" | "list" | "search";
+export type UIIconName =
+  | "copy"
+  | "check"
+  | "grip"
+  | "external-link"
+  | "tree"
+  | "list"
+  | "search"
+  | "bookmark";
 
 type EventIconKind =
   | "git-merge"
@@ -161,6 +169,10 @@ export function uiIconSvg(name: UIIconName, cls = "h-3.5 w-3.5"): string {
 
     case "search": {
       return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="${c}" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>`;
+    }
+
+    case "bookmark": {
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="${c}" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"></path></svg>`;
     }
   }
 }

@@ -108,6 +108,7 @@ type Config struct {
 	HEICConverter       media.HEICConverter
 	PosterFetcher       content.PosterFetcher
 	SocialMediaEnricher *ingest.SocialMediaEnricher
+	ReferenceEnricher   ingest.ReferenceEnricher
 	SyncMutex           *sync.Mutex
 	FleetUIURL         string
 	BlueskyHandle      string
@@ -210,18 +211,19 @@ func NewHandler(cfg Config) http.Handler {
 	fleetEmitter := NewFilteringFleetEventEmitter(cfg.FleetEmitter, emitStore)
 
 	mcpHandler := mcp.Handler(mcp.Deps{
-		Repo:             cfg.Repo,
-		VaultManager:     cfg.VaultManager,
-		ObsidianVaultDir: cfg.ObsidianVaultDir,
-		ObsidianPostsDir: draftsDir,
-		MediaDir:         cfg.MediaDir,
-		MediaStore:       mediaStore,
-		PublishConfig:    cfg.PublishConfig,
-		AutoPublisher:    cfg.AutoPublisher,
-		FleetEmitter:     fleetEmitter,
-		TypstRunner:      cfg.TypstRunner,
-		HTTPClient:       cfg.HTTPClient,
-		OnStudioEvent:    broker.Publish,
+		Repo:              cfg.Repo,
+		VaultManager:      cfg.VaultManager,
+		ObsidianVaultDir:  cfg.ObsidianVaultDir,
+		ObsidianPostsDir:  draftsDir,
+		MediaDir:          cfg.MediaDir,
+		MediaStore:        mediaStore,
+		PublishConfig:     cfg.PublishConfig,
+		AutoPublisher:     cfg.AutoPublisher,
+		FleetEmitter:      fleetEmitter,
+		TypstRunner:       cfg.TypstRunner,
+		ReferenceEnricher: cfg.ReferenceEnricher,
+		HTTPClient:        cfg.HTTPClient,
+		OnStudioEvent:     broker.Publish,
 	})
 
 	scheduleInterestSync := func() {
@@ -2077,6 +2079,17 @@ func NewHandler(cfg Config) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"docs": docs, "graph": graph})
 	}))
 
+	refDeps := ingest.ReferenceServiceDeps{
+		Repo:       cfg.Repo,
+		Enricher:   cfg.ReferenceEnricher,
+		HTTPClient: cfg.HTTPClient,
+	}
+
+	mux.HandleFunc("OPTIONS /api/references", func(w http.ResponseWriter, r *http.Request) {
+		applyMeshCORS(w, r.Header.Get("Origin"))
+		w.WriteHeader(http.StatusNoContent)
+	})
+
 	mux.HandleFunc("GET /api/references", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		refs, err := cfg.Repo.ListReferences(r.Context(), "")
 		if err != nil {
@@ -2090,68 +2103,51 @@ func NewHandler(cfg Config) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"references": out})
 	}))
 
-	mux.HandleFunc("POST /api/references", requireAuth(func(w http.ResponseWriter, r *http.Request) {
-		var in struct {
-			URL        string   `json:"url"`
-			Title      string   `json:"title"`
-			Note       string   `json:"note"`
-			Tags       []string `json:"tags"`
-			Category   string   `json:"category"`
-			Visibility string   `json:"visibility"`
-		}
-		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
-			return
-		}
-		nowISO := time.Now().UTC().Format(time.RFC3339)
-		var meta ingest.URLMetadata
-		if in.URL != "" {
-			meta = ingest.ResolveURLMetadata(r.Context(), in.URL, cfg.HTTPClient)
-		}
-		title := in.Title
-		if title == "" {
-			title = meta.Title
-		}
-		if title == "" {
-			title = in.URL
-		}
-		if title == "" {
-			title = "Saved Note"
-		}
-		vis := "private"
-		if in.Visibility == "public" {
-			vis = "public"
-		}
-		saved, err := cfg.Repo.UpsertReference(r.Context(), model.Reference{
-			ID:          "ref-" + randHex(6),
-			URL:         in.URL,
-			Title:       title,
-			Description: meta.Description,
-			Notes:       in.Note,
-			ImageURL:    meta.ImageURL,
-			Tags:        in.Tags,
-			Category:    in.Category,
-			Source:      "studio",
-			ReadState:   "unread",
-			Visibility:  vis,
-			CreatedAt:   nowISO,
-			UpdatedAt:   nowISO,
-		})
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
-		dto := saved.ToStudioReference()
-		b, _ := json.Marshal(dto)
-		broker.Publish("reference.saved", string(b))
-		scheduleInterestSync()
-		emitReferenceEvent(r.Context(), fleetEmitter, saved, "bigboi.reference.saved")
-		if saved.Visibility == "public" {
-			emitReferenceEvent(r.Context(), fleetEmitter, saved, "bigboi.reference.published")
-			schedulePublish("reference.published")
-		}
-		writeJSON(w, http.StatusCreated, map[string]any{"reference": dto})
-	}))
+	mux.HandleFunc("POST /api/references", func(w http.ResponseWriter, r *http.Request) {
+		applyMeshCORS(w, r.Header.Get("Origin"))
+		requireAuth(func(w http.ResponseWriter, r *http.Request) {
+			var in struct {
+				URL        string   `json:"url"`
+				Title      string   `json:"title"`
+				Note       string   `json:"note"`
+				Tags       []string `json:"tags"`
+				Category   string   `json:"category"`
+				Visibility string   `json:"visibility"`
+				Source     string   `json:"source"`
+			}
+			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+				return
+			}
+			saved, created, err := ingest.SaveAndEnrichReference(r.Context(), refDeps, ingest.SaveReferenceInput{
+				URL:        in.URL,
+				Title:      in.Title,
+				Note:       in.Note,
+				Tags:       in.Tags,
+				Category:   in.Category,
+				Visibility: in.Visibility,
+				Source:     cmp.Or(strings.TrimSpace(in.Source), "studio"),
+			})
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
+			dto := saved.ToStudioReference()
+			b, _ := json.Marshal(dto)
+			broker.Publish("reference.saved", string(b))
+			scheduleInterestSync()
+			emitReferenceEvent(r.Context(), fleetEmitter, saved, "bigboi.reference.saved")
+			if saved.Visibility == "public" {
+				emitReferenceEvent(r.Context(), fleetEmitter, saved, "bigboi.reference.published")
+				schedulePublish("reference.published")
+			}
+			status := http.StatusOK
+			if created {
+				status = http.StatusCreated
+			}
+			writeJSON(w, status, map[string]any{"reference": dto, "created": created})
+		})(w, r)
+	})
 
 	mux.HandleFunc("PATCH /api/references/{id}", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		existing, err := cfg.Repo.GetReference(r.Context(), r.PathValue("id"))
@@ -2207,6 +2203,74 @@ func NewHandler(cfg Config) http.Handler {
 			schedulePublish("reference.updated")
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"reference": dto})
+	}))
+
+	mux.HandleFunc("DELETE /api/references/{id}", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		existing, err := cfg.Repo.GetReference(r.Context(), id)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if existing == nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "Reference not found"})
+			return
+		}
+		if err := cfg.Repo.DeleteReference(r.Context(), id); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		b, _ := json.Marshal(map[string]string{"id": id})
+		broker.Publish("reference.deleted", string(b))
+		scheduleInterestSync()
+		if existing.Visibility == "public" {
+			schedulePublish("reference.deleted")
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
+	}))
+
+	mux.HandleFunc("POST /api/references/{id}/enrich", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		existing, err := cfg.Repo.GetReference(r.Context(), id)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if existing == nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "Reference not found"})
+			return
+		}
+		saved, updated, err := ingest.EnrichExistingReference(r.Context(), refDeps, *existing, nil)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		dto := saved.ToStudioReference()
+		if updated {
+			b, _ := json.Marshal(dto)
+			broker.Publish("reference.saved", string(b))
+			scheduleInterestSync()
+			if saved.Visibility == "public" {
+				schedulePublish("reference.updated")
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"reference": dto, "updated": updated})
+	}))
+
+	mux.HandleFunc("POST /api/references/enrich-untagged", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		res, err := ingest.EnrichUntaggedReferences(r.Context(), refDeps, 50)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if res.Updated > 0 {
+			broker.Publish("reference.enriched", fmt.Sprintf(`{"updated":%d}`, res.Updated))
+			scheduleInterestSync()
+			if res.PublicChanged {
+				schedulePublish("reference.enriched")
+			}
+		}
+		writeJSON(w, http.StatusOK, res)
 	}))
 
 	mux.HandleFunc("GET /api/events/public-preview", requireAuth(func(w http.ResponseWriter, r *http.Request) {
@@ -2851,7 +2915,8 @@ func applyMeshCORS(w http.ResponseWriter, origin string) {
 		allowed = origin
 	}
 	w.Header().Set("Access-Control-Allow-Origin", allowed)
-	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+	w.Header().Set("Access-Control-Allow-Credentials", "true")
+	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
 	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 	w.Header().Set("Access-Control-Allow-Private-Network", "true")
 	w.Header().Set("Vary", "Origin")

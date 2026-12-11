@@ -406,6 +406,14 @@ func runServe(args []string) error {
 		HostPace: time.Second,
 	}
 
+	referenceEnricher := ingest.NewReferenceEnricher(ingest.EnrichConfig{
+		OpenRouterAPIKey:  os.Getenv("BIGBOI_OPENROUTER_API_KEY"),
+		OpenRouterBaseURL: os.Getenv("BIGBOI_OPENROUTER_BASE_URL"),
+		JevModel:          os.Getenv("BIGBOI_JEV_MODEL"),
+		FallbackModel:     os.Getenv("BIGBOI_ENRICH_LLM_MODEL"),
+		ZDR:               true,
+	})
+
 	devBypass := *local || os.Getenv("BIGBOI_DEV_BYPASS_AUTH") == "true"
 	handler := server.NewHandler(server.Config{
 		Repo: repo,
@@ -429,6 +437,7 @@ func runServe(args []string) error {
 		HEICConverter:       heicConverter,
 		PosterFetcher:       posterFetcher,
 		SocialMediaEnricher: socialMediaEnricher,
+		ReferenceEnricher:   referenceEnricher,
 		SyncMutex:           obsidianSyncMu,
 		SSEBroker:          sseBroker,
 		FleetUIURL:         envOrDefault("FLEET_UI_URL", "https://fleet.datbdo.com"),
@@ -457,13 +466,6 @@ func runServe(args []string) error {
 		FleetEventsFetcher: fleetEventsFetcher,
 		PublicSiteOrigin:   publicSiteOrigin,
 	})
-
-	// Optional SQS ingest worker in production mode.
-	if !*local && os.Getenv("BIGBOI_DISABLE_SQS_WORKER") != "true" {
-		if queueURL := os.Getenv("BIGBOI_INGEST_QUEUE_URL"); queueURL != "" {
-			startSQSWorker(ctx, repo, mediaDir, awsRegion, queueURL, backupBucket, heicConverter, fleetEmitter, autoPub.Schedule)
-		}
-	}
 
 	var wg sync.WaitGroup
 	errCh := make(chan error, 2)
@@ -606,54 +608,6 @@ func localStaticPreviewHandler(outDir string) http.Handler {
 		}
 		http.NotFound(w, r)
 	})
-}
-
-func startSQSWorker(
-	ctx context.Context,
-	repo *store.Repository,
-	mediaDir, region, queueURL, backupBucket string,
-	heicConverter media.HEICConverter,
-	emitter publish.FleetEventEmitter,
-	onPublicChange func(reason string),
-) {
-	sqsClient, err := ingest.NewAWSSQSClient(ctx, region)
-	if err != nil {
-		log.Printf("sqs worker init warning: %v", err)
-		return
-	}
-	s3Down, err := ingest.NewAWSS3Downloader(ctx, region)
-	if err != nil {
-		log.Printf("s3 downloader init warning: %v", err)
-		return
-	}
-	go func() {
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			default:
-			}
-			res, pErr := ingest.ProcessBatch(ctx, ingest.WorkerDeps{
-				SQS:            sqsClient,
-				Downloader:     s3Down,
-				Repo:           repo,
-				MediaDir:       mediaDir,
-				BackupBucket:   backupBucket,
-				QueueURL:       queueURL,
-				HEICConverter:  heicConverter,
-				FleetEmitter:   emitter,
-				OnPublicChange: onPublicChange,
-			})
-			if pErr != nil && ctx.Err() == nil {
-				log.Printf("sqs poll error: %v", pErr)
-				time.Sleep(5 * time.Second)
-				continue
-			}
-			if res.Processed > 0 || res.Failed > 0 {
-				log.Printf("sqs batch processed=%d failed=%d", res.Processed, res.Failed)
-			}
-		}
-	}()
 }
 
 func runBuild(args []string) error {
