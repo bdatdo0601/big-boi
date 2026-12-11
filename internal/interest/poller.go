@@ -57,11 +57,10 @@ func ValidateFeedURL(raw string, allowPrivateHosts bool) error {
 	return nil
 }
 
-// Poller fetches external RSS/Atom/JSON feeds and Reddit OAuth subreddit streams.
+// Poller fetches external RSS/Atom/JSON feeds with conditional HTTP GET headers.
 type Poller struct {
 	Repo              *store.Repository
 	HTTPClient        *http.Client
-	RedditClient      *RedditClient
 	HostPace          time.Duration
 	AllowPrivateHosts bool
 	Now               func() time.Time
@@ -116,10 +115,6 @@ func (p *Poller) PollSource(ctx context.Context, src model.FeedSource) (PollSour
 			_, _ = p.Repo.UpsertFeedSource(ctx, src)
 		}
 		return res, err
-	}
-
-	if strings.EqualFold(strings.TrimSpace(src.Kind), "reddit") {
-		return p.pollRedditSource(ctx, src)
 	}
 
 	if err := ValidateFeedURL(src.URL, p.AllowPrivateHosts); err != nil {
@@ -254,7 +249,7 @@ func (p *Poller) PollSource(ctx context.Context, src model.FeedSource) (PollSour
 	return res, nil
 }
 
-// PollAll polls enabled FeedSources, serializing same-host RSS requests and Reddit OAuth polls.
+// PollAll polls enabled FeedSources, serializing same-host RSS requests.
 func (p *Poller) PollAll(ctx context.Context) (PollBatchResult, error) {
 	if p == nil || p.Repo == nil {
 		return PollBatchResult{}, nil
@@ -343,184 +338,18 @@ func (p *Poller) PollAll(ctx context.Context) (PollBatchResult, error) {
 }
 
 func sourceHostGroupKey(src model.FeedSource) string {
-	if strings.EqualFold(strings.TrimSpace(src.Kind), "reddit") {
-		return "reddit-oauth"
-	}
 	if u, err := url.Parse(strings.TrimSpace(src.URL)); err == nil && u.Hostname() != "" {
 		return "host:" + strings.ToLower(u.Hostname())
 	}
 	return "source:" + src.ID
 }
 
-func (p *Poller) pollRedditSource(ctx context.Context, src model.FeedSource) (PollSourceResult, error) {
-	res := PollSourceResult{
-		SourceID: src.ID,
-		Name:     src.Name,
+func formatRateLimitHint(h http.Header) string {
+	if ra := strings.TrimSpace(h.Get("Retry-After")); ra != "" {
+		return fmt.Sprintf(" (retry after %ss)", ra)
 	}
-	now := p.now()
-	nowISO := now.Format(time.RFC3339)
-
-	persistErr := func(err error) (PollSourceResult, error) {
-		msg := err.Error()
-		res.Error = msg
-		src.LastFetchedAt = nowISO
-		src.LastError = msg
-		if p.Repo != nil {
-			_, _ = p.Repo.UpsertFeedSource(ctx, src)
-		}
-		return res, err
+	if reset := strings.TrimSpace(h.Get("X-Ratelimit-Reset")); reset != "" {
+		return fmt.Sprintf(" (reset in %ss)", reset)
 	}
-
-	if p.RedditClient == nil || !p.RedditClient.Configured() {
-		return persistErr(errors.New("reddit OAuth is not configured (set BIGBOI_REDDIT_CLIENT_ID and BIGBOI_REDDIT_CLIENT_SECRET)"))
-	}
-
-	subs, err := NormalizeSubreddits(src.Subreddits)
-	if err != nil {
-		return persistErr(err)
-	}
-	sortMode := NormalizeRedditSort(src.RedditSort)
-	timeframe := NormalizeRedditTimeframe(src.RedditTimeframe)
-	limit := src.RedditLimit
-	if limit < 1 {
-		limit = 5
-	} else if limit > 50 {
-		limit = 50
-	}
-
-	var existingByID map[string]model.FeedItem
-	if p.Repo != nil {
-		existingItems, lErr := p.Repo.ListFeedItems(ctx, src.ID)
-		if lErr != nil {
-			return persistErr(lErr)
-		}
-		existingByID = make(map[string]model.FeedItem, len(existingItems))
-		for _, ex := range existingItems {
-			existingByID[ex.ID] = ex
-		}
-	}
-
-	pace := p.RedditClient.RequestPace()
-	var subErrors []string
-	var collected []RedditPost
-	seenIDs := make(map[string]bool)
-
-	for i, sub := range subs {
-		if i > 0 && pace > 0 {
-			timer := time.NewTimer(pace)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return persistErr(ctx.Err())
-			case <-timer.C:
-			}
-		}
-		posts, fErr := p.RedditClient.FetchSubreddit(ctx, sub, sortMode, timeframe, limit)
-		if fErr != nil {
-			subErrors = append(subErrors, fErr.Error())
-			continue
-		}
-		for _, post := range posts {
-			if seenIDs[post.ID] {
-				continue
-			}
-			seenIDs[post.ID] = true
-			collected = append(collected, post)
-		}
-	}
-
-	if len(collected) == 0 && len(subErrors) > 0 {
-		return persistErr(errors.New(strings.Join(subErrors, "; ")))
-	}
-
-	upserted := 0
-	if p.Repo != nil {
-		for _, post := range collected {
-			itemID := DeterministicItemID(src.ID, "reddit:"+post.ID)
-			subName := strings.TrimSpace(post.Subreddit)
-			if subName == "" {
-				subName = "reddit"
-			}
-			itemURL := CanonicalizeURL(post.URL)
-			if itemURL == "" || strings.HasPrefix(itemURL, "/") {
-				if post.Permalink != "" {
-					itemURL = CanonicalizeURL("https://www.reddit.com" + post.Permalink)
-				}
-			}
-
-			stats := fmt.Sprintf("▲ %d · %d comments", post.Score, post.NumComments)
-			bodySnippet := SanitizeSummary(post.Selftext, 340)
-			summary := stats
-			if bodySnippet != "" {
-				summary = stats + " — " + bodySnippet
-			}
-			summary = SanitizeSummary(summary, 400)
-
-			author := ""
-			if post.Author != "" && post.Author != "[deleted]" && post.Author != "[removed]" {
-				author = "u/" + post.Author
-			}
-
-			pubTime := now
-			if post.CreatedUTC > 0 {
-				pubTime = time.Unix(int64(post.CreatedUTC), 0).UTC()
-			}
-
-			rawTags := append([]string{}, src.Tags...)
-			rawTags = append(rawTags, subName)
-			if post.LinkFlairText != "" {
-				rawTags = append(rawTags, post.LinkFlairText)
-			}
-
-			item := model.FeedItem{
-				ID:          itemID,
-				SourceID:    src.ID,
-				SourceName:  "r/" + subName,
-				GUID:        "reddit:" + post.ID,
-				Title:       SanitizeSummary(post.Title, 240),
-				URL:         itemURL,
-				Summary:     summary,
-				Author:      author,
-				Tags:        cleanTags(rawTags),
-				PublishedAt: pubTime.Format(time.RFC3339),
-				FetchedAt:   nowISO,
-			}
-			if prev, ok := existingByID[itemID]; ok {
-				item.Muted = prev.Muted
-				item.Read = prev.Read
-			}
-			if _, upErr := p.Repo.UpsertFeedItem(ctx, item); upErr != nil {
-				return persistErr(upErr)
-			}
-			upserted++
-		}
-
-		keepLimit := max(maxItemsPerSource, len(subs)*limit*3)
-		allItems, aErr := p.Repo.ListFeedItems(ctx, src.ID)
-		if aErr == nil && len(allItems) > keepLimit {
-			for _, stale := range allItems[keepLimit:] {
-				if delErr := p.Repo.DeleteFeedItem(ctx, stale.ID); delErr == nil {
-					res.Pruned++
-				}
-			}
-		}
-	} else {
-		upserted = len(collected)
-	}
-
-	src.LastFetchedAt = nowISO
-	src.LastItemCount = len(collected)
-	if len(subErrors) > 0 {
-		src.LastError = strings.Join(subErrors, "; ")
-		res.Error = src.LastError
-	} else {
-		src.LastError = ""
-	}
-	if p.Repo != nil {
-		if _, upErr := p.Repo.UpsertFeedSource(ctx, src); upErr != nil {
-			return res, upErr
-		}
-	}
-	res.Upserted = upserted
-	return res, nil
+	return ""
 }

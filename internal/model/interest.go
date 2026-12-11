@@ -33,23 +33,18 @@ func DefaultInterestConfig(nowISO string) InterestConfig {
 
 // FeedSource is stored in the "feed_sources" collection.
 type FeedSource struct {
-	ID              string   `json:"id"`
-	Name            string   `json:"name"`
-	URL             string   `json:"url"`
-	Enabled         bool     `json:"enabled"`
-	Kind            string   `json:"kind,omitempty"`
-	Subreddits      []string `json:"subreddits,omitempty"`
-	RedditSort      string   `json:"redditSort,omitempty"`
-	RedditTimeframe string   `json:"redditTimeframe,omitempty"`
-	RedditLimit     int      `json:"redditLimit,omitempty"`
-	Tags            []string `json:"tags,omitempty"`
-	ETag            string   `json:"etag,omitempty"`
-	LastModified    string   `json:"lastModified,omitempty"`
-	LastFetchedAt   string   `json:"lastFetchedAt,omitempty"`
-	LastItemCount   int      `json:"lastItemCount,omitempty"`
-	LastError       string   `json:"lastError,omitempty"`
-	CreatedAt       string   `json:"createdAt"`
-	UpdatedAt       string   `json:"updatedAt"`
+	ID            string   `json:"id"`
+	Name          string   `json:"name"`
+	URL           string   `json:"url"`
+	Enabled       bool     `json:"enabled"`
+	Tags          []string `json:"tags,omitempty"`
+	ETag          string   `json:"etag,omitempty"`
+	LastModified  string   `json:"lastModified,omitempty"`
+	LastFetchedAt string   `json:"lastFetchedAt,omitempty"`
+	LastItemCount int      `json:"lastItemCount,omitempty"`
+	LastError     string   `json:"lastError,omitempty"`
+	CreatedAt     string   `json:"createdAt"`
+	UpdatedAt     string   `json:"updatedAt"`
 }
 
 // FeedItem is stored in the "feed_items" collection.

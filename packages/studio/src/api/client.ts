@@ -1006,12 +1006,7 @@ export async function updateInterestConfig(config: InterestConfig): Promise<Inte
 
 export interface CreateFeedSourceInput {
   readonly name: string;
-  readonly url?: string;
-  readonly kind?: "rss" | "reddit";
-  readonly subreddits?: readonly string[];
-  readonly redditSort?: "hot" | "top" | "new" | "rising";
-  readonly redditTimeframe?: "hour" | "day" | "week" | "month" | "year" | "all";
-  readonly redditLimit?: number;
+  readonly url: string;
   readonly tags: readonly string[];
 }
 
@@ -1027,10 +1022,6 @@ export interface PatchFeedSourceInput {
   readonly name?: string;
   readonly url?: string;
   readonly enabled?: boolean;
-  readonly subreddits?: readonly string[];
-  readonly redditSort?: "hot" | "top" | "new" | "rising";
-  readonly redditTimeframe?: "hour" | "day" | "week" | "month" | "year" | "all";
-  readonly redditLimit?: number;
   readonly tags?: readonly string[];
 }
 

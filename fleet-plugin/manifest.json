@@ -257,34 +257,6 @@
         "required": false,
         "concealed": true,
         "description": "Optional X API OAuth 2.0 Client Secret (for Confidential Web Apps)"
-      },
-      {
-        "env": "BIGBOI_REDDIT_CLIENT_ID",
-        "field": "reddit_client_id",
-        "required": false,
-        "concealed": false,
-        "description": "Optional Reddit OAuth2 app client ID for subreddit polling"
-      },
-      {
-        "env": "BIGBOI_REDDIT_CLIENT_SECRET",
-        "field": "reddit_client_secret",
-        "required": false,
-        "concealed": true,
-        "description": "Optional Reddit OAuth2 app client secret for subreddit polling"
-      },
-      {
-        "env": "BIGBOI_REDDIT_USERNAME",
-        "field": "reddit_username",
-        "required": false,
-        "concealed": false,
-        "description": "Reddit username for OAuth User-Agent (by /u/<username>)"
-      },
-      {
-        "env": "BIGBOI_REDDIT_REFRESH_TOKEN",
-        "field": "reddit_refresh_token",
-        "required": false,
-        "concealed": true,
-        "description": "Optional Reddit OAuth2 refresh token; defaults to client_credentials when omitted"
       }
     ]
   },
