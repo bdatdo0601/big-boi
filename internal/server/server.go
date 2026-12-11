@@ -2704,10 +2704,29 @@ func NewHandler(cfg Config) http.Handler {
 	return mux
 }
 
+func sanitizeStudioNextPath(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || !strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "//") || strings.ContainsAny(trimmed, "\r\n\\") {
+		return "/"
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Scheme != "" || parsed.Host != "" {
+		return "/"
+	}
+	cleanPath := path.Clean(parsed.Path)
+	for _, reserved := range []string{"/auth", "/api", "/internal", "/mcp", "/healthz"} {
+		if cleanPath == reserved || strings.HasPrefix(cleanPath, reserved+"/") {
+			return "/"
+		}
+	}
+	return parsed.RequestURI()
+}
+
 func handleLogin(cfg Config) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		nextPath := sanitizeStudioNextPath(r.URL.Query().Get("next"))
 		if cfg.Auth.DevBypassAuth {
-			http.Redirect(w, r, "/", http.StatusFound)
+			http.Redirect(w, r, nextPath, http.StatusFound)
 			return
 		}
 		state, err := auth.RandomState()
@@ -2720,7 +2739,7 @@ func handleLogin(cfg Config) http.HandlerFunc {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		pkceJSON, _ := json.Marshal(map[string]string{"state": state, "verifier": pkce.Verifier})
+		pkceJSON, _ := json.Marshal(map[string]string{"state": state, "verifier": pkce.Verifier, "next": nextPath})
 		http.SetCookie(w, &http.Cookie{
 			Name:     auth.PKCECookieName,
 			Value:    url.QueryEscape(string(pkceJSON)),
@@ -2751,6 +2770,7 @@ func handleCallback(cfg Config, verifier auth.TokenVerifier) http.HandlerFunc {
 		var pkceData struct {
 			State    string `json:"state"`
 			Verifier string `json:"verifier"`
+			Next     string `json:"next"`
 		}
 		if err := json.Unmarshal([]byte(unescaped), &pkceData); err != nil || pkceData.State != state {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid OIDC state"})
@@ -2790,7 +2810,7 @@ func handleCallback(cfg Config, verifier auth.TokenVerifier) http.HandlerFunc {
 			SameSite: http.SameSiteLaxMode,
 			MaxAge:   86400 * 7,
 		})
-		http.Redirect(w, r, "/", http.StatusFound)
+		http.Redirect(w, r, sanitizeStudioNextPath(pkceData.Next), http.StatusFound)
 	}
 }
 
@@ -3878,14 +3898,14 @@ func registerFleetEventStreamAndBlueskyRoutes(
 		})
 		if oauthErr := strings.TrimSpace(r.URL.Query().Get("error")); oauthErr != "" {
 			desc := strings.TrimSpace(r.URL.Query().Get("error_description"))
-			http.Redirect(w, r, "/?x_oauth_error="+url.QueryEscape(cmp.Or(desc, oauthErr)), http.StatusFound)
+			http.Redirect(w, r, "/events?x_oauth_error="+url.QueryEscape(cmp.Or(desc, oauthErr)), http.StatusFound)
 			return
 		}
 		code := strings.TrimSpace(r.URL.Query().Get("code"))
 		state := strings.TrimSpace(r.URL.Query().Get("state"))
 		pkceCookie, err := r.Cookie(xOAuthPKCECookieName)
 		if code == "" || state == "" || err != nil {
-			http.Redirect(w, r, "/?x_oauth_error=missing_oauth_callback_params", http.StatusFound)
+			http.Redirect(w, r, "/events?x_oauth_error=missing_oauth_callback_params", http.StatusFound)
 			return
 		}
 		unescaped, _ := url.QueryUnescape(pkceCookie.Value)
@@ -3895,14 +3915,14 @@ func registerFleetEventStreamAndBlueskyRoutes(
 			RedirectURI string `json:"redirectUri"`
 		}
 		if err := json.Unmarshal([]byte(unescaped), &pkceData); err != nil || pkceData.State == "" || pkceData.State != state {
-			http.Redirect(w, r, "/?x_oauth_error=invalid_oauth_state", http.StatusFound)
+			http.Redirect(w, r, "/events?x_oauth_error=invalid_oauth_state", http.StatusFound)
 			return
 		}
 		redirectURI := cmp.Or(strings.TrimSpace(pkceData.RedirectURI), resolveXRedirectURI(cfg, r))
 		xCfg := buildXTimelineConfig(cfg, "", "", xUserCache, xTokenStore)
 		tok, err := ingest.ExchangeXOAuth2Code(r.Context(), xCfg, code, redirectURI, pkceData.Verifier)
 		if err != nil {
-			http.Redirect(w, r, "/?x_oauth_error="+url.QueryEscape(err.Error()), http.StatusFound)
+			http.Redirect(w, r, "/events?x_oauth_error="+url.QueryEscape(err.Error()), http.StatusFound)
 			return
 		}
 		if me, meErr := ingest.FetchXOAuth2Me(r.Context(), xCfg, tok.AccessToken); meErr == nil && me.UserID != "" {
@@ -3917,10 +3937,10 @@ func registerFleetEventStreamAndBlueskyRoutes(
 			log.Printf("x oauth2 /2/users/me lookup warning: %v", meErr)
 		}
 		if err := xTokenStore.Save(tok); err != nil {
-			http.Redirect(w, r, "/?x_oauth_error="+url.QueryEscape(err.Error()), http.StatusFound)
+			http.Redirect(w, r, "/events?x_oauth_error="+url.QueryEscape(err.Error()), http.StatusFound)
 			return
 		}
-		http.Redirect(w, r, "/?x_oauth=connected", http.StatusFound)
+		http.Redirect(w, r, "/events?x_oauth=connected", http.StatusFound)
 	}))
 
 	mux.HandleFunc("POST /api/events/x/oauth/disconnect", requireAuth(func(w http.ResponseWriter, _ *http.Request) {

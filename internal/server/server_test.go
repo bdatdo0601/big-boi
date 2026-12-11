@@ -11,6 +11,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1190,5 +1191,168 @@ func TestObsidianAttachmentSyncDraftEditAndPublishPromotion(t *testing.T) {
 	case <-publishedCh:
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for auto-publish after graduating post")
+	}
+}
+
+type stubTokenVerifier struct {
+	user auth.SessionUser
+	err  error
+}
+
+func (s stubTokenVerifier) VerifyIDToken(_ context.Context, _ string) (auth.SessionUser, error) {
+	return s.user, s.err
+}
+
+func TestStudioTabPathsServeSPAFallback(t *testing.T) {
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+
+	h := NewHandler(Config{
+		Repo: repo,
+		Auth: auth.Config{
+			SessionSecret: "test-secret",
+			DevBypassAuth: true,
+		},
+		StudioFS: fstest.MapFS{
+			"index.html":    &fstest.MapFile{Data: []byte("<html><body>Studio SPA</body></html>")},
+			"assets/app.js": &fstest.MapFile{Data: []byte("console.log('studio');")},
+		},
+	})
+
+	tabPaths := []string{
+		"/posts",
+		"/media",
+		"/gallery",
+		"/portfolio",
+		"/resumes",
+		"/references",
+		"/events",
+		"/interest",
+		"/vault",
+		"/vault/",
+	}
+	for _, p := range tabPaths {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s returned %d", p, rec.Code)
+		}
+		if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "text/html") {
+			t.Fatalf("GET %s expected text/html Content-Type, got %q", p, ct)
+		}
+		if !strings.Contains(rec.Body.String(), "Studio SPA") {
+			t.Fatalf("GET %s expected index.html body, got %q", p, rec.Body.String())
+		}
+	}
+
+	recAsset := httptest.NewRecorder()
+	h.ServeHTTP(recAsset, httptest.NewRequest(http.MethodGet, "/assets/app.js", nil))
+	if recAsset.Code != http.StatusOK || !strings.Contains(recAsset.Body.String(), "console.log('studio');") {
+		t.Fatalf("GET /assets/app.js unexpected response: code=%d body=%q", recAsset.Code, recAsset.Body.String())
+	}
+}
+
+func TestAuthLoginPreservesSafeNextPath(t *testing.T) {
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+
+	devHandler := NewHandler(Config{
+		Repo: repo,
+		Auth: auth.Config{
+			SessionSecret: "test-secret",
+			DevBypassAuth: true,
+		},
+		StudioFS: fstest.MapFS{
+			"index.html": &fstest.MapFile{Data: []byte("<html></html>")},
+		},
+	})
+
+	recValid := httptest.NewRecorder()
+	devHandler.ServeHTTP(recValid, httptest.NewRequest(http.MethodGet, "/auth/login?next="+url.QueryEscape("/vault"), nil))
+	if recValid.Code != http.StatusFound || recValid.Header().Get("Location") != "/vault" {
+		t.Fatalf("expected 302 to /vault, got %d %q", recValid.Code, recValid.Header().Get("Location"))
+	}
+
+	unsafeTargets := []string{
+		"https://evil.com",
+		"//evil.com",
+		`/\evil.com`,
+		"/auth/logout",
+		"/api/posts",
+	}
+	for _, unsafeNext := range unsafeTargets {
+		recUnsafe := httptest.NewRecorder()
+		devHandler.ServeHTTP(recUnsafe, httptest.NewRequest(http.MethodGet, "/auth/login?next="+url.QueryEscape(unsafeNext), nil))
+		if recUnsafe.Code != http.StatusFound || recUnsafe.Header().Get("Location") != "/" {
+			t.Fatalf("next=%q expected sanitized redirect to /, got %d %q", unsafeNext, recUnsafe.Code, recUnsafe.Header().Get("Location"))
+		}
+	}
+
+	oidcSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/oidc/token" || r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id_token":"mock-id-token"}`))
+	}))
+	defer oidcSrv.Close()
+
+	oidcHandler := NewHandler(Config{
+		Repo: repo,
+		Auth: auth.Config{
+			IssuerURL:     oidcSrv.URL,
+			ClientID:      "client-123",
+			RedirectURI:   "https://bigboi.fleet.datbdo.com/auth/callback",
+			SessionSecret: "test-secret",
+			HTTPClient:    oidcSrv.Client(),
+		},
+		TokenVerifier: stubTokenVerifier{
+			user: auth.SessionUser{
+				Sub:   "user-1",
+				Email: "user@example.com",
+				Name:  "Sample User",
+				Exp:   time.Now().Add(time.Hour).Unix(),
+			},
+		},
+		StudioFS: fstest.MapFS{
+			"index.html": &fstest.MapFile{Data: []byte("<html></html>")},
+		},
+	})
+
+	recLogin := httptest.NewRecorder()
+	oidcHandler.ServeHTTP(recLogin, httptest.NewRequest(http.MethodGet, "/auth/login?next="+url.QueryEscape("/resumes"), nil))
+	if recLogin.Code != http.StatusFound {
+		t.Fatalf("expected OIDC login 302, got %d", recLogin.Code)
+	}
+	loc, err := url.Parse(recLogin.Header().Get("Location"))
+	if err != nil {
+		t.Fatalf("parse authorize redirect: %v", err)
+	}
+	state := loc.Query().Get("state")
+	if state == "" {
+		t.Fatal("missing OIDC state in authorize URL")
+	}
+	cookies := recLogin.Result().Cookies()
+	if len(cookies) == 0 {
+		t.Fatalf("expected %s cookie from /auth/login", auth.PKCECookieName)
+	}
+
+	cbReq := httptest.NewRequest(http.MethodGet, "/auth/callback?code=code-1&state="+url.QueryEscape(state), nil)
+	for _, c := range cookies {
+		cbReq.AddCookie(c)
+	}
+	recCB := httptest.NewRecorder()
+	oidcHandler.ServeHTTP(recCB, cbReq)
+	if recCB.Code != http.StatusFound || recCB.Header().Get("Location") != "/resumes" {
+		t.Fatalf("expected OIDC callback 302 to /resumes, got %d %q", recCB.Code, recCB.Header().Get("Location"))
 	}
 }

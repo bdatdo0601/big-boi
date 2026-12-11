@@ -12,7 +12,7 @@ import {
   Rss,
   ScrollText,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { z } from "zod";
 
 import {
@@ -58,17 +58,13 @@ import { PortfolioView } from "./components/PortfolioView.js";
 import { ReferencesEventsView } from "./components/ReferencesEventsView.js";
 import { ResumeStudioView } from "./components/ResumeStudioView.js";
 import { VaultSettingsView } from "./components/VaultSettingsView.js";
-
-type StudioTab =
-  | "posts"
-  | "media"
-  | "gallery"
-  | "portfolio"
-  | "resumes"
-  | "references"
-  | "events"
-  | "interest"
-  | "vault";
+import {
+  buildStudioLoginHref,
+  isAssistantEmbedPath,
+  resolveStudioRoute,
+  studioTabPath,
+  type StudioTab,
+} from "./lib/studioRoutes.js";
 
 const EmbedContextEventSchema = z.object({
   type: z.literal("fleet:embed-context"),
@@ -111,21 +107,15 @@ function isAllowedEmbedParentOrigin(origin: string): boolean {
   return false;
 }
 
-function resolveInitialStudioTab(): StudioTab {
-  const params = new URLSearchParams(window.location.search);
-
-  if (params.has("x_oauth") || params.has("x_oauth_error")) {
-    return "events";
-  }
-
-  return "posts";
-}
-
 export function App() {
-  const isAssistantEmbed = window.location.pathname === "/assistant-embed";
+  const isAssistantEmbed = isAssistantEmbedPath(window.location.pathname);
   const [auth, setAuth] = useState<AuthMeResponse | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
-  const [activeTab, setActiveTab] = useState<StudioTab>(resolveInitialStudioTab);
+
+  const [activeTab, setActiveTab] = useState<StudioTab>(
+    () => resolveStudioRoute(window.location.pathname, window.location.search).tab,
+  );
+
   const [selectedPostId, setSelectedPostId] = useState<string | null>(null);
   const [selectedResumeId, setSelectedResumeId] = useState<string | null>(null);
   const [assistantOpen, setAssistantOpen] = useState(false);
@@ -214,6 +204,81 @@ export function App() {
       console.debug("Vault config unavailable", err);
     }
   }, []);
+
+  const navigateToTab = useCallback((tab: StudioTab) => {
+    setActiveTab(tab);
+
+    const targetPath = studioTabPath(tab);
+
+    if (
+      window.location.pathname !== targetPath ||
+      window.location.search.length > 0 ||
+      window.location.hash.length > 0
+    ) {
+      window.history.pushState(null, "", targetPath);
+    }
+  }, []);
+
+  const handleTabClick = useCallback(
+    (event: MouseEvent<HTMLAnchorElement>, tab: StudioTab) => {
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      navigateToTab(tab);
+    },
+    [navigateToTab],
+  );
+
+  useEffect(() => {
+    if (isAssistantEmbed) {
+      return;
+    }
+
+    const resolved = resolveStudioRoute(window.location.pathname, window.location.search);
+
+    if (resolved.needsReplace) {
+      window.history.replaceState(
+        null,
+        "",
+        `${resolved.canonicalPath}${window.location.search}${window.location.hash}`,
+      );
+    }
+  }, [isAssistantEmbed]);
+
+  useEffect(() => {
+    if (isAssistantEmbed) {
+      return;
+    }
+
+    const onPopState = (): void => {
+      const resolved = resolveStudioRoute(window.location.pathname, window.location.search);
+
+      setActiveTab(resolved.tab);
+
+      if (resolved.needsReplace) {
+        window.history.replaceState(
+          null,
+          "",
+          `${resolved.canonicalPath}${window.location.search}${window.location.hash}`,
+        );
+      }
+    };
+
+    window.addEventListener("popstate", onPopState);
+
+    return () => {
+      window.removeEventListener("popstate", onPopState);
+    };
+  }, [isAssistantEmbed]);
 
   const refreshAll = useCallback(async () => {
     const [
@@ -425,6 +490,7 @@ export function App() {
 
   const embedContext = useMemo<StudioEmbedContext>(() => {
     const origin = window.location.origin;
+    const tabUrl = `${origin}${studioTabPath(activeTab)}`;
 
     if (activeTab === "posts") {
       const post = posts.find((p) => p.frontmatter.id === selectedPostId) ?? posts[0];
@@ -433,7 +499,7 @@ export function App() {
         plugin: "big-boi",
         view: "studio_posts",
         title: post !== undefined ? post.frontmatter.title : "Posts & Thoughts",
-        url: origin,
+        url: tabUrl,
         entity_id: post?.frontmatter.id,
         summary: post?.frontmatter.summary ?? post?.bodyMdx.slice(0, 240),
       };
@@ -446,7 +512,7 @@ export function App() {
         plugin: "big-boi",
         view: "studio_resumes",
         title: rv !== undefined ? rv.name || rv.slug : "US Letter Resume Studio",
-        url: origin,
+        url: tabUrl,
         entity_id: rv?.id,
         summary: rv?.jdText?.slice(0, 240),
       };
@@ -457,7 +523,7 @@ export function App() {
         plugin: "big-boi",
         view: "studio_gallery",
         title: "Gallery & Images",
-        url: origin,
+        url: tabUrl,
         summary: `${String(artifacts.length)} stored artifacts`,
       };
     }
@@ -467,7 +533,7 @@ export function App() {
         plugin: "big-boi",
         view: "studio_portfolio",
         title: portfolio?.basic.name ?? "Master Portfolio",
-        url: origin,
+        url: tabUrl,
         entity_id: "master",
         summary: portfolio?.basic.summary,
       };
@@ -478,7 +544,7 @@ export function App() {
         plugin: "big-boi",
         view: "studio_media",
         title: "Hall of Media",
-        url: origin,
+        url: tabUrl,
         summary: `${String(mediaReviews.length)} tracked media items`,
       };
     }
@@ -488,8 +554,21 @@ export function App() {
         plugin: "big-boi",
         view: "studio_events",
         title: "Public Stream",
-        url: origin,
+        url: tabUrl,
         summary: `${String(events.length)} public events, ${String(curatedEvents.length)} stored`,
+      };
+    }
+
+    if (activeTab === "interest") {
+      return {
+        plugin: "big-boi",
+        view: "studio_interest",
+        title: "Interest Stream",
+        url: tabUrl,
+        summary:
+          interestState !== null
+            ? `${String(interestState.mergedItems.length)} stream items`
+            : "Interest stream",
       };
     }
 
@@ -498,7 +577,7 @@ export function App() {
         plugin: "big-boi",
         view: "studio_vault",
         title: "Personal Vault",
-        url: origin,
+        url: tabUrl,
         summary:
           vaultState !== null
             ? `${vaultState.status.enabled ? "enabled" : "disabled"}, ${String(vaultState.status.index.fileCount)} notes indexed`
@@ -510,7 +589,7 @@ export function App() {
       plugin: "big-boi",
       view: "studio_references",
       title: "References",
-      url: origin,
+      url: tabUrl,
       summary: `${String(references.length)} saved references, ${String(events.length)} public events`,
     };
   }, [
@@ -525,6 +604,7 @@ export function App() {
     references.length,
     events.length,
     curatedEvents.length,
+    interestState,
     vaultState,
   ]);
 
@@ -612,7 +692,10 @@ export function App() {
         <p className="text-sm text-muted-foreground">
           Authenticate with your Passkey via Pocket ID on the Fleet mesh.
         </p>
-        <a href="/auth/login" className="btn btn-primary">
+        <a
+          href={buildStudioLoginHref(window.location.pathname, window.location.search)}
+          className="btn btn-primary"
+        >
           Sign in with Pocket ID
         </a>
       </main>
@@ -691,67 +774,75 @@ export function App() {
 
       <nav className="border-b border-border bg-popover/70 px-4">
         <div className="mx-auto flex max-w-7xl gap-1.5 overflow-x-auto py-2">
-          <button
-            type="button"
-            onClick={() => setActiveTab("posts")}
+          <a
+            href={studioTabPath("posts")}
+            aria-current={activeTab === "posts" ? "page" : undefined}
+            onClick={(event) => handleTabClick(event, "posts")}
             className={tabBtnCls(activeTab === "posts")}
           >
             <FileText className="h-3.5 w-3.5" />
             Posts &amp; Thoughts
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("media")}
+          </a>
+          <a
+            href={studioTabPath("media")}
+            aria-current={activeTab === "media" ? "page" : undefined}
+            onClick={(event) => handleTabClick(event, "media")}
             className={tabBtnCls(activeTab === "media")}
           >
             <Film className="h-3.5 w-3.5" />
             Hall of Media
             {mediaReviews.length > 0 && <Badge variant="info">{String(mediaReviews.length)}</Badge>}
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("gallery")}
+          </a>
+          <a
+            href={studioTabPath("gallery")}
+            aria-current={activeTab === "gallery" ? "page" : undefined}
+            onClick={(event) => handleTabClick(event, "gallery")}
             className={tabBtnCls(activeTab === "gallery")}
           >
             <Images className="h-3.5 w-3.5" />
             Gallery &amp; Images
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("portfolio")}
+          </a>
+          <a
+            href={studioTabPath("portfolio")}
+            aria-current={activeTab === "portfolio" ? "page" : undefined}
+            onClick={(event) => handleTabClick(event, "portfolio")}
             className={tabBtnCls(activeTab === "portfolio")}
           >
             <Briefcase className="h-3.5 w-3.5" />
             Portfolio &amp; Artifacts
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("resumes")}
+          </a>
+          <a
+            href={studioTabPath("resumes")}
+            aria-current={activeTab === "resumes" ? "page" : undefined}
+            onClick={(event) => handleTabClick(event, "resumes")}
             className={tabBtnCls(activeTab === "resumes")}
           >
             <ScrollText className="h-3.5 w-3.5" />
             US Letter Resume Studio
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("references")}
+          </a>
+          <a
+            href={studioTabPath("references")}
+            aria-current={activeTab === "references" ? "page" : undefined}
+            onClick={(event) => handleTabClick(event, "references")}
             className={tabBtnCls(activeTab === "references")}
           >
             <Bookmark className="h-3.5 w-3.5" />
             References
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("events")}
+          </a>
+          <a
+            href={studioTabPath("events")}
+            aria-current={activeTab === "events" ? "page" : undefined}
+            onClick={(event) => handleTabClick(event, "events")}
             className={tabBtnCls(activeTab === "events")}
           >
             <Activity className="h-3.5 w-3.5" />
             Public Stream
             {events.length > 0 && <Badge variant="info">{String(events.length)}</Badge>}
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("interest")}
+          </a>
+          <a
+            href={studioTabPath("interest")}
+            aria-current={activeTab === "interest" ? "page" : undefined}
+            onClick={(event) => handleTabClick(event, "interest")}
             className={tabBtnCls(activeTab === "interest")}
           >
             <Rss className="h-3.5 w-3.5" />
@@ -759,10 +850,11 @@ export function App() {
             {interestState !== null && interestState.mergedItems.length > 0 && (
               <Badge variant="info">{String(interestState.mergedItems.length)}</Badge>
             )}
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("vault")}
+          </a>
+          <a
+            href={studioTabPath("vault")}
+            aria-current={activeTab === "vault" ? "page" : undefined}
+            onClick={(event) => handleTabClick(event, "vault")}
             className={tabBtnCls(activeTab === "vault")}
           >
             <FolderKey className="h-3.5 w-3.5" />
@@ -772,7 +864,7 @@ export function App() {
                 {vaultState.status.enabled ? "on" : "off"}
               </Badge>
             )}
-          </button>
+          </a>
         </div>
       </nav>
 

@@ -39,7 +39,7 @@ export function AlertBanner(props: AlertBannerProps) {
 }
 
 const TAB_BASE_CLS =
-  "inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] border px-3 py-1.5 text-xs transition-colors duration-150";
+  "inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] border px-3 py-1.5 text-xs no-underline transition-colors duration-150";
 
 export function tabBtnCls(active: boolean): string {
   return active

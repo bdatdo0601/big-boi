@@ -1275,15 +1275,15 @@ func TestXTimelinePullDiagnosticsAndThoughtPromotion(t *testing.T) {
 		t.Fatalf("expected %s cookie from oauth/start", xOAuthPKCECookieName)
 	}
 
-	// Callback exchanges code, fetches /2/users/me, persists token, and redirects to /?x_oauth=connected.
+	// Callback exchanges code, fetches /2/users/me, persists token, and redirects to /events?x_oauth=connected.
 	cbReq := httptest.NewRequest(http.MethodGet, "/api/events/x/oauth/callback?code=auth-code-1&state="+url.QueryEscape(parsedLoc.Query().Get("state")), nil)
 	for _, c := range cookies {
 		cbReq.AddCookie(c)
 	}
 	recCB := httptest.NewRecorder()
 	h.ServeHTTP(recCB, cbReq)
-	if recCB.Code != http.StatusFound || recCB.Header().Get("Location") != "/?x_oauth=connected" {
-		t.Fatalf("expected 302 to /?x_oauth=connected, got %d %q", recCB.Code, recCB.Header().Get("Location"))
+	if recCB.Code != http.StatusFound || recCB.Header().Get("Location") != "/events?x_oauth=connected" {
+		t.Fatalf("expected 302 to /events?x_oauth=connected, got %d %q", recCB.Code, recCB.Header().Get("Location"))
 	}
 
 	recInternalPull := httptest.NewRecorder()
