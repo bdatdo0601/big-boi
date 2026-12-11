@@ -224,34 +224,38 @@ templ HomePage(
 						@ProfileCard("Experiences", "") {
 							<div class="space-y-6">
 								for _, item := range portfolio.Work {
-									<div class="flex gap-4 border-l-2 border-border pl-4">
-										<div class="shrink-0">
-											if iconURL := ResolveArtifactURL(portfolio, item.IconAssetKey); iconURL != "" {
-												<img src={ iconURL } alt={ item.Company } class="h-12 w-12 rounded-full border-2 border-border bg-popover object-cover"/>
-											} else {
-												<div class="flex h-12 w-12 items-center justify-center rounded-full border-2 border-border bg-popover text-base font-bold text-primary">
-													{ companyInitials(item.Company) }
-												</div>
-											}
+									<div data-experience-entry class="space-y-2.5 border-l-2 border-border pl-4">
+										<div class="flex items-start gap-3.5">
+											<div class="shrink-0 pt-0.5">
+												if iconURL := ResolveArtifactURL(portfolio, item.IconAssetKey); iconURL != "" {
+													<img src={ iconURL } alt={ item.Company } class="h-12 w-12 rounded-full border-2 border-border bg-popover object-cover"/>
+												} else {
+													<div class="flex h-12 w-12 items-center justify-center rounded-full border-2 border-border bg-popover text-base font-bold text-primary">
+														{ companyInitials(item.Company) }
+													</div>
+												}
+											</div>
+											<div class="min-w-0 flex-1 space-y-0.5">
+												<h4 class="text-xl font-bold leading-snug text-muted-foreground">{ item.Company }</h4>
+												<p class="text-sm font-medium text-success">
+													{ item.Position }
+													if item.Summary != "" {
+														<span> | { item.Summary }</span>
+													}
+													if item.Website != "" {
+														<span> - { item.Website }</span>
+													}
+												</p>
+												<p class="text-xs italic text-foreground/80">{ item.StartDate } – { item.EndDate }</p>
+											</div>
 										</div>
-										<div class="min-w-0 flex-1 space-y-1">
-											<h4 class="text-xl font-bold text-muted-foreground">{ item.Company }</h4>
-											<p class="text-sm font-medium text-success">
-												{ item.Position }
-												if item.Summary != "" {
-													<span> | { item.Summary }</span>
-												}
-												if item.Website != "" {
-													<span> - { item.Website }</span>
-												}
-											</p>
-											<p class="text-xs italic text-foreground/80">{ item.StartDate } – { item.EndDate }</p>
-											<ul class="mt-2 list-disc space-y-1 pl-4 text-sm text-foreground">
+										if len(item.Highlights) > 0 {
+											<ul class="list-disc space-y-1.5 pl-4 text-sm leading-relaxed text-foreground">
 												for _, h := range item.Highlights {
 													<li>{ h }</li>
 												}
 											</ul>
-										</div>
+										}
 									</div>
 								}
 							</div>

@@ -1,4 +1,11 @@
-import { currentViewportWidth, mediaQueryMatches, queryAllHtml, queryHtml } from "./dom.js";
+import {
+  currentViewportWidth,
+  isEditableTarget,
+  isSearchShortcutKey,
+  mediaQueryMatches,
+  queryAllHtml,
+  queryHtml,
+} from "./dom.js";
 import { fuzzyTextMatches } from "./media.js";
 
 export const BLOGS_TWO_COL_MIN_WIDTH = 768;
@@ -249,10 +256,69 @@ export function initBlogsIsland(): void {
   const grid = queryHtml("[data-blogs-masonry]", root);
   const emptyEl = queryHtml("[data-blogs-empty]", root);
   const searchInput = root.querySelector("input[data-blogs-search]");
+  const searchToggle = queryHtml("[data-blogs-search-toggle]", root);
+  const searchPanel = queryHtml("[data-blogs-search-panel]", root);
+  const searchClear = queryHtml("[data-blogs-search-clear]", root);
+  const searchClose = queryHtml("[data-blogs-search-close]", root);
+  const searchDot = queryHtml("[data-blogs-search-dot]", root);
   const tabs = queryAllHtml("[data-blog-tab]", root);
   let activeTab = "all";
   let query = "";
+  let searchOpen = false;
   let lastColCount = 0;
+
+  const syncSearchIndicators = (): void => {
+    const hasQuery = query.trim().length > 0;
+    const rawHasText = query.length > 0;
+
+    if (searchDot !== null) {
+      searchDot.classList.toggle("hidden", searchOpen || !hasQuery);
+    }
+
+    if (searchClear !== null) {
+      searchClear.classList.toggle("hidden", !rawHasText);
+      searchClear.classList.toggle("flex", rawHasText);
+    }
+
+    if (searchToggle !== null) {
+      const highlighted = searchOpen || hasQuery;
+      searchToggle.className = highlighted
+        ? "btn btn-sm border-primary text-primary"
+        : "btn btn-sm";
+    }
+  };
+
+  const openSearch = (): void => {
+    searchOpen = true;
+
+    if (searchPanel !== null) {
+      searchPanel.classList.remove("hidden");
+    }
+
+    if (searchToggle !== null) {
+      searchToggle.setAttribute("aria-expanded", "true");
+    }
+
+    syncSearchIndicators();
+
+    if (searchInput instanceof HTMLInputElement) {
+      searchInput.focus();
+    }
+  };
+
+  const closeSearch = (): void => {
+    searchOpen = false;
+
+    if (searchPanel !== null) {
+      searchPanel.classList.add("hidden");
+    }
+
+    if (searchToggle !== null) {
+      searchToggle.setAttribute("aria-expanded", "false");
+    }
+
+    syncSearchIndicators();
+  };
 
   const applyFilterAndLayout = (): void => {
     if (grid === null) {
@@ -344,9 +410,40 @@ export function initBlogsIsland(): void {
     });
   }
 
+  if (searchToggle !== null) {
+    searchToggle.addEventListener("click", () => {
+      if (searchOpen) {
+        closeSearch();
+      } else {
+        openSearch();
+      }
+    });
+  }
+
+  if (searchClose !== null) {
+    searchClose.addEventListener("click", () => {
+      closeSearch();
+    });
+  }
+
+  if (searchClear !== null) {
+    searchClear.addEventListener("click", () => {
+      query = "";
+
+      if (searchInput instanceof HTMLInputElement) {
+        searchInput.value = "";
+        searchInput.focus();
+      }
+
+      syncSearchIndicators();
+      applyFilterAndLayout();
+    });
+  }
+
   if (searchInput instanceof HTMLInputElement) {
     searchInput.addEventListener("input", () => {
       query = searchInput.value;
+      syncSearchIndicators();
       applyFilterAndLayout();
     });
   }
@@ -359,6 +456,7 @@ export function initBlogsIsland(): void {
       window.removeEventListener("resize", onViewportChange);
       window.removeEventListener("orientationchange", onViewportChange);
       window.visualViewport?.removeEventListener("resize", onViewportChange);
+      window.removeEventListener("keydown", onKeyDown);
       mdQuery?.removeEventListener("change", onViewportChange);
       xlQuery?.removeEventListener("change", onViewportChange);
 
@@ -376,11 +474,51 @@ export function initBlogsIsland(): void {
     }
   };
 
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (!root.isConnected) {
+      window.removeEventListener("keydown", onKeyDown);
+
+      return;
+    }
+
+    if (
+      isSearchShortcutKey(
+        event.key,
+        event.ctrlKey || event.metaKey || event.altKey,
+        isEditableTarget(event.target),
+      )
+    ) {
+      event.preventDefault();
+      openSearch();
+
+      return;
+    }
+
+    if (event.key === "Escape" && searchOpen) {
+      if (document.activeElement === searchInput && query.length > 0) {
+        query = "";
+
+        if (searchInput instanceof HTMLInputElement) {
+          searchInput.value = "";
+        }
+
+        syncSearchIndicators();
+        applyFilterAndLayout();
+
+        return;
+      }
+
+      closeSearch();
+    }
+  };
+
   window.addEventListener("resize", onViewportChange);
   window.addEventListener("orientationchange", onViewportChange);
   window.visualViewport?.addEventListener("resize", onViewportChange);
+  window.addEventListener("keydown", onKeyDown);
   mdQuery?.addEventListener("change", onViewportChange);
   xlQuery?.addEventListener("change", onViewportChange);
 
+  syncSearchIndicators();
   applyFilterAndLayout();
 }

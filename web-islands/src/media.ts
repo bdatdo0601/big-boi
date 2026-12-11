@@ -1,4 +1,10 @@
-import { currentViewportWidth, queryAllHtml, queryHtml } from "./dom.js";
+import {
+  currentViewportWidth,
+  isEditableTarget,
+  isSearchShortcutKey,
+  queryAllHtml,
+  queryHtml,
+} from "./dom.js";
 
 export interface MediaFilterCriteria {
   readonly status: string;
@@ -6,6 +12,48 @@ export interface MediaFilterCriteria {
   readonly genre: string;
   readonly query: string;
   readonly gradeTier?: string;
+}
+
+export interface MediaActiveFilterState {
+  readonly mediaType: string;
+  readonly genre: string;
+  readonly gradeTier: string;
+  readonly query: string;
+  readonly groupMode: string;
+}
+
+export function countActiveMediaFilters(state: MediaActiveFilterState): number {
+  let count = 0;
+
+  if (state.query.trim().length > 0) {
+    count += 1;
+  }
+
+  if (state.mediaType !== "all") {
+    count += 1;
+  }
+
+  if (state.gradeTier !== "all") {
+    count += 1;
+  }
+
+  if (state.genre !== "all") {
+    count += 1;
+  }
+
+  if (state.groupMode !== "grade") {
+    count += 1;
+  }
+
+  return count;
+}
+
+export function formatMediaCountText(visibleCount: number, totalCount: number): string {
+  if (visibleCount === totalCount) {
+    return `${String(totalCount)} entries`;
+  }
+
+  return `${String(visibleCount)} / ${String(totalCount)} entries`;
 }
 
 export interface MediaCardAttrs {
@@ -442,6 +490,16 @@ export function initMediaIsland(): void {
 
   root.dataset["wired"] = "true";
   const cards = queryAllHtml("[data-media-card]", root);
+  const toolbar = queryHtml("[data-media-toolbar]", root);
+  const filtersToggle = queryHtml("[data-media-filters-toggle]", root);
+  const filtersPanel = queryHtml("[data-media-filters-panel]", root);
+  const filtersClose = queryHtml("[data-media-filters-close]", root);
+  const activeCountEl = queryHtml("[data-media-active-count]", root);
+  const searchClearBtn = queryHtml("[data-media-search-clear]", root);
+  const resetBtn = queryHtml("[data-media-reset]", root);
+  const resetQuickBtn = queryHtml("[data-media-reset-quick]", root);
+  const floatingTrigger = queryHtml("[data-media-floating-trigger]", root);
+  const floatingCountEl = queryHtml("[data-media-floating-count]", root);
   const sectionsContainer = queryHtml("[data-media-sections]", root);
   const statusButtons = queryAllHtml("[data-media-status]", root);
   const typePills = queryAllHtml("[data-media-type-pill]", root);
@@ -782,7 +840,135 @@ export function initMediaIsland(): void {
   let activeGrade = "all";
   let groupMode = "grade";
   let query = "";
+  let filtersOpen = false;
   let lastColCount = 0;
+
+  const syncFloatingTrigger = (): void => {
+    if (floatingTrigger === null || toolbar === null) {
+      return;
+    }
+
+    const scrolledPast = toolbar.getBoundingClientRect().bottom < 64;
+    const showFloating = scrolledPast && !filtersOpen;
+    floatingTrigger.classList.toggle("hidden", !showFloating);
+    floatingTrigger.classList.toggle("inline-flex", showFloating);
+  };
+
+  const syncFilterIndicators = (): void => {
+    const activeCount = countActiveMediaFilters({
+      mediaType: activeType,
+      genre: activeGenre,
+      gradeTier: activeGrade,
+      query,
+      groupMode,
+    });
+
+    const hasActive = activeCount > 0;
+    const rawHasText = query.length > 0;
+
+    if (activeCountEl !== null) {
+      activeCountEl.textContent = String(activeCount);
+      activeCountEl.classList.toggle("hidden", !hasActive);
+    }
+
+    if (floatingCountEl !== null) {
+      floatingCountEl.textContent = String(activeCount);
+      floatingCountEl.classList.toggle("hidden", !hasActive);
+    }
+
+    if (resetBtn !== null) {
+      resetBtn.classList.toggle("hidden", !hasActive);
+    }
+
+    if (resetQuickBtn !== null) {
+      resetQuickBtn.classList.toggle("hidden", !hasActive);
+    }
+
+    if (searchClearBtn !== null) {
+      searchClearBtn.classList.toggle("hidden", !rawHasText);
+      searchClearBtn.classList.toggle("flex", rawHasText);
+    }
+
+    if (filtersToggle !== null) {
+      const highlighted = filtersOpen || hasActive;
+      filtersToggle.className = highlighted
+        ? "btn btn-sm border-primary text-primary"
+        : "btn btn-sm";
+    }
+  };
+
+  const syncTypePillStyles = (): void => {
+    for (const candidate of typePills) {
+      const selected = (candidate.dataset["mediaTypePill"] ?? "all") === activeType;
+      candidate.className = `cursor-pointer rounded-full px-2.5 py-0.5 text-[11px] transition-colors ${
+        selected
+          ? "bg-primary font-bold text-primary-foreground shadow-sm"
+          : "bg-background/80 font-semibold text-foreground hover:bg-primary hover:text-primary-foreground"
+      }`;
+    }
+  };
+
+  const syncGradePillStyles = (): void => {
+    for (const candidate of gradePills) {
+      const tier = candidate.dataset["mediaGrade"] ?? "all";
+      const selected = tier === activeGrade;
+
+      if (tier === "all") {
+        candidate.className = selected
+          ? "cursor-pointer rounded-full border border-primary bg-primary px-2.5 py-0.5 text-[11px] font-bold text-primary-foreground shadow-sm"
+          : "cursor-pointer rounded-full border border-border bg-background/80 px-2.5 py-0.5 text-[11px] font-bold text-foreground hover:border-primary";
+      } else {
+        const meta = ORDERED_GRADE_TIERS.find((t) => t.tier === tier);
+        const tierClass = meta?.cssClass ?? "media-grade-unrated";
+        candidate.className = selected
+          ? `cursor-pointer rounded-full border-2 border-foreground px-2.5 py-0.5 text-[11px] font-extrabold shadow-sm ${tierClass}`
+          : `cursor-pointer rounded-full border border-transparent px-2.5 py-0.5 text-[11px] font-bold opacity-85 transition hover:opacity-100 ${tierClass}`;
+      }
+    }
+  };
+
+  const syncGroupButtonStyles = (): void => {
+    for (const candidate of groupButtons) {
+      const selected = (candidate.dataset["mediaGroup"] ?? "grade") === groupMode;
+      candidate.className = selected
+        ? "cursor-pointer rounded-md bg-primary px-2 py-1 text-primary-foreground"
+        : "cursor-pointer rounded-md px-2 py-1 text-foreground transition-colors hover:text-primary";
+    }
+  };
+
+  const openFiltersPanel = (): void => {
+    filtersOpen = true;
+
+    if (filtersPanel !== null) {
+      filtersPanel.classList.remove("hidden");
+    }
+
+    if (filtersToggle !== null) {
+      filtersToggle.setAttribute("aria-expanded", "true");
+    }
+
+    syncFilterIndicators();
+    syncFloatingTrigger();
+
+    if (searchInput instanceof HTMLInputElement) {
+      searchInput.focus();
+    }
+  };
+
+  const closeFiltersPanel = (): void => {
+    filtersOpen = false;
+
+    if (filtersPanel !== null) {
+      filtersPanel.classList.add("hidden");
+    }
+
+    if (filtersToggle !== null) {
+      filtersToggle.setAttribute("aria-expanded", "false");
+    }
+
+    syncFilterIndicators();
+    syncFloatingTrigger();
+  };
 
   const applyFilterAndLayout = (): void => {
     hideBubble();
@@ -817,7 +1003,7 @@ export function initMediaIsland(): void {
     }
 
     if (countEl !== null) {
-      countEl.textContent = `Showing ${String(visible.length)} of ${String(cards.length)} entries`;
+      countEl.textContent = formatMediaCountText(visible.length, cards.length);
     }
 
     if (emptyEl !== null) {
@@ -912,13 +1098,88 @@ export function initMediaIsland(): void {
     sectionsContainer.replaceChildren(...builtSections);
   };
 
+  const resetFilters = (): void => {
+    activeType = "all";
+    activeGrade = "all";
+    activeGenre = "all";
+    groupMode = "grade";
+    query = "";
+
+    if (searchInput instanceof HTMLInputElement) {
+      searchInput.value = "";
+    }
+
+    if (genreSelect instanceof HTMLSelectElement) {
+      genreSelect.value = "all";
+    }
+
+    if (typeSelect instanceof HTMLSelectElement) {
+      typeSelect.value = "all";
+    }
+
+    syncTypePillStyles();
+    syncGradePillStyles();
+    syncGroupButtonStyles();
+    syncFilterIndicators();
+    applyFilterAndLayout();
+  };
+
+  if (filtersToggle !== null) {
+    filtersToggle.addEventListener("click", () => {
+      if (filtersOpen) {
+        closeFiltersPanel();
+      } else {
+        openFiltersPanel();
+      }
+    });
+  }
+
+  if (filtersClose !== null) {
+    filtersClose.addEventListener("click", () => {
+      closeFiltersPanel();
+    });
+  }
+
+  if (floatingTrigger !== null) {
+    floatingTrigger.addEventListener("click", () => {
+      openFiltersPanel();
+
+      if (toolbar !== null) {
+        const targetTop = Math.max(0, window.scrollY + toolbar.getBoundingClientRect().top - 76);
+        window.scrollTo({ top: targetTop, behavior: "smooth" });
+      }
+    });
+  }
+
+  if (resetBtn !== null) {
+    resetBtn.addEventListener("click", resetFilters);
+  }
+
+  if (resetQuickBtn !== null) {
+    resetQuickBtn.addEventListener("click", resetFilters);
+  }
+
+  if (searchClearBtn !== null) {
+    searchClearBtn.addEventListener("click", () => {
+      query = "";
+
+      if (searchInput instanceof HTMLInputElement) {
+        searchInput.value = "";
+        searchInput.focus();
+      }
+
+      syncFilterIndicators();
+      applyFilterAndLayout();
+    });
+  }
+
   for (const btn of statusButtons) {
     btn.addEventListener("click", () => {
       activeStatus = btn.dataset["mediaStatus"] ?? "all";
 
       for (const candidate of statusButtons) {
         const selected = candidate === btn;
-        candidate.className = `cursor-pointer pb-2 text-sm font-bold transition-colors ${
+        candidate.className = `cursor-pointer pb-1.5 text-sm font-bold transition-colors ${
           selected
             ? "border-b-2 border-primary text-primary"
             : "text-muted-foreground hover:text-primary"
@@ -932,16 +1193,8 @@ export function initMediaIsland(): void {
   for (const pill of typePills) {
     pill.addEventListener("click", () => {
       activeType = pill.dataset["mediaTypePill"] ?? "all";
-
-      for (const candidate of typePills) {
-        const selected = candidate === pill;
-        candidate.className = `cursor-pointer rounded-full px-2.5 py-1 text-xs transition-colors ${
-          selected
-            ? "bg-primary font-bold text-primary-foreground shadow-sm"
-            : "bg-popover font-semibold text-popover-foreground hover:bg-primary hover:text-primary-foreground"
-        }`;
-      }
-
+      syncTypePillStyles();
+      syncFilterIndicators();
       applyFilterAndLayout();
     });
   }
@@ -949,6 +1202,7 @@ export function initMediaIsland(): void {
   if (typeSelect instanceof HTMLSelectElement) {
     typeSelect.addEventListener("change", () => {
       activeType = typeSelect.value;
+      syncFilterIndicators();
       applyFilterAndLayout();
     });
   }
@@ -956,24 +1210,8 @@ export function initMediaIsland(): void {
   for (const pill of gradePills) {
     pill.addEventListener("click", () => {
       activeGrade = pill.dataset["mediaGrade"] ?? "all";
-
-      for (const candidate of gradePills) {
-        const selected = candidate === pill;
-        const tier = candidate.dataset["mediaGrade"] ?? "all";
-
-        if (tier === "all") {
-          candidate.className = selected
-            ? "cursor-pointer rounded-full border border-primary bg-primary px-2.5 py-0.5 text-[11px] font-bold text-primary-foreground shadow-sm"
-            : "cursor-pointer rounded-full border border-border bg-popover px-2.5 py-0.5 text-[11px] font-bold text-popover-foreground hover:border-primary";
-        } else {
-          const meta = ORDERED_GRADE_TIERS.find((t) => t.tier === tier);
-          const tierClass = meta?.cssClass ?? "media-grade-unrated";
-          candidate.className = selected
-            ? `cursor-pointer rounded-full border-2 border-foreground px-2.5 py-0.5 text-[11px] font-extrabold shadow-sm ${tierClass}`
-            : `cursor-pointer rounded-full border border-transparent px-2.5 py-0.5 text-[11px] font-bold opacity-80 transition hover:opacity-100 ${tierClass}`;
-        }
-      }
-
+      syncGradePillStyles();
+      syncFilterIndicators();
       applyFilterAndLayout();
     });
   }
@@ -981,6 +1219,7 @@ export function initMediaIsland(): void {
   if (genreSelect instanceof HTMLSelectElement) {
     genreSelect.addEventListener("change", () => {
       activeGenre = genreSelect.value;
+      syncFilterIndicators();
       applyFilterAndLayout();
     });
   }
@@ -988,14 +1227,8 @@ export function initMediaIsland(): void {
   for (const btn of groupButtons) {
     btn.addEventListener("click", () => {
       groupMode = btn.dataset["mediaGroup"] ?? "grade";
-
-      for (const candidate of groupButtons) {
-        const selected = candidate === btn;
-        candidate.className = selected
-          ? "cursor-pointer rounded-md bg-primary px-2.5 py-1 text-primary-foreground"
-          : "cursor-pointer rounded-md px-2.5 py-1 text-popover-foreground transition-colors hover:text-primary";
-      }
-
+      syncGroupButtonStyles();
+      syncFilterIndicators();
       applyFilterAndLayout();
     });
   }
@@ -1003,6 +1236,7 @@ export function initMediaIsland(): void {
   if (searchInput instanceof HTMLInputElement) {
     searchInput.addEventListener("input", () => {
       query = searchInput.value;
+      syncFilterIndicators();
       applyFilterAndLayout();
     });
   }
@@ -1018,6 +1252,7 @@ export function initMediaIsland(): void {
     }
 
     hideBubble();
+    syncFloatingTrigger();
 
     if (mediaMasonryColsForWidth(currentViewportWidth()) !== lastColCount) {
       applyFilterAndLayout();
@@ -1032,6 +1267,7 @@ export function initMediaIsland(): void {
     }
 
     hideBubble();
+    syncFloatingTrigger();
   };
 
   const onKeyDown = (e: KeyboardEvent): void => {
@@ -1041,9 +1277,50 @@ export function initMediaIsland(): void {
       return;
     }
 
+    if (
+      isSearchShortcutKey(e.key, e.ctrlKey || e.metaKey || e.altKey, isEditableTarget(e.target))
+    ) {
+      e.preventDefault();
+      openFiltersPanel();
+
+      if (toolbar !== null && toolbar.getBoundingClientRect().top < 0) {
+        const targetTop = Math.max(0, window.scrollY + toolbar.getBoundingClientRect().top - 76);
+        window.scrollTo({ top: targetTop, behavior: "smooth" });
+      }
+
+      return;
+    }
+
     if (e.key === "Escape") {
-      hideBubble();
-      closeModal();
+      if (modalEl !== null && !modalEl.classList.contains("hidden")) {
+        hideBubble();
+        closeModal();
+
+        return;
+      }
+
+      if (bubbleEl !== null && !bubbleEl.classList.contains("hidden")) {
+        hideBubble();
+
+        return;
+      }
+
+      if (filtersOpen) {
+        if (document.activeElement === searchInput && query.length > 0) {
+          query = "";
+
+          if (searchInput instanceof HTMLInputElement) {
+            searchInput.value = "";
+          }
+
+          syncFilterIndicators();
+          applyFilterAndLayout();
+
+          return;
+        }
+
+        closeFiltersPanel();
+      }
     }
   };
 
@@ -1052,5 +1329,7 @@ export function initMediaIsland(): void {
   window.addEventListener("scroll", onScrollDismiss, true);
   window.addEventListener("keydown", onKeyDown);
 
+  syncFilterIndicators();
+  syncFloatingTrigger();
   applyFilterAndLayout();
 }

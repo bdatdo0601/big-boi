@@ -1,11 +1,17 @@
 import { describe, expect, it } from "vitest";
 
 import { clampCarouselIndex, masonryColsForWidth, resolveBlogsColumnCount } from "../src/blogs.js";
-import { resolveViewportWidth, scaledVisualViewportWidth } from "../src/dom.js";
+import {
+  isSearchShortcutKey,
+  resolveViewportWidth,
+  scaledVisualViewportWidth,
+} from "../src/dom.js";
 import { buildAppSyncSubprotocolHeader } from "../src/events.js";
 import { eventIconSvg, uiIconSvg } from "../src/icons.js";
 import {
   computeBubblePosition,
+  countActiveMediaFilters,
+  formatMediaCountText,
   fuzzyTextMatches,
   matchesMediaFilter,
   mediaMasonryColsForWidth,
@@ -234,5 +240,35 @@ describe("web-islands utilities", () => {
     expect(uiIconSvg("copy").startsWith("<svg")).toBe(true);
     expect(uiIconSvg("tree").startsWith("<svg")).toBe(true);
     expect(uiIconSvg("external-link").startsWith("<svg")).toBe(true);
+  });
+
+  it("counts active Hall of Media filters, formats counts, and checks search shortcuts", () => {
+    expect(
+      countActiveMediaFilters({
+        mediaType: "all",
+        genre: "all",
+        gradeTier: "all",
+        query: "   ",
+        groupMode: "grade",
+      }),
+    ).toBe(0);
+
+    expect(
+      countActiveMediaFilters({
+        mediaType: "Anime",
+        genre: "Sci-Fi",
+        gradeTier: "S",
+        query: "frieren",
+        groupMode: "type",
+      }),
+    ).toBe(5);
+
+    expect(formatMediaCountText(24, 24)).toBe("24 entries");
+    expect(formatMediaCountText(6, 24)).toBe("6 / 24 entries");
+
+    expect(isSearchShortcutKey("/", false, false)).toBe(true);
+    expect(isSearchShortcutKey("/", true, false)).toBe(false);
+    expect(isSearchShortcutKey("/", false, true)).toBe(false);
+    expect(isSearchShortcutKey("k", false, false)).toBe(false);
   });
 });

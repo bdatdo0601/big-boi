@@ -130,9 +130,9 @@ templ BlogsPage(posts []RenderedPost, cfg SiteConfig) {
 				<h1 class="fn-heading text-3xl font-bold text-foreground sm:text-5xl">Dat Do Blogs &amp; Thoughts</h1>
 				<p class="text-base text-muted-foreground sm:text-lg">Aggregation of my thoughts from various sources</p>
 			</header>
-			<div data-blogs-stream class="overflow-hidden rounded-[12px] border border-border-subtle bg-card/75 shadow-card">
-				<div class="border-b border-border/60 bg-popover/60 px-4 py-3 sm:px-5">
-					<div class="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+			<div data-blogs-stream class="space-y-5">
+				<div class="space-y-2.5">
+					<div class="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 pb-2">
 						<div class="flex flex-wrap gap-4 sm:gap-6">
 							<button type="button" data-blog-tab="all" class="cursor-pointer border-b-2 border-primary pb-1.5 text-sm font-bold text-primary">
 								All ({ fmt.Sprintf("%d", len(posts)) })
@@ -144,21 +144,53 @@ templ BlogsPage(posts []RenderedPost, cfg SiteConfig) {
 								Thoughts &amp; Social ({ fmt.Sprintf("%d", countKind(posts, "thought")) })
 							</button>
 						</div>
-						<div class="relative w-full sm:w-auto sm:min-w-[240px] sm:max-w-xs">
-							<span class="pointer-events-none absolute inset-y-0 left-3 flex items-center text-muted-foreground">
-								@UIcon("search", "h-4 w-4")
-							</span>
-							<input
-								type="search"
-								data-blogs-search
-								placeholder="Search articles & thoughts..."
-								class="w-full rounded-lg border border-border/80 bg-background/80 py-1.5 pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
-							/>
+						<button
+							type="button"
+							data-blogs-search-toggle
+							aria-expanded="false"
+							aria-controls="blogs-search-panel"
+							aria-label="Toggle search"
+							title="Search posts (press /)"
+							class="btn btn-sm"
+						>
+							@UIcon("search", "h-3.5 w-3.5 shrink-0")
+							<span class="hidden sm:inline">Search</span>
+							<span data-blogs-search-dot class="hidden h-2 w-2 rounded-full bg-primary"></span>
+						</button>
+					</div>
+					<div id="blogs-search-panel" data-blogs-search-panel class="hidden">
+						<div class="flex items-center gap-2 sm:ml-auto sm:max-w-md">
+							<div class="relative flex-1">
+								<span class="pointer-events-none absolute inset-y-0 left-3 flex items-center text-muted-foreground">
+									@UIcon("search", "h-4 w-4")
+								</span>
+								<input
+									type="search"
+									data-blogs-search
+									placeholder="Search articles & thoughts..."
+									class="w-full rounded-lg border border-border-subtle bg-card py-1.5 pl-9 pr-8 text-sm text-foreground shadow-card placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+								/>
+								<button
+									type="button"
+									data-blogs-search-clear
+									aria-label="Clear search"
+									class="hidden absolute inset-y-0 right-2 cursor-pointer items-center text-muted-foreground hover:text-foreground"
+								>
+									@UIcon("close", "h-3.5 w-3.5")
+								</button>
+							</div>
+							<button
+								type="button"
+								data-blogs-search-close
+								aria-label="Collapse search"
+								class="btn btn-sm btn-ghost px-2"
+							>
+								@UIcon("close", "h-4 w-4")
+							</button>
 						</div>
 					</div>
 				</div>
-				<div class="p-4 sm:p-5">
-					<div data-blogs-masonry class="grid w-full grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3 sm:gap-6">
+				<div data-blogs-masonry class="grid w-full grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3 sm:gap-6">
 						for _, rp := range posts {
 							<article
 								data-blog-card
@@ -310,7 +342,6 @@ templ BlogsPage(posts []RenderedPost, cfg SiteConfig) {
 					<p data-blogs-empty class="hidden rounded-xl border border-dashed border-border bg-card/70 p-8 text-center text-sm text-muted-foreground">
 						No posts match your current search.
 					</p>
-				</div>
 			</div>
 		</div>
 	}

@@ -414,3 +414,88 @@ func TestUIKnickKnacksEventsReferencesAndSocialPosts(t *testing.T) {
 		}
 	}
 }
+
+func TestExperienceCardAndCollapsibleSearchLayouts(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	if err := store.SeedLocalStoreIfEmpty(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+
+	outDir := filepath.Join(t.TempDir(), "out")
+	if _, err := NewBuilder(repo).Build(ctx, BuildOptions{
+		OutDir:   outDir,
+		CacheDir: filepath.Join(t.TempDir(), "cache"),
+	}); err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+
+	homeBytes, err := os.ReadFile(filepath.Join(outDir, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	homeHTML := string(homeBytes)
+	expRe := regexp.MustCompile(`<div data-experience-entry[^>]*>[\s\S]*?<div class="flex items-start gap-3\.5">[\s\S]*?</div></div><ul class="list-disc space-y-1\.5 pl-4 text-sm leading-relaxed text-foreground">`)
+	if !expRe.MatchString(homeHTML) {
+		t.Fatalf("expected home index.html experience entry to place highlights <ul> directly after the header flex row")
+	}
+
+	blogsBytes, err := os.ReadFile(filepath.Join(outDir, "blogs", "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	blogsHTML := string(blogsBytes)
+	if strings.Contains(blogsHTML, `<div data-blogs-stream class="overflow-hidden rounded-[12px] border border-border-subtle bg-card/75 shadow-card">`) {
+		t.Fatalf("blogs/index.html must display posts directly on background without encapsulating card/sheet")
+	}
+	for _, want := range []string{
+		`<div data-blogs-stream class="space-y-5">`,
+		"data-blogs-search-toggle",
+		`id="blogs-search-panel" data-blogs-search-panel class="hidden"`,
+		"data-blogs-search",
+		"data-blogs-search-clear",
+		"data-blogs-search-close",
+		"data-blogs-search-dot",
+		"grid-cols-1",
+		"md:grid-cols-2",
+		"xl:grid-cols-3",
+	} {
+		if !strings.Contains(blogsHTML, want) {
+			t.Fatalf("blogs/index.html missing %q", want)
+		}
+	}
+
+	mediaBytes, err := os.ReadFile(filepath.Join(outDir, "hall-of-media", "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mediaHTML := string(mediaBytes)
+	if strings.Contains(mediaHTML, `<div class="overflow-hidden rounded-[12px] border border-border-subtle bg-card/75 shadow-card">`) {
+		t.Fatalf("hall-of-media/index.html must not wrap sections in an encapsulating sheet")
+	}
+	for _, want := range []string{
+		"data-media-toolbar",
+		"data-media-filters-toggle",
+		`id="media-filters-panel" data-media-filters-panel class="hidden`,
+		"data-media-filters-close",
+		"data-media-search-clear",
+		"data-media-active-count",
+		"data-media-reset",
+		"data-media-reset-quick",
+		"data-media-floating-trigger",
+		"data-media-floating-count",
+		"data-media-section",
+		"data-media-search",
+		"data-media-type-pill",
+		"data-media-group",
+	} {
+		if !strings.Contains(mediaHTML, want) {
+			t.Fatalf("hall-of-media/index.html missing %q", want)
+		}
+	}
+}
