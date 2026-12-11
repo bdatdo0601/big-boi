@@ -969,3 +969,119 @@ func TestBuilderInterestVisibilityGate(t *testing.T) {
 		t.Fatalf("expected incremental no-op when Now advances, got %+v", repNoOp)
 	}
 }
+
+func TestBuilderDocsFilteringBacklinksTreeAndPagesJSON(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+
+	docsToSeed := []model.Doc{
+		{
+			ID:        "overview",
+			Slug:      "overview",
+			Title:     "Big Boi Documentation",
+			Category:  "root",
+			Published: true,
+			Body:      "Start with [[v2/Architecture]] or [[v1/Welcome]]. Also ![[missing-diagram.png]].",
+			Links:     []string{"v2-architecture", "v1-welcome"},
+			UpdatedAt: "2026-12-11T12:00:00Z",
+		},
+		{
+			ID:        "v2-architecture",
+			Slug:      "v2/architecture",
+			Title:     "Big Boi v2 Architecture",
+			Category:  "v2",
+			Published: true,
+			Body:      "Current Go SSG and Fleet plugin architecture. Back to [[overview]].",
+			Links:     []string{"overview"},
+			UpdatedAt: "2026-12-11T12:00:00Z",
+		},
+		{
+			ID:        "v1-welcome",
+			Slug:      "v1/welcome",
+			Title:     "Welcome",
+			Category:  "v1",
+			Published: true,
+			Body:      "Legacy v1 docs preserved for reference.",
+			UpdatedAt: "2025-05-29T00:45:05Z",
+		},
+		{
+			ID:        "v2-secret-draft",
+			Slug:      "v2/secret-draft",
+			Title:     "Unpublished Secret Draft",
+			Category:  "v2",
+			Published: false,
+			Body:      "Must never leak to public site or [[overview]].",
+			Links:     []string{"overview"},
+			UpdatedAt: "2026-12-11T12:00:00Z",
+		},
+	}
+	for _, d := range docsToSeed {
+		if _, err := repo.UpsertDoc(ctx, d); err != nil {
+			t.Fatalf("UpsertDoc %s: %v", d.ID, err)
+		}
+	}
+
+	outDir := filepath.Join(t.TempDir(), "site")
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+	if _, err := NewBuilder(repo).Build(ctx, BuildOptions{
+		OutDir:   outDir,
+		CacheDir: cacheDir,
+		Now:      time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+
+	if _, err := os.Stat(filepath.Join(outDir, "docs/v2/secret-draft/index.html")); !os.IsNotExist(err) {
+		t.Fatalf("unpublished doc should not be rendered to disk, err=%v", err)
+	}
+
+	for _, rel := range []string{"docs/index.html", "data/docs.json", "data/graph.json", "data/search-index.json", "data/docs-pages.json"} {
+		raw, err := os.ReadFile(filepath.Join(outDir, rel))
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		if strings.Contains(string(raw), "Unpublished Secret Draft") || strings.Contains(string(raw), "v2-secret-draft") {
+			t.Fatalf("unpublished doc leaked into %s", rel)
+		}
+	}
+
+	overviewHTML, err := os.ReadFile(filepath.Join(outDir, "docs/overview/index.html"))
+	if err != nil {
+		t.Fatalf("read overview html: %v", err)
+	}
+	ovStr := string(overviewHTML)
+	if !strings.Contains(ovStr, `href="/docs/v2/architecture"`) || !strings.Contains(ovStr, `href="/docs/v1/welcome"`) {
+		t.Fatalf("expected resolved v2 and v1 wikilinks in overview html")
+	}
+	if strings.Contains(ovStr, `/docs/missing-diagram-png`) {
+		t.Fatalf("unresolved ![[missing-diagram.png]] must not be converted into a /docs/ link")
+	}
+	if !strings.Contains(ovStr, "Big Boi v2 Architecture") || !strings.Contains(ovStr, "Backlinks") {
+		t.Fatalf("expected backlink section and tree rendered in overview html")
+	}
+
+	v1HTML, err := os.ReadFile(filepath.Join(outDir, "docs/v1/welcome/index.html"))
+	if err != nil {
+		t.Fatalf("read v1 html: %v", err)
+	}
+	if !strings.Contains(string(v1HTML), "Legacy v1 Archive") {
+		t.Fatalf("expected Legacy v1 Archive callout in v1 doc page")
+	}
+
+	pagesRaw, err := os.ReadFile(filepath.Join(outDir, "data/docs-pages.json"))
+	if err != nil {
+		t.Fatalf("read data/docs-pages.json: %v", err)
+	}
+	var payload DocsPagesPayload
+	if err := json.Unmarshal(pagesRaw, &payload); err != nil {
+		t.Fatalf("unmarshal docs-pages.json: %v", err)
+	}
+	if len(payload.Pages) != 3 {
+		t.Fatalf("expected 3 published pages in docs-pages.json, got %d", len(payload.Pages))
+	}
+}

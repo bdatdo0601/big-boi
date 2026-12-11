@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -86,10 +87,33 @@ func isVideoMediaURL(rawURL string) bool {
 	return strings.HasSuffix(lower, ".mp4") || strings.HasSuffix(lower, ".webm") || strings.HasSuffix(lower, ".mov")
 }
 
-// RenderedDoc pairs a doc with its pre-rendered HTML.
+// DocLinkRef describes an outgoing link or incoming backlink between documentation notes.
+type DocLinkRef struct {
+	ID       string `json:"id"`
+	Slug     string `json:"slug"`
+	Title    string `json:"title"`
+	Category string `json:"category"`
+	Excerpt  string `json:"excerpt,omitempty"`
+}
+
+// DocTreeNode represents a folder or document leaf in the documentation navigation tree.
+type DocTreeNode struct {
+	Name     string        `json:"name"`
+	Path     string        `json:"path"`
+	IsDir    bool          `json:"isDir"`
+	Slug     string        `json:"slug,omitempty"`
+	ID       string        `json:"id,omitempty"`
+	Title    string        `json:"title,omitempty"`
+	Children []DocTreeNode `json:"children,omitempty"`
+}
+
+// RenderedDoc pairs a doc with its pre-rendered HTML, backlinks, outgoing links, and reading time.
 type RenderedDoc struct {
-	Doc  model.Doc
-	HTML string
+	Doc                model.Doc
+	HTML               string
+	OutgoingLinks      []DocLinkRef
+	Backlinks          []DocLinkRef
+	ReadingTimeMinutes int
 }
 
 // RenderedMediaReview pairs a MediaReview with its resolved poster URL and rendered Markdown review body.
@@ -649,6 +673,224 @@ func MarshalJSONString(v any) string {
 // Emitting the whole element avoids templ treating raw expressions inside <script> as literal text.
 func ReferencesJSONScript(refs []model.PublicReference) string {
 	return `<script type="application/json" data-references-json>` + MarshalJSONString(refs) + `</script>`
+}
+
+// DocGraphJSONScript returns a <script type="application/json"> tag containing the documentation graph.
+func DocGraphJSONScript(graph model.DocGraph) string {
+	return `<script type="application/json" data-doc-graph-data>` + MarshalJSONString(graph) + `</script>`
+}
+
+// DocCategoryRank returns sort priority for top-level doc sections (root < v2 < everything else < v1).
+func DocCategoryRank(slugOrCat string) int {
+	lower := strings.ToLower(strings.TrimSpace(slugOrCat))
+	switch {
+	case lower == "" || lower == "root" || !strings.Contains(lower, "/"):
+		if lower == "v1" || strings.HasPrefix(lower, "v1/") {
+			return 3
+		}
+		if lower == "v2" || strings.HasPrefix(lower, "v2/") {
+			return 1
+		}
+		return 0
+	case lower == "v2" || strings.HasPrefix(lower, "v2/"):
+		return 1
+	case lower == "v1" || strings.HasPrefix(lower, "v1/"):
+		return 3
+	default:
+		return 2
+	}
+}
+
+// SplitDocsBySeries splits docs into current (root/v2/other) and legacy v1 archive slices.
+func SplitDocsBySeries(docs []model.Doc) (current, legacyV1 []model.Doc) {
+	for _, d := range docs {
+		if strings.HasPrefix(strings.ToLower(d.Slug), "v1/") || strings.EqualFold(d.Category, "v1") || strings.HasPrefix(strings.ToLower(d.Category), "v1/") {
+			legacyV1 = append(legacyV1, d)
+		} else {
+			current = append(current, d)
+		}
+	}
+	return current, legacyV1
+}
+
+// BuildDocTree constructs a sorted nested folder tree from docs using Category and Slug.
+func BuildDocTree(docs []model.Doc) []DocTreeNode {
+	type treeBuilder struct {
+		dirs  map[string]*treeBuilder
+		files []DocTreeNode
+		name  string
+		path  string
+	}
+	root := &treeBuilder{dirs: make(map[string]*treeBuilder)}
+
+	for _, d := range docs {
+		cat := strings.TrimSpace(d.Category)
+		if cat == "" || cat == "." || cat == "root" {
+			root.files = append(root.files, DocTreeNode{
+				Name:  d.Title,
+				Path:  d.Slug,
+				IsDir: false,
+				Slug:  d.Slug,
+				ID:    d.ID,
+				Title: d.Title,
+			})
+			continue
+		}
+		segments := strings.Split(strings.Trim(filepath.ToSlash(cat), "/"), "/")
+		curr := root
+		var acc []string
+		for _, seg := range segments {
+			if seg == "" || seg == "." {
+				continue
+			}
+			acc = append(acc, seg)
+			child, ok := curr.dirs[seg]
+			if !ok {
+				child = &treeBuilder{
+					dirs: make(map[string]*treeBuilder),
+					name: seg,
+					path: strings.Join(acc, "/"),
+				}
+				curr.dirs[seg] = child
+			}
+			curr = child
+		}
+		curr.files = append(curr.files, DocTreeNode{
+			Name:  d.Title,
+			Path:  d.Slug,
+			IsDir: false,
+			Slug:  d.Slug,
+			ID:    d.ID,
+			Title: d.Title,
+		})
+	}
+
+	var finalize func(b *treeBuilder) []DocTreeNode
+	finalize = func(b *treeBuilder) []DocTreeNode {
+		sort.Slice(b.files, func(i, j int) bool {
+			ai := strings.ToLower(b.files[i].Title)
+			aj := strings.ToLower(b.files[j].Title)
+			if ai == "big boi documentation" || ai == "overview" {
+				return true
+			}
+			if aj == "big boi documentation" || aj == "overview" {
+				return false
+			}
+			return ai < aj
+		})
+
+		dirList := make([]*treeBuilder, 0, len(b.dirs))
+		for _, child := range b.dirs {
+			dirList = append(dirList, child)
+		}
+		sort.Slice(dirList, func(i, j int) bool {
+			ri := DocCategoryRank(dirList[i].path)
+			rj := DocCategoryRank(dirList[j].path)
+			if ri != rj {
+				return ri < rj
+			}
+			return strings.ToLower(dirList[i].name) < strings.ToLower(dirList[j].name)
+		})
+
+		out := make([]DocTreeNode, 0, len(b.files)+len(dirList))
+		out = append(out, b.files...)
+		for _, d := range dirList {
+			out = append(out, DocTreeNode{
+				Name:     d.name,
+				Path:     d.path,
+				IsDir:    true,
+				Children: finalize(d),
+			})
+		}
+		return out
+	}
+
+	return finalize(root)
+}
+
+var (
+	excerptWikiRe   = regexp.MustCompile(`!?\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|([^\]]+))?\]\]`)
+	excerptMDLinkRe = regexp.MustCompile(`!?\[([^\]]+)\]\([^)]+\)`)
+	excerptTagRe    = regexp.MustCompile(`<[^>]+>`)
+)
+
+// IsLegacyV1Doc reports whether d belongs to the legacy v1 archive folder.
+func IsLegacyV1Doc(d model.Doc) bool {
+	lowerSlug := strings.ToLower(strings.TrimSpace(d.Slug))
+	lowerCat := strings.ToLower(strings.TrimSpace(d.Category))
+	return strings.HasPrefix(lowerSlug, "v1/") || lowerCat == "v1" || strings.HasPrefix(lowerCat, "v1/")
+}
+
+// DocCategorySegments returns clean display segments for a doc category path.
+func DocCategorySegments(category string) []string {
+	trimmed := strings.TrimSpace(category)
+	if trimmed == "" || trimmed == "." || trimmed == "root" {
+		return nil
+	}
+	parts := strings.Split(strings.Trim(filepath.ToSlash(trimmed), "/"), "/")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if strings.TrimSpace(p) != "" {
+			out = append(out, strings.TrimSpace(p))
+		}
+	}
+	return out
+}
+
+// ExtractMentionExcerpt returns a clean ~140-char plain-text snippet around a wikilink mention.
+func ExtractMentionExcerpt(body, targetTitle, targetSlug string) string {
+	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+	needleSlug := strings.ToLower(strings.TrimSpace(targetSlug))
+	needleBase := strings.ToLower(filepath.Base(needleSlug))
+	needleTitle := strings.ToLower(strings.TrimSpace(targetTitle))
+
+	chosen := ""
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "```") {
+			continue
+		}
+		lower := strings.ToLower(trimmed)
+		if (needleTitle != "" && strings.Contains(lower, needleTitle)) ||
+			(needleBase != "" && strings.Contains(lower, strings.ReplaceAll(needleBase, "-", " "))) ||
+			(needleSlug != "" && strings.Contains(lower, needleSlug)) {
+			chosen = trimmed
+			break
+		}
+	}
+	if chosen == "" {
+		for _, line := range lines {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "```") {
+				continue
+			}
+			chosen = trimmed
+			break
+		}
+	}
+	if chosen == "" {
+		return ""
+	}
+	cleaned := excerptWikiRe.ReplaceAllStringFunc(chosen, func(m string) string {
+		parts := excerptWikiRe.FindStringSubmatch(m)
+		if len(parts) > 2 && strings.TrimSpace(parts[2]) != "" {
+			return strings.TrimSpace(parts[2])
+		}
+		if len(parts) > 1 {
+			return filepath.Base(strings.TrimSpace(parts[1]))
+		}
+		return m
+	})
+	cleaned = excerptMDLinkRe.ReplaceAllString(cleaned, "$1")
+	cleaned = excerptTagRe.ReplaceAllString(cleaned, " ")
+	cleaned = strings.NewReplacer("**", "", "__", "", "`", "", "*", "", "#", "").Replace(cleaned)
+	cleaned = strings.Join(strings.Fields(cleaned), " ")
+	cleaned = strings.TrimLeft(cleaned, "-*• ")
+	if len([]rune(cleaned)) > 140 {
+		runes := []rune(cleaned)
+		cleaned = strings.TrimSpace(string(runes[:137])) + "…"
+	}
+	return cleaned
 }
 
 // QueryEncode escapes a string for share URLs.

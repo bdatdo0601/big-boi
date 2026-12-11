@@ -610,3 +610,81 @@ Look: ![[photo.heic]]
 		t.Fatalf("expected idempotent second run, got res=%+v calls=%d err=%v", res2, conv.calls, err)
 	}
 }
+
+func TestDocsFolderPrefixedWikilinksAndImageEmbedExclusion(t *testing.T) {
+	ctx := context.Background()
+	tmpDir := t.TempDir()
+	docsDir := filepath.Join(tmpDir, "docs")
+
+	for _, dir := range []string{
+		docsDir,
+		filepath.Join(docsDir, "v1"),
+		filepath.Join(docsDir, "v2"),
+	} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	links := ExtractDocLinks("See [[v1/Welcome|Old Welcome]] and ![[diagram.png]] and [[Overview]].")
+	for _, want := range []string{"v1/welcome", "overview"} {
+		found := false
+		for _, got := range links {
+			if got == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("expected link %q in ExtractDocLinks output %v", want, links)
+		}
+	}
+	for _, got := range links {
+		if strings.Contains(got, "diagram") {
+			t.Fatalf("expected ![[diagram.png]] excluded from ExtractDocLinks, got %v", links)
+		}
+	}
+
+	writeDoc := func(rel, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(docsDir, rel), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeDoc("Overview.md", "---\ntitle: Overview\npublished: true\n---\n\nSee [[v1/Welcome]] and [[v2/Welcome]].\n")
+	writeDoc("v1/Welcome.md", "---\ntitle: Welcome v1\npublished: true\n---\n\nLegacy v1 welcome.\n")
+	writeDoc("v2/Welcome.md", "---\ntitle: Welcome v2\npublished: true\n---\n\nCurrent v2 welcome.\n")
+	writeDoc("v2/Draft.md", "---\ntitle: Hidden Draft\npublish: false\n---\n\nUnpublished note.\n")
+
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+
+	res, graph, err := SyncObsidianDocsFolderWithResult(ctx, docsDir, repo, "2026-12-11T12:00:00Z")
+	if err != nil {
+		t.Fatalf("SyncObsidianDocsFolderWithResult: %v", err)
+	}
+	if res.Total != 4 || len(graph.Edges) != 2 {
+		t.Fatalf("expected 4 docs and 2 distinct v1/v2 edges, got res=%+v edges=%+v", res, graph.Edges)
+	}
+
+	allDocs, err := repo.ListDocs(ctx)
+	if err != nil {
+		t.Fatalf("ListDocs: %v", err)
+	}
+	foundDraft := false
+	for _, d := range allDocs {
+		if d.ID == "v2-draft" {
+			foundDraft = true
+			if d.Published {
+				t.Fatalf("expected v2-draft with Published=false from publish:false frontmatter, got %+v", d)
+			}
+		}
+	}
+	if !foundDraft {
+		t.Fatalf("expected v2-draft in ListDocs, got %+v", allDocs)
+	}
+}

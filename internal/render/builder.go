@@ -29,7 +29,7 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/store"
 )
 
-const templateEpochVersion = "v2.go.9"
+const templateEpochVersion = "v2.go.10"
 
 // BuildVersion is optionally stamped at build time via -ldflags
 // "-X github.com/bdatdo0601/big-boi/internal/render.BuildVersion=<tag>".
@@ -83,6 +83,26 @@ type BuildReport struct {
 	RemovedFiles  int      `json:"removedFiles"`
 	ChangedPaths  []string `json:"changedPaths"`
 	DurationMs    int64    `json:"durationMs"`
+}
+
+// DocsPageEntry is one pre-rendered documentation note in /data/docs-pages.json.
+type DocsPageEntry struct {
+	ID                 string                 `json:"id"`
+	Slug               string                 `json:"slug"`
+	Title              string                 `json:"title"`
+	Category           string                 `json:"category"`
+	Tags               []string               `json:"tags"`
+	UpdatedAt          string                 `json:"updatedAt"`
+	ReadingTimeMinutes int                    `json:"readingTimeMinutes"`
+	HTML               string                 `json:"html"`
+	OutgoingLinks      []templates.DocLinkRef `json:"outgoingLinks"`
+	Backlinks          []templates.DocLinkRef `json:"backlinks"`
+}
+
+// DocsPagesPayload is emitted to /data/docs-pages.json for instant docs search and Stack View.
+type DocsPagesPayload struct {
+	GeneratedAt string          `json:"generatedAt"`
+	Pages       []DocsPageEntry `json:"pages"`
 }
 
 // SearchIndexEntry is emitted to /data/search-index.json for static search.
@@ -179,10 +199,24 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 	if err != nil {
 		return BuildReport{}, err
 	}
-	docs, err := b.repo.ListDocs(ctx)
+	allDocs, err := b.repo.ListDocs(ctx)
 	if err != nil {
 		return BuildReport{}, err
 	}
+	docs := make([]model.Doc, 0, len(allDocs))
+	for _, d := range allDocs {
+		if d.Published {
+			docs = append(docs, d)
+		}
+	}
+	sort.Slice(docs, func(i, j int) bool {
+		ri := templates.DocCategoryRank(docs[i].Slug)
+		rj := templates.DocCategoryRank(docs[j].Slug)
+		if ri != rj {
+			return ri < rj
+		}
+		return strings.ToLower(docs[i].Slug) < strings.ToLower(docs[j].Slug)
+	})
 	refs, err := b.repo.ListReferences(ctx, "public")
 	if err != nil {
 		return BuildReport{}, err
@@ -333,22 +367,97 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 		})
 	}
 
-	renderedDocs := make([]templates.RenderedDoc, 0, len(docs))
+	docsTS := latestDocTimestamp(docs, "2026-01-01T00:00:00Z")
+	graph := content.BuildDocGraph(docs, docsTS)
+	docTree := templates.BuildDocTree(docs)
+	docByID := make(map[string]model.Doc, len(docs))
 	for _, d := range docs {
-		if !d.Published {
+		docByID[d.ID] = d
+	}
+	outgoingByID := make(map[string][]templates.DocLinkRef, len(docs))
+	backlinksByID := make(map[string][]templates.DocLinkRef, len(docs))
+	seenOut := make(map[string]bool)
+	seenBack := make(map[string]bool)
+	for _, e := range graph.Edges {
+		srcDoc, okSrc := docByID[e.Source]
+		dstDoc, okDst := docByID[e.Target]
+		if !okSrc || !okDst || srcDoc.ID == dstDoc.ID {
 			continue
 		}
+		edgeKey := srcDoc.ID + "->" + dstDoc.ID
+		if !seenOut[edgeKey] {
+			seenOut[edgeKey] = true
+			outgoingByID[srcDoc.ID] = append(outgoingByID[srcDoc.ID], templates.DocLinkRef{
+				ID:       dstDoc.ID,
+				Slug:     dstDoc.Slug,
+				Title:    dstDoc.Title,
+				Category: dstDoc.Category,
+			})
+		}
+		if !seenBack[edgeKey] {
+			seenBack[edgeKey] = true
+			backlinksByID[dstDoc.ID] = append(backlinksByID[dstDoc.ID], templates.DocLinkRef{
+				ID:       srcDoc.ID,
+				Slug:     srcDoc.Slug,
+				Title:    srcDoc.Title,
+				Category: srcDoc.Category,
+				Excerpt:  templates.ExtractMentionExcerpt(srcDoc.Body, dstDoc.Title, dstDoc.Slug),
+			})
+		}
+	}
+	for id, refs := range outgoingByID {
+		sort.Slice(refs, func(i, j int) bool {
+			return strings.ToLower(refs[i].Title) < strings.ToLower(refs[j].Title)
+		})
+		outgoingByID[id] = refs
+	}
+	for id, refs := range backlinksByID {
+		sort.Slice(refs, func(i, j int) bool {
+			return strings.ToLower(refs[i].Title) < strings.ToLower(refs[j].Title)
+		})
+		backlinksByID[id] = refs
+	}
+
+	renderedDocs := make([]templates.RenderedDoc, 0, len(docs))
+	docsPages := make([]DocsPageEntry, 0, len(docs))
+	for _, d := range docs {
 		htmlStr, rErr := b.md.RenderHTMLWithAssets(d.Body, docs, publicAssetURLs)
 		if rErr != nil {
 			return BuildReport{}, fmt.Errorf("render doc %s: %w", d.Slug, rErr)
 		}
+		outLinks := outgoingByID[d.ID]
+		if outLinks == nil {
+			outLinks = []templates.DocLinkRef{}
+		}
+		backLinks := backlinksByID[d.ID]
+		if backLinks == nil {
+			backLinks = []templates.DocLinkRef{}
+		}
+		tags := d.Tags
+		if tags == nil {
+			tags = []string{}
+		}
+		readMins := ReadingTimeMinutes(d.Body)
 		renderedDocs = append(renderedDocs, templates.RenderedDoc{
-			Doc:  d,
-			HTML: htmlStr,
+			Doc:                d,
+			HTML:               htmlStr,
+			OutgoingLinks:      outLinks,
+			Backlinks:          backLinks,
+			ReadingTimeMinutes: readMins,
+		})
+		docsPages = append(docsPages, DocsPageEntry{
+			ID:                 d.ID,
+			Slug:               d.Slug,
+			Title:              d.Title,
+			Category:           d.Category,
+			Tags:               tags,
+			UpdatedAt:          d.UpdatedAt,
+			ReadingTimeMinutes: readMins,
+			HTML:               htmlStr,
+			OutgoingLinks:      outLinks,
+			Backlinks:          backLinks,
 		})
 	}
-	docsTS := latestDocTimestamp(docs, "2026-01-01T00:00:00Z")
-	graph := content.BuildDocGraph(docs, docsTS)
 
 	mediaItems, err := b.repo.ListMediaReviews(ctx)
 	if err != nil {
@@ -552,13 +661,13 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 			return report, err
 		}
 	}
-	if err := renderTemplRoute("docs/index.html", []any{docs, graph, siteCfg},
-		templates.DocsIndexPage(docs, graph, siteCfg)); err != nil {
+	if err := renderTemplRoute("docs/index.html", []any{docs, docTree, graph, siteCfg},
+		templates.DocsIndexPage(docs, docTree, graph, siteCfg)); err != nil {
 		return report, err
 	}
 	for _, rd := range renderedDocs {
 		rel := "docs/" + rd.Doc.Slug + "/index.html"
-		if err := renderTemplRoute(rel, []any{rd.Doc, publicAssetURLs, graph, siteCfg}, templates.DocDetailPage(rd, graph, siteCfg)); err != nil {
+		if err := renderTemplRoute(rel, []any{rd.Doc, rd.OutgoingLinks, rd.Backlinks, docTree, publicAssetURLs, graph, siteCfg}, templates.DocDetailPage(rd, docTree, graph, siteCfg)); err != nil {
 			return report, err
 		}
 	}
@@ -639,6 +748,7 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 		"data/resume.json":        resumeDoc,
 		"data/posts.json":         posts,
 		"data/docs.json":          docs,
+		"data/docs-pages.json":    DocsPagesPayload{GeneratedAt: docsTS, Pages: docsPages},
 		"data/graph.json":         graph,
 		"data/references.json":    publicRefs,
 		"data/media.json":         publicMedia,

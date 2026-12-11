@@ -57,12 +57,7 @@ func (r *MarkdownRenderer) RenderHTML(raw string, docs []model.Doc) (string, err
 
 // RenderHTMLWithAssets transforms Obsidian image embeds, asset:// URLs, and wikilinks into HTML.
 func (r *MarkdownRenderer) RenderHTMLWithAssets(raw string, docs []model.Doc, assetURLs map[string]string) (string, error) {
-	slugByKey := make(map[string]string, len(docs)*3)
-	for _, d := range docs {
-		slugByKey[d.ID] = d.Slug
-		slugByKey[d.Slug] = d.Slug
-		slugByKey[content.Slugify(filepath.Base(d.Slug))] = d.Slug
-	}
+	slugByKey := content.BuildDocLookup(docs)
 
 	expanded := raw
 	if len(assetURLs) > 0 {
@@ -89,33 +84,60 @@ func (r *MarkdownRenderer) RenderHTMLWithAssets(raw string, docs []model.Doc, as
 		})
 	}
 
-	expanded = wikilinkReplacerRe.ReplaceAllStringFunc(expanded, func(match string) string {
-		parts := wikilinkReplacerRe.FindStringSubmatch(match)
-		if len(parts) < 2 {
-			return match
-		}
-		target := strings.TrimSpace(parts[1])
-		anchor := ""
-		if len(parts) > 2 && strings.TrimSpace(parts[2]) != "" {
-			anchor = "#" + content.Slugify(parts[2])
-		}
-		label := target
-		if len(parts) > 3 && strings.TrimSpace(parts[3]) != "" {
-			label = strings.TrimSpace(parts[3])
-		}
-		key := content.Slugify(target)
-		resolvedSlug := key
-		if s, ok := slugByKey[key]; ok {
-			resolvedSlug = s
-		}
-		return "[" + label + "](/docs/" + resolvedSlug + anchor + ")"
-	})
+	expanded = replaceWikilinks(expanded, slugByKey)
 
 	var buf bytes.Buffer
 	if err := r.md.Convert([]byte(expanded), &buf); err != nil {
 		return "", err
 	}
 	return buf.String(), nil
+}
+
+func replaceWikilinks(text string, slugByKey map[string]string) string {
+	matches := wikilinkReplacerRe.FindAllStringSubmatchIndex(text, -1)
+	if len(matches) == 0 {
+		return text
+	}
+	var out strings.Builder
+	out.Grow(len(text))
+	last := 0
+	for _, idx := range matches {
+		if len(idx) < 8 || idx[0] < 0 || idx[1] < 0 {
+			continue
+		}
+		// Skip ![[image.png]] embeds that were not resolved to an asset URL.
+		if idx[0] > 0 && text[idx[0]-1] == '!' {
+			continue
+		}
+		out.WriteString(text[last:idx[0]])
+		target := strings.TrimSpace(text[idx[2]:idx[3]])
+		anchor := ""
+		if idx[4] >= 0 && idx[5] >= 0 {
+			if rawAnchor := strings.TrimSpace(text[idx[4]:idx[5]]); rawAnchor != "" {
+				anchor = "#" + content.Slugify(rawAnchor)
+			}
+		}
+		label := target
+		if strings.Contains(target, "/") {
+			label = filepath.Base(target)
+		}
+		if idx[6] >= 0 && idx[7] >= 0 {
+			if rawAlias := strings.TrimSpace(text[idx[6]:idx[7]]); rawAlias != "" {
+				label = rawAlias
+			}
+		}
+		resolvedSlug := content.NormalizeWikiTargetSlug(target)
+		if resolvedSlug == "" {
+			resolvedSlug = content.Slugify(target)
+		}
+		if s, ok := content.ResolveDocLookup(slugByKey, target); ok {
+			resolvedSlug = s
+		}
+		out.WriteString("[" + label + "](/docs/" + resolvedSlug + anchor + ")")
+		last = idx[1]
+	}
+	out.WriteString(text[last:])
+	return out.String()
 }
 
 // WordCount returns the number of whitespace-separated words in markdown text.

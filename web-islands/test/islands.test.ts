@@ -8,10 +8,19 @@ import {
   scaledVisualViewportWidth,
 } from "../src/dom.js";
 import {
+  extractDocSlugFromHref,
+  filterDocSearch,
+  parseStackParam,
+  pushStackSlug,
+  removeStackSlug,
+  serializeStackParam,
+} from "../src/docs.js";
+import {
   buildAppSyncSubprotocolHeader,
   findEventInsertIndex,
   parseEventTimestampMs,
 } from "../src/events.js";
+import { buildNeighborSet, filterLocalSubgraph, stepForceSimulation } from "../src/graph.js";
 import { eventIconSvg, uiIconSvg } from "../src/icons.js";
 import { interestCardMatches } from "../src/interest.js";
 import {
@@ -303,5 +312,118 @@ describe("web-islands utilities", () => {
     expect(interestCardMatches("r/golang", "go 1.27 release notes", "r/golang", "1.27")).toBe(true);
     expect(interestCardMatches("r/golang", "go 1.27 release notes", "r/trmnl", "")).toBe(false);
     expect(interestCardMatches("r/golang", "go 1.27 release notes", "all", "rust")).toBe(false);
+  });
+
+  it("manages stacked doc pane URLs, navigation, and instant doc search", () => {
+    expect(parseStackParam("?stack=v2/architecture,v1/welcome", "overview")).toEqual([
+      "overview",
+      "v2/architecture",
+      "v1/welcome",
+    ]);
+    expect(serializeStackParam(["overview", "v2/architecture", "overview"])).toBe(
+      "overview,v2/architecture",
+    );
+
+    // Clicking a link from pane 0 trims panes > 0 and appends the new target.
+    expect(
+      pushStackSlug(["overview", "v2/architecture", "v1/welcome"], 0, "v1/deployment"),
+    ).toEqual(["overview", "v1/deployment"]);
+    // Focusing an already-open ancestor in the prefix keeps it without duplicating.
+    expect(pushStackSlug(["overview", "v2/architecture", "v1/welcome"], 1, "overview")).toEqual([
+      "overview",
+      "v2/architecture",
+    ]);
+    expect(removeStackSlug(["overview", "v2/architecture", "v1/welcome"], 1)).toEqual([
+      "overview",
+      "v1/welcome",
+    ]);
+
+    expect(extractDocSlugFromHref("/docs/v2/big-boi-v2-architecture#private-realm")).toBe(
+      "v2/big-boi-v2-architecture",
+    );
+    expect(extractDocSlugFromHref("https://example.com/docs/foo")).toBeNull();
+
+    const matches = filterDocSearch(
+      [
+        {
+          id: "overview",
+          slug: "overview",
+          title: "Big Boi Documentation",
+          category: "root",
+          tags: ["v2"],
+          updatedAt: "",
+          readingTimeMinutes: 1,
+          html: "<p>Entry point</p>",
+          outgoingLinks: [],
+          backlinks: [],
+        },
+        {
+          id: "v2-arch",
+          slug: "v2/big-boi-v2-architecture",
+          title: "Big Boi v2 Architecture",
+          category: "v2",
+          tags: ["architecture", "fleet"],
+          updatedAt: "",
+          readingTimeMinutes: 2,
+          html: "<p>Zero-DB AWS CDK and Fleet Lighthouse</p>",
+          outgoingLinks: [],
+          backlinks: [],
+        },
+      ],
+      "lighthouse",
+    );
+
+    expect(matches).toHaveLength(1);
+    expect(matches[0]?.slug).toBe("v2/big-boi-v2-architecture");
+  });
+
+  it("filters 1-hop local subgraphs and advances force-directed simulation", () => {
+    const graph = {
+      generatedAt: "2026-12-11T12:00:00Z",
+      nodes: [
+        { id: "a", slug: "a", title: "A", section: "root", tags: [], updatedAt: "" },
+        { id: "b", slug: "b", title: "B", section: "v2", tags: [], updatedAt: "" },
+        { id: "c", slug: "c", title: "C", section: "v1", tags: [], updatedAt: "" },
+      ],
+      edges: [
+        { source: "a", target: "b" },
+        { source: "b", target: "c" },
+      ],
+    };
+
+    expect([...buildNeighborSet(graph.edges, "a")].sort()).toEqual(["a", "b"]);
+    const local = filterLocalSubgraph(graph, "a");
+    expect(local.nodes.map((n) => n.id)).toEqual(["a", "b"]);
+    expect(local.edges).toEqual([{ source: "a", target: "b" }]);
+
+    const simNodes = [
+      {
+        id: "a",
+        slug: "a",
+        title: "A",
+        section: "root",
+        degree: 1,
+        x: -20,
+        y: 0,
+        vx: 0,
+        vy: 0,
+        pinned: false,
+      },
+      {
+        id: "b",
+        slug: "b",
+        title: "B",
+        section: "v2",
+        degree: 1,
+        x: 20,
+        y: 0,
+        vx: 0,
+        vy: 0,
+        pinned: false,
+      },
+    ];
+
+    const energy = stepForceSimulation(simNodes, [{ source: "a", target: "b" }]);
+    expect(energy).toBeGreaterThan(0);
   });
 });

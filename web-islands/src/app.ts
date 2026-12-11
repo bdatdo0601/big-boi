@@ -2,8 +2,9 @@ import Swup from "swup";
 
 import { initBlogsIsland, initCarousels } from "./blogs.js";
 import { initChangelogsIsland } from "./changelogs.js";
+import { cleanupDocsIsland, initDocsIsland } from "./docs.js";
 import { initEventsIsland } from "./events.js";
-import { initGraphIsland } from "./graph.js";
+import { cleanupGraphIsland, initGraphIsland } from "./graph.js";
 import { initHeader } from "./header.js";
 import { initInterestIsland } from "./interest.js";
 import { initMediaIsland } from "./media.js";
@@ -22,6 +23,7 @@ function initPageIslands(): void {
   initReferencesIsland();
   initEventsIsland();
   initInterestIsland();
+  initDocsIsland();
   initGraphIsland();
   initShareAndComments();
   initMeshBanner();
@@ -33,6 +35,11 @@ function boot(): void {
 
   const swup = new Swup({
     containers: ["#swup"],
+  });
+
+  swup.hooks.on("visit:start", () => {
+    cleanupDocsIsland();
+    cleanupGraphIsland();
   });
 
   swup.hooks.on("page:view", () => {

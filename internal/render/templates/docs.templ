@@ -2,95 +2,486 @@ package templates
 
 import (
 	"fmt"
+	"strings"
+
 	"github.com/bdatdo0601/big-boi/internal/model"
 )
 
-templ DocGraphCard(graph model.DocGraph) {
-	<div class="rounded-[12px] border border-border-subtle bg-card p-4 shadow-card">
-		<div class="mb-2 flex items-center justify-between text-xs text-muted-foreground">
-			<span>Knowledge Graph ({ fmt.Sprintf("%d", len(graph.Nodes)) } notes)</span>
-			<span>Click any node to open</span>
+templ DocGraphCard(graph model.DocGraph, activeDocID string, compact bool) {
+	<div
+		data-doc-graph-card
+		data-active-doc-id={ activeDocID }
+		if activeDocID != "" {
+			data-graph-mode="local"
+		} else {
+			data-graph-mode="global"
+		}
+		class="ui-card overflow-hidden p-4"
+	>
+		<div class="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+			<div class="flex items-center gap-2">
+				<span class="font-semibold text-foreground">Knowledge Graph</span>
+				<span data-graph-count class="badge badge-neutral">
+					{ fmt.Sprintf("%d notes · %d links", len(graph.Nodes), len(graph.Edges)) }
+				</span>
+			</div>
+			<div class="flex flex-wrap items-center gap-1.5">
+				if activeDocID != "" {
+					<div class="inline-flex rounded-lg border border-border bg-surface-alt p-0.5" role="group" aria-label="Graph scope">
+						<button
+							type="button"
+							data-graph-scope="local"
+							aria-pressed="true"
+							class="cursor-pointer rounded-md bg-card px-2 py-0.5 text-[11px] font-semibold text-foreground shadow-sm"
+						>
+							Local
+						</button>
+						<button
+							type="button"
+							data-graph-scope="global"
+							aria-pressed="false"
+							class="cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-semibold text-muted-foreground hover:text-foreground"
+						>
+							Global
+						</button>
+					</div>
+				}
+				<button
+					type="button"
+					data-graph-zoom="out"
+					aria-label="Zoom out graph"
+					class="btn btn-sm px-2 py-0.5 font-mono"
+				>
+					-
+				</button>
+				<button
+					type="button"
+					data-graph-zoom="reset"
+					aria-label="Reset graph view"
+					class="btn btn-sm px-2 py-0.5 text-[11px]"
+				>
+					Fit
+				</button>
+				<button
+					type="button"
+					data-graph-zoom="in"
+					aria-label="Zoom in graph"
+					class="btn btn-sm px-2 py-0.5 font-mono"
+				>
+					+
+				</button>
+				if compact {
+					<button
+						type="button"
+						data-docs-graph-open
+						aria-label="Expand full knowledge graph"
+						class="btn btn-sm px-2.5 py-0.5 text-[11px]"
+					>
+						Expand
+					</button>
+				}
+			</div>
 		</div>
-		<svg data-doc-graph viewBox="0 0 400 320" class="h-72 w-full rounded border border-border bg-popover">
-			for _, edge := range computeEdges(graph) {
-				<line
-					data-graph-edge
-					data-source={ edge.Source }
-					data-target={ edge.Target }
-					x1={ edge.X1 }
-					y1={ edge.Y1 }
-					x2={ edge.X2 }
-					y2={ edge.Y2 }
-					stroke="var(--border)"
-					stroke-width="1.2"
-				></line>
+		<div class="relative overflow-hidden rounded-lg border border-border bg-popover">
+			if compact {
+				<canvas
+					data-doc-graph-canvas
+					class="hidden h-72 w-full cursor-grab active:cursor-grabbing"
+				></canvas>
+			} else {
+				<canvas
+					data-doc-graph-canvas
+					class="hidden h-[26rem] w-full cursor-grab active:cursor-grabbing lg:h-[32rem]"
+				></canvas>
 			}
-			for _, node := range computeNodes(graph) {
-				<a href={ templ.SafeURL("/docs/" + node.Slug) }>
-					<g data-graph-node={ node.ID } class="cursor-pointer">
-						<circle cx={ node.X } cy={ node.Y } r="6" fill="var(--secondary)"></circle>
-						<text x={ node.X } y={ node.Y } dy="18" text-anchor="middle" fill="var(--input)" font-size="10">
-							{ node.Title }
-						</text>
-					</g>
-				</a>
-			}
-		</svg>
+			<div
+				data-doc-graph-tooltip
+				class="pointer-events-none absolute top-2 left-2 z-10 hidden max-w-[240px] rounded-lg border border-border bg-card/95 px-2.5 py-1.5 text-xs shadow-card backdrop-blur-sm"
+			></div>
+			<svg data-doc-graph viewBox="0 0 400 320" class="h-72 w-full">
+				for _, edge := range computeEdges(graph) {
+					<line
+						data-graph-edge
+						data-source={ edge.Source }
+						data-target={ edge.Target }
+						x1={ edge.X1 }
+						y1={ edge.Y1 }
+						x2={ edge.X2 }
+						y2={ edge.Y2 }
+						stroke="var(--border)"
+						stroke-width="1.2"
+					></line>
+				}
+				for _, node := range computeNodes(graph) {
+					<a href={ templ.SafeURL("/docs/" + node.Slug) }>
+						<g data-graph-node={ node.ID } class="cursor-pointer">
+							<circle cx={ node.X } cy={ node.Y } r="6" fill="var(--secondary)"></circle>
+							<text x={ node.X } y={ node.Y } dy="18" text-anchor="middle" fill="var(--input)" font-size="10">
+								{ node.Title }
+							</text>
+						</g>
+					</a>
+				}
+			</svg>
+			@templ.Raw(DocGraphJSONScript(graph))
+		</div>
 	</div>
 }
 
-templ DocsIndexPage(docs []model.Doc, graph model.DocGraph, cfg SiteConfig) {
+templ DocTreeList(nodes []DocTreeNode, activeSlug string, depth int) {
+	<ul class={ treeListClass(depth) }>
+		for _, node := range nodes {
+			if node.IsDir {
+				<li class="space-y-1">
+					<details open class="group">
+						<summary class="flex cursor-pointer list-none items-center justify-between gap-2 rounded-md px-2 py-1 text-xs font-semibold text-foreground hover:bg-surface-alt">
+							<span class="flex min-w-0 items-center gap-1.5 truncate">
+								<span class="font-mono text-[10px] text-muted-foreground group-open:hidden">+</span>
+								<span class="hidden font-mono text-[10px] text-muted-foreground group-open:inline">-</span>
+								<span class="truncate">{ node.Name }</span>
+							</span>
+							if strings.EqualFold(node.Path, "v1") {
+								<span class="badge badge-neutral shrink-0 text-[10px]">v1</span>
+							} else if strings.EqualFold(node.Path, "v2") {
+								<span class="badge badge-ok shrink-0 text-[10px]">v2</span>
+							}
+						</summary>
+						@DocTreeList(node.Children, activeSlug, depth+1)
+					</details>
+				</li>
+			} else {
+				<li>
+					<a
+						href={ templ.SafeURL("/docs/" + node.Slug) }
+						data-doc-nav-slug={ node.Slug }
+						class={ treeItemClass(node.Slug == activeSlug) }
+					>
+						<span class="truncate">{ node.Title }</span>
+					</a>
+				</li>
+			}
+		}
+	</ul>
+}
+
+templ DocsWorkspaceShell(tree []DocTreeNode, graph model.DocGraph, activeSlug string, activeID string, isDetail bool) {
+	<div
+		data-docs-workspace
+		data-current-slug={ activeSlug }
+		data-current-id={ activeID }
+		class="space-y-4"
+	>
+		<!-- Docs toolbar -->
+		<div class="ui-card flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
+			<div class="flex items-center gap-2">
+				<button
+					type="button"
+					data-docs-tree-toggle
+					aria-expanded="false"
+					class="btn btn-sm lg:hidden"
+				>
+					@UIcon("tree", "h-3.5 w-3.5 shrink-0")
+					<span>Notes</span>
+				</button>
+				<a href="/docs" class="font-mono text-xs font-semibold text-primary hover:underline">
+					/docs
+				</a>
+				<span class="text-xs text-muted-foreground">({ fmt.Sprintf("%d", len(graph.Nodes)) } notes)</span>
+			</div>
+			<div class="relative flex-1 min-w-[200px] max-w-md">
+				<label class="sr-only" for="docs-search-input">Search documentation</label>
+				<div class="relative flex items-center">
+					<span class="pointer-events-none absolute left-2.5 text-muted-foreground">
+						@UIcon("search", "h-3.5 w-3.5 shrink-0")
+					</span>
+					<input
+						id="docs-search-input"
+						type="search"
+						data-docs-search
+						autocomplete="off"
+						placeholder="Search docs… ( / )"
+						class="w-full rounded-lg border border-border bg-surface py-1.5 pl-8 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+					/>
+				</div>
+				<div
+					data-docs-search-results
+					class="absolute top-full right-0 left-0 z-30 mt-1.5 hidden max-h-80 overflow-y-auto rounded-lg border border-border bg-card p-1.5 shadow-card"
+				></div>
+			</div>
+			<div class="flex flex-wrap items-center gap-2">
+				if isDetail {
+					<div class="inline-flex rounded-lg border border-border bg-surface-alt p-0.5" role="group" aria-label="Reading mode">
+						<button
+							type="button"
+							data-docs-view-toggle="single"
+							aria-pressed="true"
+							class="cursor-pointer rounded-md bg-card px-2.5 py-1 text-xs font-semibold text-foreground shadow-sm"
+						>
+							Single
+						</button>
+						<button
+							type="button"
+							data-docs-view-toggle="stack"
+							aria-pressed="false"
+							class="cursor-pointer rounded-md px-2.5 py-1 text-xs font-semibold text-muted-foreground hover:text-foreground"
+						>
+							Stack
+						</button>
+					</div>
+				}
+				<button type="button" data-docs-graph-open class="btn btn-sm">
+					<span>Graph</span>
+				</button>
+			</div>
+		</div>
+		<!-- Two-column desktop layout: Folder Tree + Active View -->
+		<div class="lg:grid lg:grid-cols-[260px_minmax(0,1fr)] lg:items-start lg:gap-6">
+			<aside
+				data-docs-tree
+				class="ui-card mb-4 hidden max-h-[calc(100vh-8rem)] overflow-y-auto p-3 lg:sticky lg:top-20 lg:mb-0 lg:block"
+			>
+				<div class="mb-2 flex items-center justify-between border-b border-border-subtle pb-2">
+					<span class="font-mono text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+						Vault Tree
+					</span>
+					<button
+						type="button"
+						data-docs-tree-toggle
+						class="btn btn-ghost btn-sm px-1.5 py-0.5 text-[11px] lg:hidden"
+					>
+						Close
+					</button>
+				</div>
+				@DocTreeList(tree, activeSlug, 0)
+			</aside>
+			<div class="min-w-0 space-y-6">
+				{ children... }
+			</div>
+		</div>
+		<!-- Full Interactive Graph Modal -->
+		<div
+			data-docs-graph-modal
+			role="dialog"
+			aria-modal="true"
+			aria-label="Full Knowledge Graph"
+			class="fixed inset-0 z-50 hidden items-center justify-center bg-background/80 p-4 backdrop-blur-sm"
+		>
+			<div class="ui-card flex max-h-[90vh] w-full max-w-5xl flex-col gap-3 overflow-hidden p-4 shadow-lg">
+				<div class="flex items-center justify-between border-b border-border-subtle pb-2">
+					<div>
+						<h2 class="text-base font-bold text-foreground">Interactive Knowledge Graph</h2>
+						<p class="text-xs text-muted-foreground">Drag nodes, scroll to zoom, hover to inspect connections, click to open note</p>
+					</div>
+					<button type="button" data-docs-graph-close class="btn btn-sm">
+						Close
+					</button>
+				</div>
+				@DocGraphCard(graph, activeID, false)
+			</div>
+		</div>
+	</div>
+}
+
+templ DocsIndexPage(docs []model.Doc, tree []DocTreeNode, graph model.DocGraph, cfg SiteConfig) {
 	@Layout(PageMeta{
 		Title:       "Documentations — Dat Do",
 		Description: "Interlinked documentation and architecture notes.",
 		CurrentPath: "/docs",
+		Wide:        true,
 		EmbedJSON:   BuildEmbedJSON("docs", "Documentation & Architecture Garden", "/docs", "", "Digital garden docs and wikilink graph"),
 	}, cfg) {
-		<div class="space-y-8">
+		{{ currentDocs, legacyDocs := SplitDocsBySeries(docs) }}
+		@DocsWorkspaceShell(tree, graph, "", "", false) {
 			<header class="space-y-2">
-				<h1 class="fn-heading text-4xl font-bold text-foreground">Documentation &amp; Architecture Garden</h1>
-				<p class="text-base text-muted-foreground">Interlinked notes with build-time wikilink graph resolution</p>
+				<h1 class="fn-heading text-3xl font-bold text-foreground sm:text-4xl">Documentation &amp; Architecture Garden</h1>
+				<p class="text-sm text-muted-foreground sm:text-base">
+					Synced from Obsidian with build-time wikilink resolution, backlinks, interactive graph, and stacked pane reading.
+				</p>
 			</header>
-			@DocGraphCard(graph)
-			<section class="grid grid-cols-1 gap-3 md:grid-cols-2">
-				for _, doc := range docs {
-					<a
-						href={ templ.SafeURL("/docs/" + doc.Slug) }
-						class="rounded-[12px] border border-border-subtle bg-card p-4 shadow-card transition-colors hover:border-primary"
-					>
-						<span class="text-xs font-bold uppercase tracking-wider text-primary">{ doc.Category }</span>
-						<h2 class="mt-1 text-lg font-bold text-foreground">{ doc.Title }</h2>
-					</a>
-				}
-			</section>
-		</div>
+			@DocGraphCard(graph, "", false)
+			if len(currentDocs) > 0 {
+				<section class="space-y-3">
+					<div class="flex items-center justify-between">
+						<h2 class="text-lg font-bold text-foreground">Current &amp; Overview (v2)</h2>
+						<span class="badge badge-ok">{ fmt.Sprintf("%d notes", len(currentDocs)) }</span>
+					</div>
+					<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+						for _, doc := range currentDocs {
+							<a
+								href={ templ.SafeURL("/docs/" + doc.Slug) }
+								class="ui-card block p-4 transition-colors hover:border-primary"
+							>
+								<div class="flex items-center justify-between gap-2">
+									<span class="font-mono text-[11px] font-semibold uppercase tracking-wider text-primary">{ doc.Category }</span>
+									if strings.HasPrefix(strings.ToLower(doc.Slug), "v2/") {
+										<span class="badge badge-ok">v2</span>
+									}
+								</div>
+								<h3 class="mt-1 text-lg font-bold text-foreground">{ doc.Title }</h3>
+							</a>
+						}
+					</div>
+				</section>
+			}
+			if len(legacyDocs) > 0 {
+				<section class="space-y-3">
+					<div class="flex items-center justify-between">
+						<h2 class="text-lg font-bold text-foreground">Legacy v1 Archive</h2>
+						<span class="badge badge-neutral">{ fmt.Sprintf("%d notes", len(legacyDocs)) }</span>
+					</div>
+					<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+						for _, doc := range legacyDocs {
+							<a
+								href={ templ.SafeURL("/docs/" + doc.Slug) }
+								class="ui-card block p-4 transition-colors hover:border-primary"
+							>
+								<span class="font-mono text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{ doc.Category }</span>
+								<h3 class="mt-1 text-base font-bold text-foreground">{ doc.Title }</h3>
+							</a>
+						}
+					</div>
+				</section>
+			}
+		}
 	}
 }
 
-templ DocDetailPage(rd RenderedDoc, graph model.DocGraph, cfg SiteConfig) {
+templ DocDetailPage(rd RenderedDoc, tree []DocTreeNode, graph model.DocGraph, cfg SiteConfig) {
 	@Layout(PageMeta{
 		Title:       rd.Doc.Title + " — Docs",
 		Description: rd.Doc.Title,
 		CurrentPath: "/docs/" + rd.Doc.Slug,
+		Wide:        true,
 		EmbedJSON:   BuildEmbedJSON("doc", rd.Doc.Title, "/docs/"+rd.Doc.Slug, rd.Doc.ID, "Section: "+rd.Doc.Category),
 	}, cfg) {
-		<div class="space-y-6">
-			<div class="flex items-center justify-between text-sm text-muted-foreground">
-				<a href="/docs" class="inline-flex items-center gap-1.5 font-medium text-primary underline hover:opacity-80">
-					@UIcon("arrow-left", "h-3.5 w-3.5 shrink-0")
-					<span>All Docs</span>
-				</a>
-				<span>Section: { rd.Doc.Category }</span>
-			</div>
-			<article class="space-y-4 rounded-[12px] border border-border-subtle bg-card p-6 shadow-card">
-				<h1 class="fn-heading text-3xl font-bold text-foreground">{ rd.Doc.Title }</h1>
-				<div class="prose-content">
-					@templ.Raw(rd.HTML)
+		@DocsWorkspaceShell(tree, graph, rd.Doc.Slug, rd.Doc.ID, true) {
+			<div data-docs-single-pane class="space-y-6">
+				<div class="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
+					<div class="flex flex-wrap items-center gap-1.5">
+						<a href="/docs" class="inline-flex items-center gap-1 font-medium text-primary hover:underline">
+							@UIcon("arrow-left", "h-3.5 w-3.5 shrink-0")
+							<span>All Docs</span>
+						</a>
+						for _, seg := range DocCategorySegments(rd.Doc.Category) {
+							<span>/</span>
+							<span class="font-mono text-foreground">{ seg }</span>
+						}
+					</div>
+					<div class="flex items-center gap-3">
+						if rd.ReadingTimeMinutes > 0 {
+							<span>{ fmt.Sprintf("%d min read", rd.ReadingTimeMinutes) }</span>
+						}
+						<button
+							type="button"
+							data-docs-open-stack
+							data-doc-slug={ rd.Doc.Slug }
+							class="btn btn-sm"
+						>
+							Open in Stack
+						</button>
+					</div>
 				</div>
-			</article>
-			@DocGraphCard(graph)
-		</div>
+				if IsLegacyV1Doc(rd.Doc) {
+					<div class="alert alert-info">
+						<span>
+							<strong>Legacy v1 Archive:</strong>
+							{ " preserved from Big Boi v1 for reference. See " }
+							<a href="/docs/v2/big-boi-v2-architecture" class="font-semibold underline">Big Boi v2 Architecture</a>
+							{ " for the current design." }
+						</span>
+					</div>
+				}
+				<article class="ui-card space-y-4 p-6">
+					<header class="space-y-2 border-b border-border-subtle pb-4">
+						<div class="flex flex-wrap items-center gap-2">
+							<span class="font-mono text-xs text-primary">{ rd.Doc.Category }</span>
+							if IsLegacyV1Doc(rd.Doc) {
+								<span class="badge badge-neutral">v1 archive</span>
+							} else if strings.HasPrefix(strings.ToLower(rd.Doc.Slug), "v2/") {
+								<span class="badge badge-ok">v2</span>
+							}
+							for _, tag := range rd.Doc.Tags {
+								<span class="badge badge-neutral">#{ tag }</span>
+							}
+						</div>
+						<h1 class="fn-heading text-2xl font-bold text-foreground sm:text-3xl">{ rd.Doc.Title }</h1>
+					</header>
+					<div class="prose-content" data-doc-article-body>
+						@templ.Raw(rd.HTML)
+					</div>
+				</article>
+				<section class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+					<div class="ui-card space-y-3 p-4">
+						<div class="flex items-center justify-between">
+							<h2 class="text-sm font-bold text-foreground">Backlinks</h2>
+							<span class="badge badge-neutral">{ fmt.Sprintf("%d", len(rd.Backlinks)) }</span>
+						</div>
+						if len(rd.Backlinks) == 0 {
+							<p class="text-xs text-muted-foreground">No other notes link here yet.</p>
+						} else {
+							<ul class="space-y-2">
+								for _, link := range rd.Backlinks {
+									<li>
+										<a
+											href={ templ.SafeURL("/docs/" + link.Slug) }
+											data-doc-link-slug={ link.Slug }
+											class="block rounded-lg border border-border-subtle bg-surface-alt/60 p-2.5 transition-colors hover:border-primary"
+										>
+											<div class="flex items-center justify-between gap-2">
+												<span class="text-sm font-semibold text-primary">{ link.Title }</span>
+												<span class="font-mono text-[10px] text-muted-foreground">{ link.Category }</span>
+											</div>
+											if link.Excerpt != "" {
+												<p class="mt-1 text-xs text-muted-foreground">{ link.Excerpt }</p>
+											}
+										</a>
+									</li>
+								}
+							</ul>
+						}
+					</div>
+					<div class="ui-card space-y-3 p-4">
+						<div class="flex items-center justify-between">
+							<h2 class="text-sm font-bold text-foreground">Outgoing Links</h2>
+							<span class="badge badge-neutral">{ fmt.Sprintf("%d", len(rd.OutgoingLinks)) }</span>
+						</div>
+						if len(rd.OutgoingLinks) == 0 {
+							<p class="text-xs text-muted-foreground">No outgoing note links.</p>
+						} else {
+							<div class="flex flex-wrap gap-2">
+								for _, link := range rd.OutgoingLinks {
+									<a
+										href={ templ.SafeURL("/docs/" + link.Slug) }
+										data-doc-link-slug={ link.Slug }
+										class="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-alt/60 px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:border-primary hover:text-primary"
+									>
+										@UIcon("arrow-right", "h-3 w-3 shrink-0 text-primary")
+										<span>{ link.Title }</span>
+									</a>
+								}
+							</div>
+						}
+					</div>
+				</section>
+				@DocGraphCard(graph, rd.Doc.ID, true)
+			</div>
+			<div data-docs-stack-viewport class="docs-stack-viewport hidden"></div>
+		}
 	}
+}
+
+func treeListClass(depth int) string {
+	if depth == 0 {
+		return "space-y-1 text-xs"
+	}
+	return "ml-2.5 space-y-0.5 border-l border-border-subtle pl-2 text-xs"
+}
+
+func treeItemClass(active bool) string {
+	if active {
+		return "docs-tree-active block rounded-md px-2 py-1 font-semibold text-primary bg-accent-soft"
+	}
+	return "block rounded-md px-2 py-1 text-muted-foreground transition-colors hover:bg-surface-alt hover:text-foreground"
 }
 
 func computeNodes(graph model.DocGraph) []GraphNodePos {

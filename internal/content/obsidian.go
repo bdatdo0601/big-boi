@@ -225,7 +225,28 @@ func WritePostAtomically(filePath string, post model.Post, extra map[string]any)
 	return store.SHA256Hex(content), nil
 }
 
-// ExtractDocLinks extracts unique target slugs from [[wikilink]] and relative .md/.mdx links.
+// NormalizeWikiTargetSlug normalizes a wikilink target (including optional folder slashes) into a slug path.
+func NormalizeWikiTargetSlug(target string) string {
+	cleaned := strings.Trim(strings.TrimSpace(strings.ReplaceAll(target, "\\", "/")), "/")
+	if cleaned == "" {
+		return ""
+	}
+	if !strings.Contains(cleaned, "/") {
+		return Slugify(cleaned)
+	}
+	parts := strings.Split(cleaned, "/")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		trimmed := strings.TrimSpace(p)
+		if trimmed == "" || trimmed == "." {
+			continue
+		}
+		out = append(out, Slugify(trimmed))
+	}
+	return strings.Join(out, "/")
+}
+
+// ExtractDocLinks extracts unique target slugs from [[wikilink]] and relative .md/.mdx links, ignoring ![[image]] embeds.
 func ExtractDocLinks(markdownBody string) []string {
 	seen := make(map[string]bool)
 	var out []string
@@ -235,10 +256,14 @@ func ExtractDocLinks(markdownBody string) []string {
 			out = append(out, slug)
 		}
 	}
-	for _, m := range wikiLinkRe.FindAllStringSubmatch(markdownBody, -1) {
-		if len(m) > 1 {
-			add(Slugify(m[1]))
+	for _, idx := range wikiLinkRe.FindAllStringSubmatchIndex(markdownBody, -1) {
+		if len(idx) < 4 || idx[2] < 0 || idx[3] < 0 {
+			continue
 		}
+		if idx[0] > 0 && markdownBody[idx[0]-1] == '!' {
+			continue
+		}
+		add(NormalizeWikiTargetSlug(markdownBody[idx[2]:idx[3]]))
 	}
 	for _, m := range mdLinkRe.FindAllStringSubmatch(markdownBody, -1) {
 		if len(m) > 1 {
@@ -521,7 +546,7 @@ func SyncObsidianDocsFolderWithResult(ctx context.Context, docsDir string, repo 
 		linkSlugs []string
 	}
 	items := make([]staged, 0, len(files))
-	slugToID := make(map[string]string, len(files)*2)
+	stagedDocs := make([]model.Doc, 0, len(files))
 
 	for _, fullPath := range files {
 		relPath, err := filepath.Rel(cleanDir, fullPath)
@@ -545,6 +570,11 @@ func SyncObsidianDocsFolderWithResult(ctx context.Context, docsDir string, repo 
 		title := stringField(fm, "title", baseName)
 		tags := stringSliceField(fm, "tags")
 		published := boolField(fm, "published", true)
+		if _, hasPublished := fm["published"]; !hasPublished {
+			if _, hasPublish := fm["publish"]; hasPublish {
+				published = boolField(fm, "publish", true)
+			}
+		}
 		slugNoExt := strings.TrimSuffix(relSlash, filepath.Ext(relSlash))
 		parts := strings.Split(slugNoExt, "/")
 		for i, p := range parts {
@@ -561,26 +591,26 @@ func SyncObsidianDocsFolderWithResult(ctx context.Context, docsDir string, repo 
 			updated = stat.ModTime().UTC().Format(time.RFC3339)
 		}
 
-		slugToID[Slugify(baseName)] = id
-		slugToID[id] = id
-		slugToID[slug] = id
-
+		doc := model.Doc{
+			ID:             id,
+			Slug:           slug,
+			Title:          title,
+			Category:       section,
+			Tags:           tags,
+			Published:      published,
+			Body:           body,
+			SourceFilePath: relSlash,
+			ContentHash:    store.SHA256Hex(string(raw)),
+			UpdatedAt:      updated,
+		}
+		stagedDocs = append(stagedDocs, doc)
 		items = append(items, staged{
-			doc: model.Doc{
-				ID:             id,
-				Slug:           slug,
-				Title:          title,
-				Category:       section,
-				Tags:           tags,
-				Published:      published,
-				Body:           body,
-				SourceFilePath: relSlash,
-				ContentHash:    store.SHA256Hex(string(raw)),
-				UpdatedAt:      updated,
-			},
+			doc:       doc,
 			linkSlugs: ExtractDocLinks(body),
 		})
 	}
+
+	slugToID := buildDocLookup(stagedDocs, func(d model.Doc) string { return d.ID })
 
 	docs := make([]model.Doc, 0, len(items))
 	seenIDs := make(map[string]bool, len(items))
@@ -588,7 +618,7 @@ func SyncObsidianDocsFolderWithResult(ctx context.Context, docsDir string, repo 
 		targets := make([]string, 0, len(item.linkSlugs))
 		seenTarget := make(map[string]bool)
 		for _, ls := range item.linkSlugs {
-			if targetID, ok := slugToID[ls]; ok && targetID != item.doc.ID && !seenTarget[targetID] {
+			if targetID, ok := ResolveDocLookup(slugToID, ls); ok && targetID != item.doc.ID && !seenTarget[targetID] {
 				seenTarget[targetID] = true
 				targets = append(targets, targetID)
 			}
@@ -632,17 +662,76 @@ func SyncObsidianDocsFolderWithResult(ctx context.Context, docsDir string, repo 
 	return res, BuildDocGraph(docs, generatedAt), nil
 }
 
+// BuildDocLookup builds a two-pass doc lookup map where exact IDs and slugs take precedence over basename fallbacks.
+func BuildDocLookup(docs []model.Doc) map[string]string {
+	return buildDocLookup(docs, func(d model.Doc) string { return d.Slug })
+}
+
+// ResolveDocLookup resolves a raw or normalized doc key against a lookup table built by BuildDocLookup.
+func ResolveDocLookup(lookup map[string]string, rawTarget string) (string, bool) {
+	norm := NormalizeWikiTargetSlug(rawTarget)
+	if norm != "" {
+		if v, ok := lookup[norm]; ok {
+			return v, true
+		}
+	}
+	flat := Slugify(strings.ReplaceAll(rawTarget, "/", "-"))
+	if flat != "" {
+		if v, ok := lookup[flat]; ok {
+			return v, true
+		}
+	}
+	base := Slugify(filepath.Base(strings.ReplaceAll(rawTarget, "\\", "/")))
+	if base != "" {
+		if v, ok := lookup[base]; ok {
+			return v, true
+		}
+	}
+	return "", false
+}
+
+func buildDocLookup(docs []model.Doc, valFn func(model.Doc) string) map[string]string {
+	lookup := make(map[string]string, len(docs)*3)
+	// Pass 1: exact ID and exact path slug win unconditionally.
+	for _, d := range docs {
+		val := valFn(d)
+		if d.ID != "" {
+			lookup[d.ID] = val
+		}
+		if d.Slug != "" {
+			lookup[d.Slug] = val
+		}
+	}
+	// Pass 2: basename fallback (prefer root-level docs if duplicate basenames exist).
+	for _, d := range docs {
+		if strings.TrimSpace(d.Category) == "root" || !strings.Contains(d.Slug, "/") {
+			baseKey := Slugify(filepath.Base(d.Slug))
+			if baseKey != "" {
+				if _, exists := lookup[baseKey]; !exists {
+					lookup[baseKey] = valFn(d)
+				}
+			}
+		}
+	}
+	for _, d := range docs {
+		baseKey := Slugify(filepath.Base(d.Slug))
+		if baseKey != "" {
+			if _, exists := lookup[baseKey]; !exists {
+				lookup[baseKey] = valFn(d)
+			}
+		}
+	}
+	return lookup
+}
+
 // BuildDocGraph builds nodes and edges from a slice of Docs.
 func BuildDocGraph(docs []model.Doc, generatedAt string) model.DocGraph {
 	if generatedAt == "" {
 		generatedAt = time.Now().UTC().Format(time.RFC3339)
 	}
-	slugToID := make(map[string]string, len(docs)*3)
+	slugToID := buildDocLookup(docs, func(d model.Doc) string { return d.ID })
 	nodes := make([]model.DocNode, 0, len(docs))
 	for _, d := range docs {
-		slugToID[d.ID] = d.ID
-		slugToID[d.Slug] = d.ID
-		slugToID[Slugify(filepath.Base(d.Slug))] = d.ID
 		tags := d.Tags
 		if tags == nil {
 			tags = []string{}
@@ -664,7 +753,7 @@ func BuildDocGraph(docs []model.Doc, generatedAt string) model.DocGraph {
 			candidates = ExtractDocLinks(d.Body)
 		}
 		for _, target := range candidates {
-			targetID, ok := slugToID[target]
+			targetID, ok := ResolveDocLookup(slugToID, target)
 			if !ok || targetID == d.ID {
 				continue
 			}
