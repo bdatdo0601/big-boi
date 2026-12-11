@@ -15,6 +15,7 @@
       "AWS_REGION": "us-east-1",
       "POCKET_ID_ISSUER": "https://auth.fleet.datbdo.com",
       "POCKET_ID_REDIRECT_URI": "https://bigboi.fleet.datbdo.com/auth/callback",
+      "BIGBOI_GOOGLE_REDIRECT_URI": "https://bigboi.fleet.datbdo.com/api/integrations/gsuite/oauth/callback",
       "BIGBOI_X_REDIRECT_URI": "https://bigboi.fleet.datbdo.com/api/events/x/oauth/callback",
       "FLEET_API_URL": "http://127.0.0.1:7443",
       "FLEET_UI_URL": "https://fleet.datbdo.com",
@@ -253,6 +254,48 @@
         "required": false,
         "concealed": true,
         "description": "Optional OpenRouter API key for Jev (typesafe/jev-1.14) reference auto-tagging and summary fallback"
+      },
+      {
+        "env": "BIGBOI_GOOGLE_CLIENT_ID",
+        "field": "google_client_id",
+        "required": false,
+        "concealed": false,
+        "description": "Optional Google Workspace OAuth 2.0 Client ID for multi-account GSuite integration"
+      },
+      {
+        "env": "BIGBOI_GOOGLE_CLIENT_SECRET",
+        "field": "google_client_secret",
+        "required": false,
+        "concealed": true,
+        "description": "Optional Google Workspace OAuth 2.0 Client Secret for GSuite token exchange"
+      },
+      {
+        "env": "BIGBOI_GITHUB_TOKEN",
+        "field": "github_token",
+        "required": false,
+        "concealed": true,
+        "description": "Optional default GitHub PAT (additional accounts can be added in Studio -> Integrations)"
+      },
+      {
+        "env": "BIGBOI_GITHUB_WEBHOOK_SECRET",
+        "field": "github_webhook_secret",
+        "required": false,
+        "concealed": true,
+        "description": "Optional HMAC-SHA256 webhook secret for GitHub webhook verification"
+      },
+      {
+        "env": "BIGBOI_DOORDASH_TOKEN",
+        "field": "doordash_token",
+        "required": false,
+        "concealed": true,
+        "description": "Optional default DoorDash session/API token for order tracking"
+      },
+      {
+        "env": "BIGBOI_DOORDASH_MCP_URL",
+        "field": "doordash_mcp_url",
+        "required": false,
+        "concealed": false,
+        "description": "Optional external DoorDash API/MCP upstream URL override"
       }
     ]
   },
@@ -270,12 +313,59 @@
   "mcp": {
     "url": "http://127.0.0.1:7810/mcp",
     "transport": "streamable-http",
+    "exposure": "personal_devices",
+    "load_mode": "default",
     "tags": ["personal"]
   },
+  "mcp_servers": [
+    {
+      "name": "big-boi-gsuite",
+      "url": "http://127.0.0.1:7810/mcp/gsuite",
+      "transport": "streamable-http",
+      "exposure": "personal_devices",
+      "load_mode": "on_demand",
+      "approval_policy": "writes_only",
+      "require_approval_tools": [
+        "gsuite_send_email",
+        "gsuite_create_event",
+        "gsuite_update_event",
+        "gsuite_delete_event"
+      ],
+      "tags": ["personal"]
+    },
+    {
+      "name": "big-boi-github",
+      "url": "http://127.0.0.1:7810/mcp/github",
+      "transport": "streamable-http",
+      "exposure": "personal_devices",
+      "load_mode": "on_demand",
+      "approval_policy": "writes_only",
+      "require_approval_tools": ["github_create_issue", "github_comment_issue", "github_merge_pr"],
+      "tags": ["personal"]
+    },
+    {
+      "name": "big-boi-doordash",
+      "url": "http://127.0.0.1:7810/mcp/doordash",
+      "transport": "streamable-http",
+      "exposure": "personal_devices",
+      "load_mode": "on_demand",
+      "approval_policy": "all",
+      "tags": ["personal"]
+    }
+  ],
   "events": {
     "emits_prefix": "bigboi.",
     "subscribes": ["*"],
     "webhook": "http://127.0.0.1:7810/internal/fleet-events",
+    "push_sources": [
+      {
+        "name": "github",
+        "kind": "plugin_webhook",
+        "forward_only": true,
+        "forward_url": "http://127.0.0.1:7810/internal/webhooks/github",
+        "default_channel": "fleet-ops"
+      }
+    ],
     "stream": {
       "exclude_private": true,
       "rules": [
@@ -283,7 +373,7 @@
           "id": "public-github-pr-merged",
           "name": "Merged Pull Requests",
           "enabled": true,
-          "expr": "type in ['github.pr.merged', 'github.pull_request.merged'] && !repo_private",
+          "expr": "type in ['github.pr.merged', 'github.pull_request.merged', 'bigboi.github.pr.merged'] && !repo_private",
           "action": "allow",
           "public_kind": "code",
           "label": "Merged PR",
@@ -294,7 +384,7 @@
           "id": "public-github-release",
           "name": "GitHub Releases",
           "enabled": true,
-          "expr": "type in ['github.release', 'github.release.published'] && !repo_private",
+          "expr": "type in ['github.release', 'github.release.published', 'bigboi.github.release'] && !repo_private",
           "action": "allow",
           "public_kind": "release",
           "label": "Release",
@@ -374,8 +464,27 @@
         "interval_minutes": 3,
         "url": "http://127.0.0.1:7810/internal/pull/x",
         "default_channel": "general"
+      },
+      {
+        "name": "gsuite",
+        "kind": "plugin_pull",
+        "interval_minutes": 5,
+        "url": "http://127.0.0.1:7810/internal/pull/gsuite",
+        "default_channel": "general"
+      },
+      {
+        "name": "doordash",
+        "kind": "plugin_pull",
+        "interval_minutes": 5,
+        "url": "http://127.0.0.1:7810/internal/pull/doordash",
+        "default_channel": "general"
       }
     ]
   },
-  "skills": ["./skills/big-boi"]
+  "skills": [
+    "./skills/big-boi",
+    "./skills/big-boi-gsuite",
+    "./skills/big-boi-github",
+    "./skills/big-boi-doordash"
+  ]
 }

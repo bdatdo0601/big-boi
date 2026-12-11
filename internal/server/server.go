@@ -34,6 +34,7 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/content"
 	"github.com/bdatdo0601/big-boi/internal/fleetassistant"
 	"github.com/bdatdo0601/big-boi/internal/ingest"
+	"github.com/bdatdo0601/big-boi/internal/integrations"
 	"github.com/bdatdo0601/big-boi/internal/interest"
 	"github.com/bdatdo0601/big-boi/internal/mcp"
 	"github.com/bdatdo0601/big-boi/internal/media"
@@ -138,8 +139,20 @@ type Config struct {
 	ResumeAgent        resume.TailorAgent
 	InterestPoller     *interest.Poller
 	FleetEventsFetcher interest.FleetEventsFetcher
-	PublicSiteOrigin   string
-	HTTPClient         *http.Client
+	PublicSiteOrigin    string
+	GoogleClientID      string
+	GoogleClientSecret  string
+	GoogleRedirectURI   string
+	GitHubToken         string
+	GitHubWebhookSecret string
+	GitHubUsername      string
+	DoorDashToken       string
+	DoorDashMCPURL      string
+	IntegrationsStore   *integrations.Store
+	GSuiteClient        *integrations.GSuiteClient
+	GitHubClient        *integrations.GitHubClient
+	DoorDashClient      *integrations.DoorDashClient
+	HTTPClient          *http.Client
 	SSEBroker          *SSEBroker
 	OnPublish          func(ctx context.Context)
 	StudioFS           fs.FS
@@ -2744,6 +2757,7 @@ func NewHandler(cfg Config) http.Handler {
 	}))
 
 	registerFleetEventStreamAndBlueskyRoutes(mux, cfg, emitStore, xUserCache, xTokenStore, requireAuth)
+	registerIntegrationRoutes(mux, cfg, fleetEmitter, requireLocalOrAuth, requireJSONPost, requireAuth)
 	registerInterestRoutes(mux, cfg, broker, schedulePublish, requireAuth)
 
 	mux.HandleFunc("GET /api/search", requireAuth(func(w http.ResponseWriter, r *http.Request) {

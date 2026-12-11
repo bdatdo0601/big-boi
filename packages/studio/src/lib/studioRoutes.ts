@@ -7,6 +7,7 @@ export const STUDIO_TABS = [
   "references",
   "events",
   "interest",
+  "integrations",
   "vault",
 ] as const;
 
@@ -60,7 +61,9 @@ export function parseStudioTabFromPathname(pathname: string): StudioTab | null {
 export function resolveStudioRoute(pathname: string, search: string): ResolvedStudioRoute {
   const params = new URLSearchParams(search);
   const hasXOAuth = params.has("x_oauth") || params.has("x_oauth_error");
-  const tab = hasXOAuth ? "events" : (parseStudioTabFromPathname(pathname) ?? DEFAULT_STUDIO_TAB);
+  const hasGSuiteOAuth = params.has("gsuite");
+  const fallbackTab = hasXOAuth ? "events" : hasGSuiteOAuth ? "integrations" : undefined;
+  const tab = fallbackTab ?? parseStudioTabFromPathname(pathname) ?? DEFAULT_STUDIO_TAB;
   const canonicalPath = studioTabPath(tab);
   const needsReplace = pathname !== canonicalPath;
 

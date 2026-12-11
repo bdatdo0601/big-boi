@@ -1,0 +1,227 @@
+import { createServer, type Server } from "node:http";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { z } from "zod";
+
+import {
+  buildGSuiteOAuthStartUrl,
+  deleteIntegrationAccount,
+  getIntegrations,
+  patchIntegrationAccount,
+  testIntegrationAccount,
+  upsertIntegrationAccount,
+} from "../src/api/client.js";
+
+interface StoredAccount {
+  id: string;
+  provider: string;
+  label: string;
+  email?: string | undefined;
+  username?: string | undefined;
+  enabled: boolean;
+  default: boolean;
+  scopes: string[];
+  hasToken: boolean;
+  hasRefreshToken: boolean;
+  hasWebhookSecret: boolean;
+  connected: boolean;
+  envManaged: boolean;
+}
+
+describe("Studio integrations client", () => {
+  let server: Server;
+  let baseUrl = "";
+  let accounts: StoredAccount[] = [];
+
+  beforeAll(async () => {
+    accounts = [
+      {
+        id: "personal",
+        provider: "github",
+        label: "Personal GitHub",
+        username: "bdatdo0601",
+        enabled: true,
+        default: true,
+        scopes: [],
+        hasToken: true,
+        hasRefreshToken: false,
+        hasWebhookSecret: true,
+        connected: true,
+        envManaged: false,
+      },
+    ];
+
+    server = createServer((req, res) => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      let bodyText = "";
+
+      req.on("data", (chunk: Buffer) => {
+        bodyText += chunk.toString("utf8");
+      });
+
+      req.on("end", () => {
+        res.setHeader("content-type", "application/json");
+
+        if (req.method === "GET" && url.pathname === "/api/integrations") {
+          res.end(
+            JSON.stringify({
+              providers: [
+                {
+                  id: "github",
+                  name: "GitHub",
+                  description: "GitHub integration",
+                  category: "domain",
+                  mcpServer: "big-boi-github",
+                  skillName: "big-boi-github",
+                  eventSource: "push:github",
+                  eventTransport: "push",
+                  supportsOAuth: false,
+                  oauthConfigured: false,
+                  readOnly: false,
+                  statusSummary: `${String(accounts.length)}/${String(accounts.length)} enabled`,
+                  accounts,
+                },
+              ],
+            }),
+          );
+
+          return;
+        }
+
+        if (req.method === "POST" && url.pathname === "/api/integrations/github/accounts") {
+          const parsed: {
+            id: string;
+            label?: string;
+            username?: string;
+            apiKey?: string;
+          } = JSON.parse(bodyText);
+
+          const created: StoredAccount = {
+            id: parsed.id,
+            provider: "github",
+            label: parsed.label ?? parsed.id,
+            username: parsed.username,
+            enabled: true,
+            default: false,
+            scopes: [],
+            hasToken: Boolean(parsed.apiKey),
+            hasRefreshToken: false,
+            hasWebhookSecret: false,
+            connected: Boolean(parsed.apiKey),
+            envManaged: false,
+          };
+
+          accounts = [...accounts, created];
+          res.end(JSON.stringify({ account: created }));
+
+          return;
+        }
+
+        if (req.method === "PATCH" && url.pathname === "/api/integrations/github/accounts/work") {
+          const parsed: { enabled?: boolean } = JSON.parse(bodyText);
+          let target: StoredAccount | undefined;
+
+          for (const item of accounts) {
+            if (item.id === "work") {
+              item.enabled = parsed.enabled ?? item.enabled;
+              target = item;
+            }
+          }
+
+          res.end(JSON.stringify({ account: target }));
+
+          return;
+        }
+
+        if (
+          req.method === "POST" &&
+          url.pathname === "/api/integrations/github/accounts/personal/test"
+        ) {
+          res.end(JSON.stringify({ ok: true, account: "personal", login: "bdatdo0601" }));
+
+          return;
+        }
+
+        if (req.method === "DELETE" && url.pathname === "/api/integrations/github/accounts/work") {
+          const next: StoredAccount[] = [];
+
+          for (const item of accounts) {
+            if (item.id !== "work") {
+              next.push(item);
+            }
+          }
+
+          accounts = next;
+          res.end(JSON.stringify({ deleted: true, id: "work" }));
+
+          return;
+        }
+
+        res.statusCode = 404;
+        res.end(JSON.stringify({ error: "not found" }));
+      });
+    });
+
+    await new Promise<void>((resolve) => {
+      server.listen(0, "127.0.0.1", () => {
+        const info = z.object({ port: z.number().int().positive() }).parse(server.address());
+        baseUrl = `http://127.0.0.1:${String(info.port)}`;
+        resolve();
+      });
+    });
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((resolve, reject) => {
+      server.close((err) => {
+        if (err !== undefined) {
+          reject(err);
+
+          return;
+        }
+
+        resolve();
+      });
+    });
+  });
+
+  it("lists grouped providers, adds a second account, tests, toggles, and deletes", async () => {
+    const initial = await getIntegrations(baseUrl);
+
+    expect(initial.length).toBe(1);
+    expect(initial[0]?.mcpServer).toBe("big-boi-github");
+    expect(initial[0]?.skillName).toBe("big-boi-github");
+
+    const added = await upsertIntegrationAccount(
+      "github",
+      {
+        id: "work",
+        label: "Work GitHub",
+        username: "dat-work",
+        apiKey: "ghp_work",
+      },
+      baseUrl,
+    );
+
+    expect(added.id).toBe("work");
+    expect(added.hasToken).toBe(true);
+
+    const tested = await testIntegrationAccount("github", "personal", baseUrl);
+
+    expect(tested.ok).toBe(true);
+    expect(tested.login).toBe("bdatdo0601");
+
+    const toggled = await patchIntegrationAccount("github", "work", { enabled: false }, baseUrl);
+
+    expect(toggled.enabled).toBe(false);
+
+    await deleteIntegrationAccount("github", "work", baseUrl);
+
+    const after = await getIntegrations(baseUrl);
+
+    expect(after[0]?.accounts.length).toBe(1);
+    expect(buildGSuiteOAuthStartUrl("work", "Work Email")).toBe(
+      "/api/integrations/gsuite/oauth/start?accountId=work&label=Work+Email",
+    );
+  });
+});

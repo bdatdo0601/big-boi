@@ -446,8 +446,16 @@ func runServe(args []string) error {
 		FleetAssistant:     assistantClient,
 		ResumeAgent:        resumeAgent,
 		InterestPoller:     interestPoller,
-		FleetEventsFetcher: fleetEventsFetcher,
-		PublicSiteOrigin:   publicSiteOrigin,
+		FleetEventsFetcher:  fleetEventsFetcher,
+		PublicSiteOrigin:    publicSiteOrigin,
+		GoogleClientID:      os.Getenv("BIGBOI_GOOGLE_CLIENT_ID"),
+		GoogleClientSecret:  os.Getenv("BIGBOI_GOOGLE_CLIENT_SECRET"),
+		GoogleRedirectURI:   envOrDefault("BIGBOI_GOOGLE_REDIRECT_URI", "https://bigboi.fleet.datbdo.com/api/integrations/gsuite/oauth/callback"),
+		GitHubToken:         os.Getenv("BIGBOI_GITHUB_TOKEN"),
+		GitHubWebhookSecret: os.Getenv("BIGBOI_GITHUB_WEBHOOK_SECRET"),
+		GitHubUsername:      os.Getenv("BIGBOI_GITHUB_USERNAME"),
+		DoorDashToken:       os.Getenv("BIGBOI_DOORDASH_TOKEN"),
+		DoorDashMCPURL:      os.Getenv("BIGBOI_DOORDASH_MCP_URL"),
 	})
 
 	var wg sync.WaitGroup

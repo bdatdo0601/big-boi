@@ -22,6 +22,9 @@ import {
   FleetStreamPreviewSchema,
   FleetStreamReplaySchema,
   FleetStreamResponseSchema,
+  IntegrationAccountSchema,
+  IntegrationsResponseSchema,
+  IntegrationTestResultSchema,
   InterestStateResponseSchema,
   OutboundUpdateResponseSchema,
   VaultConfigResponseSchema,
@@ -44,6 +47,9 @@ import {
   type FleetStreamPreview,
   type FleetStreamReplay,
   type FleetStreamResponse,
+  type IntegrationAccount,
+  type IntegrationProvider,
+  type IntegrationTestResult,
   type InterestConfig,
   type InterestStateResponse,
   type MediaReview,
@@ -1151,4 +1157,111 @@ export async function resyncVault(): Promise<VaultStatus> {
 
 export async function restartVaultSync(): Promise<VaultStatus> {
   return fetchJson("/api/vault/sync/restart", VaultStatusSchema, { method: "POST" });
+}
+
+export interface UpsertIntegrationAccountInput {
+  readonly id: string;
+  readonly label?: string | undefined;
+  readonly email?: string | undefined;
+  readonly username?: string | undefined;
+  readonly enabled?: boolean | undefined;
+  readonly default?: boolean | undefined;
+  readonly apiKey?: string | undefined;
+  readonly webhookSecret?: string | undefined;
+  readonly metadata?: { readonly api_base_url?: string; readonly mcp_url?: string } | undefined;
+}
+
+export interface PatchIntegrationAccountInput {
+  readonly label?: string | undefined;
+  readonly email?: string | undefined;
+  readonly username?: string | undefined;
+  readonly enabled?: boolean | undefined;
+  readonly default?: boolean | undefined;
+  readonly apiKey?: string | undefined;
+  readonly webhookSecret?: string | undefined;
+}
+
+export async function getIntegrations(baseUrl = ""): Promise<IntegrationProvider[]> {
+  const res = await fetchJson(`${baseUrl}/api/integrations`, IntegrationsResponseSchema);
+
+  return res.providers;
+}
+
+export async function upsertIntegrationAccount(
+  provider: string,
+  input: UpsertIntegrationAccountInput,
+  baseUrl = "",
+): Promise<IntegrationAccount> {
+  const res = await fetchJson(
+    `${baseUrl}/api/integrations/${encodeURIComponent(provider)}/accounts`,
+    z.object({ account: IntegrationAccountSchema }),
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    },
+  );
+
+  return res.account;
+}
+
+export async function patchIntegrationAccount(
+  provider: string,
+  accountId: string,
+  patch: PatchIntegrationAccountInput,
+  baseUrl = "",
+): Promise<IntegrationAccount> {
+  const res = await fetchJson(
+    `${baseUrl}/api/integrations/${encodeURIComponent(provider)}/accounts/${encodeURIComponent(accountId)}`,
+    z.object({ account: IntegrationAccountSchema }),
+    {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(patch),
+    },
+  );
+
+  return res.account;
+}
+
+export async function deleteIntegrationAccount(
+  provider: string,
+  accountId: string,
+  baseUrl = "",
+): Promise<void> {
+  await fetchJson(
+    `${baseUrl}/api/integrations/${encodeURIComponent(provider)}/accounts/${encodeURIComponent(accountId)}`,
+    z.looseObject({}),
+    { method: "DELETE" },
+  );
+}
+
+export async function testIntegrationAccount(
+  provider: string,
+  accountId: string,
+  baseUrl = "",
+): Promise<IntegrationTestResult> {
+  return fetchJson(
+    `${baseUrl}/api/integrations/${encodeURIComponent(provider)}/accounts/${encodeURIComponent(accountId)}/test`,
+    IntegrationTestResultSchema,
+    { method: "POST" },
+  );
+}
+
+export function buildGSuiteOAuthStartUrl(accountId?: string, label?: string): string {
+  const params = new URLSearchParams();
+
+  if (accountId && accountId.trim().length > 0) {
+    params.set("accountId", accountId.trim());
+  }
+
+  if (label && label.trim().length > 0) {
+    params.set("label", label.trim());
+  }
+
+  const qs = params.toString();
+
+  return qs.length > 0
+    ? `/api/integrations/gsuite/oauth/start?${qs}`
+    : "/api/integrations/gsuite/oauth/start";
 }

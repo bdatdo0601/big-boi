@@ -9,6 +9,7 @@ import {
   Lock,
   LogOut,
   MessageSquare,
+  Plug,
   RefreshCw,
   Rocket,
   Rss,
@@ -19,6 +20,7 @@ import { z } from "zod";
 
 import {
   getAuthStatus,
+  getIntegrations,
   getInterestState,
   getPortfolio,
   getPublishStatus,
@@ -41,6 +43,7 @@ import {
   VaultStatusSchema,
   type Artifact,
   type CuratedEvent,
+  type IntegrationProvider,
   type InterestStateResponse,
   type MasterPortfolio,
   type MediaReview,
@@ -56,6 +59,7 @@ import { BlogEditorView } from "./components/BlogEditorView.js";
 import { AlertBanner, Badge, tabBtnCls } from "./components/ui.js";
 import { EventCuratorView } from "./components/EventCuratorView.js";
 import { GalleryView } from "./components/GalleryView.js";
+import { IntegrationsView } from "./components/IntegrationsView.js";
 import { InterestStreamView } from "./components/InterestStreamView.js";
 import { MediaView } from "./components/MediaView.js";
 import { PortfolioView } from "./components/PortfolioView.js";
@@ -154,6 +158,7 @@ export function App() {
   const [curatedEvents, setCuratedEvents] = useState<CuratedEvent[]>([]);
   const [mediaReviews, setMediaReviews] = useState<MediaReview[]>([]);
   const [interestState, setInterestState] = useState<InterestStateResponse | null>(null);
+  const [integrations, setIntegrations] = useState<IntegrationProvider[]>([]);
   const [vaultState, setVaultState] = useState<VaultConfigResponse | null>(null);
   const suppressEventsSseUntilRef = useRef<number>(0);
 
@@ -203,6 +208,16 @@ export function App() {
     const nextInterest = await getInterestState();
 
     setInterestState(nextInterest);
+  }, []);
+
+  const refreshIntegrationsOnly = useCallback(async () => {
+    try {
+      const nextIntegrations = await getIntegrations();
+
+      setIntegrations(nextIntegrations);
+    } catch (err) {
+      console.debug("Integrations unavailable", err);
+    }
   }, []);
 
   const refreshVaultOnly = useCallback(async () => {
@@ -304,6 +319,7 @@ export function App() {
         nextCuratedEvents,
         nextMedia,
         nextInterest,
+        nextIntegrations,
         nextVault,
       ] = await Promise.all([
         listPosts(),
@@ -315,6 +331,12 @@ export function App() {
         listCuratedEvents(),
         listMediaReviews(),
         getInterestState(),
+        getIntegrations().catch((err) => {
+          console.debug("Integrations unavailable", err);
+          const fallback: IntegrationProvider[] = [];
+
+          return fallback;
+        }),
         getVaultConfig().catch((err) => {
           console.debug("Vault config unavailable", err);
 
@@ -335,6 +357,7 @@ export function App() {
       setCuratedEvents(nextCuratedEvents);
       setMediaReviews(nextMedia);
       setInterestState(nextInterest);
+      setIntegrations(nextIntegrations);
       setLoadError("");
 
       if (nextVault !== null) {
@@ -674,6 +697,16 @@ export function App() {
       };
     }
 
+    if (activeTab === "integrations") {
+      return {
+        plugin: "big-boi",
+        view: "studio_integrations",
+        title: "Integrations",
+        url: tabUrl,
+        summary: `${String(integrations.length)} configured integration groups`,
+      };
+    }
+
     if (activeTab === "vault") {
       return {
         plugin: "big-boi",
@@ -707,6 +740,7 @@ export function App() {
     events.length,
     curatedEvents.length,
     interestState,
+    integrations.length,
     vaultState,
   ]);
 
@@ -1004,6 +1038,18 @@ export function App() {
             )}
           </a>
           <a
+            href={studioTabPath("integrations")}
+            aria-current={activeTab === "integrations" ? "page" : undefined}
+            onClick={(event) => handleTabClick(event, "integrations")}
+            className={tabBtnCls(activeTab === "integrations")}
+          >
+            <Plug className="h-3.5 w-3.5" />
+            Integrations
+            {integrations.length > 0 && (
+              <Badge variant="neutral">{String(integrations.length)}</Badge>
+            )}
+          </a>
+          <a
             href={studioTabPath("vault")}
             aria-current={activeTab === "vault" ? "page" : undefined}
             onClick={(event) => handleTabClick(event, "vault")}
@@ -1088,6 +1134,15 @@ export function App() {
             state={interestState}
             onStateChange={setInterestState}
             onRefresh={refreshInterestOnly}
+            onToast={setStatusBanner}
+          />
+        )}
+        {activeTab === "integrations" && (
+          <IntegrationsView
+            providers={integrations}
+            fleetUrl={fleetUrl}
+            onRefresh={refreshIntegrationsOnly}
+            onNavigateTab={navigateToTab}
             onToast={setStatusBanner}
           />
         )}

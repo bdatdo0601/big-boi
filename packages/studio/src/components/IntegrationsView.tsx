@@ -1,0 +1,605 @@
+import { Check, ExternalLink, Plug, Plus, RefreshCw, Shield, Trash2 } from "lucide-react";
+import { useState, type FormEvent } from "react";
+
+import {
+  buildGSuiteOAuthStartUrl,
+  deleteIntegrationAccount,
+  patchIntegrationAccount,
+  testIntegrationAccount,
+  upsertIntegrationAccount,
+  type UpsertIntegrationAccountInput,
+} from "../api/client.js";
+import type { IntegrationAccount, IntegrationProvider } from "../api/schema.js";
+import type { StudioTab } from "../lib/studioRoutes.js";
+import { AlertBanner, Badge } from "./ui.js";
+
+export interface IntegrationsViewProps {
+  readonly providers: readonly IntegrationProvider[];
+  readonly fleetUrl: string;
+  readonly onRefresh: () => Promise<void>;
+  readonly onNavigateTab: (tab: StudioTab) => void;
+  readonly onToast: (message: string) => void;
+}
+
+interface AccountDraft {
+  readonly id: string;
+  readonly label: string;
+  readonly email: string;
+  readonly username: string;
+  readonly apiKey: string;
+  readonly webhookSecret: string;
+  readonly apiBaseUrl: string;
+  readonly setDefault: boolean;
+}
+
+const EMPTY_DRAFT: AccountDraft = {
+  id: "",
+  label: "",
+  email: "",
+  username: "",
+  apiKey: "",
+  webhookSecret: "",
+  apiBaseUrl: "",
+  setDefault: false,
+};
+
+function testResultSummary(
+  providerId: string,
+  result: Awaited<ReturnType<typeof testIntegrationAccount>>,
+): string {
+  if (!result.ok) {
+    return result.error ?? "Connection test failed";
+  }
+
+  if (providerId === "github" && result.login) {
+    return `Connected to GitHub as @${result.login}.`;
+  }
+
+  if (providerId === "gsuite" && result.emailAddress) {
+    return `Connected to Google Workspace (${result.emailAddress}).`;
+  }
+
+  if (providerId === "doordash" && result.orderCount !== undefined) {
+    return `Connected to DoorDash (${String(result.orderCount)} order(s)).`;
+  }
+
+  return "Connection test succeeded.";
+}
+
+export function IntegrationsView(props: IntegrationsViewProps) {
+  const [openAddProvider, setOpenAddProvider] = useState<string | null>(null);
+  const [draft, setDraft] = useState<AccountDraft>(EMPTY_DRAFT);
+  const [busyKey, setBusyKey] = useState<string>("");
+  const [confirmDeleteKey, setConfirmDeleteKey] = useState<string>("");
+  const [localError, setLocalError] = useState<string>("");
+  const [refreshing, setRefreshing] = useState<boolean>(false);
+
+  const domainProviders: IntegrationProvider[] = [];
+  const platformProviders: IntegrationProvider[] = [];
+
+  for (const prov of props.providers) {
+    if (prov.category === "domain") {
+      domainProviders.push(prov);
+    } else {
+      platformProviders.push(prov);
+    }
+  }
+
+  function startAdding(providerId: string): void {
+    if (openAddProvider === providerId) {
+      setOpenAddProvider(null);
+      setDraft(EMPTY_DRAFT);
+
+      return;
+    }
+
+    setOpenAddProvider(providerId);
+    setDraft(EMPTY_DRAFT);
+    setLocalError("");
+  }
+
+  async function handleRefresh(): Promise<void> {
+    setRefreshing(true);
+    setLocalError("");
+
+    try {
+      await props.onRefresh();
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to refresh integrations");
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  async function handleAddSubmit(
+    event: FormEvent<HTMLFormElement>,
+    providerId: string,
+  ): Promise<void> {
+    event.preventDefault();
+
+    const cleanId = draft.id.trim();
+
+    if (cleanId.length === 0) {
+      setLocalError("Account ID is required (for example personal or work).");
+
+      return;
+    }
+
+    const key = `add:${providerId}`;
+
+    setBusyKey(key);
+    setLocalError("");
+
+    try {
+      const metadata =
+        draft.apiBaseUrl.trim().length > 0 ? { api_base_url: draft.apiBaseUrl.trim() } : undefined;
+
+      const payload: UpsertIntegrationAccountInput = {
+        id: cleanId,
+        label: draft.label.trim() || undefined,
+        email: draft.email.trim() || undefined,
+        username: draft.username.trim() || undefined,
+        apiKey: draft.apiKey.trim() || undefined,
+        webhookSecret: draft.webhookSecret.trim() || undefined,
+        enabled: true,
+        default: draft.setDefault,
+        metadata,
+      };
+
+      await upsertIntegrationAccount(providerId, payload);
+      await props.onRefresh();
+      setOpenAddProvider(null);
+      setDraft(EMPTY_DRAFT);
+      props.onToast(`Saved ${providerId} account "${cleanId}".`);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to save integration account");
+    } finally {
+      setBusyKey("");
+    }
+  }
+
+  async function handleToggleEnabled(acct: IntegrationAccount): Promise<void> {
+    const key = `toggle:${acct.provider}:${acct.id}`;
+
+    setBusyKey(key);
+    setLocalError("");
+
+    try {
+      await patchIntegrationAccount(acct.provider, acct.id, { enabled: !acct.enabled });
+      await props.onRefresh();
+      props.onToast(
+        `${acct.enabled ? "Disabled" : "Enabled"} ${acct.provider} account "${acct.id}".`,
+      );
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to update account status");
+    } finally {
+      setBusyKey("");
+    }
+  }
+
+  async function handleSetDefault(acct: IntegrationAccount): Promise<void> {
+    const key = `default:${acct.provider}:${acct.id}`;
+
+    setBusyKey(key);
+    setLocalError("");
+
+    try {
+      await patchIntegrationAccount(acct.provider, acct.id, { default: true, enabled: true });
+      await props.onRefresh();
+      props.onToast(`Set "${acct.id}" as default for ${acct.provider}.`);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to set default account");
+    } finally {
+      setBusyKey("");
+    }
+  }
+
+  async function handleTestAccount(providerId: string, accountId: string): Promise<void> {
+    const key = `test:${providerId}:${accountId}`;
+
+    setBusyKey(key);
+    setLocalError("");
+
+    try {
+      const result = await testIntegrationAccount(providerId, accountId);
+
+      await props.onRefresh();
+
+      if (result.ok) {
+        props.onToast(testResultSummary(providerId, result));
+      } else {
+        setLocalError(testResultSummary(providerId, result));
+      }
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Connection test failed");
+    } finally {
+      setBusyKey("");
+    }
+  }
+
+  async function handleDeleteAccount(acct: IntegrationAccount): Promise<void> {
+    const delKey = `${acct.provider}:${acct.id}`;
+
+    if (confirmDeleteKey !== delKey) {
+      setConfirmDeleteKey(delKey);
+
+      return;
+    }
+
+    setBusyKey(`del:${delKey}`);
+    setLocalError("");
+
+    try {
+      await deleteIntegrationAccount(acct.provider, acct.id);
+      await props.onRefresh();
+      setConfirmDeleteKey("");
+      props.onToast(`Removed ${acct.provider} account "${acct.id}".`);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to remove account");
+    } finally {
+      setBusyKey("");
+    }
+  }
+
+  const fleetPluginsHref = `${props.fleetUrl.replace(/\/+$/, "")}/#plugins/big-boi`;
+
+  return (
+    <div className="space-y-4">
+      <section className="rounded-[12px] border border-border bg-surface p-4 shadow-card">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <Plug className="h-4 w-4 text-accent-text" />
+              <h1 className="fn-heading m-0 text-base font-bold text-foreground">
+                $ Integrations()
+              </h1>
+            </div>
+            <p className="mt-1 mb-0 text-xs text-muted-foreground">
+              Manage multi-account personal connectors, OAuth logins, and webhook secrets owned by
+              Big Boi. Live assistant MCP health and skill bindings appear in Fleet.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <a href={fleetPluginsHref} target="_blank" rel="noreferrer" className="btn btn-sm">
+              <ExternalLink className="h-3.5 w-3.5" />
+              Fleet Plugin View
+            </a>
+            <button
+              type="button"
+              disabled={refreshing}
+              onClick={() => void handleRefresh()}
+              className="btn btn-sm"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              {refreshing ? "Refreshing..." : "Refresh"}
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {localError.length > 0 && <AlertBanner variant="danger">{localError}</AlertBanner>}
+
+      <div className="grid grid-cols-1 gap-4">
+        {domainProviders.map((prov) => {
+          const isAdding = openAddProvider === prov.id;
+
+          return (
+            <section
+              key={prov.id}
+              className="rounded-[12px] border border-border bg-surface p-4 shadow-card"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-3">
+                <div className="min-w-0 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="m-0 text-sm font-bold text-foreground">{prov.name}</h2>
+                    <Badge variant={prov.accounts.length > 0 ? "ok" : "neutral"}>
+                      {prov.statusSummary}
+                    </Badge>
+                  </div>
+                  <p className="m-0 text-xs text-muted-foreground">{prov.description}</p>
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5 font-mono text-[11px]">
+                    {prov.mcpServer && <Badge variant="info">MCP: {prov.mcpServer}</Badge>}
+                    {prov.skillName && <Badge variant="neutral">Skill: {prov.skillName}</Badge>}
+                    {prov.eventSource && <Badge variant="neutral">Event: {prov.eventSource}</Badge>}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {prov.supportsOAuth && prov.oauthConfigured && (
+                    <a href={buildGSuiteOAuthStartUrl()} className="btn btn-sm btn-primary">
+                      Connect Google OAuth
+                    </a>
+                  )}
+                  <button type="button" onClick={() => startAdding(prov.id)} className="btn btn-sm">
+                    <Plus className="h-3.5 w-3.5" />
+                    {isAdding ? "Cancel" : "Add Account"}
+                  </button>
+                </div>
+              </div>
+
+              {prov.supportsOAuth && !prov.oauthConfigured && (
+                <div className="mt-3 rounded-[8px] border border-border bg-surface-alt px-3 py-2 text-xs text-muted-foreground">
+                  Set <code>google_client_id</code> and <code>google_client_secret</code> via{" "}
+                  <code>fleet plugin setup big-boi</code> to enable Google OAuth login.
+                </div>
+              )}
+
+              {isAdding && (
+                <form
+                  onSubmit={(ev) => void handleAddSubmit(ev, prov.id)}
+                  className="mt-3 space-y-3 rounded-[10px] border border-border bg-surface-alt p-3"
+                >
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                    <label className="space-y-1 text-xs">
+                      <span className="font-medium text-foreground">Account ID *</span>
+                      <input
+                        type="text"
+                        required
+                        placeholder="personal or work"
+                        value={draft.id}
+                        onChange={(e) => setDraft({ ...draft, id: e.target.value })}
+                        className="w-full rounded-[8px] border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+                      />
+                    </label>
+                    <label className="space-y-1 text-xs">
+                      <span className="font-medium text-foreground">Label</span>
+                      <input
+                        type="text"
+                        placeholder="Personal Account"
+                        value={draft.label}
+                        onChange={(e) => setDraft({ ...draft, label: e.target.value })}
+                        className="w-full rounded-[8px] border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+                      />
+                    </label>
+
+                    {prov.id === "gsuite" && (
+                      <label className="space-y-1 text-xs">
+                        <span className="font-medium text-foreground">Email</span>
+                        <input
+                          type="email"
+                          placeholder="dat@gmail.com"
+                          value={draft.email}
+                          onChange={(e) => setDraft({ ...draft, email: e.target.value })}
+                          className="w-full rounded-[8px] border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+                        />
+                      </label>
+                    )}
+
+                    {prov.id === "github" && (
+                      <label className="space-y-1 text-xs">
+                        <span className="font-medium text-foreground">GitHub Username</span>
+                        <input
+                          type="text"
+                          placeholder="bdatdo0601"
+                          value={draft.username}
+                          onChange={(e) => setDraft({ ...draft, username: e.target.value })}
+                          className="w-full rounded-[8px] border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+                        />
+                      </label>
+                    )}
+
+                    {prov.id !== "gsuite" && (
+                      <label className="space-y-1 text-xs">
+                        <span className="font-medium text-foreground">
+                          {prov.id === "github" ? "Personal Access Token" : "API / Session Token"}
+                        </span>
+                        <input
+                          type="password"
+                          placeholder="Stored encrypted on disk"
+                          value={draft.apiKey}
+                          onChange={(e) => setDraft({ ...draft, apiKey: e.target.value })}
+                          className="w-full rounded-[8px] border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+                        />
+                      </label>
+                    )}
+
+                    {prov.id === "github" && (
+                      <label className="space-y-1 text-xs">
+                        <span className="font-medium text-foreground">
+                          Webhook Secret (optional)
+                        </span>
+                        <input
+                          type="password"
+                          placeholder="HMAC-SHA256 webhook secret"
+                          value={draft.webhookSecret}
+                          onChange={(e) => setDraft({ ...draft, webhookSecret: e.target.value })}
+                          className="w-full rounded-[8px] border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+                        />
+                      </label>
+                    )}
+
+                    {prov.id === "doordash" && (
+                      <label className="space-y-1 text-xs">
+                        <span className="font-medium text-foreground">API Base URL (optional)</span>
+                        <input
+                          type="url"
+                          placeholder="https://api.doordash.com"
+                          value={draft.apiBaseUrl}
+                          onChange={(e) => setDraft({ ...draft, apiBaseUrl: e.target.value })}
+                          className="w-full rounded-[8px] border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+                        />
+                      </label>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="inline-flex items-center gap-2 text-xs text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={draft.setDefault}
+                        onChange={(e) => setDraft({ ...draft, setDefault: e.target.checked })}
+                      />
+                      Set as default {prov.name} account
+                    </label>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {prov.supportsOAuth && prov.oauthConfigured && draft.id.trim().length > 0 && (
+                        <a
+                          href={buildGSuiteOAuthStartUrl(draft.id, draft.label)}
+                          className="btn btn-sm btn-primary"
+                        >
+                          Save &amp; Connect Google OAuth
+                        </a>
+                      )}
+                      <button
+                        type="submit"
+                        disabled={busyKey === `add:${prov.id}`}
+                        className="btn btn-sm btn-primary"
+                      >
+                        {busyKey === `add:${prov.id}` ? "Saving..." : "Save Account"}
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              )}
+
+              <div className="mt-3 space-y-2">
+                {prov.accounts.length === 0 ? (
+                  <div className="rounded-[8px] border border-dashed border-border px-3 py-3 text-xs text-muted-foreground">
+                    No {prov.name} accounts connected yet. Use{" "}
+                    {prov.supportsOAuth ? "Connect Google OAuth or " : ""}
+                    <strong>Add Account</strong> above to connect your first account.
+                  </div>
+                ) : (
+                  prov.accounts.map((acct) => {
+                    const delKey = `${acct.provider}:${acct.id}`;
+                    const confirmingDelete = confirmDeleteKey === delKey;
+
+                    return (
+                      <div
+                        key={delKey}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-border bg-surface-alt/50 px-3 py-2.5"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-xs font-semibold text-foreground">
+                              {acct.label}
+                            </span>
+                            <span className="font-mono text-[11px] text-muted-foreground">
+                              ({acct.id})
+                            </span>
+                            {acct.default && <Badge variant="info">default</Badge>}
+                            <Badge variant={acct.enabled ? "ok" : "neutral"}>
+                              {acct.enabled ? "enabled" : "disabled"}
+                            </Badge>
+                            {acct.connected && <Badge variant="ok">connected</Badge>}
+                            {acct.hasToken && <Badge variant="neutral">token</Badge>}
+                            {acct.hasWebhookSecret && <Badge variant="neutral">webhook</Badge>}
+                            {acct.envManaged && <Badge variant="neutral">env fallback</Badge>}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
+                            {acct.email && <span>Email: {acct.email}</span>}
+                            {acct.username && <span>User: @{acct.username}</span>}
+                            {acct.lastSyncAt && <span>Last sync: {acct.lastSyncAt}</span>}
+                          </div>
+
+                          {acct.lastError && (
+                            <div className="text-[11px] text-danger-text">{acct.lastError}</div>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {prov.supportsOAuth && prov.oauthConfigured && !acct.envManaged && (
+                            <a
+                              href={buildGSuiteOAuthStartUrl(acct.id, acct.label)}
+                              className="btn btn-sm"
+                            >
+                              {acct.connected ? "Reconnect" : "Authorize"}
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            disabled={busyKey === `test:${prov.id}:${acct.id}`}
+                            onClick={() => void handleTestAccount(prov.id, acct.id)}
+                            className="btn btn-sm"
+                          >
+                            <Shield className="h-3 w-3" />
+                            {busyKey === `test:${prov.id}:${acct.id}` ? "Testing..." : "Test"}
+                          </button>
+
+                          {!acct.envManaged && (
+                            <>
+                              {!acct.default && (
+                                <button
+                                  type="button"
+                                  disabled={busyKey === `default:${delKey}`}
+                                  onClick={() => void handleSetDefault(acct)}
+                                  className="btn btn-sm"
+                                >
+                                  <Check className="h-3 w-3" />
+                                  Set Default
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={busyKey === `toggle:${delKey}`}
+                                onClick={() => void handleToggleEnabled(acct)}
+                                className="btn btn-sm"
+                              >
+                                {acct.enabled ? "Disable" : "Enable"}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyKey === `del:${delKey}`}
+                                onClick={() => void handleDeleteAccount(acct)}
+                                className="btn btn-sm btn-danger"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                {confirmingDelete ? "Confirm Remove" : "Remove"}
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </section>
+          );
+        })}
+      </div>
+
+      {platformProviders.length > 0 && (
+        <section className="rounded-[12px] border border-border bg-surface p-4 shadow-card">
+          <h2 className="m-0 text-sm font-bold text-foreground">
+            Built-In Big Boi Platform Connectors
+          </h2>
+          <p className="mt-1 mb-3 text-xs text-muted-foreground">
+            Existing Big Boi content and social connectors grouped alongside domain accounts.
+          </p>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            {platformProviders.map((plat) => (
+              <div
+                key={plat.id}
+                className="flex flex-col justify-between gap-2 rounded-[10px] border border-border bg-surface-alt/40 p-3"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-foreground">{plat.name}</span>
+                    {plat.eventSource && <Badge variant="neutral">{plat.eventSource}</Badge>}
+                  </div>
+                  <p className="m-0 text-[11px] text-muted-foreground">{plat.description}</p>
+                  <div className="font-mono text-[11px] text-foreground">{plat.statusSummary}</div>
+                </div>
+                {plat.studioTab && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      props.onNavigateTab(plat.studioTab === "vault" ? "vault" : "events")
+                    }
+                    className="btn btn-sm self-start"
+                  >
+                    Open {plat.studioTab === "vault" ? "Vault Settings" : "Event Stream"}
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

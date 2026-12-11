@@ -1239,3 +1239,73 @@ export const VaultConfigResponseSchema = z.object({
 });
 
 export type VaultConfigResponse = z.infer<typeof VaultConfigResponseSchema>;
+
+export const IntegrationAccountSchema = z.object({
+  id: z.string(),
+  provider: z.string(),
+  label: z.string(),
+  email: z.string().optional(),
+  username: z.string().optional(),
+  enabled: z.boolean(),
+  default: z.boolean(),
+  scopes: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? []),
+  hasToken: z.boolean(),
+  hasRefreshToken: z.boolean(),
+  hasWebhookSecret: z.boolean(),
+  connected: z.boolean(),
+  envManaged: z.boolean(),
+  tokenExpiry: z.string().optional(),
+  metadata: z.record(z.string(), z.string()).optional(),
+  lastSyncAt: z.string().optional(),
+  lastSyncCursor: z.string().optional(),
+  lastError: z.string().optional(),
+  createdAt: z.string().optional(),
+  updatedAt: z.string().optional(),
+});
+
+export type IntegrationAccount = z.infer<typeof IntegrationAccountSchema>;
+
+export const IntegrationProviderSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string(),
+  category: z.string(),
+  mcpServer: z.string().optional(),
+  skillName: z.string().optional(),
+  eventSource: z.string().optional(),
+  eventTransport: z.string().optional(),
+  supportsOAuth: z.boolean(),
+  oauthConfigured: z.boolean(),
+  readOnly: z.boolean(),
+  statusSummary: z.string(),
+  studioTab: z.string().optional(),
+  accounts: z
+    .array(IntegrationAccountSchema)
+    .nullish()
+    .transform((val) => val ?? []),
+});
+
+export type IntegrationProvider = z.infer<typeof IntegrationProviderSchema>;
+
+export const IntegrationsResponseSchema = z.object({
+  providers: z
+    .array(IntegrationProviderSchema)
+    .nullish()
+    .transform((val) => val ?? []),
+});
+
+export type IntegrationsResponse = z.infer<typeof IntegrationsResponseSchema>;
+
+export const IntegrationTestResultSchema = z.object({
+  ok: z.boolean().optional(),
+  error: z.string().optional(),
+  account: z.string().optional(),
+  login: z.string().optional(),
+  emailAddress: z.string().optional(),
+  orderCount: z.number().optional(),
+});
+
+export type IntegrationTestResult = z.infer<typeof IntegrationTestResultSchema>;
