@@ -1268,6 +1268,17 @@ export const IntegrationAccountSchema = z.object({
 
 export type IntegrationAccount = z.infer<typeof IntegrationAccountSchema>;
 
+export const IntegrationCLIStatusSchema = z.object({
+  cliFound: z.boolean(),
+  cliPath: z.string().optional(),
+  bridgeConnected: z.boolean(),
+  bridgeSocket: z.string().optional(),
+  mcpWrapperFound: z.boolean(),
+  mcpWrapperPath: z.string().optional(),
+});
+
+export type IntegrationCLIStatus = z.infer<typeof IntegrationCLIStatusSchema>;
+
 export const IntegrationProviderSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -1282,6 +1293,7 @@ export const IntegrationProviderSchema = z.object({
   readOnly: z.boolean(),
   statusSummary: z.string(),
   studioTab: z.string().optional(),
+  cliStatus: IntegrationCLIStatusSchema.optional(),
   accounts: z
     .array(IntegrationAccountSchema)
     .nullish()
@@ -1306,6 +1318,15 @@ export const IntegrationTestResultSchema = z.object({
   login: z.string().optional(),
   emailAddress: z.string().optional(),
   orderCount: z.number().optional(),
+  authSource: z.string().optional(),
 });
 
 export type IntegrationTestResult = z.infer<typeof IntegrationTestResultSchema>;
+
+export const DoorDashAuthStartResponseSchema = z.object({
+  authorizeUrl: z.string(),
+  accountId: z.string(),
+  label: z.string(),
+});
+
+export type DoorDashAuthStartResponse = z.infer<typeof DoorDashAuthStartResponseSchema>;

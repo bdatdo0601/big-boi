@@ -15,6 +15,7 @@ import {
   PublishStatusSchema,
   CuratedEventSchema,
   EventRuleSchema,
+  DoorDashAuthStartResponseSchema,
   EventRulesReapplySummarySchema,
   EventStreamCatalogSchema,
   ExprValidationResultSchema,
@@ -36,6 +37,7 @@ import {
   type BlueskyDiagnostics,
   type BlueskyPullResult,
   type CuratedEvent,
+  type DoorDashAuthStartResponse,
   type EventRule,
   type EventRuleAction,
   type EventRuleMatchMode,
@@ -1248,7 +1250,7 @@ export async function testIntegrationAccount(
   );
 }
 
-export function buildGSuiteOAuthStartUrl(accountId?: string, label?: string): string {
+function buildProviderOAuthStartUrl(provider: string, accountId?: string, label?: string): string {
   const params = new URLSearchParams();
 
   if (accountId && accountId.trim().length > 0) {
@@ -1260,8 +1262,58 @@ export function buildGSuiteOAuthStartUrl(accountId?: string, label?: string): st
   }
 
   const qs = params.toString();
+  const base = `/api/integrations/${provider}/oauth/start`;
 
-  return qs.length > 0
-    ? `/api/integrations/gsuite/oauth/start?${qs}`
-    : "/api/integrations/gsuite/oauth/start";
+  return qs.length > 0 ? `${base}?${qs}` : base;
+}
+
+export function buildGSuiteOAuthStartUrl(accountId?: string, label?: string): string {
+  return buildProviderOAuthStartUrl("gsuite", accountId, label);
+}
+
+export function buildGitHubOAuthStartUrl(accountId?: string, label?: string): string {
+  return buildProviderOAuthStartUrl("github", accountId, label);
+}
+
+export interface StartDoorDashAuthInput {
+  readonly accountId?: string | undefined;
+  readonly label?: string | undefined;
+}
+
+export interface FinishDoorDashAuthInput {
+  readonly accountId?: string | undefined;
+  readonly label?: string | undefined;
+  readonly callbackUrl: string;
+}
+
+export async function startDoorDashCLISignIn(
+  input: StartDoorDashAuthInput,
+  baseUrl = "",
+): Promise<DoorDashAuthStartResponse> {
+  return fetchJson(
+    `${baseUrl}/api/integrations/doordash/auth/start`,
+    DoorDashAuthStartResponseSchema,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    },
+  );
+}
+
+export async function finishDoorDashCLISignIn(
+  input: FinishDoorDashAuthInput,
+  baseUrl = "",
+): Promise<IntegrationAccount> {
+  const res = await fetchJson(
+    `${baseUrl}/api/integrations/doordash/auth/finish`,
+    z.object({ account: IntegrationAccountSchema }),
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    },
+  );
+
+  return res.account;
 }

@@ -16,20 +16,21 @@ import (
 
 // IntegrationProviderSummary groups one Big Boi integration's MCP, skill, event, and account state for Studio.
 type IntegrationProviderSummary struct {
-	ID              string                       `json:"id"`
-	Name            string                       `json:"name"`
-	Description     string                       `json:"description"`
-	Category        string                       `json:"category"` // "domain" | "platform"
-	MCPServer       string                       `json:"mcpServer,omitempty"`
-	SkillName       string                       `json:"skillName,omitempty"`
-	EventSource     string                       `json:"eventSource,omitempty"`
-	EventTransport  string                       `json:"eventTransport,omitempty"`
-	SupportsOAuth   bool                         `json:"supportsOAuth"`
-	OAuthConfigured bool                         `json:"oauthConfigured"`
-	ReadOnly        bool                         `json:"readOnly"`
-	StatusSummary   string                       `json:"statusSummary"`
-	StudioTab       string                       `json:"studioTab,omitempty"`
-	Accounts        []integrations.PublicAccount `json:"accounts"`
+	ID              string                          `json:"id"`
+	Name            string                          `json:"name"`
+	Description     string                          `json:"description"`
+	Category        string                          `json:"category"` // "domain" | "platform"
+	MCPServer       string                          `json:"mcpServer,omitempty"`
+	SkillName       string                          `json:"skillName,omitempty"`
+	EventSource     string                          `json:"eventSource,omitempty"`
+	EventTransport  string                          `json:"eventTransport,omitempty"`
+	SupportsOAuth   bool                            `json:"supportsOAuth"`
+	OAuthConfigured bool                            `json:"oauthConfigured"`
+	ReadOnly        bool                            `json:"readOnly"`
+	StatusSummary   string                          `json:"statusSummary"`
+	StudioTab       string                          `json:"studioTab,omitempty"`
+	CLIStatus       *integrations.DoorDashCLIStatus `json:"cliStatus,omitempty"`
+	Accounts        []integrations.PublicAccount    `json:"accounts"`
 }
 
 func registerIntegrationRoutes(
@@ -43,14 +44,22 @@ func registerIntegrationRoutes(
 	store := cfg.IntegrationsStore
 	if store == nil {
 		store = integrations.NewStore(cfg.DataDir, cfg.Auth.SessionSecret, integrations.EnvDefaults{
-			GoogleClientID:      cmp.Or(strings.TrimSpace(cfg.GoogleClientID), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_CLIENT_ID"))),
-			GoogleClientSecret:  cmp.Or(strings.TrimSpace(cfg.GoogleClientSecret), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_CLIENT_SECRET"))),
-			GoogleRedirectURI:   cmp.Or(strings.TrimSpace(cfg.GoogleRedirectURI), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_REDIRECT_URI")), "https://bigboi.fleet.datbdo.com/api/integrations/gsuite/oauth/callback"),
-			GitHubToken:         cmp.Or(strings.TrimSpace(cfg.GitHubToken), strings.TrimSpace(os.Getenv("BIGBOI_GITHUB_TOKEN"))),
-			GitHubWebhookSecret: cmp.Or(strings.TrimSpace(cfg.GitHubWebhookSecret), strings.TrimSpace(os.Getenv("BIGBOI_GITHUB_WEBHOOK_SECRET"))),
-			GitHubUsername:      cmp.Or(strings.TrimSpace(cfg.GitHubUsername), strings.TrimSpace(os.Getenv("BIGBOI_GITHUB_USERNAME"))),
-			DoorDashToken:       cmp.Or(strings.TrimSpace(cfg.DoorDashToken), strings.TrimSpace(os.Getenv("BIGBOI_DOORDASH_TOKEN"))),
-			DoorDashMCPURL:      cmp.Or(strings.TrimSpace(cfg.DoorDashMCPURL), strings.TrimSpace(os.Getenv("BIGBOI_DOORDASH_MCP_URL"))),
+			GoogleClientID:       cmp.Or(strings.TrimSpace(cfg.GoogleClientID), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_CLIENT_ID"))),
+			GoogleClientSecret:   cmp.Or(strings.TrimSpace(cfg.GoogleClientSecret), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_CLIENT_SECRET"))),
+			GoogleRedirectURI:    cmp.Or(strings.TrimSpace(cfg.GoogleRedirectURI), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_REDIRECT_URI")), "https://bigboi.fleet.datbdo.com/api/integrations/gsuite/oauth/callback"),
+			GitHubClientID:       cmp.Or(strings.TrimSpace(cfg.GitHubClientID), strings.TrimSpace(os.Getenv("BIGBOI_GITHUB_CLIENT_ID"))),
+			GitHubClientSecret:   cmp.Or(strings.TrimSpace(cfg.GitHubClientSecret), strings.TrimSpace(os.Getenv("BIGBOI_GITHUB_CLIENT_SECRET"))),
+			GitHubRedirectURI:    cmp.Or(strings.TrimSpace(cfg.GitHubRedirectURI), strings.TrimSpace(os.Getenv("BIGBOI_GITHUB_REDIRECT_URI")), "https://bigboi.fleet.datbdo.com/api/integrations/github/oauth/callback"),
+			GitHubToken:          cmp.Or(strings.TrimSpace(cfg.GitHubToken), strings.TrimSpace(os.Getenv("BIGBOI_GITHUB_TOKEN"))),
+			GitHubWebhookSecret:  cmp.Or(strings.TrimSpace(cfg.GitHubWebhookSecret), strings.TrimSpace(os.Getenv("BIGBOI_GITHUB_WEBHOOK_SECRET"))),
+			GitHubUsername:       cmp.Or(strings.TrimSpace(cfg.GitHubUsername), strings.TrimSpace(os.Getenv("BIGBOI_GITHUB_USERNAME"))),
+			DoorDashToken:        cmp.Or(strings.TrimSpace(cfg.DoorDashToken), strings.TrimSpace(os.Getenv("BIGBOI_DOORDASH_TOKEN"))),
+			DoorDashMCPURL:       cmp.Or(strings.TrimSpace(cfg.DoorDashMCPURL), strings.TrimSpace(os.Getenv("BIGBOI_DOORDASH_MCP_URL"))),
+			DoorDashCLIBin:       cmp.Or(strings.TrimSpace(cfg.DoorDashCLIBin), strings.TrimSpace(os.Getenv("BIGBOI_DD_CLI_BIN")), strings.TrimSpace(os.Getenv("DD_CLI_BIN"))),
+			DoorDashBridgeSocket: cmp.Or(strings.TrimSpace(cfg.DoorDashBridgeSocket), strings.TrimSpace(os.Getenv("BIGBOI_DOORDASH_BRIDGE_SOCKET")), strings.TrimSpace(os.Getenv("DD_CLI_BRIDGE_SOCKET"))),
+			DoorDashMCPEntry:     cmp.Or(strings.TrimSpace(cfg.DoorDashMCPEntry), strings.TrimSpace(os.Getenv("BIGBOI_DOORDASH_MCP_ENTRY"))),
+			DoorDashTokenFile:    cmp.Or(strings.TrimSpace(cfg.DoorDashTokenFile), strings.TrimSpace(os.Getenv("BIGBOI_DOORDASH_TOKEN_FILE")), strings.TrimSpace(os.Getenv("DD_CLI_TOKEN_FILE"))),
+			FleetAPIURL:          cmp.Or(strings.TrimSpace(cfg.FleetAPIURL), strings.TrimSpace(os.Getenv("FLEET_API_URL"))),
 		})
 	}
 	gsClient := cfg.GSuiteClient
@@ -59,7 +68,7 @@ func registerIntegrationRoutes(
 	}
 	ghClient := cfg.GitHubClient
 	if ghClient == nil {
-		ghClient = integrations.NewGitHubClient(store, cfg.HTTPClient)
+		ghClient = integrations.NewGitHubClient(store, cfg.Auth.SessionSecret, cfg.HTTPClient)
 	}
 	ddClient := cfg.DoorDashClient
 	if ddClient == nil {
@@ -147,7 +156,7 @@ func registerIntegrationRoutes(
 	// Authenticated Studio Integrations Hub APIs.
 	mux.HandleFunc("GET /api/integrations", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"providers": buildIntegrationSummaries(r, cfg, store, gsClient),
+			"providers": buildIntegrationSummaries(r, cfg, store, gsClient, ghClient, ddClient),
 		})
 	}))
 
@@ -317,6 +326,73 @@ func registerIntegrationRoutes(
 		}
 		http.Redirect(w, r, "/integrations?gsuite=connected", http.StatusFound)
 	}))
+
+	mux.HandleFunc("GET /api/integrations/github/oauth/start", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		accountID := strings.TrimSpace(r.URL.Query().Get("accountId"))
+		label := strings.TrimSpace(r.URL.Query().Get("label"))
+		authorizeURL, _, err := ghClient.StartOAuth(accountID, label)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if strings.EqualFold(r.URL.Query().Get("format"), "json") {
+			writeJSON(w, http.StatusOK, map[string]string{"authorizeUrl": authorizeURL})
+			return
+		}
+		http.Redirect(w, r, authorizeURL, http.StatusFound)
+	}))
+
+	mux.HandleFunc("GET /api/integrations/github/oauth/callback", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if errMsg := strings.TrimSpace(r.URL.Query().Get("error")); errMsg != "" {
+			http.Redirect(w, r, "/integrations?github=error", http.StatusFound)
+			return
+		}
+		state := r.URL.Query().Get("state")
+		code := r.URL.Query().Get("code")
+		if state == "" || code == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing OAuth state or code"})
+			return
+		}
+		if _, err := ghClient.CompleteOAuth(r.Context(), state, code); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		http.Redirect(w, r, "/integrations?github=connected", http.StatusFound)
+	}))
+
+	mux.HandleFunc("POST /api/integrations/doordash/auth/start", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			AccountID string `json:"accountId"`
+			Label     string `json:"label"`
+		}
+		if r.Body != nil {
+			_ = json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req)
+		}
+		res, err := ddClient.StartCLISignIn(r.Context(), req.AccountID, req.Label)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	}))
+
+	mux.HandleFunc("POST /api/integrations/doordash/auth/finish", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			AccountID   string `json:"accountId"`
+			Label       string `json:"label"`
+			CallbackURL string `json:"callbackUrl"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+			return
+		}
+		acct, err := ddClient.FinishCLISignIn(r.Context(), req.AccountID, req.Label, req.CallbackURL)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"account": acct.Public()})
+	}))
 }
 
 func buildIntegrationSummaries(
@@ -324,10 +400,25 @@ func buildIntegrationSummaries(
 	cfg Config,
 	store *integrations.Store,
 	gsClient *integrations.GSuiteClient,
+	ghClient *integrations.GitHubClient,
+	ddClient *integrations.DoorDashClient,
 ) []IntegrationProviderSummary {
 	gsAccounts := store.ListPublic(integrations.ProviderGSuite)
 	ghAccounts := store.ListPublic(integrations.ProviderGitHub)
 	ddAccounts := store.ListPublic(integrations.ProviderDoorDash)
+	ddStatus := ddClient.CLIStatus(r.Context())
+	if ddStatus.BridgeConnected && len(ddAccounts) == 0 {
+		ddAccounts = []integrations.PublicAccount{{
+			ID:         "keychain-bridge",
+			Provider:   integrations.ProviderDoorDash,
+			Label:      "macOS Keychain Bridge (dd-cli)",
+			Enabled:    true,
+			Default:    true,
+			HasToken:   true,
+			Connected:  true,
+			EnvManaged: true,
+		}}
+	}
 
 	out := []IntegrationProviderSummary{
 		{
@@ -345,26 +436,29 @@ func buildIntegrationSummaries(
 			Accounts:        gsAccounts,
 		},
 		{
-			ID:             "github",
-			Name:           "GitHub",
-			Description:    "Repository/PR automation and verified webhook forwarding from Fleet edge.",
-			Category:       "domain",
-			MCPServer:      "big-boi-github",
-			SkillName:      "big-boi-github",
-			EventSource:    "push:github",
-			EventTransport: "push",
-			StatusSummary:  summarizeAccountCount(ghAccounts, "GitHub account"),
-			Accounts:       ghAccounts,
+			ID:              "github",
+			Name:            "GitHub",
+			Description:     "Repository/PR automation and verified webhook forwarding from Fleet edge.",
+			Category:        "domain",
+			MCPServer:       "big-boi-github",
+			SkillName:       "big-boi-github",
+			EventSource:     "push:github",
+			EventTransport:  "push",
+			SupportsOAuth:   true,
+			OAuthConfigured: ghClient.OAuthConfigured(),
+			StatusSummary:   summarizeAccountCount(ghAccounts, "GitHub account"),
+			Accounts:        ghAccounts,
 		},
 		{
 			ID:             "doordash",
 			Name:           "DoorDash",
-			Description:    "Personal food delivery order tracking, store lookup, and delivery updates.",
+			Description:    "Personal food delivery ordering & tracking via dd-cli and doordash-mcp wrapper.",
 			Category:       "domain",
 			MCPServer:      "big-boi-doordash",
 			SkillName:      "big-boi-doordash",
 			EventSource:    "pull:doordash",
 			EventTransport: "pull",
+			CLIStatus:      &ddStatus,
 			StatusSummary:  summarizeAccountCount(ddAccounts, "DoorDash account"),
 			Accounts:       ddAccounts,
 		},

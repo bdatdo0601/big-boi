@@ -116,6 +116,35 @@ function isAllowedEmbedParentOrigin(origin: string): boolean {
   return false;
 }
 
+interface InitialOAuthBanner {
+  readonly banner: string;
+  readonly error: string;
+}
+
+function initialOAuthBanner(search: string): InitialOAuthBanner {
+  const params = new URLSearchParams(search);
+  const gsuite = params.get("gsuite");
+  const github = params.get("github");
+
+  if (gsuite === "connected") {
+    return { banner: "Connected Google Workspace account via OAuth.", error: "" };
+  }
+
+  if (gsuite === "error") {
+    return { banner: "", error: "Google Workspace OAuth failed or was cancelled." };
+  }
+
+  if (github === "connected") {
+    return { banner: "Connected GitHub account via OAuth.", error: "" };
+  }
+
+  if (github === "error") {
+    return { banner: "", error: "GitHub OAuth failed or was cancelled." };
+  }
+
+  return { banner: "", error: "" };
+}
+
 export function App() {
   const isAssistantEmbed = isAssistantEmbedPath(window.location.pathname);
   const [auth, setAuth] = useState<AuthMeResponse | null>(null);
@@ -133,8 +162,15 @@ export function App() {
   const [sseConnected, setSseConnected] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [publishStatus, setPublishStatus] = useState<PublishStatus | null>(null);
-  const [statusBanner, setStatusBanner] = useState<string>("");
-  const [statusError, setStatusError] = useState<string>("");
+
+  const [statusBanner, setStatusBanner] = useState<string>(
+    () => initialOAuthBanner(window.location.search).banner,
+  );
+
+  const [statusError, setStatusError] = useState<string>(
+    () => initialOAuthBanner(window.location.search).error,
+  );
+
   const [authError, setAuthError] = useState<string>("");
   const [loadError, setLoadError] = useState<string>("");
   const [loggingOut, setLoggingOut] = useState(false);
@@ -269,6 +305,23 @@ export function App() {
     }
 
     const resolved = resolveStudioRoute(window.location.pathname, window.location.search);
+    const params = new URLSearchParams(window.location.search);
+    const hasOAuthStatus = params.has("gsuite") || params.has("github");
+
+    if (hasOAuthStatus) {
+      params.delete("gsuite");
+      params.delete("github");
+      const cleanQs = params.toString();
+      const targetSearch = cleanQs.length > 0 ? `?${cleanQs}` : "";
+
+      window.history.replaceState(
+        null,
+        "",
+        `${resolved.canonicalPath}${targetSearch}${window.location.hash}`,
+      );
+
+      return;
+    }
 
     if (resolved.needsReplace) {
       window.history.replaceState(

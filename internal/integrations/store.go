@@ -36,14 +36,22 @@ var validAccountIDRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._@-]{0,63}$`)
 
 // EnvDefaults provides environment-level fallback credentials and OAuth settings.
 type EnvDefaults struct {
-	GoogleClientID      string
-	GoogleClientSecret  string
-	GoogleRedirectURI   string
-	GitHubToken         string
-	GitHubWebhookSecret string
-	GitHubUsername      string
-	DoorDashToken       string
-	DoorDashMCPURL      string
+	GoogleClientID       string
+	GoogleClientSecret   string
+	GoogleRedirectURI    string
+	GitHubClientID       string
+	GitHubClientSecret   string
+	GitHubRedirectURI    string
+	GitHubToken          string
+	GitHubWebhookSecret  string
+	GitHubUsername       string
+	DoorDashToken        string
+	DoorDashMCPURL       string
+	DoorDashCLIBin       string
+	DoorDashBridgeSocket string
+	DoorDashMCPEntry     string
+	DoorDashTokenFile    string
+	FleetAPIURL          string
 }
 
 // Account represents one connected external account under an integration provider.
