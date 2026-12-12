@@ -82,6 +82,7 @@ func registerInterestRoutes(
 		if err != nil {
 			return interestStatePayload{}, err
 		}
+		sources = poller.OverlayLastFetched(sources)
 		items, err := cfg.Repo.ListFeedItems(ctx, "")
 		if err != nil {
 			return interestStatePayload{}, err
@@ -199,6 +200,7 @@ func registerInterestRoutes(
 			if refreshed, gErr := cfg.Repo.GetFeedSource(r.Context(), saved.ID); gErr == nil && refreshed != nil {
 				saved = *refreshed
 			}
+			saved = poller.OverlayLastFetched([]model.FeedSource{saved})[0]
 		}
 		if interestCfg, cErr := cfg.Repo.GetInterestConfig(r.Context()); cErr == nil && interestCfg.Visibility == "public" {
 			schedulePublish("interest.source_added")
