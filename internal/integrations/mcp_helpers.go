@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bdatdo0601/big-boi/internal/ingest"
+	"github.com/bdatdo0601/big-boi/internal/mcpfmt"
 )
 
 // PullResponse matches Fleet's plugin_pull response contract.
@@ -179,6 +180,9 @@ func writeMCPJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func marshalMCPText(v any) (string, bool) {
+	if compact, err := mcpfmt.MarshalCompact(v); err == nil {
+		return compact, false
+	}
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err.Error(), true

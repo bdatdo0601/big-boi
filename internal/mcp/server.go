@@ -17,6 +17,7 @@ import (
 
 	"github.com/bdatdo0601/big-boi/internal/content"
 	"github.com/bdatdo0601/big-boi/internal/ingest"
+	"github.com/bdatdo0601/big-boi/internal/mcpfmt"
 	"github.com/bdatdo0601/big-boi/internal/media"
 	"github.com/bdatdo0601/big-boi/internal/model"
 	"github.com/bdatdo0601/big-boi/internal/publish"
@@ -31,12 +32,12 @@ type Deps struct {
 	VaultManager      *vault.Manager
 	ElicitationSecret []byte
 	ObsidianVaultDir  string
-	ObsidianPostsDir string
-	MediaDir         string
-	MediaStore       media.ObjectStore
-	PublishConfig    publish.Config
-	AutoPublisher    *publish.AutoPublisher
-	PublishMutex     *sync.Mutex
+	ObsidianPostsDir  string
+	MediaDir          string
+	MediaStore        media.ObjectStore
+	PublishConfig     publish.Config
+	AutoPublisher     *publish.AutoPublisher
+	PublishMutex      *sync.Mutex
 	FleetEmitter      publish.FleetEventEmitter
 	TypstRunner       resume.TypstRunner
 	ReferenceEnricher ingest.ReferenceEnricher
@@ -165,7 +166,7 @@ func Handler(deps Deps) http.Handler {
 				})
 				return
 			}
-			if rawResult, textRes, isErr, handled := callVaultTool(r.Context(), deps, params.Name, params.Arguments, params.RequestState, params.InputResponses); handled {
+			if rawResult, out, handled := callVaultTool(r.Context(), deps, params.Name, params.Arguments, params.RequestState, params.InputResponses); handled {
 				if rawResult != nil {
 					writeJSON(w, http.StatusOK, rpcResponse{
 						JSONRPC: "2.0",
@@ -177,21 +178,15 @@ func Handler(deps Deps) http.Handler {
 				writeJSON(w, http.StatusOK, rpcResponse{
 					JSONRPC: "2.0",
 					ID:      req.ID,
-					Result: map[string]any{
-						"content": []map[string]any{{"type": "text", "text": textRes}},
-						"isError": isErr,
-					},
+					Result:  mcpfmt.ToolResult(out.Text, out.Structured, out.IsError),
 				})
 				return
 			}
-			res, isErr := callTool(r.Context(), deps, params.Name, params.Arguments)
+			out := callTool(r.Context(), deps, params.Name, params.Arguments)
 			writeJSON(w, http.StatusOK, rpcResponse{
 				JSONRPC: "2.0",
 				ID:      req.ID,
-				Result: map[string]any{
-					"content": []map[string]any{{"type": "text", "text": res}},
-					"isError": isErr,
-				},
+				Result:  mcpfmt.ToolResult(out.Text, out.Structured, out.IsError),
 			})
 		default:
 			writeJSON(w, http.StatusOK, rpcResponse{
@@ -218,6 +213,8 @@ func toolCatalog(deps Deps) []toolDefinition {
 			Description: "List blog posts and thoughts, optionally filtering to published only.",
 			InputSchema: objSchema(map[string]any{
 				"publishedOnly": map[string]any{"type": "boolean"},
+				"limit":         map[string]any{"type": "integer", "minimum": 1, "maximum": 200},
+				"detail":        map[string]any{"type": "string", "enum": []string{"concise", "full"}},
 			}),
 		},
 		{
@@ -260,6 +257,8 @@ func toolCatalog(deps Deps) []toolDefinition {
 			Description: "List saved references/bookmarks, optionally filtered by visibility.",
 			InputSchema: objSchema(map[string]any{
 				"visibility": map[string]any{"type": "string", "enum": []string{"private", "public"}},
+				"limit":      map[string]any{"type": "integer", "minimum": 1, "maximum": 200},
+				"detail":     map[string]any{"type": "string", "enum": []string{"concise", "full"}},
 			}),
 		},
 		{
@@ -285,8 +284,11 @@ func toolCatalog(deps Deps) []toolDefinition {
 		},
 		{
 			Name:        "bigboi_get_portfolio",
-			Description: "Read the master portfolio JSON including private brag evidence.",
-			InputSchema: objSchema(map[string]any{}),
+			Description: "Read the master portfolio JSON (optionally narrowed by section or detail=summary).",
+			InputSchema: objSchema(map[string]any{
+				"section": map[string]any{"type": "string", "enum": []string{"basic", "work", "volunteer", "education", "awards", "publications", "skills", "languages", "projects", "interests", "references", "custom", "faq", "artifacts"}},
+				"detail":  map[string]any{"type": "string", "enum": []string{"full", "summary"}},
+			}),
 		},
 		{
 			Name:        "bigboi_upsert_portfolio",
@@ -306,7 +308,9 @@ func toolCatalog(deps Deps) []toolDefinition {
 		{
 			Name:        "bigboi_list_resume_variants",
 			Description: "List saved tailored US Letter resume variants.",
-			InputSchema: objSchema(map[string]any{}),
+			InputSchema: objSchema(map[string]any{
+				"detail": map[string]any{"type": "string", "enum": []string{"concise", "full"}},
+			}),
 		},
 		{
 			Name:        "bigboi_seed_resume_document",
@@ -383,6 +387,8 @@ func toolCatalog(deps Deps) []toolDefinition {
 			Description: "List Big Boi projected events (both public events and items awaiting private review).",
 			InputSchema: objSchema(map[string]any{
 				"publicOnly": map[string]any{"type": "boolean"},
+				"limit":      map[string]any{"type": "integer", "minimum": 1, "maximum": 200},
+				"detail":     map[string]any{"type": "string", "enum": []string{"concise", "full"}},
 			}),
 		},
 		{
@@ -407,15 +413,15 @@ func toolCatalog(deps Deps) []toolDefinition {
 			Name:        "bigboi_upsert_event_rule",
 			Description: "Create or update an event curation rule (auto_public, private_review, or ignore).",
 			InputSchema: objSchema(map[string]any{
-				"id":           map[string]any{"type": "string"},
-				"name":         map[string]any{"type": "string"},
-				"enabled":      map[string]any{"type": "boolean"},
-				"matchMode":    map[string]any{"type": "string", "enum": []string{"glob", "regex"}},
-				"source":       map[string]any{"type": "string"},
-				"typePattern":  map[string]any{"type": "string"},
-				"repo":         map[string]any{"type": "string"},
-				"titlePattern": map[string]any{"type": "string"},
-				"action":       map[string]any{"type": "string", "enum": []string{"auto_public", "private_review", "ignore"}},
+				"id":               map[string]any{"type": "string"},
+				"name":             map[string]any{"type": "string"},
+				"enabled":          map[string]any{"type": "boolean"},
+				"matchMode":        map[string]any{"type": "string", "enum": []string{"glob", "regex"}},
+				"source":           map[string]any{"type": "string"},
+				"typePattern":      map[string]any{"type": "string"},
+				"repo":             map[string]any{"type": "string"},
+				"titlePattern":     map[string]any{"type": "string"},
+				"action":           map[string]any{"type": "string", "enum": []string{"auto_public", "private_review", "ignore"}},
 				"allowPrivate":     map[string]any{"type": "boolean"},
 				"publicKind":       map[string]any{"type": "string"},
 				"promoteToThought": map[string]any{"type": "boolean"},
@@ -436,6 +442,8 @@ func toolCatalog(deps Deps) []toolDefinition {
 			InputSchema: objSchema(map[string]any{
 				"status":    map[string]any{"type": "string", "enum": []string{"queued", "started", "consumed"}},
 				"mediaType": map[string]any{"type": "string"},
+				"limit":     map[string]any{"type": "integer", "minimum": 1, "maximum": 200},
+				"detail":    map[string]any{"type": "string", "enum": []string{"concise", "full"}},
 			}),
 		},
 	}
@@ -445,7 +453,7 @@ func toolCatalog(deps Deps) []toolDefinition {
 	return tools
 }
 
-func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessage) (string, bool) {
+func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessage) toolOutput {
 	if len(rawArgs) == 0 {
 		rawArgs = []byte("{}")
 	}
@@ -458,40 +466,42 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 			Limit int    `json:"limit"`
 		}
 		if err := json.Unmarshal(rawArgs, &in); err != nil || strings.TrimSpace(in.Query) == "" {
-			return `{"error":"query is required"}`, true
+			return errTextOut(`{"error":"query is required"}`)
 		}
 		hits, err := deps.Repo.KnowledgeSearch(ctx, in.Query, in.Limit)
 		if err != nil {
-			return errJSON(err), true
+			return errOut(err)
 		}
-		return prettyJSON(map[string]any{"hits": hits}), false
+		return jsonOut(map[string]any{"hits": hits})
 
 	case "bigboi_list_posts":
 		var in struct {
-			PublishedOnly bool `json:"publishedOnly"`
+			PublishedOnly bool   `json:"publishedOnly"`
+			Limit         int    `json:"limit"`
+			Detail        string `json:"detail"`
 		}
 		_ = json.Unmarshal(rawArgs, &in)
 		posts, err := deps.Repo.ListPosts(ctx, in.PublishedOnly)
 		if err != nil {
-			return errJSON(err), true
+			return errOut(err)
 		}
-		return prettyJSON(map[string]any{"posts": posts}), false
+		return formatPostsResult(posts, in.Limit, in.Detail)
 
 	case "bigboi_get_post":
 		var in struct {
 			IDOrSlug string `json:"idOrSlug"`
 		}
 		if err := json.Unmarshal(rawArgs, &in); err != nil || in.IDOrSlug == "" {
-			return `{"error":"idOrSlug is required"}`, true
+			return errTextOut(`{"error":"idOrSlug is required"}`)
 		}
 		p, err := deps.Repo.GetPost(ctx, in.IDOrSlug)
 		if err != nil {
-			return errJSON(err), true
+			return errOut(err)
 		}
 		if p == nil {
-			return `{"error":"post not found"}`, true
+			return errTextOut(`{"error":"post not found"}`)
 		}
-		return prettyJSON(p), false
+		return jsonOut(p)
 
 	case "bigboi_upsert_post":
 		var in struct {
@@ -505,7 +515,7 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 			Published bool     `json:"published"`
 		}
 		if err := json.Unmarshal(rawArgs, &in); err != nil || strings.TrimSpace(in.Title) == "" {
-			return `{"error":"title is required"}`, true
+			return errTextOut(`{"error":"title is required"}`)
 		}
 		id := in.ID
 		if id == "" {
@@ -547,7 +557,7 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 		}
 		saved, err := deps.Repo.UpsertPost(ctx, post)
 		if err != nil {
-			return errJSON(err), true
+			return errOut(err)
 		}
 		if saved.Published {
 			keys := content.ExtractAssetKeys(append([]string{saved.Body, saved.CoverAssetKey}, saved.MediaAssetKeys...)...)
@@ -559,53 +569,53 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 		if wasPublished || saved.Published {
 			scheduleAutoPublish(deps, "mcp.post_updated")
 		}
-		return prettyJSON(saved), false
+		return formatPostUpsertAck(saved)
 
 	case "bigboi_delete_post":
 		var in struct {
 			IDOrSlug string `json:"idOrSlug"`
 		}
 		if err := json.Unmarshal(rawArgs, &in); err != nil || strings.TrimSpace(in.IDOrSlug) == "" {
-			return `{"error":"idOrSlug is required"}`, true
+			return errTextOut(`{"error":"idOrSlug is required"}`)
 		}
 		existing, err := deps.Repo.GetPost(ctx, strings.TrimSpace(in.IDOrSlug))
 		if err != nil {
-			return errJSON(err), true
+			return errOut(err)
 		}
 		if existing == nil {
-			return `{"error":"post not found"}`, true
+			return errTextOut(`{"error":"post not found"}`)
 		}
 		if err := deps.Repo.DeletePost(ctx, existing.ID); err != nil {
-			return errJSON(err), true
+			return errOut(err)
 		}
 		if !existing.Published && strings.TrimSpace(existing.SourceFilePath) != "" {
 			if err := content.MoveOrDeleteDraftFile(existing.SourceFilePath, ""); err != nil {
-				return errJSON(err), true
+				return errOut(err)
 			}
 		}
 		emitStudio(deps, "post.deleted", map[string]any{"id": existing.ID})
 		if existing.Published {
 			scheduleAutoPublish(deps, "mcp.post_deleted")
 		}
-		return prettyJSON(map[string]any{"deleted": true, "id": existing.ID}), false
+		return jsonOut(map[string]any{"deleted": true, "id": existing.ID})
 
 	case "bigboi_delete_artifact":
 		var in struct {
 			IDOrAssetKey string `json:"idOrAssetKey"`
 		}
 		if err := json.Unmarshal(rawArgs, &in); err != nil || strings.TrimSpace(in.IDOrAssetKey) == "" {
-			return `{"error":"idOrAssetKey is required"}`, true
+			return errTextOut(`{"error":"idOrAssetKey is required"}`)
 		}
 		existing, err := deps.Repo.GetArtifactByKey(ctx, strings.TrimSpace(in.IDOrAssetKey))
 		if err != nil {
-			return errJSON(err), true
+			return errOut(err)
 		}
 		if existing == nil {
-			return `{"error":"artifact not found"}`, true
+			return errTextOut(`{"error":"artifact not found"}`)
 		}
 		sharedKey, sharedPath := hasOtherArtifactUsingBlob(ctx, deps.Repo, existing.ID, existing.StorageKey, existing.FilePath)
 		if err := deps.Repo.DeleteArtifact(ctx, existing.ID); err != nil {
-			return errJSON(err), true
+			return errOut(err)
 		}
 		if deps.MediaStore != nil {
 			delKey := ""
@@ -618,7 +628,7 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 			}
 			if delKey != "" || delPath != "" {
 				if err := deps.MediaStore.Delete(ctx, delKey, delPath); err != nil {
-					return errJSON(err), true
+					return errOut(err)
 				}
 			}
 		}
@@ -626,18 +636,20 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 		if existing.Visibility == "public" {
 			scheduleAutoPublish(deps, "mcp.artifact_deleted")
 		}
-		return prettyJSON(map[string]any{"deleted": true, "id": existing.ID}), false
+		return jsonOut(map[string]any{"deleted": true, "id": existing.ID})
 
 	case "bigboi_list_references":
 		var in struct {
 			Visibility string `json:"visibility"`
+			Limit      int    `json:"limit"`
+			Detail     string `json:"detail"`
 		}
 		_ = json.Unmarshal(rawArgs, &in)
 		refs, err := deps.Repo.ListReferences(ctx, in.Visibility)
 		if err != nil {
-			return errJSON(err), true
+			return errOut(err)
 		}
-		return prettyJSON(map[string]any{"references": refs}), false
+		return formatReferencesResult(refs, in.Limit, in.Detail)
 
 	case "bigboi_save_reference":
 		var in struct {
@@ -650,7 +662,7 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 			Source     string   `json:"source"`
 		}
 		if err := json.Unmarshal(rawArgs, &in); err != nil {
-			return errJSON(err), true
+			return errOut(err)
 		}
 		src := strings.TrimSpace(in.Source)
 		if src == "" {
@@ -670,13 +682,13 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 			Source:     src,
 		})
 		if err != nil {
-			return errJSON(err), true
+			return errOut(err)
 		}
 		emitStudio(deps, "reference.saved", ref.ToStudioReference())
 		if ref.Visibility == "public" {
 			scheduleAutoPublish(deps, "mcp.reference_published")
 		}
-		return prettyJSON(ref), false
+		return jsonOut(ref)
 
 	case "bigboi_enrich_references":
 		var in struct {
@@ -692,14 +704,14 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 		if id := strings.TrimSpace(in.ID); id != "" {
 			existing, err := deps.Repo.GetReference(ctx, id)
 			if err != nil {
-				return errJSON(err), true
+				return errOut(err)
 			}
 			if existing == nil {
-				return errJSON(fmt.Errorf("reference %q not found", id)), true
+				return errOut(fmt.Errorf("reference %q not found", id))
 			}
 			saved, updated, err := ingest.EnrichExistingReference(ctx, refDeps, *existing, nil)
 			if err != nil {
-				return errJSON(err), true
+				return errOut(err)
 			}
 			if updated {
 				emitStudio(deps, "reference.saved", saved.ToStudioReference())
@@ -707,11 +719,11 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 					scheduleAutoPublish(deps, "mcp.reference_enriched")
 				}
 			}
-			return prettyJSON(map[string]any{"reference": saved, "updated": updated}), false
+			return jsonOut(map[string]any{"reference": saved, "updated": updated})
 		}
 		batchRes, err := ingest.EnrichUntaggedReferences(ctx, refDeps, 50)
 		if err != nil {
-			return errJSON(err), true
+			return errOut(err)
 		}
 		if batchRes.Updated > 0 {
 			emitStudio(deps, "reference.enriched", batchRes)
@@ -719,17 +731,22 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 				scheduleAutoPublish(deps, "mcp.reference_enriched")
 			}
 		}
-		return prettyJSON(batchRes), false
+		return jsonOut(batchRes)
 
 	case "bigboi_get_portfolio":
+		var in struct {
+			Section string `json:"section"`
+			Detail  string `json:"detail"`
+		}
+		_ = json.Unmarshal(rawArgs, &in)
 		mp, hash, err := deps.Repo.GetPortfolio(ctx)
 		if err != nil {
-			return errJSON(err), true
+			return errOut(err)
 		}
 		if mp == nil {
-			return `{"portfolio":null,"message":"No master portfolio initialized yet"}`, false
+			return toolOutput{Text: `{"portfolio":null,"message":"No master portfolio initialized yet"}`}
 		}
-		return prettyJSON(map[string]any{"portfolio": mp, "contentHash": hash}), false
+		return formatPortfolioResult(mp, hash, in.Section, in.Detail)
 
 	case "bigboi_upsert_portfolio":
 		var in struct {
@@ -741,26 +758,26 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 			} `json:"appendEvidence"`
 		}
 		if err := json.Unmarshal(rawArgs, &in); err != nil {
-			return errJSON(err), true
+			return errOut(err)
 		}
 		if in.PortfolioJSON != "" {
 			var mp model.MasterPortfolio
 			if err := json.Unmarshal([]byte(in.PortfolioJSON), &mp); err != nil {
-				return errJSON(err), true
+				return errOut(err)
 			}
 			mp.UpdatedAt = nowISO
 			hash, err := deps.Repo.SavePortfolio(ctx, mp)
 			if err != nil {
-				return errJSON(err), true
+				return errOut(err)
 			}
 			emitStudio(deps, "portfolio.updated", map[string]string{"contentHash": hash})
 			scheduleAutoPublish(deps, "mcp.portfolio_updated")
-			return prettyJSON(map[string]any{"updated": true, "contentHash": hash}), false
+			return jsonOut(map[string]any{"updated": true, "contentHash": hash})
 		}
 		if in.AppendEvidence != nil {
 			mp, _, err := deps.Repo.GetPortfolio(ctx)
 			if err != nil || mp == nil {
-				return `{"updated":false,"reason":"No master portfolio initialized"}`, true
+				return errTextOut(`{"updated":false,"reason":"No master portfolio initialized"}`)
 			}
 			switch in.AppendEvidence.TargetType {
 			case "work":
@@ -779,19 +796,23 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 			mp.UpdatedAt = nowISO
 			hash, err := deps.Repo.SavePortfolio(ctx, *mp)
 			if err != nil {
-				return errJSON(err), true
+				return errOut(err)
 			}
 			emitStudio(deps, "portfolio.updated", map[string]string{"contentHash": hash})
-			return prettyJSON(map[string]any{"updated": true, "contentHash": hash}), false
+			return jsonOut(map[string]any{"updated": true, "contentHash": hash})
 		}
-		return `{"updated":false,"reason":"Provide portfolioJson or appendEvidence"}`, true
+		return errTextOut(`{"updated":false,"reason":"Provide portfolioJson or appendEvidence"}`)
 
 	case "bigboi_list_resume_variants":
+		var in struct {
+			Detail string `json:"detail"`
+		}
+		_ = json.Unmarshal(rawArgs, &in)
 		variants, err := deps.Repo.ListResumeVariants(ctx)
 		if err != nil {
-			return errJSON(err), true
+			return errOut(err)
 		}
-		return prettyJSON(map[string]any{"variants": variants}), false
+		return formatResumeVariantsResult(variants, in.Detail)
 
 	case "bigboi_seed_resume_document":
 		var in struct {
@@ -805,7 +826,7 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 		_ = json.Unmarshal(rawArgs, &in)
 		mp, baseHash, err := deps.Repo.GetPortfolio(ctx)
 		if err != nil || mp == nil {
-			return `{"error":"Master portfolio not initialized"}`, true
+			return errTextOut(`{"error":"Master portfolio not initialized"}`)
 		}
 		doc := resume.PopulateFromPortfolio(*mp, resume.PopulateOptions{
 			SectionOrder:   in.SectionOrder,
@@ -815,10 +836,10 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 			Density:        in.Density,
 			FitMode:        in.FitMode,
 		})
-		return prettyJSON(map[string]any{
+		return jsonOut(map[string]any{
 			"document":          doc,
 			"basePortfolioHash": baseHash,
-		}), false
+		})
 
 	case "bigboi_upsert_resume_variant":
 		var in struct {
@@ -826,7 +847,7 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 			Compile bool `json:"compile"`
 		}
 		if err := json.Unmarshal(rawArgs, &in); err != nil {
-			return errJSON(err), true
+			return errOut(err)
 		}
 		rv := in.ResumeVariant
 		if rv.ID == "" {
@@ -868,12 +889,12 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 
 		saved, err := deps.Repo.UpsertResumeVariant(ctx, rv)
 		if err != nil {
-			return errJSON(err), true
+			return errOut(err)
 		}
 		if wasPublic || saved.IsPublicDefault || saved.Visibility == "public" {
 			scheduleAutoPublish(deps, "mcp.resume_updated")
 		}
-		return prettyJSON(saved), false
+		return formatResumeVariantUpsertAck(saved)
 
 	case "bigboi_compile_resume_pdf", "bigboi_render_resume_pdf":
 		var in struct {
@@ -888,23 +909,23 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 			IsPublicDefault bool                  `json:"isPublicDefault"`
 		}
 		if err := json.Unmarshal(rawArgs, &in); err != nil {
-			return errJSON(err), true
+			return errOut(err)
 		}
 		mp, baseHash, err := deps.Repo.GetPortfolio(ctx)
 		if err != nil {
-			return errJSON(err), true
+			return errOut(err)
 		}
 		if mp == nil && in.Document == nil {
-			return `{"error":"Master portfolio not initialized"}`, true
+			return errTextOut(`{"error":"Master portfolio not initialized"}`)
 		}
 		var variant model.ResumeVariant
 		if in.VariantID != "" {
 			existing, gErr := deps.Repo.GetResumeVariant(ctx, in.VariantID)
 			if gErr != nil {
-				return errJSON(gErr), true
+				return errOut(gErr)
 			}
 			if existing == nil {
-				return `{"error":"resume variant not found"}`, true
+				return errTextOut(`{"error":"resume variant not found"}`)
 			}
 			variant = *existing
 		} else {
@@ -962,14 +983,14 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 		}
 		_ = json.Unmarshal(rawArgs, &in)
 		if !in.ConfirmPublic {
-			return `{"published":false,"reason":"Explicit confirmPublic: true is required before publishing publicly."}`, false
+			return toolOutput{Text: `{"published":false,"reason":"Explicit confirmPublic: true is required before publishing publicly."}`}
 		}
 		if deps.AutoPublisher != nil {
 			outcome, err := deps.AutoPublisher.PublishNow(ctx, "mcp.publish")
 			if err != nil {
-				return errJSON(err), true
+				return errOut(err)
 			}
-			return prettyJSON(outcome), false
+			return jsonOut(outcome)
 		}
 		pubCfg := deps.PublishConfig
 		pubCfg.Repo = deps.Repo
@@ -980,21 +1001,23 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 		outcome, err := publish.PublishSite(ctx, pubCfg)
 		deps.PublishMutex.Unlock()
 		if err != nil {
-			return errJSON(err), true
+			return errOut(err)
 		}
 		emitStudio(deps, "site.published", outcome)
-		return prettyJSON(outcome), false
+		return jsonOut(outcome)
 
 	case "bigboi_list_events":
 		var in struct {
-			PublicOnly bool `json:"publicOnly"`
+			PublicOnly bool   `json:"publicOnly"`
+			Limit      int    `json:"limit"`
+			Detail     string `json:"detail"`
 		}
 		_ = json.Unmarshal(rawArgs, &in)
 		evts, err := deps.Repo.ListEvents(ctx, in.PublicOnly)
 		if err != nil {
-			return errJSON(err), true
+			return errOut(err)
 		}
-		return prettyJSON(evts), false
+		return formatEventsResult(evts, in.Limit, in.Detail)
 
 	case "bigboi_curate_event":
 		var in struct {
@@ -1007,26 +1030,26 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 			Tags    []string `json:"tags"`
 		}
 		if err := json.Unmarshal(rawArgs, &in); err != nil || strings.TrimSpace(in.ID) == "" {
-			return `{"error":"id is required"}`, true
+			return errTextOut(`{"error":"id is required"}`)
 		}
 		id := strings.TrimSpace(in.ID)
 		if strings.ToLower(strings.TrimSpace(in.Action)) == "delete" {
 			existing, _ := deps.Repo.GetEvent(ctx, id)
 			if err := deps.Repo.DeleteEvent(ctx, id); err != nil {
-				return errJSON(err), true
+				return errOut(err)
 			}
 			emitStudio(deps, "event.deleted", map[string]string{"id": id})
 			if existing != nil && existing.Public {
 				scheduleAutoPublish(deps, "mcp.event_deleted")
 			}
-			return prettyJSON(map[string]any{"deleted": true, "id": id}), false
+			return jsonOut(map[string]any{"deleted": true, "id": id})
 		}
 		existing, err := deps.Repo.GetEvent(ctx, id)
 		if err != nil {
-			return errJSON(err), true
+			return errOut(err)
 		}
 		if existing == nil {
-			return `{"error":"event not found"}`, true
+			return errTextOut(`{"error":"event not found"}`)
 		}
 		wasPublic := existing.Public
 		switch strings.ToLower(strings.TrimSpace(in.Action)) {
@@ -1059,7 +1082,7 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 		}
 		saved, err := deps.Repo.UpsertEvent(ctx, *existing)
 		if err != nil {
-			return errJSON(err), true
+			return errOut(err)
 		}
 		emitStudio(deps, "event.projected", saved)
 		if wasPublic || saved.Public {
@@ -1077,14 +1100,14 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 				livePublished = err == nil
 			}
 		}
-		return prettyJSON(map[string]any{"event": saved, "livePublished": livePublished}), false
+		return jsonOut(map[string]any{"event": saved, "livePublished": livePublished})
 
 	case "bigboi_list_event_rules":
 		rules, err := deps.Repo.ListEventRules(ctx)
 		if err != nil {
-			return errJSON(err), true
+			return errOut(err)
 		}
-		return prettyJSON(rules), false
+		return jsonOut(rules)
 
 	case "bigboi_upsert_event_rule":
 		var in struct {
@@ -1104,7 +1127,7 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 			Tags             []string `json:"tags"`
 		}
 		if err := json.Unmarshal(rawArgs, &in); err != nil {
-			return `{"error":"invalid arguments"}`, true
+			return errTextOut(`{"error":"invalid arguments"}`)
 		}
 		enabled := true
 		if in.Enabled != nil {
@@ -1131,36 +1154,38 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 			Tags:             in.Tags,
 		}
 		if err := publish.ValidateEventRule(rule); err != nil {
-			return errJSON(err), true
+			return errOut(err)
 		}
 		saved, err := deps.Repo.UpsertEventRule(ctx, rule)
 		if err != nil {
-			return errJSON(err), true
+			return errOut(err)
 		}
-		return prettyJSON(saved), false
+		return jsonOut(saved)
 
 	case "bigboi_delete_event_rule":
 		var in struct {
 			ID string `json:"id"`
 		}
 		if err := json.Unmarshal(rawArgs, &in); err != nil || strings.TrimSpace(in.ID) == "" {
-			return `{"error":"id is required"}`, true
+			return errTextOut(`{"error":"id is required"}`)
 		}
 		id := strings.TrimSpace(in.ID)
 		if err := deps.Repo.DeleteEventRule(ctx, id); err != nil {
-			return errJSON(err), true
+			return errOut(err)
 		}
-		return prettyJSON(map[string]any{"deleted": true, "id": id}), false
+		return jsonOut(map[string]any{"deleted": true, "id": id})
 
 	case "bigboi_list_media":
 		var in struct {
 			Status    string `json:"status"`
 			MediaType string `json:"mediaType"`
+			Limit     int    `json:"limit"`
+			Detail    string `json:"detail"`
 		}
 		_ = json.Unmarshal(rawArgs, &in)
 		items, err := deps.Repo.ListMediaReviews(ctx)
 		if err != nil {
-			return errJSON(err), true
+			return errOut(err)
 		}
 		filtered := make([]model.MediaReview, 0, len(items))
 		for _, item := range items {
@@ -1172,10 +1197,10 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 			}
 			filtered = append(filtered, item)
 		}
-		return prettyJSON(map[string]any{"media": filtered}), false
+		return formatMediaResult(filtered, in.Limit, in.Detail)
 
 	default:
-		return errJSON(fmt.Errorf("unknown tool: %s", name)), true
+		return errOut(fmt.Errorf("unknown tool: %s", name))
 	}
 }
 
@@ -1235,11 +1260,6 @@ func randHex(nBytes int) string {
 	return hex.EncodeToString(b)
 }
 
-func prettyJSON(v any) string {
-	b, _ := json.MarshalIndent(v, "", "  ")
-	return string(b)
-}
-
 func errJSON(err error) string {
 	b, _ := json.Marshal(map[string]string{"error": err.Error()})
 	return string(b)
@@ -1257,10 +1277,10 @@ func compileAndSaveMCPVariant(
 	variant model.ResumeVariant,
 	doc model.ResumeDocument,
 	nowISO string,
-) (string, bool) {
+) toolOutput {
 	compiled, err := resume.CompileDocument(ctx, doc, deps.TypstRunner)
 	if err != nil {
-		return errJSON(err), true
+		return errOut(err)
 	}
 	var (
 		pdfPath    string
@@ -1276,17 +1296,17 @@ func compileAndSaveMCPVariant(
 			Data:        compiled.PDFBytes,
 		})
 		if sErr != nil {
-			return errJSON(sErr), true
+			return errOut(sErr)
 		}
 		storageKey = stored.StorageKey
 		pdfPath = stored.LocalPath
 	} else {
 		if err := os.MkdirAll(deps.MediaDir, 0o755); err != nil {
-			return errJSON(err), true
+			return errOut(err)
 		}
 		pdfPath = filepath.Join(deps.MediaDir, "resume-"+variant.ID+".pdf")
 		if err := os.WriteFile(pdfPath, compiled.PDFBytes, 0o644); err != nil {
-			return errJSON(err), true
+			return errOut(err)
 		}
 	}
 	assetKey := "asset://resume-" + variant.ID + ".pdf"
@@ -1305,7 +1325,7 @@ func compileAndSaveMCPVariant(
 		Visibility: vis,
 		CreatedAt:  nowISO,
 	}); err != nil {
-		return errJSON(err), true
+		return errOut(err)
 	}
 	normDoc := model.NormalizeDocument(doc)
 	variant.Visibility = vis
@@ -1328,13 +1348,13 @@ func compileAndSaveMCPVariant(
 
 	saved, err := deps.Repo.UpsertResumeVariant(ctx, variant)
 	if err != nil {
-		return errJSON(err), true
+		return errOut(err)
 	}
 	emitStudio(deps, "resume.generated", saved.ToStudioResumeVersion(normDoc))
 	if saved.IsPublicDefault || saved.Visibility == "public" {
 		scheduleAutoPublish(deps, "mcp.resume_rendered")
 	}
-	return prettyJSON(map[string]any{
+	return jsonOut(map[string]any{
 		"id":              saved.ID,
 		"slug":            saved.Slug,
 		"pdfPath":         pdfPath,
@@ -1346,5 +1366,5 @@ func compileAndSaveMCPVariant(
 		"overflowPt":      compiled.OverflowPt,
 		"resolvedDensity": compiled.Density.Name,
 		"sectionHeights":  compiled.SectionHeights,
-	}), false
+	})
 }

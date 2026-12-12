@@ -21,12 +21,12 @@ import (
 )
 
 const (
-	defaultGoogleMapsMCPURL    = "https://mapstools.googleapis.com/mcp"
-	gsuiteToolsSuccessTTL      = 5 * time.Minute
-	gsuiteToolsErrorTTL        = 15 * time.Second
-	gsuiteUpstreamTimeout      = 10 * time.Second
+	defaultGoogleMapsMCPURL     = "https://mapstools.googleapis.com/mcp"
+	gsuiteToolsSuccessTTL       = 5 * time.Minute
+	gsuiteToolsErrorTTL         = 15 * time.Second
+	gsuiteUpstreamTimeout       = 10 * time.Second
 	gsuiteFlightsInstallTimeout = 3 * time.Minute
-	gsuiteMaxHTTPRespBytes     = 4 << 20
+	gsuiteMaxHTTPRespBytes      = 4 << 20
 )
 
 // RuntimeInstallFn provisions a Python virtual environment containing fli-mcp (injected in tests).

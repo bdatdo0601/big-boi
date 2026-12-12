@@ -196,7 +196,7 @@ func TestMCPAllRemainingToolsAndErrorPaths(t *testing.T) {
 	if _, isErr := callMCPTool(t, h, 18, "bigboi_delete_post", map[string]any{"idOrSlug": "missing"}); !isErr {
 		t.Fatalf("expected error deleting missing post")
 	}
-	if delTxt, isErr := callMCPTool(t, h, 19, "bigboi_delete_post", map[string]any{"idOrSlug": "post-mcp-1"}); isErr || !strings.Contains(delTxt, `"deleted": true`) {
+	if delTxt, isErr := callMCPTool(t, h, 19, "bigboi_delete_post", map[string]any{"idOrSlug": "post-mcp-1"}); isErr || !strings.Contains(delTxt, `"deleted":true`) {
 		t.Fatalf("bigboi_delete_post failed: isErr=%v %s", isErr, delTxt)
 	}
 
@@ -255,7 +255,7 @@ func TestMCPAllRemainingToolsAndErrorPaths(t *testing.T) {
 		portResp.Portfolio.Projects = []model.ProjectEntry{{ID: "proj-sample", Name: "Sample Project"}}
 	}
 	portBytes, _ := json.Marshal(portResp.Portfolio)
-	if upTxt, isErr := callMCPTool(t, h, 28, "bigboi_upsert_portfolio", map[string]any{"portfolioJson": string(portBytes)}); isErr || !strings.Contains(upTxt, `"updated": true`) {
+	if upTxt, isErr := callMCPTool(t, h, 28, "bigboi_upsert_portfolio", map[string]any{"portfolioJson": string(portBytes)}); isErr || !strings.Contains(upTxt, `"updated":true`) {
 		t.Fatalf("bigboi_upsert_portfolio json failed: isErr=%v %s", isErr, upTxt)
 	}
 	if appTxt, isErr := callMCPTool(t, h, 29, "bigboi_upsert_portfolio", map[string]any{
@@ -264,7 +264,7 @@ func TestMCPAllRemainingToolsAndErrorPaths(t *testing.T) {
 			"targetId":   portResp.Portfolio.Work[0].ID,
 			"evidence":   map[string]any{"id": "ev-sample-1", "title": "Sample Brag", "summary": "Delivered measurable impact."},
 		},
-	}); isErr || !strings.Contains(appTxt, `"updated": true`) {
+	}); isErr || !strings.Contains(appTxt, `"updated":true`) {
 		t.Fatalf("bigboi_upsert_portfolio appendEvidence failed: isErr=%v %s", isErr, appTxt)
 	}
 	if _, isErr := callMCPTool(t, h, 30, "bigboi_upsert_portfolio", map[string]any{}); !isErr {
@@ -316,10 +316,10 @@ func TestMCPAllRemainingToolsAndErrorPaths(t *testing.T) {
 		"summary": "Summary",
 		"kind":    "code",
 		"tags":    []string{"go"},
-	}); isErr || !strings.Contains(curTxt, `"public": true`) {
+	}); isErr || !strings.Contains(curTxt, `"public":true`) {
 		t.Fatalf("bigboi_curate_event promote failed: isErr=%v %s", isErr, curTxt)
 	}
-	if delEvTxt, isErr := callMCPTool(t, h, 39, "bigboi_curate_event", map[string]any{"id": "evt-mcp-1", "action": "delete"}); isErr || !strings.Contains(delEvTxt, `"deleted": true`) {
+	if delEvTxt, isErr := callMCPTool(t, h, 39, "bigboi_curate_event", map[string]any{"id": "evt-mcp-1", "action": "delete"}); isErr || !strings.Contains(delEvTxt, `"deleted":true`) {
 		t.Fatalf("bigboi_curate_event delete failed: isErr=%v %s", isErr, delEvTxt)
 	}
 
@@ -343,7 +343,7 @@ func TestMCPAllRemainingToolsAndErrorPaths(t *testing.T) {
 	if _, isErr := callMCPTool(t, h, 43, "bigboi_delete_event_rule", map[string]any{}); !isErr {
 		t.Fatalf("expected error on missing rule id")
 	}
-	if delRuleTxt, isErr := callMCPTool(t, h, 44, "bigboi_delete_event_rule", map[string]any{"id": "rule-mcp-1"}); isErr || !strings.Contains(delRuleTxt, `"deleted": true`) {
+	if delRuleTxt, isErr := callMCPTool(t, h, 44, "bigboi_delete_event_rule", map[string]any{"id": "rule-mcp-1"}); isErr || !strings.Contains(delRuleTxt, `"deleted":true`) {
 		t.Fatalf("bigboi_delete_event_rule failed: isErr=%v %s", isErr, delRuleTxt)
 	}
 
