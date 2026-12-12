@@ -154,6 +154,13 @@ var catalogOutboundSpecs = []OutboundEventSpec{
 		Transport:   "sse",
 		Enabled:     true,
 	},
+	{
+		Type:        "bigboi.interest.synced",
+		Label:       "RSS Feed Synced",
+		Description: "Batched summary emitted when RSS/Atom/JSON feeds deliver new or updated items.",
+		Transport:   "push",
+		Enabled:     true,
+	},
 }
 
 var catalogKnownTypes = []KnownStreamEventType{
@@ -521,6 +528,16 @@ var catalogKnownTypes = []KnownStreamEventType{
 		DefaultDisplayLabel:  "Feed Item",
 		DefaultDisplaySource: "RSS",
 		DefaultExpr:          "type == 'rss.item'",
+	},
+	{
+		Type:                 "bigboi.interest.synced",
+		Group:                "Infra & RSS",
+		Label:                "RSS Feed Synced",
+		Description:          "Batched summary emitted when RSS/Atom/JSON feeds deliver new or updated items.",
+		DefaultPublicKind:    "rss",
+		DefaultDisplayLabel:  "Feed Sync",
+		DefaultDisplaySource: "RSS",
+		DefaultExpr:          "type == 'bigboi.interest.synced'",
 	},
 }
 

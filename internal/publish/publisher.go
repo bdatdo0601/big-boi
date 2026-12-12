@@ -125,6 +125,7 @@ type FleetEventEnvelope struct {
 	Subject   string         `json:"subject"`
 	Severity  string         `json:"severity"`
 	Title     string         `json:"title"`
+	Summary   string         `json:"summary,omitempty"`
 	DedupeKey string         `json:"dedupe_key"`
 	Payload   map[string]any `json:"payload"`
 }

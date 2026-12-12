@@ -12,7 +12,27 @@ import (
 
 	"github.com/bdatdo0601/big-boi/internal/interest"
 	"github.com/bdatdo0601/big-boi/internal/model"
+	"github.com/bdatdo0601/big-boi/internal/publish"
 )
+
+// NewInterestSyncEmitter adapts an interest.SyncedEvent callback to a FleetEventEmitter.
+func NewInterestSyncEmitter(emitter publish.FleetEventEmitter) func(context.Context, interest.SyncedEvent) error {
+	if emitter == nil {
+		return nil
+	}
+	return func(ctx context.Context, evt interest.SyncedEvent) error {
+		return emitter.Emit(ctx, publish.FleetEventEnvelope{
+			Type:      evt.Type,
+			Source:    evt.Source,
+			Subject:   evt.Subject,
+			Severity:  evt.Severity,
+			Title:     evt.Title,
+			Summary:   evt.Summary,
+			DedupeKey: evt.DedupeKey,
+			Payload:   evt.Payload,
+		})
+	}
+}
 
 type interestFeedURLs struct {
 	PublicRSS  string `json:"publicRss"`
@@ -41,7 +61,10 @@ func registerInterestRoutes(
 			Repo:       cfg.Repo,
 			HTTPClient: cfg.HTTPClient,
 			HostPace:   time.Second,
+			OnSynced:   NewInterestSyncEmitter(cfg.FleetEmitter),
 		}
+	} else if poller.OnSynced == nil && cfg.FleetEmitter != nil {
+		poller.OnSynced = NewInterestSyncEmitter(cfg.FleetEmitter)
 	}
 	publicOrigin := strings.TrimRight(cmp.Or(strings.TrimSpace(cfg.PublicSiteOrigin), "https://datbdo.com"), "/")
 
@@ -293,8 +316,10 @@ func registerInterestRoutes(
 			}
 		}
 
-		if interestCfg, cErr := cfg.Repo.GetInterestConfig(r.Context()); cErr == nil && interestCfg.Visibility == "public" {
-			schedulePublish("interest.refresh")
+		if batch.Changed {
+			if interestCfg, cErr := cfg.Repo.GetInterestConfig(r.Context()); cErr == nil && interestCfg.Visibility == "public" {
+				schedulePublish("interest.refresh")
+			}
 		}
 		broadcastUpdated()
 		state, err := buildState(r.Context())
