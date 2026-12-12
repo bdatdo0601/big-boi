@@ -84,7 +84,7 @@ func TestIntegrationRoutesMCPWebhookPullAndStudioCRUD(t *testing.T) {
 	}
 
 	// 3. Domain MCP endpoints respond to tools/list.
-	for _, path := range []string{"/mcp/gsuite", "/mcp/github", "/mcp/doordash", "/mcp/imessage", "/mcp/signal", "/mcp/gmessages"} {
+	for _, path := range []string{"/mcp/gsuite", "/mcp/github", "/mcp/doordash", "/mcp/messages"} {
 		mcpRec := httptest.NewRecorder()
 		h.ServeHTTP(mcpRec, newLocalJSONPost(path, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
 		if mcpRec.Code != http.StatusOK || !strings.Contains(mcpRec.Body.String(), `"tools"`) {
@@ -356,24 +356,22 @@ func TestIMessageAndSignalRoutesAndManifestSafety(t *testing.T) {
 		byID[p.ID] = p
 	}
 	imProv, ok := byID["imessage"]
-	if !ok || imProv.HostSupported == nil || *imProv.HostSupported || imProv.EventTransport != "sse" || imProv.MCPServer != "big-boi-imessage" {
+	if !ok || imProv.HostSupported == nil || *imProv.HostSupported || imProv.EventTransport != "sse" || imProv.MCPServer != "big-boi-messages" || imProv.SkillName != "big-boi-messages" {
 		t.Fatalf("unexpected imessage summary on linux: %+v", imProv)
 	}
 	sigProv, ok := byID["signal"]
-	if !ok || sigProv.HostSupported == nil || !*sigProv.HostSupported || sigProv.EventTransport != "sse" || sigProv.MCPServer != "big-boi-signal" {
+	if !ok || sigProv.HostSupported == nil || !*sigProv.HostSupported || sigProv.EventTransport != "sse" || sigProv.MCPServer != "big-boi-messages" || sigProv.SkillName != "big-boi-messages" {
 		t.Fatalf("unexpected signal summary: %+v", sigProv)
 	}
 	gmProv, ok := byID["gmessages"]
-	if !ok || gmProv.HostSupported == nil || !*gmProv.HostSupported || gmProv.EventTransport != "sse" || gmProv.MCPServer != "big-boi-gmessages" {
+	if !ok || gmProv.HostSupported == nil || !*gmProv.HostSupported || gmProv.EventTransport != "sse" || gmProv.MCPServer != "big-boi-messages" || gmProv.SkillName != "big-boi-messages" {
 		t.Fatalf("unexpected gmessages summary: %+v", gmProv)
 	}
 
-	for _, ep := range []string{"/mcp/imessage", "/mcp/signal", "/mcp/gmessages"} {
-		mcpRec := httptest.NewRecorder()
-		h.ServeHTTP(mcpRec, newLocalJSONPost(ep, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
-		if mcpRec.Code != http.StatusOK || !strings.Contains(mcpRec.Body.String(), `"tools"`) {
-			t.Fatalf("expected MCP tools/list on %s, got %d %s", ep, mcpRec.Code, mcpRec.Body.String())
-		}
+	mcpRec := httptest.NewRecorder()
+	h.ServeHTTP(mcpRec, newLocalJSONPost("/mcp/messages", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	if mcpRec.Code != http.StatusOK || !strings.Contains(mcpRec.Body.String(), `"messages_read_messages"`) {
+		t.Fatalf("expected unified MCP tools/list on /mcp/messages, got %d %s", mcpRec.Code, mcpRec.Body.String())
 	}
 
 	linkMissingRec := httptest.NewRecorder()
@@ -440,26 +438,17 @@ func TestIMessageAndSignalRoutesAndManifestSafety(t *testing.T) {
 			t.Fatalf("public stream rule %q must never match imessage, signal, or gmessages events", r.ID)
 		}
 	}
-	var sawIMessageMCP, sawSignalMCP, sawGMessagesMCP bool
+	var sawMessagesMCP bool
 	for _, s := range manifest.MCPServers {
-		if s.Name == "big-boi-imessage" {
-			sawIMessageMCP = true
-			if len(s.OS) != 1 || s.OS[0] != "darwin" {
-				t.Fatalf("expected big-boi-imessage os=[darwin], got %+v", s.OS)
-			}
-		}
-		if s.Name == "big-boi-signal" {
-			sawSignalMCP = true
-		}
-		if s.Name == "big-boi-gmessages" {
-			sawGMessagesMCP = true
+		if s.Name == "big-boi-messages" {
+			sawMessagesMCP = true
 			if len(s.OS) != 0 || s.ApprovalPolicy != "writes_only" || len(s.RequireApprovalTools) != 2 {
-				t.Fatalf("unexpected big-boi-gmessages MCP config: %+v", s)
+				t.Fatalf("unexpected big-boi-messages MCP config: %+v", s)
 			}
 		}
 	}
-	if !sawIMessageMCP || !sawSignalMCP || !sawGMessagesMCP {
-		t.Fatalf("missing MCP servers in manifest: imessage=%v signal=%v gmessages=%v", sawIMessageMCP, sawSignalMCP, sawGMessagesMCP)
+	if !sawMessagesMCP {
+		t.Fatalf("missing big-boi-messages MCP server in manifest")
 	}
 	var sawGMessagesStream bool
 	for _, ss := range manifest.Events.StreamSources {

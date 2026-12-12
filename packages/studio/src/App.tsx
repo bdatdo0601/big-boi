@@ -1,25 +1,10 @@
-import {
-  Activity,
-  Bookmark,
-  Briefcase,
-  FileText,
-  Film,
-  FolderKey,
-  Images,
-  Lock,
-  LogOut,
-  MessageSquare,
-  Plug,
-  RefreshCw,
-  Rocket,
-  Rss,
-  ScrollText,
-} from "lucide-react";
+import { Lock, LogOut, Menu, MessageSquare, RefreshCw, Rocket } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { z } from "zod";
 
 import {
   getAuthStatus,
+  getFleetHooks,
   getIntegrations,
   getInterestState,
   getPortfolio,
@@ -43,6 +28,7 @@ import {
   VaultStatusSchema,
   type Artifact,
   type CuratedEvent,
+  type FleetHooksResponse,
   type IntegrationProvider,
   type InterestStateResponse,
   type MasterPortfolio,
@@ -56,8 +42,9 @@ import {
 } from "./api/schema.js";
 import { AssistantPanel, type StudioEmbedContext } from "./components/AssistantPanel.js";
 import { BlogEditorView } from "./components/BlogEditorView.js";
-import { AlertBanner, Badge, tabBtnCls } from "./components/ui.js";
+import { AlertBanner, Badge } from "./components/ui.js";
 import { EventCuratorView } from "./components/EventCuratorView.js";
+import { FleetHooksView } from "./components/FleetHooksView.js";
 import { GalleryView } from "./components/GalleryView.js";
 import { IntegrationsView } from "./components/IntegrationsView.js";
 import { InterestStreamView } from "./components/InterestStreamView.js";
@@ -65,6 +52,7 @@ import { MediaView } from "./components/MediaView.js";
 import { PortfolioView } from "./components/PortfolioView.js";
 import { ReferencesEventsView } from "./components/ReferencesEventsView.js";
 import { ResumeStudioView } from "./components/ResumeStudioView.js";
+import { StudioSidebar, getStudioNavItem } from "./components/StudioSidebar.js";
 import { VaultSettingsView } from "./components/VaultSettingsView.js";
 import { resolveAllowedParentOrigin } from "./lib/safeUrl.js";
 import {
@@ -145,6 +133,18 @@ function initialOAuthBanner(search: string): InitialOAuthBanner {
   return { banner: "", error: "" };
 }
 
+const SIDEBAR_COLLAPSED_STORAGE_KEY = "bigboi.studio.sidebarCollapsed";
+
+function readInitialSidebarCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === "1";
+  } catch (err) {
+    console.debug("Failed to read sidebar collapse state", err);
+
+    return false;
+  }
+}
+
 export function App() {
   const isAssistantEmbed = isAssistantEmbedPath(window.location.pathname);
   const [auth, setAuth] = useState<AuthMeResponse | null>(null);
@@ -195,7 +195,10 @@ export function App() {
   const [mediaReviews, setMediaReviews] = useState<MediaReview[]>([]);
   const [interestState, setInterestState] = useState<InterestStateResponse | null>(null);
   const [integrations, setIntegrations] = useState<IntegrationProvider[]>([]);
+  const [fleetHooks, setFleetHooks] = useState<FleetHooksResponse | null>(null);
   const [vaultState, setVaultState] = useState<VaultConfigResponse | null>(null);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readInitialSidebarCollapsed);
   const suppressEventsSseUntilRef = useRef<number>(0);
 
   const applyCuratedEventsUpdate = useCallback((nextCurated: CuratedEvent[]) => {
@@ -254,6 +257,26 @@ export function App() {
     } catch (err) {
       console.debug("Integrations unavailable", err);
     }
+  }, []);
+
+  const refreshFleetHooksOnly = useCallback(async () => {
+    const nextHooks = await getFleetHooks();
+
+    setFleetHooks(nextHooks);
+  }, []);
+
+  const toggleSidebarCollapsed = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+
+      try {
+        window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, next ? "1" : "0");
+      } catch (err) {
+        console.debug("Failed to persist sidebar collapse state", err);
+      }
+
+      return next;
+    });
   }, []);
 
   const refreshVaultOnly = useCallback(async () => {
@@ -373,6 +396,7 @@ export function App() {
         nextMedia,
         nextInterest,
         nextIntegrations,
+        nextFleetHooks,
         nextVault,
       ] = await Promise.all([
         listPosts(),
@@ -389,6 +413,11 @@ export function App() {
           const fallback: IntegrationProvider[] = [];
 
           return fallback;
+        }),
+        getFleetHooks().catch((err) => {
+          console.debug("Fleet hooks unavailable", err);
+
+          return null;
         }),
         getVaultConfig().catch((err) => {
           console.debug("Vault config unavailable", err);
@@ -412,6 +441,10 @@ export function App() {
       setInterestState(nextInterest);
       setIntegrations(nextIntegrations);
       setLoadError("");
+
+      if (nextFleetHooks !== null) {
+        setFleetHooks(nextFleetHooks);
+      }
 
       if (nextVault !== null) {
         setVaultState(nextVault);
@@ -760,6 +793,19 @@ export function App() {
       };
     }
 
+    if (activeTab === "mcp-skills") {
+      return {
+        plugin: "big-boi",
+        view: "studio_mcp_skills",
+        title: "MCP & Skills",
+        url: tabUrl,
+        summary:
+          fleetHooks !== null
+            ? `${String(fleetHooks.mcpServers.length)} MCP servers, ${String(fleetHooks.skills.length)} skills`
+            : "MCP servers, skills, and Fleet hooks",
+      };
+    }
+
     if (activeTab === "vault") {
       return {
         plugin: "big-boi",
@@ -794,6 +840,7 @@ export function App() {
     curatedEvents.length,
     interestState,
     integrations.length,
+    fleetHooks,
     vaultState,
   ]);
 
@@ -946,268 +993,198 @@ export function App() {
     );
   }
 
+  const activeNavItem = getStudioNavItem(activeTab);
+  const ActiveNavIcon = activeNavItem.icon;
+
   return (
-    <div className="min-h-screen overflow-x-hidden bg-background text-foreground">
-      <header className="border-b border-border bg-muted/95 px-4 py-3 shadow-sm">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className="fn-brand text-base font-bold text-foreground">Big Boi Studio</span>
-            <Badge variant={sseConnected ? "ok" : "neutral"}>
-              {sseConnected ? "Live SSE" : "Connecting"}
-            </Badge>
-            {publishStatus !== null && publishStatus.enabled && (
-              <Badge
-                variant={
-                  publishStatus.state === "error"
-                    ? "danger"
-                    : publishStatus.state === "scheduled" || publishStatus.state === "publishing"
-                      ? "warn"
-                      : "neutral"
-                }
+    <div className="min-h-screen overflow-x-hidden bg-background text-foreground lg:flex">
+      <StudioSidebar
+        activeTab={activeTab}
+        collapsed={sidebarCollapsed}
+        mobileOpen={mobileNavOpen}
+        sseConnected={sseConnected}
+        publishStatus={publishStatus}
+        badges={{
+          mediaCount: mediaReviews.length,
+          eventsCount: events.length,
+          interestCount: interestState?.mergedItems.length,
+          integrationsCount: integrations.length,
+          mcpServerCount: fleetHooks?.mcpServers.length,
+          vaultEnabled: vaultState?.status.enabled,
+        }}
+        onToggleCollapse={toggleSidebarCollapsed}
+        onCloseMobile={() => setMobileNavOpen(false)}
+        onSelectTab={handleTabClick}
+      />
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-20 border-b border-border bg-muted/95 px-4 py-2.5 shadow-sm backdrop-blur-sm">
+          <div className="mx-auto flex max-w-7xl items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen(true)}
+                aria-label="Open navigation menu"
+                aria-expanded={mobileNavOpen}
+                className="btn btn-sm min-h-[40px] min-w-[40px] px-2 lg:hidden"
               >
-                {publishStatus.state === "scheduled"
-                  ? "Auto-publish queued"
-                  : publishStatus.state === "publishing"
-                    ? "Auto-publishing..."
-                    : publishStatus.state === "error"
-                      ? "Auto-publish failed"
-                      : "Auto-publish on"}
-              </Badge>
-            )}
+                <Menu className="h-4 w-4" />
+              </button>
+
+              <div className="flex min-w-0 items-center gap-2">
+                <ActiveNavIcon className="h-4 w-4 shrink-0 text-accent-text" />
+                <span className="truncate text-sm font-semibold text-foreground">
+                  {activeNavItem.label}
+                </span>
+              </div>
+
+              <span className="lg:hidden">
+                <Badge variant={sseConnected ? "ok" : "neutral"}>
+                  {sseConnected ? "SSE" : "..."}
+                </Badge>
+              </span>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+              <button
+                type="button"
+                onClick={() => setAssistantOpen((prev) => !prev)}
+                className="btn btn-sm"
+              >
+                <MessageSquare className="h-3.5 w-3.5 text-accent-text" />
+                <span className="hidden sm:inline">Fleet Assistant</span>
+                <span className="sm:hidden">Assistant</span>
+              </button>
+              <button
+                type="button"
+                disabled={publishing || publishStatus?.state === "publishing"}
+                onClick={() => void handlePublish()}
+                className="btn btn-sm btn-primary"
+              >
+                <Rocket className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">
+                  {publishing || publishStatus?.state === "publishing"
+                    ? "Publishing..."
+                    : publishStatus?.state === "scheduled"
+                      ? "Publish Now"
+                      : "Publish Public Site"}
+                </span>
+                <span className="sm:hidden">
+                  {publishing || publishStatus?.state === "publishing" ? "..." : "Publish"}
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={loggingOut}
+                onClick={() => void handleLogout()}
+                aria-label="Logout"
+                className="btn btn-sm"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{loggingOut ? "Signing out..." : "Logout"}</span>
+              </button>
+            </div>
           </div>
+        </header>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setAssistantOpen((prev) => !prev)}
-              className="btn btn-sm"
-            >
-              <MessageSquare className="h-3.5 w-3.5 text-accent-text" />
-              Fleet Assistant
-            </button>
-            <button
-              type="button"
-              disabled={publishing || publishStatus?.state === "publishing"}
-              onClick={() => void handlePublish()}
-              className="btn btn-sm btn-primary"
-            >
-              <Rocket className="h-3.5 w-3.5" />
-              {publishing || publishStatus?.state === "publishing"
-                ? "Publishing..."
-                : publishStatus?.state === "scheduled"
-                  ? "Publish Now"
-                  : "Publish Public Site"}
-            </button>
-            <button
-              type="button"
-              disabled={loggingOut}
-              onClick={() => void handleLogout()}
-              className="btn btn-sm"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              {loggingOut ? "Signing out..." : "Logout"}
-            </button>
-          </div>
-        </div>
-      </header>
+        <main className="mx-auto w-full max-w-7xl flex-1 space-y-4 p-4">
+          {loadError.length > 0 && (
+            <AlertBanner variant="danger">
+              <span>Failed to load Studio data: {loadError}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  void refreshAll().catch((err) => {
+                    console.debug("Retry refreshAll failed", err);
+                  });
+                }}
+                className="btn btn-sm btn-primary"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Retry
+              </button>
+            </AlertBanner>
+          )}
+          {statusBanner.length > 0 && <AlertBanner variant="ok">{statusBanner}</AlertBanner>}
+          {statusError.length > 0 && <AlertBanner variant="danger">{statusError}</AlertBanner>}
 
-      <nav className="border-b border-border bg-popover/70 px-4">
-        <div className="mx-auto flex max-w-7xl gap-1.5 overflow-x-auto py-2">
-          <a
-            href={studioTabPath("posts")}
-            aria-current={activeTab === "posts" ? "page" : undefined}
-            onClick={(event) => handleTabClick(event, "posts")}
-            className={tabBtnCls(activeTab === "posts")}
-          >
-            <FileText className="h-3.5 w-3.5" />
-            Posts &amp; Thoughts
-          </a>
-          <a
-            href={studioTabPath("media")}
-            aria-current={activeTab === "media" ? "page" : undefined}
-            onClick={(event) => handleTabClick(event, "media")}
-            className={tabBtnCls(activeTab === "media")}
-          >
-            <Film className="h-3.5 w-3.5" />
-            Hall of Media
-            {mediaReviews.length > 0 && <Badge variant="info">{String(mediaReviews.length)}</Badge>}
-          </a>
-          <a
-            href={studioTabPath("gallery")}
-            aria-current={activeTab === "gallery" ? "page" : undefined}
-            onClick={(event) => handleTabClick(event, "gallery")}
-            className={tabBtnCls(activeTab === "gallery")}
-          >
-            <Images className="h-3.5 w-3.5" />
-            Gallery &amp; Images
-          </a>
-          <a
-            href={studioTabPath("portfolio")}
-            aria-current={activeTab === "portfolio" ? "page" : undefined}
-            onClick={(event) => handleTabClick(event, "portfolio")}
-            className={tabBtnCls(activeTab === "portfolio")}
-          >
-            <Briefcase className="h-3.5 w-3.5" />
-            Portfolio &amp; Artifacts
-          </a>
-          <a
-            href={studioTabPath("resumes")}
-            aria-current={activeTab === "resumes" ? "page" : undefined}
-            onClick={(event) => handleTabClick(event, "resumes")}
-            className={tabBtnCls(activeTab === "resumes")}
-          >
-            <ScrollText className="h-3.5 w-3.5" />
-            US Letter Resume Studio
-          </a>
-          <a
-            href={studioTabPath("references")}
-            aria-current={activeTab === "references" ? "page" : undefined}
-            onClick={(event) => handleTabClick(event, "references")}
-            className={tabBtnCls(activeTab === "references")}
-          >
-            <Bookmark className="h-3.5 w-3.5" />
-            References
-          </a>
-          <a
-            href={studioTabPath("events")}
-            aria-current={activeTab === "events" ? "page" : undefined}
-            onClick={(event) => handleTabClick(event, "events")}
-            className={tabBtnCls(activeTab === "events")}
-          >
-            <Activity className="h-3.5 w-3.5" />
-            Public Stream
-            {events.length > 0 && <Badge variant="info">{String(events.length)}</Badge>}
-          </a>
-          <a
-            href={studioTabPath("interest")}
-            aria-current={activeTab === "interest" ? "page" : undefined}
-            onClick={(event) => handleTabClick(event, "interest")}
-            className={tabBtnCls(activeTab === "interest")}
-          >
-            <Rss className="h-3.5 w-3.5" />
-            Interest
-            {interestState !== null && interestState.mergedItems.length > 0 && (
-              <Badge variant="info">{String(interestState.mergedItems.length)}</Badge>
-            )}
-          </a>
-          <a
-            href={studioTabPath("integrations")}
-            aria-current={activeTab === "integrations" ? "page" : undefined}
-            onClick={(event) => handleTabClick(event, "integrations")}
-            className={tabBtnCls(activeTab === "integrations")}
-          >
-            <Plug className="h-3.5 w-3.5" />
-            Integrations
-            {integrations.length > 0 && (
-              <Badge variant="neutral">{String(integrations.length)}</Badge>
-            )}
-          </a>
-          <a
-            href={studioTabPath("vault")}
-            aria-current={activeTab === "vault" ? "page" : undefined}
-            onClick={(event) => handleTabClick(event, "vault")}
-            className={tabBtnCls(activeTab === "vault")}
-          >
-            <FolderKey className="h-3.5 w-3.5" />
-            Vault
-            {vaultState !== null && (
-              <Badge variant={vaultState.status.enabled ? "ok" : "neutral"}>
-                {vaultState.status.enabled ? "on" : "off"}
-              </Badge>
-            )}
-          </a>
-        </div>
-      </nav>
-
-      <main className="mx-auto max-w-7xl space-y-4 p-4">
-        {loadError.length > 0 && (
-          <AlertBanner variant="danger">
-            <span>Failed to load Studio data: {loadError}</span>
-            <button
-              type="button"
-              onClick={() => {
-                void refreshAll().catch((err) => {
-                  console.debug("Retry refreshAll failed", err);
-                });
-              }}
-              className="btn btn-sm btn-primary"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              Retry
-            </button>
-          </AlertBanner>
-        )}
-        {statusBanner.length > 0 && <AlertBanner variant="ok">{statusBanner}</AlertBanner>}
-        {statusError.length > 0 && <AlertBanner variant="danger">{statusError}</AlertBanner>}
-
-        {activeTab === "posts" && (
-          <BlogEditorView
-            posts={posts}
-            artifacts={artifacts}
-            curatedEvents={curatedEvents}
-            selectedId={selectedPostId}
-            onSelectId={setSelectedPostId}
-            onRefresh={refreshAll}
-            onToast={setStatusBanner}
-          />
-        )}
-        {activeTab === "media" && (
-          <MediaView media={mediaReviews} onRefresh={refreshAll} onToast={setStatusBanner} />
-        )}
-        {activeTab === "gallery" && <GalleryView artifacts={artifacts} onRefresh={refreshAll} />}
-        {activeTab === "portfolio" && (
-          <PortfolioView portfolio={portfolio} artifacts={artifacts} onRefresh={refreshAll} />
-        )}
-        {activeTab === "resumes" && (
-          <ResumeStudioView
-            resumes={resumes}
-            portfolio={portfolio}
-            selectedId={selectedResumeId}
-            onSelectId={setSelectedResumeId}
-            onRefresh={refreshAll}
-            onAskAssistant={handleAskResumeAssistant}
-          />
-        )}
-        {activeTab === "references" && (
-          <ReferencesEventsView references={references} onRefresh={refreshAll} />
-        )}
-        {activeTab === "events" && (
-          <EventCuratorView
-            events={curatedEvents}
-            publicEvents={events}
-            onEventsChange={applyCuratedEventsUpdate}
-            onRefreshEvents={refreshEventsOnly}
-            onPostPromoted={refreshAll}
-            onLocalEventMutation={markLocalEventMutation}
-            onToast={setStatusBanner}
-          />
-        )}
-        {activeTab === "interest" && (
-          <InterestStreamView
-            state={interestState}
-            onStateChange={setInterestState}
-            onRefresh={refreshInterestOnly}
-            onToast={setStatusBanner}
-          />
-        )}
-        {activeTab === "integrations" && (
-          <IntegrationsView
-            providers={integrations}
-            fleetUrl={fleetUrl}
-            onRefresh={refreshIntegrationsOnly}
-            onNavigateTab={navigateToTab}
-            onToast={setStatusBanner}
-          />
-        )}
-        {activeTab === "vault" && (
-          <VaultSettingsView
-            state={vaultState}
-            onStateChange={setVaultState}
-            onRefresh={refreshVaultOnly}
-            onToast={setStatusBanner}
-          />
-        )}
-      </main>
+          {activeTab === "posts" && (
+            <BlogEditorView
+              posts={posts}
+              artifacts={artifacts}
+              curatedEvents={curatedEvents}
+              selectedId={selectedPostId}
+              onSelectId={setSelectedPostId}
+              onRefresh={refreshAll}
+              onToast={setStatusBanner}
+            />
+          )}
+          {activeTab === "media" && (
+            <MediaView media={mediaReviews} onRefresh={refreshAll} onToast={setStatusBanner} />
+          )}
+          {activeTab === "gallery" && <GalleryView artifacts={artifacts} onRefresh={refreshAll} />}
+          {activeTab === "portfolio" && (
+            <PortfolioView portfolio={portfolio} artifacts={artifacts} onRefresh={refreshAll} />
+          )}
+          {activeTab === "resumes" && (
+            <ResumeStudioView
+              resumes={resumes}
+              portfolio={portfolio}
+              selectedId={selectedResumeId}
+              onSelectId={setSelectedResumeId}
+              onRefresh={refreshAll}
+              onAskAssistant={handleAskResumeAssistant}
+            />
+          )}
+          {activeTab === "references" && (
+            <ReferencesEventsView references={references} onRefresh={refreshAll} />
+          )}
+          {activeTab === "events" && (
+            <EventCuratorView
+              events={curatedEvents}
+              publicEvents={events}
+              onEventsChange={applyCuratedEventsUpdate}
+              onRefreshEvents={refreshEventsOnly}
+              onPostPromoted={refreshAll}
+              onLocalEventMutation={markLocalEventMutation}
+              onToast={setStatusBanner}
+            />
+          )}
+          {activeTab === "interest" && (
+            <InterestStreamView
+              state={interestState}
+              onStateChange={setInterestState}
+              onRefresh={refreshInterestOnly}
+              onToast={setStatusBanner}
+            />
+          )}
+          {activeTab === "integrations" && (
+            <IntegrationsView
+              providers={integrations}
+              fleetUrl={fleetUrl}
+              onRefresh={refreshIntegrationsOnly}
+              onNavigateTab={navigateToTab}
+              onToast={setStatusBanner}
+            />
+          )}
+          {activeTab === "mcp-skills" && (
+            <FleetHooksView
+              data={fleetHooks}
+              fleetUrl={fleetUrl}
+              onRefresh={refreshFleetHooksOnly}
+              onNavigateTab={navigateToTab}
+            />
+          )}
+          {activeTab === "vault" && (
+            <VaultSettingsView
+              state={vaultState}
+              onStateChange={setVaultState}
+              onRefresh={refreshVaultOnly}
+              onToast={setStatusBanner}
+            />
+          )}
+        </main>
+      </div>
 
       <AssistantPanel
         open={assistantOpen}

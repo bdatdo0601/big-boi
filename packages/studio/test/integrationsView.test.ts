@@ -21,8 +21,8 @@ describe("IntegrationsView", () => {
         name: "iMessage",
         description: "macOS Messages integration",
         category: "domain",
-        mcpServer: "big-boi-imessage",
-        skillName: "big-boi-imessage",
+        mcpServer: "big-boi-messages",
+        skillName: "big-boi-messages",
         eventSource: "stream:imessage",
         eventTransport: "sse",
         supportsOAuth: false,
@@ -47,8 +47,8 @@ describe("IntegrationsView", () => {
         name: "Signal",
         description: "Signal integration",
         category: "domain",
-        mcpServer: "big-boi-signal",
-        skillName: "big-boi-signal",
+        mcpServer: "big-boi-messages",
+        skillName: "big-boi-messages",
         eventSource: "stream:signal",
         eventTransport: "sse",
         supportsOAuth: false,
@@ -90,8 +90,8 @@ describe("IntegrationsView", () => {
         name: "iMessage",
         description: "macOS Messages integration",
         category: "domain",
-        mcpServer: "big-boi-imessage",
-        skillName: "big-boi-imessage",
+        mcpServer: "big-boi-messages",
+        skillName: "big-boi-messages",
         eventSource: "stream:imessage",
         eventTransport: "sse",
         supportsOAuth: false,
@@ -115,8 +115,8 @@ describe("IntegrationsView", () => {
         name: "Google Messages",
         description: "Personal Android RCS, SMS, and MMS integration",
         category: "domain",
-        mcpServer: "big-boi-gmessages",
-        skillName: "big-boi-gmessages",
+        mcpServer: "big-boi-messages",
+        skillName: "big-boi-messages",
         eventSource: "stream:gmessages",
         eventTransport: "sse",
         supportsOAuth: false,
@@ -151,5 +151,8 @@ describe("IntegrationsView", () => {
     expect(darwinHtml).toContain("Paired (1)");
     expect(darwinHtml).toContain("Connected (1)");
     expect(darwinHtml).toContain("Pair Google Messages");
+    expect(darwinHtml).toContain("MCP: big-boi-messages");
+    expect(darwinHtml).toContain("Skill: big-boi-messages");
+    expect(darwinHtml).toContain("MCP &amp; Skills");
   });
 });

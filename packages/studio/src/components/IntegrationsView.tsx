@@ -1,4 +1,5 @@
 import {
+  Blocks,
   Check,
   ExternalLink,
   Plug,
@@ -722,6 +723,14 @@ export function IntegrationsView(props: IntegrationsViewProps) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => props.onNavigateTab("mcp-skills")}
+              className="btn btn-sm"
+            >
+              <Blocks className="h-3.5 w-3.5" />
+              MCP &amp; Skills
+            </button>
             <a href={fleetPluginsHref} target="_blank" rel="noreferrer" className="btn btn-sm">
               <ExternalLink className="h-3.5 w-3.5" />
               Fleet Plugin View
@@ -768,8 +777,26 @@ export function IntegrationsView(props: IntegrationsViewProps) {
                   </div>
                   <p className="m-0 text-xs text-muted-foreground">{prov.description}</p>
                   <div className="flex flex-wrap items-center gap-1.5 pt-0.5 font-mono text-[11px]">
-                    {prov.mcpServer && <Badge variant="info">MCP: {prov.mcpServer}</Badge>}
-                    {prov.skillName && <Badge variant="neutral">Skill: {prov.skillName}</Badge>}
+                    {prov.mcpServer && (
+                      <button
+                        type="button"
+                        onClick={() => props.onNavigateTab("mcp-skills")}
+                        title="Inspect MCP tools in MCP & Skills"
+                        className="cursor-pointer border-0 bg-transparent p-0"
+                      >
+                        <Badge variant="info">MCP: {prov.mcpServer}</Badge>
+                      </button>
+                    )}
+                    {prov.skillName && (
+                      <button
+                        type="button"
+                        onClick={() => props.onNavigateTab("mcp-skills")}
+                        title="Inspect skill in MCP & Skills"
+                        className="cursor-pointer border-0 bg-transparent p-0"
+                      >
+                        <Badge variant="neutral">Skill: {prov.skillName}</Badge>
+                      </button>
+                    )}
                     {prov.eventSource && <Badge variant="neutral">Event: {prov.eventSource}</Badge>}
                     {googleExtras && (
                       <>

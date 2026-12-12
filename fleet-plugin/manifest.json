@@ -435,34 +435,13 @@
       "tags": ["personal"]
     },
     {
-      "name": "big-boi-imessage",
-      "url": "http://127.0.0.1:7810/mcp/imessage",
-      "transport": "streamable-http",
-      "os": ["darwin"],
-      "exposure": "personal_devices",
-      "load_mode": "on_demand",
-      "approval_policy": "writes_only",
-      "require_approval_tools": ["imessage_send_message"],
-      "tags": ["personal"]
-    },
-    {
-      "name": "big-boi-signal",
-      "url": "http://127.0.0.1:7810/mcp/signal",
+      "name": "big-boi-messages",
+      "url": "http://127.0.0.1:7810/mcp/messages",
       "transport": "streamable-http",
       "exposure": "personal_devices",
       "load_mode": "on_demand",
       "approval_policy": "writes_only",
-      "require_approval_tools": ["signal_send_message", "signal_send_reaction"],
-      "tags": ["personal"]
-    },
-    {
-      "name": "big-boi-gmessages",
-      "url": "http://127.0.0.1:7810/mcp/gmessages",
-      "transport": "streamable-http",
-      "exposure": "personal_devices",
-      "load_mode": "on_demand",
-      "approval_policy": "writes_only",
-      "require_approval_tools": ["gmessages_send_message", "gmessages_send_reaction"],
+      "require_approval_tools": ["messages_send_message", "messages_send_reaction"],
       "tags": ["personal"]
     }
   ],
@@ -647,8 +626,6 @@
     "./skills/big-boi-gsuite",
     "./skills/big-boi-github",
     "./skills/big-boi-doordash",
-    "./skills/big-boi-imessage",
-    "./skills/big-boi-signal",
-    "./skills/big-boi-gmessages"
+    "./skills/big-boi-messages"
   ]
 }

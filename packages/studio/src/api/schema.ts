@@ -1467,3 +1467,172 @@ export const DoorDashAuthStartResponseSchema = z.object({
 });
 
 export type DoorDashAuthStartResponse = z.infer<typeof DoorDashAuthStartResponseSchema>;
+
+export const FleetHookToolSchema = z.object({
+  name: z.string(),
+  description: z.string().optional(),
+  readOnly: z.boolean(),
+  requiresApproval: z.boolean(),
+});
+
+export type FleetHookTool = z.infer<typeof FleetHookToolSchema>;
+
+export const FleetHookMCPServerSchema = z.object({
+  name: z.string(),
+  endpointPath: z.string(),
+  manifestUrl: z.string(),
+  transport: z.string(),
+  exposure: z.string().optional(),
+  loadMode: z.string().optional(),
+  approvalPolicy: z.string().optional(),
+  requireApprovalTools: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? []),
+  tags: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? []),
+  os: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? []),
+  hostSupported: z.boolean(),
+  linkedProviders: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? []),
+  linkedSkills: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? []),
+  localReady: z.boolean(),
+  localError: z.string().optional(),
+  tools: z
+    .array(FleetHookToolSchema)
+    .nullish()
+    .transform((val) => val ?? []),
+  fleetHooked: z.boolean(),
+  fleetState: z.string().optional(),
+  fleetToolCount: z.number(),
+  fleetError: z.string().optional(),
+});
+
+export type FleetHookMCPServer = z.infer<typeof FleetHookMCPServerSchema>;
+
+export const FleetHookSkillSchema = z.object({
+  name: z.string(),
+  description: z.string().optional(),
+  exposure: z.string().optional(),
+  mcpServers: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? []),
+  markdown: z.string(),
+  fleetHooked: z.boolean(),
+  fleetSource: z.string().optional(),
+});
+
+export type FleetHookSkill = z.infer<typeof FleetHookSkillSchema>;
+
+export const FleetHookEventStreamSchema = z.object({
+  name: z.string(),
+  url: z.string(),
+  os: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? []),
+  hostSupported: z.boolean(),
+  defaultChannel: z.string().optional(),
+});
+
+export type FleetHookEventStream = z.infer<typeof FleetHookEventStreamSchema>;
+
+export const FleetHookEventPullSchema = z.object({
+  name: z.string(),
+  kind: z.string(),
+  intervalMinutes: z.number(),
+  url: z.string(),
+  defaultChannel: z.string().optional(),
+});
+
+export type FleetHookEventPull = z.infer<typeof FleetHookEventPullSchema>;
+
+export const FleetHookEventPushSchema = z.object({
+  name: z.string(),
+  kind: z.string(),
+  forwardOnly: z.boolean(),
+  forwardUrl: z.string(),
+  defaultChannel: z.string().optional(),
+});
+
+export type FleetHookEventPush = z.infer<typeof FleetHookEventPushSchema>;
+
+export const FleetHookPrerequisiteSchema = z.object({
+  id: z.string(),
+  kind: z.string(),
+  name: z.string().optional(),
+  description: z.string().optional(),
+  os: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? []),
+  optional: z.boolean(),
+  hostApplicable: z.boolean(),
+  brewFormula: z.string().optional(),
+  probePath: z.string().optional(),
+  app: z.string().optional(),
+  help: z.string().optional(),
+});
+
+export type FleetHookPrerequisite = z.infer<typeof FleetHookPrerequisiteSchema>;
+
+export const FleetHooksResponseSchema = z.object({
+  plugin: z.object({
+    name: z.string(),
+    version: z.string(),
+    os: z.string(),
+    capabilities: z
+      .array(z.string())
+      .nullish()
+      .transform((val) => val ?? []),
+  }),
+  fleet: z.object({
+    reachable: z.boolean(),
+    fleetUrl: z.string(),
+    error: z.string().optional(),
+  }),
+  mcpServers: z
+    .array(FleetHookMCPServerSchema)
+    .nullish()
+    .transform((val) => val ?? []),
+  skills: z
+    .array(FleetHookSkillSchema)
+    .nullish()
+    .transform((val) => val ?? []),
+  eventHooks: z.object({
+    emitsPrefix: z.string(),
+    subscribes: z
+      .array(z.string())
+      .nullish()
+      .transform((val) => val ?? []),
+    streamSources: z
+      .array(FleetHookEventStreamSchema)
+      .nullish()
+      .transform((val) => val ?? []),
+    pullSources: z
+      .array(FleetHookEventPullSchema)
+      .nullish()
+      .transform((val) => val ?? []),
+    pushSources: z
+      .array(FleetHookEventPushSchema)
+      .nullish()
+      .transform((val) => val ?? []),
+  }),
+  prerequisites: z
+    .array(FleetHookPrerequisiteSchema)
+    .nullish()
+    .transform((val) => val ?? []),
+});
+
+export type FleetHooksResponse = z.infer<typeof FleetHooksResponseSchema>;

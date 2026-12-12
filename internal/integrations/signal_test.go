@@ -203,8 +203,9 @@ func TestSignalDaemonIngestMCPAndQRLinking(t *testing.T) {
 		t.Fatalf("expected self ✅ reaction to mark is_resolution=true, got %+v", conv2)
 	}
 
-	// Test MCP send & read tools.
-	mcpSrv := httptest.NewServer(client.MCPHandler())
+	// Test MCP send & read tools via unified MessagesClient.
+	msgClient := NewMessagesClient(st, nil, client, nil)
+	mcpSrv := httptest.NewServer(msgClient.MCPHandler())
 	defer mcpSrv.Close()
 
 	sendBody, _ := json.Marshal(map[string]any{
@@ -212,8 +213,9 @@ func TestSignalDaemonIngestMCPAndQRLinking(t *testing.T) {
 		"id":      1,
 		"method":  "tools/call",
 		"params": map[string]any{
-			"name": "signal_send_message",
+			"name": "messages_send_message",
 			"arguments": map[string]any{
+				"provider":  "signal",
 				"account":   "personal",
 				"recipient": "+14155550123",
 				"text":      "Reply from Big Boi",
