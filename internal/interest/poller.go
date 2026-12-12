@@ -2,15 +2,20 @@ package interest
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bdatdo0601/big-boi/internal/model"
 	"github.com/bdatdo0601/big-boi/internal/store"
@@ -22,7 +27,26 @@ const (
 	defaultPollTimeout  = 15 * time.Second
 	pollConcurrency     = 4
 	feedUserAgentHeader = "BigBoi-InterestStream/2.0"
+
+	// EventTypeInterestSynced is emitted as a batched summary when RSS/Atom/JSON feeds deliver new or updated items.
+	EventTypeInterestSynced = "bigboi.interest.synced"
+
+	maxSyncSummaryBullets = 8
+	maxSyncPayloadItems   = 20
+	maxSyncSourceTitles   = 10
 )
+
+// SyncedEvent describes a batched, human-readable RSS sync event ready for the Fleet event bus.
+type SyncedEvent struct {
+	Type      string
+	Source    string
+	Subject   string
+	Severity  string
+	Title     string
+	Summary   string
+	DedupeKey string
+	Payload   map[string]any
+}
 
 // ValidateFeedURL validates that raw is an HTTP/HTTPS URL and blocks private/loopback targets unless allowPrivateHosts is true.
 func ValidateFeedURL(raw string, allowPrivateHosts bool) error {
@@ -64,6 +88,7 @@ type Poller struct {
 	HostPace          time.Duration
 	AllowPrivateHosts bool
 	Now               func() time.Time
+	OnSynced          func(ctx context.Context, evt SyncedEvent) error
 }
 
 // PollSourceResult captures the outcome of polling one feed source.
@@ -72,6 +97,9 @@ type PollSourceResult struct {
 	Name        string `json:"name"`
 	NotModified bool   `json:"notModified"`
 	Upserted    int    `json:"upserted"`
+	Added       int    `json:"added,omitempty"`
+	Updated     int    `json:"updated,omitempty"`
+	Unchanged   int    `json:"unchanged,omitempty"`
 	Pruned      int    `json:"pruned"`
 	Error       string `json:"error,omitempty"`
 }
@@ -97,8 +125,31 @@ func (p *Poller) client() *http.Client {
 	return &http.Client{Timeout: defaultPollTimeout}
 }
 
+type syncedFeedItem struct {
+	Item   model.FeedItem
+	Action string // "added" | "updated"
+}
+
+type sourceSyncBatch struct {
+	Source model.FeedSource
+	Result PollSourceResult
+	Items  []syncedFeedItem
+}
+
 // PollSource fetches and persists items for one FeedSource using conditional HTTP GET headers.
 func (p *Poller) PollSource(ctx context.Context, src model.FeedSource) (PollSourceResult, error) {
+	res, changes, err := p.pollSource(ctx, src)
+	if err == nil && len(changes) > 0 && p.OnSynced != nil {
+		p.emitSyncBatch(ctx, []sourceSyncBatch{{
+			Source: src,
+			Result: res,
+			Items:  changes,
+		}}, 1)
+	}
+	return res, err
+}
+
+func (p *Poller) pollSource(ctx context.Context, src model.FeedSource) (PollSourceResult, []syncedFeedItem, error) {
 	res := PollSourceResult{
 		SourceID: src.ID,
 		Name:     src.Name,
@@ -106,7 +157,7 @@ func (p *Poller) PollSource(ctx context.Context, src model.FeedSource) (PollSour
 	now := p.now()
 	nowISO := now.Format(time.RFC3339)
 
-	persistErr := func(err error) (PollSourceResult, error) {
+	persistErr := func(err error) (PollSourceResult, []syncedFeedItem, error) {
 		msg := err.Error()
 		res.Error = msg
 		src.LastFetchedAt = nowISO
@@ -114,7 +165,7 @@ func (p *Poller) PollSource(ctx context.Context, src model.FeedSource) (PollSour
 		if p.Repo != nil {
 			_, _ = p.Repo.UpsertFeedSource(ctx, src)
 		}
-		return res, err
+		return res, nil, err
 	}
 
 	if err := ValidateFeedURL(src.URL, p.AllowPrivateHosts); err != nil {
@@ -149,10 +200,10 @@ func (p *Poller) PollSource(ctx context.Context, src model.FeedSource) (PollSour
 		src.LastError = ""
 		if p.Repo != nil {
 			if _, upErr := p.Repo.UpsertFeedSource(ctx, src); upErr != nil {
-				return res, upErr
+				return res, nil, upErr
 			}
 		}
-		return res, nil
+		return res, nil, nil
 	}
 
 	if resp.StatusCode == http.StatusTooManyRequests {
@@ -174,8 +225,9 @@ func (p *Poller) PollSource(ctx context.Context, src model.FeedSource) (PollSour
 	}
 
 	if p.Repo == nil {
+		res.Added = len(parsed.Items)
 		res.Upserted = len(parsed.Items)
-		return res, nil
+		return res, nil, nil
 	}
 
 	existingItems, err := p.Repo.ListFeedItems(ctx, src.ID)
@@ -188,7 +240,8 @@ func (p *Poller) PollSource(ctx context.Context, src model.FeedSource) (PollSour
 	}
 
 	seenThisBatch := make(map[string]bool, len(parsed.Items))
-	upserted := 0
+	var changes []syncedFeedItem
+	added, updated, unchanged := 0, 0, 0
 	for _, entry := range parsed.Items {
 		itemID := DeterministicItemID(src.ID, entry.GUID)
 		if seenThisBatch[itemID] {
@@ -210,24 +263,41 @@ func (p *Poller) PollSource(ctx context.Context, src model.FeedSource) (PollSour
 			PublishedAt: entry.PublishedAt,
 			FetchedAt:   nowISO,
 		}
+		action := "added"
 		if prev, ok := existingByID[itemID]; ok {
 			item.Muted = prev.Muted
 			item.Read = prev.Read
-			if item.PublishedAt == "" {
+			if (!entry.HasPublishedAt && prev.PublishedAt != "") || item.PublishedAt == "" {
 				item.PublishedAt = prev.PublishedAt
 			}
+			if feedItemContentEqual(prev, item) {
+				unchanged++
+				continue
+			}
+			action = "updated"
 		}
-		if _, err := p.Repo.UpsertFeedItem(ctx, item); err != nil {
+		saved, err := p.Repo.UpsertFeedItem(ctx, item)
+		if err != nil {
 			return persistErr(err)
 		}
-		upserted++
+		if action == "added" {
+			added++
+		} else {
+			updated++
+		}
+		changes = append(changes, syncedFeedItem{
+			Item:   saved,
+			Action: action,
+		})
 	}
 
-	allItems, err := p.Repo.ListFeedItems(ctx, src.ID)
-	if err == nil && len(allItems) > maxItemsPerSource {
-		for _, stale := range allItems[maxItemsPerSource:] {
-			if delErr := p.Repo.DeleteFeedItem(ctx, stale.ID); delErr == nil {
-				res.Pruned++
+	if added > 0 || len(existingItems) > maxItemsPerSource {
+		allItems, err := p.Repo.ListFeedItems(ctx, src.ID)
+		if err == nil && len(allItems) > maxItemsPerSource {
+			for _, stale := range allItems[maxItemsPerSource:] {
+				if delErr := p.Repo.DeleteFeedItem(ctx, stale.ID); delErr == nil {
+					res.Pruned++
+				}
 			}
 		}
 	}
@@ -242,11 +312,14 @@ func (p *Poller) PollSource(ctx context.Context, src model.FeedSource) (PollSour
 	src.LastItemCount = len(parsed.Items)
 	src.LastError = ""
 	if _, err := p.Repo.UpsertFeedSource(ctx, src); err != nil {
-		return res, err
+		return res, changes, err
 	}
 
-	res.Upserted = upserted
-	return res, nil
+	res.Added = added
+	res.Updated = updated
+	res.Unchanged = unchanged
+	res.Upserted = added + updated
+	return res, changes, nil
 }
 
 // PollAll polls enabled FeedSources, serializing same-host RSS requests.
@@ -286,6 +359,7 @@ func (p *Poller) PollAll(ctx context.Context) (PollBatchResult, error) {
 		groups[groupKey] = append(groups[groupKey], indexedSource{idx: i, src: src})
 	}
 
+	batches := make([]sourceSyncBatch, len(enabled))
 	sem := make(chan struct{}, pollConcurrency)
 	var wg sync.WaitGroup
 	for _, key := range groupKeys {
@@ -321,8 +395,15 @@ func (p *Poller) PollAll(ctx context.Context) (PollBatchResult, error) {
 					case <-timer.C:
 					}
 				}
-				r, _ := p.PollSource(ctx, entry.src)
+				r, changes, err := p.pollSource(ctx, entry.src)
 				out.Results[entry.idx] = r
+				if err == nil && len(changes) > 0 {
+					batches[entry.idx] = sourceSyncBatch{
+						Source: entry.src,
+						Result: r,
+						Items:  changes,
+					}
+				}
 			}
 		}(items)
 	}
@@ -334,7 +415,264 @@ func (p *Poller) PollAll(ctx context.Context) (PollBatchResult, error) {
 			break
 		}
 	}
+	if p.OnSynced != nil {
+		p.emitSyncBatch(ctx, batches, len(enabled))
+	}
 	return out, nil
+}
+
+func feedItemContentEqual(prev, next model.FeedItem) bool {
+	return prev.SourceID == next.SourceID &&
+		prev.SourceName == next.SourceName &&
+		prev.GUID == next.GUID &&
+		prev.Title == next.Title &&
+		prev.URL == next.URL &&
+		prev.Summary == next.Summary &&
+		prev.Author == next.Author &&
+		prev.PublishedAt == next.PublishedAt &&
+		slices.Equal(prev.Tags, next.Tags)
+}
+
+func (p *Poller) emitSyncBatch(ctx context.Context, batches []sourceSyncBatch, sourcesPolled int) {
+	if p == nil || p.OnSynced == nil {
+		return
+	}
+	evt, ok := buildSyncBatchEvent(batches, sourcesPolled)
+	if !ok {
+		return
+	}
+	_ = p.OnSynced(ctx, evt)
+}
+
+func buildSyncBatchEvent(batches []sourceSyncBatch, sourcesPolled int) (SyncedEvent, bool) {
+	active := make([]sourceSyncBatch, 0, len(batches))
+	totalNew := 0
+	totalUpdated := 0
+	totalPruned := 0
+	for _, b := range batches {
+		if len(b.Items) == 0 {
+			continue
+		}
+		sortedItems := slices.Clone(b.Items)
+		sortSyncedItems(sortedItems)
+		b.Items = sortedItems
+		active = append(active, b)
+		totalNew += b.Result.Added
+		totalUpdated += b.Result.Updated
+		totalPruned += b.Result.Pruned
+	}
+	if len(active) == 0 || totalNew+totalUpdated == 0 {
+		return SyncedEvent{}, false
+	}
+
+	sort.Slice(active, func(i, j int) bool {
+		if len(active[i].Items) != len(active[j].Items) {
+			return len(active[i].Items) > len(active[j].Items)
+		}
+		ni := strings.ToLower(active[i].Source.Name)
+		nj := strings.ToLower(active[j].Source.Name)
+		if ni != nj {
+			return ni < nj
+		}
+		return active[i].Source.ID < active[j].Source.ID
+	})
+
+	var allItems []syncedFeedItem
+	for _, b := range active {
+		allItems = append(allItems, b.Items...)
+	}
+	sortSyncedItems(allItems)
+
+	subject := "interest:rss"
+	if len(active) == 1 {
+		subject = "interest:source:" + active[0].Source.ID
+	}
+
+	title := formatSyncBatchTitle(active, allItems, totalNew, totalUpdated)
+	summary := formatSyncBatchSummary(len(active) > 1, allItems)
+	dedupeKey := computeSyncBatchDedupeKey(allItems)
+
+	sourcesPayload := make([]map[string]any, 0, len(active))
+	for _, b := range active {
+		titles := make([]string, 0, min(len(b.Items), maxSyncSourceTitles))
+		for i, entry := range b.Items {
+			if i >= maxSyncSourceTitles {
+				break
+			}
+			titles = append(titles, entry.Item.Title)
+		}
+		sourcesPayload = append(sourcesPayload, map[string]any{
+			"id":           b.Source.ID,
+			"name":         b.Source.Name,
+			"url":          b.Source.URL,
+			"tags":         b.Source.Tags,
+			"newCount":     b.Result.Added,
+			"updatedCount": b.Result.Updated,
+			"prunedCount":  b.Result.Pruned,
+			"itemTitles":   titles,
+		})
+	}
+
+	itemsPayload := make([]map[string]any, 0, min(len(allItems), maxSyncPayloadItems))
+	for i, entry := range allItems {
+		if i >= maxSyncPayloadItems {
+			break
+		}
+		it := entry.Item
+		itemsPayload = append(itemsPayload, map[string]any{
+			"id":          it.ID,
+			"sourceId":    it.SourceID,
+			"sourceName":  it.SourceName,
+			"title":       it.Title,
+			"url":         it.URL,
+			"author":      it.Author,
+			"summary":     it.Summary,
+			"tags":        it.Tags,
+			"publishedAt": it.PublishedAt,
+			"action":      entry.Action,
+		})
+	}
+
+	return SyncedEvent{
+		Type:      EventTypeInterestSynced,
+		Source:    "plugin:big-boi",
+		Subject:   subject,
+		Severity:  "info",
+		Title:     title,
+		Summary:   summary,
+		DedupeKey: dedupeKey,
+		Payload: map[string]any{
+			"newCount":           totalNew,
+			"updatedCount":       totalUpdated,
+			"prunedCount":        totalPruned,
+			"sourcesPolled":      sourcesPolled,
+			"sourcesWithUpdates": len(active),
+			"sources":            sourcesPayload,
+			"items":              itemsPayload,
+		},
+	}, true
+}
+
+func sortSyncedItems(items []syncedFeedItem) {
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].Action != items[j].Action {
+			return items[i].Action == "added"
+		}
+		if items[i].Item.PublishedAt != items[j].Item.PublishedAt {
+			return items[i].Item.PublishedAt > items[j].Item.PublishedAt
+		}
+		return items[i].Item.ID < items[j].Item.ID
+	})
+}
+
+func formatSyncBatchTitle(active []sourceSyncBatch, allItems []syncedFeedItem, totalNew, totalUpdated int) string {
+	if len(active) == 1 {
+		srcName := firstNonEmpty(strings.TrimSpace(active[0].Source.Name), active[0].Source.ID)
+		if len(allItems) == 1 {
+			only := allItems[0]
+			itemTitle := truncateSyncText(firstNonEmpty(only.Item.Title, only.Item.URL, only.Item.ID), 120)
+			if only.Action == "updated" {
+				return fmt.Sprintf("RSS [%s] (updated): %s", srcName, itemTitle)
+			}
+			return fmt.Sprintf("RSS [%s]: %s", srcName, itemTitle)
+		}
+		return fmt.Sprintf("RSS [%s]: %s", srcName, formatSyncCounts(totalNew, totalUpdated))
+	}
+
+	const maxNames = 3
+	names := make([]string, 0, min(len(active), maxNames))
+	for i, b := range active {
+		if i >= maxNames {
+			break
+		}
+		names = append(names, firstNonEmpty(strings.TrimSpace(b.Source.Name), b.Source.ID))
+	}
+	feedList := strings.Join(names, ", ")
+	if len(active) > maxNames {
+		feedList = fmt.Sprintf("%s, +%d more", feedList, len(active)-maxNames)
+	}
+	return fmt.Sprintf("RSS: %s across %d feeds (%s)", formatSyncCounts(totalNew, totalUpdated), len(active), feedList)
+}
+
+func formatSyncCounts(newCount, updatedCount int) string {
+	switch {
+	case newCount > 0 && updatedCount > 0:
+		return fmt.Sprintf("%d new, %d updated items", newCount, updatedCount)
+	case newCount == 1:
+		return "1 new item"
+	case newCount > 1:
+		return fmt.Sprintf("%d new items", newCount)
+	case updatedCount == 1:
+		return "1 updated item"
+	default:
+		return fmt.Sprintf("%d updated items", updatedCount)
+	}
+}
+
+func formatSyncBatchSummary(multiSource bool, allItems []syncedFeedItem) string {
+	if len(allItems) == 1 && !multiSource {
+		only := allItems[0].Item
+		var parts []string
+		if s := truncateSyncText(only.Summary, 280); s != "" {
+			parts = append(parts, s)
+		}
+		if u := strings.TrimSpace(only.URL); u != "" {
+			parts = append(parts, u)
+		}
+		return strings.Join(parts, "\n")
+	}
+
+	limit := min(len(allItems), maxSyncSummaryBullets)
+	lines := make([]string, 0, limit+1)
+	for i := 0; i < limit; i++ {
+		entry := allItems[i]
+		it := entry.Item
+		title := truncateSyncText(firstNonEmpty(it.Title, it.URL, it.ID), 120)
+		var line string
+		if multiSource {
+			srcName := firstNonEmpty(strings.TrimSpace(it.SourceName), it.SourceID)
+			line = fmt.Sprintf("- [%s] %s", srcName, title)
+		} else {
+			line = fmt.Sprintf("- %s", title)
+		}
+		if entry.Action == "updated" {
+			line += " [updated]"
+		}
+		if u := strings.TrimSpace(it.URL); u != "" {
+			line += fmt.Sprintf(" (%s)", u)
+		}
+		lines = append(lines, line)
+	}
+	if len(allItems) > limit {
+		lines = append(lines, fmt.Sprintf("- ... and %d more", len(allItems)-limit))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func computeSyncBatchDedupeKey(allItems []syncedFeedItem) string {
+	lines := make([]string, 0, len(allItems))
+	for _, entry := range allItems {
+		it := entry.Item
+		lines = append(lines, fmt.Sprintf("%s|%s|%s|%s|%s|%s", it.SourceID, it.ID, entry.Action, it.Title, it.URL, it.PublishedAt))
+	}
+	sort.Strings(lines)
+	sum := sha256.Sum256([]byte(strings.Join(lines, "\n")))
+	return EventTypeInterestSynced + ":" + hex.EncodeToString(sum[:])[:24]
+}
+
+func truncateSyncText(raw string, maxRunes int) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || maxRunes <= 0 {
+		return trimmed
+	}
+	if utf8.RuneCountInString(trimmed) <= maxRunes {
+		return trimmed
+	}
+	runes := []rune(trimmed)
+	if maxRunes <= 3 {
+		return string(runes[:maxRunes])
+	}
+	return strings.TrimSpace(string(runes[:maxRunes-3])) + "..."
 }
 
 func sourceHostGroupKey(src model.FeedSource) string {

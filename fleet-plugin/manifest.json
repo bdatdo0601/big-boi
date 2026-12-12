@@ -90,12 +90,14 @@
       "feed_sources": {
         "schema": "schemas/feed_source.schema.json",
         "search_fields": ["name", "url", "tags"],
-        "filter_fields": ["enabled"]
+        "filter_fields": ["enabled"],
+        "emit_events": false
       },
       "feed_items": {
         "schema": "schemas/feed_item.schema.json",
         "search_fields": ["title", "summary", "sourceName", "tags"],
-        "filter_fields": ["sourceId", "muted", "read"]
+        "filter_fields": ["sourceId", "muted", "read"],
+        "emit_events": false
       }
     }
   },

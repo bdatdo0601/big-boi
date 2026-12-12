@@ -49,6 +49,7 @@ func TestInterestEndpoints(t *testing.T) {
 	defer rssSrv.Close()
 
 	dataDir := t.TempDir()
+	emitter := &spyFleetEmitter{}
 	h := NewHandler(Config{
 		Repo: repo,
 		Auth: auth.Config{
@@ -57,6 +58,7 @@ func TestInterestEndpoints(t *testing.T) {
 		},
 		DataDir:          dataDir,
 		MediaDir:         dataDir,
+		FleetEmitter:     emitter,
 		InterestPoller:   &interest.Poller{Repo: repo, AllowPrivateHosts: true},
 		PublicSiteOrigin: "https://datbdo.com",
 		StudioFS: fstest.MapFS{
@@ -117,6 +119,12 @@ func TestInterestEndpoints(t *testing.T) {
 	if addOut.State.FeedURLs.PublicRSS != "https://datbdo.com/interest/rss.xml" {
 		t.Fatalf("expected public RSS URL, got %+v", addOut.State.FeedURLs)
 	}
+	if types := emitter.types(); len(types) != 1 || types[0] != interest.EventTypeInterestSynced {
+		t.Fatalf("expected 1 batched %s event on source add, got %+v", interest.EventTypeInterestSynced, types)
+	}
+	if gotEvt := emitter.events[0]; gotEvt.Title != "RSS [Go Feed]: 2 new items" || !strings.Contains(gotEvt.Summary, "Article A") {
+		t.Fatalf("unexpected batched event title/summary: %+v", gotEvt)
+	}
 
 	// 2. Mute one RSS item and mark it read.
 	itemAID := interest.DeterministicItemID(addOut.Source.ID, "go-a")
@@ -150,10 +158,14 @@ func TestInterestEndpoints(t *testing.T) {
 		t.Fatalf("expected removed /api/interest/token/rotate to not serve JSON token, got %d (%s)", rotResp.Code, rotResp.Body.String())
 	}
 
-	// 5. Refresh endpoint & source delete cleanup.
+	// 5. Refresh endpoint (unchanged feed emits 0 additional events) & source delete cleanup.
+	countBeforeRefresh := len(emitter.types())
 	refResp := doStudio(http.MethodPost, "/api/interest/refresh", map[string]any{})
 	if refResp.Code != http.StatusOK {
 		t.Fatalf("expected 200 on refresh, got %d: %s", refResp.Code, refResp.Body.String())
+	}
+	if len(emitter.types()) != countBeforeRefresh {
+		t.Fatalf("expected 0 additional events on unchanged refresh, got %+v", emitter.types())
 	}
 	delResp := doStudio(http.MethodDelete, "/api/interest/sources/"+addOut.Source.ID, nil)
 	if delResp.Code != http.StatusOK {

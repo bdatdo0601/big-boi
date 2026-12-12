@@ -233,6 +233,9 @@ func BuildMergedStream(ctx context.Context, repo *store.Repository, opts BuildOp
 				if fe.ID > 0 && seenFleetEventIDs[fe.ID] {
 					continue
 				}
+				if len(cfg.EventTypes) == 0 && strings.EqualFold(strings.TrimSpace(fe.Type), EventTypeInterestSynced) {
+					continue
+				}
 				if !matchesEventFilters(cfg, fe.Type, fe.Type, fe.Source, fe.Source) {
 					continue
 				}

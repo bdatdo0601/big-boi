@@ -387,6 +387,7 @@ func runServe(args []string) error {
 	interestPoller := &interest.Poller{
 		Repo:     repo,
 		HostPace: time.Second,
+		OnSynced: server.NewInterestSyncEmitter(fleetEmitter),
 	}
 
 	referenceEnricher := ingest.NewReferenceEnricher(ingest.EnrichConfig{

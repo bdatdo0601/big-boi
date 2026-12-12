@@ -217,10 +217,14 @@ func TestPollerConditionalGetAndPreservesFlags(t *testing.T) {
 		t.Fatalf("mute item: %v", err)
 	}
 
-	// Poll again with 200 OK -> muted/read flags must survive.
+	// Poll again with 200 OK -> unchanged items are skipped, muted/read flags survive.
 	updatedSrc, _ := repo.GetFeedSource(ctx, src.ID)
-	if _, err := poller.PollSource(ctx, *updatedSrc); err != nil {
+	resRepeat, err := poller.PollSource(ctx, *updatedSrc)
+	if err != nil {
 		t.Fatalf("poll repeat: %v", err)
+	}
+	if resRepeat.Upserted != 0 || resRepeat.Added != 0 || resRepeat.Updated != 0 || resRepeat.Unchanged != 2 {
+		t.Fatalf("expected unchanged repeat poll (0 upserted, 2 unchanged), got %+v", resRepeat)
 	}
 	it1After, _ := repo.GetFeedItem(ctx, id1)
 	if !it1After.Muted || !it1After.Read {
@@ -354,6 +358,7 @@ func TestBuildMergedStreamAndRenders(t *testing.T) {
 		items: []FleetBusEventItem{
 			{ID: 101, Type: "github.pr.merged", Source: "fleet", Title: "Duplicate 101", CreatedAt: "2026-12-11T11:40:00Z"},
 			{ID: 102, Type: "agent.finished", Source: "fleet", Title: "Agent Run Done", CreatedAt: "2026-12-11T11:55:00Z"},
+			{ID: 103, Type: EventTypeInterestSynced, Source: "plugin:big-boi", Title: "RSS [HN]: Visible RSS Story", CreatedAt: "2026-12-11T11:56:00Z"},
 		},
 	}
 
@@ -413,5 +418,197 @@ func TestBuildMergedStreamAndRenders(t *testing.T) {
 	}
 	if len(pubStream.Items) != 3 {
 		t.Fatalf("expected 3 public items (RSS + pub evt + post), got %d: %+v", len(pubStream.Items), pubStream.Items)
+	}
+}
+
+func TestPollerDiffingAndBatchedSyncEvents(t *testing.T) {
+	ctx := context.Background()
+	repo := openTestRepo(t)
+
+	var (
+		mu         sync.Mutex
+		feed1Title = "Dateless Story"
+		feed2Items = `<item><guid>b1</guid><title>Beta First</title><link>https://b.test/1</link><pubDate>Fri, 11 Dec 2026 09:30:00 +0000</pubDate></item>`
+	)
+	srv1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		title := feed1Title
+		mu.Unlock()
+		_, _ = w.Write([]byte(`<?xml version="1.0"?>
+<rss version="2.0"><channel><title>Alpha</title>
+  <item><guid>a1</guid><title>` + title + `</title><link>https://a.test/1</link><description>Alpha summary</description></item>
+  <item><guid>a2</guid><title>Dated Story</title><link>https://a.test/2</link><pubDate>Fri, 11 Dec 2026 10:00:00 +0000</pubDate></item>
+</channel></rss>`))
+	}))
+	defer srv1.Close()
+
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		items := feed2Items
+		mu.Unlock()
+		_, _ = w.Write([]byte(`<?xml version="1.0"?>
+<rss version="2.0"><channel><title>Beta</title>` + items + `</channel></rss>`))
+	}))
+	defer srv2.Close()
+
+	src1, err := repo.UpsertFeedSource(ctx, model.FeedSource{
+		ID:      DeterministicSourceID(srv1.URL),
+		Name:    "Alpha Feed",
+		URL:     srv1.URL,
+		Enabled: true,
+		Tags:    []string{"go"},
+	})
+	if err != nil {
+		t.Fatalf("upsert src1: %v", err)
+	}
+
+	now := time.Date(2026, 12, 11, 11, 0, 0, 0, time.UTC)
+	var emitted []SyncedEvent
+	poller := &Poller{
+		Repo:              repo,
+		AllowPrivateHosts: true,
+		Now:               func() time.Time { return now },
+		OnSynced: func(_ context.Context, evt SyncedEvent) error {
+			emitted = append(emitted, evt)
+			return nil
+		},
+	}
+
+	// 1. Initial PollSource with 2 items emits 1 batched event.
+	res1, err := poller.PollSource(ctx, src1)
+	if err != nil {
+		t.Fatalf("poll src1 initial: %v", err)
+	}
+	if res1.Added != 2 || res1.Updated != 0 || res1.Unchanged != 0 || res1.Upserted != 2 {
+		t.Fatalf("unexpected initial poll result: %+v", res1)
+	}
+	if len(emitted) != 1 {
+		t.Fatalf("expected 1 emitted event after initial poll, got %d", len(emitted))
+	}
+	if emitted[0].Subject != "interest:source:"+src1.ID {
+		t.Fatalf("expected single-source subject %q, got %q", "interest:source:"+src1.ID, emitted[0].Subject)
+	}
+	if emitted[0].Title != "RSS [Alpha Feed]: 2 new items" {
+		t.Fatalf("unexpected single-source multi-item title: %q", emitted[0].Title)
+	}
+
+	// 2. Mute item a1, advance clock, and poll identical feed (including dateless a1) -> 0 upserts, 0 emitted events.
+	idA1 := DeterministicItemID(src1.ID, "a1")
+	itA1, _ := repo.GetFeedItem(ctx, idA1)
+	itA1.Muted = true
+	if _, err := repo.UpsertFeedItem(ctx, *itA1); err != nil {
+		t.Fatalf("mute a1: %v", err)
+	}
+
+	now = now.Add(30 * time.Minute)
+	emitted = nil
+	res2, err := poller.PollSource(ctx, src1)
+	if err != nil {
+		t.Fatalf("poll src1 unchanged: %v", err)
+	}
+	if res2.Added != 0 || res2.Updated != 0 || res2.Unchanged != 2 || res2.Upserted != 0 {
+		t.Fatalf("expected unchanged dateless poll (0 upserted, 2 unchanged), got %+v", res2)
+	}
+	if len(emitted) != 0 {
+		t.Fatalf("expected 0 emitted events on unchanged repeat poll, got %+v", emitted)
+	}
+
+	// 3. Modify a1 title only -> Updated=1, Unchanged=1, emits 1 updated event while keeping Muted=true.
+	mu.Lock()
+	feed1Title = "Dateless Story Revised"
+	mu.Unlock()
+	now = now.Add(15 * time.Minute)
+	emitted = nil
+	res3, err := poller.PollSource(ctx, src1)
+	if err != nil {
+		t.Fatalf("poll src1 updated: %v", err)
+	}
+	if res3.Added != 0 || res3.Updated != 1 || res3.Unchanged != 1 || res3.Upserted != 1 {
+		t.Fatalf("expected 1 updated and 1 unchanged, got %+v", res3)
+	}
+	if len(emitted) != 1 {
+		t.Fatalf("expected 1 emitted event on update, got %d", len(emitted))
+	}
+	if emitted[0].Title != "RSS [Alpha Feed] (updated): Dateless Story Revised" {
+		t.Fatalf("unexpected single-item update title: %q", emitted[0].Title)
+	}
+	if !strings.Contains(emitted[0].Summary, "Alpha summary") || !strings.Contains(emitted[0].Summary, "https://a.test/1") {
+		t.Fatalf("expected item summary and URL in event summary, got %q", emitted[0].Summary)
+	}
+	itA1After, _ := repo.GetFeedItem(ctx, idA1)
+	if !itA1After.Muted {
+		t.Fatal("expected muted flag preserved after item update")
+	}
+
+	// 4. Add second source and update first source simultaneously -> PollAll emits ONE combined batched event.
+	src2, err := repo.UpsertFeedSource(ctx, model.FeedSource{
+		ID:      DeterministicSourceID(srv2.URL),
+		Name:    "Beta Feed",
+		URL:     srv2.URL,
+		Enabled: true,
+	})
+	if err != nil {
+		t.Fatalf("upsert src2: %v", err)
+	}
+	mu.Lock()
+	feed1Title = "Dateless Story V3"
+	mu.Unlock()
+	now = now.Add(15 * time.Minute)
+	emitted = nil
+
+	batchRes, err := poller.PollAll(ctx)
+	if err != nil {
+		t.Fatalf("poll all: %v", err)
+	}
+	if !batchRes.Changed || batchRes.SourcesPolled != 2 {
+		t.Fatalf("unexpected batch result: %+v", batchRes)
+	}
+	if len(emitted) != 1 {
+		t.Fatalf("expected exactly 1 combined event from PollAll, got %d (%+v)", len(emitted), emitted)
+	}
+	evt := emitted[0]
+	if evt.Type != EventTypeInterestSynced || evt.Subject != "interest:rss" {
+		t.Fatalf("unexpected batched event type/subject: %+v", evt)
+	}
+	if !strings.HasPrefix(evt.DedupeKey, EventTypeInterestSynced+":") {
+		t.Fatalf("unexpected dedupeKey: %q", evt.DedupeKey)
+	}
+	if !strings.Contains(evt.Title, "1 new, 1 updated items across 2 feeds") {
+		t.Fatalf("unexpected multi-source title: %q", evt.Title)
+	}
+	if !strings.Contains(evt.Summary, "[Beta Feed] Beta First") || !strings.Contains(evt.Summary, "[Alpha Feed] Dateless Story V3 [updated]") {
+		t.Fatalf("expected bulleted multi-source summary, got %q", evt.Summary)
+	}
+	if evt.Payload["newCount"] != 1 || evt.Payload["updatedCount"] != 1 || evt.Payload["sourcesWithUpdates"] != 2 {
+		t.Fatalf("unexpected payload counts: %+v", evt.Payload)
+	}
+	if sourcesList, ok := evt.Payload["sources"].([]map[string]any); !ok || len(sourcesList) != 2 {
+		t.Fatalf("unexpected payload sources: %#v", evt.Payload["sources"])
+	}
+	if itemsList, ok := evt.Payload["items"].([]map[string]any); !ok || len(itemsList) != 2 {
+		t.Fatalf("unexpected payload items: %#v", evt.Payload["items"])
+	}
+
+	// 5. Repeat PollAll with no changes emits 0 events and Changed=false.
+	emitted = nil
+	batchUnchanged, err := poller.PollAll(ctx)
+	if err != nil {
+		t.Fatalf("poll all unchanged: %v", err)
+	}
+	if batchUnchanged.Changed || len(emitted) != 0 {
+		t.Fatalf("expected unchanged PollAll with 0 events, got changed=%v emitted=%d", batchUnchanged.Changed, len(emitted))
+	}
+
+	// 6. Single new item on a fresh source formats as "RSS [<SourceName>]: <Title>".
+	_ = repo.DeleteFeedSource(ctx, src1.ID)
+	_ = repo.DeleteFeedItemsBySource(ctx, src1.ID)
+	_ = repo.DeleteFeedItemsBySource(ctx, src2.ID)
+	emitted = nil
+	resSingle, err := poller.PollSource(ctx, src2)
+	if err != nil || resSingle.Added != 1 {
+		t.Fatalf("poll single new item: res=%+v err=%v", resSingle, err)
+	}
+	if len(emitted) != 1 || emitted[0].Title != "RSS [Beta Feed]: Beta First" || emitted[0].Subject != "interest:source:"+src2.ID {
+		t.Fatalf("unexpected single new item event: %+v", emitted)
 	}
 }

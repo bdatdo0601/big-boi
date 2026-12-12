@@ -19,13 +19,14 @@ import (
 
 // ParsedItem represents one normalized entry extracted from an external RSS/Atom/JSON feed.
 type ParsedItem struct {
-	GUID        string
-	Title       string
-	URL         string
-	Summary     string
-	Author      string
-	Tags        []string
-	PublishedAt string
+	GUID           string
+	Title          string
+	URL            string
+	Summary        string
+	Author         string
+	Tags           []string
+	PublishedAt    string
+	HasPublishedAt bool
 }
 
 // ParsedFeed holds the parsed title and entries of an external feed.
@@ -111,15 +112,16 @@ func parseJSONFeed(body []byte, baseURL string, now time.Time) (ParsedFeed, erro
 		} else if it.Author != nil {
 			author = strings.TrimSpace(it.Author.Name)
 		}
-		pubTime := ParseFeedTime(firstNonEmpty(it.DatePublished, it.DateModified), now)
+		pubTime, hasPubTime := parseFeedTime(firstNonEmpty(it.DatePublished, it.DateModified), now)
 		out.Items = append(out.Items, ParsedItem{
-			GUID:        guid,
-			Title:       title,
-			URL:         link,
-			Summary:     SanitizeSummary(rawSummary, 400),
-			Author:      author,
-			Tags:        cleanTags(it.Tags),
-			PublishedAt: pubTime.UTC().Format(time.RFC3339),
+			GUID:           guid,
+			Title:          title,
+			URL:            link,
+			Summary:        SanitizeSummary(rawSummary, 400),
+			Author:         author,
+			Tags:           cleanTags(it.Tags),
+			PublishedAt:    pubTime.UTC().Format(time.RFC3339),
+			HasPublishedAt: hasPubTime,
 		})
 	}
 	return out, nil
@@ -222,15 +224,16 @@ func parseXMLFeed(body []byte, baseURL string, now time.Time) (ParsedFeed, error
 			for _, cat := range entry.Categories {
 				tags = append(tags, firstNonEmpty(cat.Term, cat.Label, cat.Text))
 			}
-			pubTime := ParseFeedTime(firstNonEmpty(entry.Published, entry.Updated), now)
+			pubTime, hasPubTime := parseFeedTime(firstNonEmpty(entry.Published, entry.Updated), now)
 			out.Items = append(out.Items, ParsedItem{
-				GUID:        guid,
-				Title:       title,
-				URL:         link,
-				Summary:     SanitizeSummary(rawSummary, 400),
-				Author:      strings.TrimSpace(entry.Author.Name),
-				Tags:        cleanTags(tags),
-				PublishedAt: pubTime.UTC().Format(time.RFC3339),
+				GUID:           guid,
+				Title:          title,
+				URL:            link,
+				Summary:        SanitizeSummary(rawSummary, 400),
+				Author:         strings.TrimSpace(entry.Author.Name),
+				Tags:           cleanTags(tags),
+				PublishedAt:    pubTime.UTC().Format(time.RFC3339),
+				HasPublishedAt: hasPubTime,
 			})
 		}
 		return out, nil
@@ -257,15 +260,16 @@ func parseXMLFeed(body []byte, baseURL string, now time.Time) (ParsedFeed, error
 				guid = title
 			}
 			rawSummary := firstNonEmpty(it.Description, it.ContentEncoded)
-			pubTime := ParseFeedTime(firstNonEmpty(it.PubDate, it.DCDate), now)
+			pubTime, hasPubTime := parseFeedTime(firstNonEmpty(it.PubDate, it.DCDate), now)
 			out.Items = append(out.Items, ParsedItem{
-				GUID:        guid,
-				Title:       title,
-				URL:         link,
-				Summary:     SanitizeSummary(rawSummary, 400),
-				Author:      strings.TrimSpace(firstNonEmpty(it.DCCreator, it.Author)),
-				Tags:        cleanTags(it.Categories),
-				PublishedAt: pubTime.UTC().Format(time.RFC3339),
+				GUID:           guid,
+				Title:          title,
+				URL:            link,
+				Summary:        SanitizeSummary(rawSummary, 400),
+				Author:         strings.TrimSpace(firstNonEmpty(it.DCCreator, it.Author)),
+				Tags:           cleanTags(it.Categories),
+				PublishedAt:    pubTime.UTC().Format(time.RFC3339),
+				HasPublishedAt: hasPubTime,
 			})
 		}
 		return out, nil
@@ -294,9 +298,14 @@ func pickAtomLink(links []xmlAtomLink) string {
 
 // ParseFeedTime parses common RSS/Atom/JSON Feed timestamps and falls back to fallback on failure.
 func ParseFeedTime(raw string, fallback time.Time) time.Time {
+	t, _ := parseFeedTime(raw, fallback)
+	return t
+}
+
+func parseFeedTime(raw string, fallback time.Time) (time.Time, bool) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return fallback.UTC()
+		return fallback.UTC(), false
 	}
 	layouts := []string{
 		time.RFC3339Nano,
@@ -317,10 +326,10 @@ func ParseFeedTime(raw string, fallback time.Time) time.Time {
 	}
 	for _, layout := range layouts {
 		if t, err := time.Parse(layout, trimmed); err == nil {
-			return t.UTC()
+			return t.UTC(), true
 		}
 	}
-	return fallback.UTC()
+	return fallback.UTC(), false
 }
 
 // SanitizeSummary strips HTML markup, unescapes entities, collapses whitespace, and truncates cleanly.
