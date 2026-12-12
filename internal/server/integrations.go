@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/bdatdo0601/big-boi/internal/integrations"
@@ -16,22 +18,26 @@ import (
 
 // IntegrationProviderSummary groups one Big Boi integration's MCP, skill, event, and account state for Studio.
 type IntegrationProviderSummary struct {
-	ID              string                          `json:"id"`
-	Name            string                          `json:"name"`
-	Description     string                          `json:"description"`
-	Category        string                          `json:"category"` // "domain" | "platform"
-	MCPServer       string                          `json:"mcpServer,omitempty"`
-	SkillName       string                          `json:"skillName,omitempty"`
-	EventSource     string                          `json:"eventSource,omitempty"`
-	EventTransport  string                          `json:"eventTransport,omitempty"`
-	SupportsOAuth   bool                            `json:"supportsOAuth"`
-	OAuthConfigured bool                            `json:"oauthConfigured"`
-	ReadOnly        bool                            `json:"readOnly"`
-	StatusSummary   string                          `json:"statusSummary"`
-	StudioTab       string                          `json:"studioTab,omitempty"`
-	CLIStatus       *integrations.DoorDashCLIStatus   `json:"cliStatus,omitempty"`
-	GoogleExtras    *integrations.GSuiteExtrasStatus  `json:"googleExtras,omitempty"`
-	Accounts        []integrations.PublicAccount      `json:"accounts"`
+	ID              string                           `json:"id"`
+	Name            string                           `json:"name"`
+	Description     string                           `json:"description"`
+	Category        string                           `json:"category"` // "domain" | "platform"
+	MCPServer       string                           `json:"mcpServer,omitempty"`
+	SkillName       string                           `json:"skillName,omitempty"`
+	EventSource     string                           `json:"eventSource,omitempty"`
+	EventTransport  string                           `json:"eventTransport,omitempty"`
+	SupportsOAuth   bool                             `json:"supportsOAuth"`
+	OAuthConfigured bool                             `json:"oauthConfigured"`
+	ReadOnly        bool                             `json:"readOnly"`
+	HostSupported   *bool                            `json:"hostSupported,omitempty"`
+	HostReason      string                           `json:"hostReason,omitempty"`
+	StatusSummary   string                           `json:"statusSummary"`
+	StudioTab       string                           `json:"studioTab,omitempty"`
+	CLIStatus       *integrations.DoorDashCLIStatus  `json:"cliStatus,omitempty"`
+	GoogleExtras    *integrations.GSuiteExtrasStatus `json:"googleExtras,omitempty"`
+	IMessageStatus  *integrations.IMessageHostStatus `json:"imessageStatus,omitempty"`
+	SignalStatus    *integrations.SignalHostStatus   `json:"signalStatus,omitempty"`
+	Accounts        []integrations.PublicAccount     `json:"accounts"`
 }
 
 func registerIntegrationRoutes(
@@ -64,6 +70,13 @@ func registerIntegrationRoutes(
 			DoorDashBridgeSocket: cmp.Or(strings.TrimSpace(cfg.DoorDashBridgeSocket), strings.TrimSpace(os.Getenv("BIGBOI_DOORDASH_BRIDGE_SOCKET")), strings.TrimSpace(os.Getenv("DD_CLI_BRIDGE_SOCKET"))),
 			DoorDashMCPEntry:     cmp.Or(strings.TrimSpace(cfg.DoorDashMCPEntry), strings.TrimSpace(os.Getenv("BIGBOI_DOORDASH_MCP_ENTRY"))),
 			DoorDashTokenFile:    cmp.Or(strings.TrimSpace(cfg.DoorDashTokenFile), strings.TrimSpace(os.Getenv("BIGBOI_DOORDASH_TOKEN_FILE")), strings.TrimSpace(os.Getenv("DD_CLI_TOKEN_FILE"))),
+			IMessageDBPath:       cmp.Or(strings.TrimSpace(cfg.IMessageDBPath), strings.TrimSpace(os.Getenv("BIGBOI_IMESSAGE_DB_PATH"))),
+			IMessageCLIBin:       cmp.Or(strings.TrimSpace(cfg.IMessageCLIBin), strings.TrimSpace(os.Getenv("BIGBOI_IMESSAGE_CLI_BIN"))),
+			SignalCLIBin:         cmp.Or(strings.TrimSpace(cfg.SignalCLIBin), strings.TrimSpace(os.Getenv("BIGBOI_SIGNAL_CLI_BIN"))),
+			SignalConfigDir:      cmp.Or(strings.TrimSpace(cfg.SignalConfigDir), strings.TrimSpace(os.Getenv("BIGBOI_SIGNAL_CONFIG_DIR"))),
+			SignalRPCURL:         cmp.Or(strings.TrimSpace(cfg.SignalRPCURL), strings.TrimSpace(os.Getenv("BIGBOI_SIGNAL_RPC_URL"))),
+			SignalRPCSocket:      cmp.Or(strings.TrimSpace(cfg.SignalRPCSocket), strings.TrimSpace(os.Getenv("BIGBOI_SIGNAL_RPC_SOCKET"))),
+			SignalAccount:        cmp.Or(strings.TrimSpace(cfg.SignalAccount), strings.TrimSpace(os.Getenv("BIGBOI_SIGNAL_ACCOUNT"))),
 			FleetAPIURL:          cmp.Or(strings.TrimSpace(cfg.FleetAPIURL), strings.TrimSpace(os.Getenv("FLEET_API_URL"))),
 		})
 	}
@@ -79,11 +92,33 @@ func registerIntegrationRoutes(
 	if ddClient == nil {
 		ddClient = integrations.NewDoorDashClient(store, cfg.HTTPClient)
 	}
+	imClient := cfg.IMessageClient
+	if imClient == nil {
+		imClient = integrations.NewIMessageClient(store)
+	}
+	sigClient := cfg.SignalClient
+	if sigClient == nil {
+		sigDBPath := ":memory:"
+		if strings.TrimSpace(cfg.DataDir) != "" {
+			sigDBPath = filepath.Join(cfg.DataDir, "signal.db")
+		}
+		sigHistory, hErr := integrations.OpenSignalHistoryStore(sigDBPath)
+		if hErr != nil {
+			log.Printf("signal history store init warning (%s): %v", sigDBPath, hErr)
+		}
+		sigClient = integrations.NewSignalClient(store, sigHistory, cfg.DataDir, cfg.HTTPClient)
+	}
 
 	// Domain-scoped Streamable HTTP MCP endpoints.
 	mux.HandleFunc("/mcp/gsuite", requireLocalOrAuth(requireJSONPost(gsClient.MCPHandler().ServeHTTP)))
 	mux.HandleFunc("/mcp/github", requireLocalOrAuth(requireJSONPost(ghClient.MCPHandler().ServeHTTP)))
 	mux.HandleFunc("/mcp/doordash", requireLocalOrAuth(requireJSONPost(ddClient.MCPHandler().ServeHTTP)))
+	mux.HandleFunc("/mcp/imessage", requireLocalOrAuth(requireJSONPost(imClient.MCPHandler().ServeHTTP)))
+	mux.HandleFunc("/mcp/signal", requireLocalOrAuth(requireJSONPost(sigClient.MCPHandler().ServeHTTP)))
+
+	// Fleet SSE stream sources (consumed by Fleet PluginStreamIngester).
+	mux.HandleFunc("GET /internal/stream/imessage", requireLocalOrAuth(imClient.StreamHandler().ServeHTTP))
+	mux.HandleFunc("GET /internal/stream/signal", requireLocalOrAuth(sigClient.StreamHandler().ServeHTTP))
 
 	// Fleet inbox pull adapters.
 	handlePullGSuite := func(w http.ResponseWriter, r *http.Request) {
@@ -161,7 +196,7 @@ func registerIntegrationRoutes(
 	// Authenticated Studio Integrations Hub APIs.
 	mux.HandleFunc("GET /api/integrations", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"providers": buildIntegrationSummaries(r, cfg, store, gsClient, ghClient, ddClient),
+			"providers": buildIntegrationSummaries(r, cfg, store, gsClient, ghClient, ddClient, imClient, sigClient),
 		})
 	}))
 
@@ -210,6 +245,9 @@ func registerIntegrationRoutes(
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
+		if provider == integrations.ProviderSignal {
+			sigClient.Reload()
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"account": saved.Public()})
 	}))
 
@@ -252,6 +290,9 @@ func registerIntegrationRoutes(
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 			return
 		}
+		if provider == integrations.ProviderSignal {
+			sigClient.Reload()
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"account": updated.Public()})
 	}))
 
@@ -271,6 +312,9 @@ func registerIntegrationRoutes(
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "account not found"})
 			return
 		}
+		if provider == integrations.ProviderSignal {
+			sigClient.Reload()
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 	}))
 
@@ -288,6 +332,10 @@ func registerIntegrationRoutes(
 			res, err = ghClient.TestAccount(r.Context(), id)
 		case integrations.ProviderDoorDash:
 			res, err = ddClient.TestAccount(r.Context(), id)
+		case integrations.ProviderIMessage:
+			res, err = imClient.TestAccount(r.Context(), id)
+		case integrations.ProviderSignal:
+			res, err = sigClient.TestAccount(r.Context(), id)
 		default:
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unsupported integration provider"})
 			return
@@ -398,6 +446,41 @@ func registerIntegrationRoutes(
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"account": acct.Public()})
 	}))
+
+	mux.HandleFunc("POST /api/integrations/signal/link/start", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			DeviceName string `json:"deviceName"`
+			AccountID  string `json:"accountId"`
+			Label      string `json:"label"`
+		}
+		if r.Body != nil {
+			_ = json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req)
+		}
+		sess, err := sigClient.StartLink(r.Context(), req.DeviceName, req.AccountID, req.Label)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"session": sess})
+	}))
+
+	mux.HandleFunc("GET /api/integrations/signal/link/{id}", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		sess, ok := sigClient.GetLinkStatus(r.PathValue("id"))
+		if !ok {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "signal link session not found"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"session": sess})
+	}))
+
+	mux.HandleFunc("POST /api/integrations/signal/link/{id}/cancel", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		sess, ok := sigClient.CancelLink(r.PathValue("id"))
+		if !ok {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "signal link session not found"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"session": sess})
+	}))
 }
 
 func buildIntegrationSummaries(
@@ -407,12 +490,18 @@ func buildIntegrationSummaries(
 	gsClient *integrations.GSuiteClient,
 	ghClient *integrations.GitHubClient,
 	ddClient *integrations.DoorDashClient,
+	imClient *integrations.IMessageClient,
+	sigClient *integrations.SignalClient,
 ) []IntegrationProviderSummary {
 	gsAccounts := store.ListPublic(integrations.ProviderGSuite)
 	gsExtras := gsClient.ExtrasStatus(r.Context())
 	ghAccounts := store.ListPublic(integrations.ProviderGitHub)
 	ddAccounts := store.ListPublic(integrations.ProviderDoorDash)
 	ddStatus := ddClient.CLIStatus(r.Context())
+	imAccounts := store.ListPublic(integrations.ProviderIMessage)
+	imStatus := imClient.HostStatus(r.Context())
+	sigAccounts := store.ListPublic(integrations.ProviderSignal)
+	sigStatus := sigClient.HostStatus(r.Context())
 	if ddStatus.BridgeConnected && len(ddAccounts) == 0 {
 		ddAccounts = []integrations.PublicAccount{{
 			ID:         "keychain-bridge",
@@ -424,6 +513,18 @@ func buildIntegrationSummaries(
 			Connected:  true,
 			EnvManaged: true,
 		}}
+	}
+
+	imSummary := summarizeAccountCount(imAccounts, "iMessage account")
+	if !imStatus.Supported {
+		imSummary = "Unsupported on " + imStatus.OS
+	} else if len(imAccounts) == 0 && imStatus.DBReadable {
+		imSummary = "macOS Messages ready (add account to customize)"
+	}
+
+	sigSummary := summarizeAccountCount(sigAccounts, "Signal account")
+	if len(sigAccounts) == 0 && len(sigStatus.LinkedAccounts) > 0 {
+		sigSummary = itoa(len(sigStatus.LinkedAccounts)) + " linked Signal number" + pluralSuffix(len(sigStatus.LinkedAccounts)) + " detected"
 	}
 
 	out := []IntegrationProviderSummary{
@@ -468,6 +569,36 @@ func buildIntegrationSummaries(
 			CLIStatus:      &ddStatus,
 			StatusSummary:  summarizeAccountCount(ddAccounts, "DoorDash account"),
 			Accounts:       ddAccounts,
+		},
+		{
+			ID:             "imessage",
+			Name:           "iMessage",
+			Description:    "Personal macOS Messages (chat.db + AppleScript) MCP tools and real-time Fleet SSE stream.",
+			Category:       "domain",
+			MCPServer:      "big-boi-imessage",
+			SkillName:      "big-boi-imessage",
+			EventSource:    "stream:imessage",
+			EventTransport: "sse",
+			HostSupported:  &imStatus.Supported,
+			HostReason:     imStatus.Reason,
+			IMessageStatus: &imStatus,
+			StatusSummary:  imSummary,
+			Accounts:       imAccounts,
+		},
+		{
+			ID:             "signal",
+			Name:           "Signal",
+			Description:    "Personal Signal messaging via signal-cli JSON-RPC daemon, SQLite history, and Fleet SSE stream.",
+			Category:       "domain",
+			MCPServer:      "big-boi-signal",
+			SkillName:      "big-boi-signal",
+			EventSource:    "stream:signal",
+			EventTransport: "sse",
+			HostSupported:  &sigStatus.Supported,
+			HostReason:     sigStatus.Reason,
+			SignalStatus:   &sigStatus,
+			StatusSummary:  sigSummary,
+			Accounts:       sigAccounts,
 		},
 		{
 			ID:             "bluesky",
@@ -575,7 +706,7 @@ func vaultStatusSummary(cfg Config) string {
 }
 
 func validateIntegrationMetadataURLs(meta map[string]string) error {
-	for _, key := range []string{"api_base_url", "mcp_url"} {
+	for _, key := range []string{"api_base_url", "mcp_url", "rpc_url"} {
 		raw := strings.TrimSpace(meta[key])
 		if raw == "" {
 			continue

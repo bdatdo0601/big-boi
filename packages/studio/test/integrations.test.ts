@@ -6,11 +6,14 @@ import { z } from "zod";
 import {
   buildGitHubOAuthStartUrl,
   buildGSuiteOAuthStartUrl,
+  cancelSignalDeviceLink,
   deleteIntegrationAccount,
   finishDoorDashCLISignIn,
   getIntegrations,
+  getSignalDeviceLinkStatus,
   patchIntegrationAccount,
   startDoorDashCLISignIn,
+  startSignalDeviceLink,
   testIntegrationAccount,
   upsertIntegrationAccount,
 } from "../src/api/client.js";
@@ -106,7 +109,115 @@ describe("Studio integrations client", () => {
                   statusSummary: `${String(accounts.length)}/${String(accounts.length)} enabled`,
                   accounts,
                 },
+                {
+                  id: "imessage",
+                  name: "iMessage",
+                  description: "macOS Messages integration",
+                  category: "domain",
+                  mcpServer: "big-boi-imessage",
+                  skillName: "big-boi-imessage",
+                  eventSource: "stream:imessage",
+                  eventTransport: "sse",
+                  supportsOAuth: false,
+                  oauthConfigured: false,
+                  readOnly: false,
+                  hostSupported: false,
+                  hostReason: "iMessage requires macOS (current host OS: linux)",
+                  statusSummary: "Unsupported on linux",
+                  imessageStatus: {
+                    supported: false,
+                    os: "linux",
+                    dbExists: false,
+                    dbReadable: false,
+                    messagesAppFound: false,
+                    cliFound: false,
+                    reason: "iMessage requires macOS (current host OS: linux)",
+                  },
+                  accounts: [],
+                },
+                {
+                  id: "signal",
+                  name: "Signal",
+                  description: "Signal CLI integration",
+                  category: "domain",
+                  mcpServer: "big-boi-signal",
+                  skillName: "big-boi-signal",
+                  eventSource: "stream:signal",
+                  eventTransport: "sse",
+                  supportsOAuth: false,
+                  oauthConfigured: false,
+                  readOnly: false,
+                  hostSupported: true,
+                  statusSummary: "0/0 enabled",
+                  signalStatus: {
+                    supported: true,
+                    os: "linux",
+                    cliFound: true,
+                    cliPath: "/usr/local/bin/signal-cli",
+                    daemonRunning: false,
+                    daemonMode: "none",
+                    linkedAccounts: [],
+                  },
+                  accounts: [],
+                },
               ],
+            }),
+          );
+
+          return;
+        }
+
+        if (req.method === "POST" && url.pathname === "/api/integrations/signal/link/start") {
+          res.end(
+            JSON.stringify({
+              session: {
+                id: "sig-sess-1",
+                status: "pending",
+                deviceName: "big-boi",
+                accountId: "personal",
+                label: "Signal (personal)",
+                linkUri: "sgnl://linkdevice?uuid=test",
+                qrDataUrl: "data:image/png;base64,iVBORw0KGgo=",
+                updatedAt: "2026-12-12T00:00:00Z",
+              },
+            }),
+          );
+
+          return;
+        }
+
+        if (req.method === "GET" && url.pathname === "/api/integrations/signal/link/sig-sess-1") {
+          res.end(
+            JSON.stringify({
+              session: {
+                id: "sig-sess-1",
+                status: "linked",
+                deviceName: "big-boi",
+                accountId: "personal",
+                label: "Signal (personal)",
+                linkedNumber: "+14155550123",
+                updatedAt: "2026-12-12T00:00:05Z",
+              },
+            }),
+          );
+
+          return;
+        }
+
+        if (
+          req.method === "POST" &&
+          url.pathname === "/api/integrations/signal/link/sig-sess-1/cancel"
+        ) {
+          res.end(
+            JSON.stringify({
+              session: {
+                id: "sig-sess-1",
+                status: "cancelled",
+                deviceName: "big-boi",
+                accountId: "personal",
+                label: "Signal (personal)",
+                updatedAt: "2026-12-12T00:00:06Z",
+              },
             }),
           );
 
@@ -247,12 +358,17 @@ describe("Studio integrations client", () => {
   it("lists grouped providers, adds a second account, tests, toggles, and deletes", async () => {
     const initial = await getIntegrations(baseUrl);
 
-    expect(initial.length).toBe(2);
+    expect(initial.length).toBe(4);
     expect(initial[0]?.id).toBe("gsuite");
     expect(initial[0]?.googleExtras?.mapsConfigured).toBe(true);
     expect(initial[0]?.googleExtras?.flightsFound).toBe(true);
     expect(initial[1]?.mcpServer).toBe("big-boi-github");
     expect(initial[1]?.skillName).toBe("big-boi-github");
+    expect(initial[2]?.id).toBe("imessage");
+    expect(initial[2]?.hostSupported).toBe(false);
+    expect(initial[2]?.imessageStatus?.os).toBe("linux");
+    expect(initial[3]?.id).toBe("signal");
+    expect(initial[3]?.signalStatus?.cliFound).toBe(true);
 
     const added = await upsertIntegrationAccount(
       "github",
@@ -300,5 +416,19 @@ describe("Studio integrations client", () => {
 
     expect(ddDone.hasToken).toBe(true);
     expect(ddDone.connected).toBe(true);
+
+    const sigStart = await startSignalDeviceLink({ accountId: "personal" }, baseUrl);
+
+    expect(sigStart.status).toBe("pending");
+    expect(sigStart.qrDataUrl?.startsWith("data:image/png;base64,")).toBe(true);
+
+    const sigStatus = await getSignalDeviceLinkStatus(sigStart.id, baseUrl);
+
+    expect(sigStatus.status).toBe("linked");
+    expect(sigStatus.linkedNumber).toBe("+14155550123");
+
+    const sigCancelled = await cancelSignalDeviceLink(sigStart.id, baseUrl);
+
+    expect(sigCancelled.status).toBe("cancelled");
   });
 });

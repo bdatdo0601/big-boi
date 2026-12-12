@@ -416,6 +416,13 @@ func runServe(args []string) error {
 	doorDashBridgeSocket := firstNonEmptyEnv("BIGBOI_DOORDASH_BRIDGE_SOCKET", "DD_CLI_BRIDGE_SOCKET")
 	doorDashMCPEntry := os.Getenv("BIGBOI_DOORDASH_MCP_ENTRY")
 	doorDashTokenFile := firstNonEmptyEnv("BIGBOI_DOORDASH_TOKEN_FILE", "DD_CLI_TOKEN_FILE")
+	imessageDBPath := os.Getenv("BIGBOI_IMESSAGE_DB_PATH")
+	imessageCLIBin := os.Getenv("BIGBOI_IMESSAGE_CLI_BIN")
+	signalCLIBin := os.Getenv("BIGBOI_SIGNAL_CLI_BIN")
+	signalConfigDir := os.Getenv("BIGBOI_SIGNAL_CONFIG_DIR")
+	signalRPCURL := os.Getenv("BIGBOI_SIGNAL_RPC_URL")
+	signalRPCSocket := os.Getenv("BIGBOI_SIGNAL_RPC_SOCKET")
+	signalAccount := os.Getenv("BIGBOI_SIGNAL_ACCOUNT")
 
 	integrationsStore := integrations.NewStore(dataDir, sessionSecret, integrations.EnvDefaults{
 		GoogleClientID:       googleClientID,
@@ -437,10 +444,26 @@ func runServe(args []string) error {
 		DoorDashBridgeSocket: doorDashBridgeSocket,
 		DoorDashMCPEntry:     doorDashMCPEntry,
 		DoorDashTokenFile:    doorDashTokenFile,
+		IMessageDBPath:       imessageDBPath,
+		IMessageCLIBin:       imessageCLIBin,
+		SignalCLIBin:         signalCLIBin,
+		SignalConfigDir:      signalConfigDir,
+		SignalRPCURL:         signalRPCURL,
+		SignalRPCSocket:      signalRPCSocket,
+		SignalAccount:        signalAccount,
 		FleetAPIURL:          fleetAPIURL,
 	})
 	gsuiteClient := integrations.NewGSuiteClient(integrationsStore, sessionSecret, nil)
 	defer func() { _ = gsuiteClient.Close() }()
+	imessageClient := integrations.NewIMessageClient(integrationsStore)
+	defer func() { _ = imessageClient.Close() }()
+	signalHistory, sigHistErr := integrations.OpenSignalHistoryStore(filepath.Join(dataDir, "signal.db"))
+	if sigHistErr != nil {
+		log.Printf("signal history store warning: %v", sigHistErr)
+	}
+	signalClient := integrations.NewSignalClient(integrationsStore, signalHistory, dataDir, nil)
+	signalClient.Start(ctx)
+	defer func() { _ = signalClient.Close() }()
 
 	devBypass := *local || os.Getenv("BIGBOI_DEV_BYPASS_AUTH") == "true"
 	handler := server.NewHandler(server.Config{
@@ -513,9 +536,18 @@ func runServe(args []string) error {
 		DoorDashBridgeSocket: doorDashBridgeSocket,
 		DoorDashMCPEntry:     doorDashMCPEntry,
 		DoorDashTokenFile:    doorDashTokenFile,
+		IMessageDBPath:       imessageDBPath,
+		IMessageCLIBin:       imessageCLIBin,
+		SignalCLIBin:         signalCLIBin,
+		SignalConfigDir:      signalConfigDir,
+		SignalRPCURL:         signalRPCURL,
+		SignalRPCSocket:      signalRPCSocket,
+		SignalAccount:        signalAccount,
 		FleetAPIURL:          fleetAPIURL,
 		IntegrationsStore:    integrationsStore,
 		GSuiteClient:         gsuiteClient,
+		IMessageClient:       imessageClient,
+		SignalClient:         signalClient,
 	})
 
 	var wg sync.WaitGroup

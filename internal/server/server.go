@@ -159,11 +159,20 @@ type Config struct {
 	DoorDashBridgeSocket string
 	DoorDashMCPEntry     string
 	DoorDashTokenFile    string
+	IMessageDBPath       string
+	IMessageCLIBin       string
+	SignalCLIBin         string
+	SignalConfigDir      string
+	SignalRPCURL         string
+	SignalRPCSocket      string
+	SignalAccount        string
 	FleetAPIURL          string
 	IntegrationsStore    *integrations.Store
 	GSuiteClient         *integrations.GSuiteClient
 	GitHubClient         *integrations.GitHubClient
 	DoorDashClient       *integrations.DoorDashClient
+	IMessageClient       *integrations.IMessageClient
+	SignalClient         *integrations.SignalClient
 	HTTPClient           *http.Client
 	SSEBroker          *SSEBroker
 	OnPublish          func(ctx context.Context)

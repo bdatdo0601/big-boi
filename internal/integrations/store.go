@@ -1,5 +1,5 @@
 // Package integrations manages multi-account credentials, OAuth flows, MCP servers,
-// and Fleet event adapters for GSuite, GitHub, and DoorDash inside Big Boi.
+// and Fleet event adapters for GSuite, GitHub, DoorDash, iMessage, and Signal inside Big Boi.
 package integrations
 
 import (
@@ -28,6 +28,10 @@ const (
 	ProviderGitHub = "github"
 	// ProviderDoorDash manages DoorDash account tokens / MCP endpoints.
 	ProviderDoorDash = "doordash"
+	// ProviderIMessage manages local macOS Messages (chat.db + AppleScript) integration.
+	ProviderIMessage = "imessage"
+	// ProviderSignal manages Signal (signal-cli JSON-RPC + SQLite history) integration.
+	ProviderSignal = "signal"
 
 	encryptedPrefix = "enc:v1:"
 )
@@ -55,6 +59,13 @@ type EnvDefaults struct {
 	DoorDashBridgeSocket string
 	DoorDashMCPEntry     string
 	DoorDashTokenFile    string
+	IMessageDBPath       string
+	IMessageCLIBin       string
+	SignalCLIBin         string
+	SignalConfigDir      string
+	SignalRPCURL         string
+	SignalRPCSocket      string
+	SignalAccount        string
 	FleetAPIURL          string
 }
 
@@ -133,10 +144,10 @@ type Store struct {
 	nowFn    func() time.Time
 }
 
-// IsSupportedProvider reports whether provider is one of gsuite, github, or doordash.
+// IsSupportedProvider reports whether provider is one of gsuite, github, doordash, imessage, or signal.
 func IsSupportedProvider(provider string) bool {
 	switch NormalizeProvider(provider) {
-	case ProviderGSuite, ProviderGitHub, ProviderDoorDash:
+	case ProviderGSuite, ProviderGitHub, ProviderDoorDash, ProviderIMessage, ProviderSignal:
 		return true
 	default:
 		return false
@@ -209,7 +220,7 @@ func (s *Store) List(provider string) []Account {
 		for _, acct := range out {
 			seenProv[acct.Provider] = true
 		}
-		for _, candidate := range []string{ProviderGSuite, ProviderGitHub, ProviderDoorDash} {
+		for _, candidate := range []string{ProviderGSuite, ProviderGitHub, ProviderDoorDash, ProviderIMessage, ProviderSignal} {
 			if !seenProv[candidate] {
 				if fallback, ok := s.envFallbackAccountLocked(candidate); ok {
 					out = append(out, fallback)
@@ -541,6 +552,16 @@ func (a Account) Public() PublicAccount {
 	if a.Provider == ProviderDoorDash && strings.TrimSpace(a.Metadata["mcp_url"]) != "" {
 		connected = true
 	}
+	if a.Provider == ProviderIMessage {
+		connected = a.Enabled
+	}
+	if a.Provider == ProviderSignal {
+		if strings.TrimSpace(a.Username) != "" ||
+			strings.TrimSpace(a.Metadata["account"]) != "" ||
+			strings.TrimSpace(a.Metadata["rpc_url"]) != "" {
+			connected = true
+		}
+	}
 	label := strings.TrimSpace(a.Label)
 	if label == "" {
 		label = a.ID
@@ -619,6 +640,33 @@ func (s *Store) envFallbackAccountLocked(prov string) (Account, bool) {
 			Enabled:    true,
 			Default:    true,
 			APIKey:     tok,
+			Metadata:   meta,
+			EnvManaged: true,
+		}, true
+	case ProviderSignal:
+		num := strings.TrimSpace(s.defaults.SignalAccount)
+		rpcURL := strings.TrimSpace(s.defaults.SignalRPCURL)
+		if num == "" && rpcURL == "" {
+			return Account{}, false
+		}
+		meta := map[string]string{}
+		if num != "" {
+			meta["account"] = num
+		}
+		if rpcURL != "" {
+			meta["rpc_url"] = rpcURL
+		}
+		label := "Environment (Signal)"
+		if num != "" {
+			label = num + " (env)"
+		}
+		return Account{
+			ID:         "default",
+			Provider:   ProviderSignal,
+			Label:      label,
+			Username:   num,
+			Enabled:    true,
+			Default:    true,
 			Metadata:   meta,
 			EnvManaged: true,
 		}, true

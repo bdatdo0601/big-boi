@@ -1,0 +1,129 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+
+import type { IntegrationProvider } from "../src/api/schema.js";
+import { IntegrationsView } from "../src/components/IntegrationsView.js";
+
+function noopRefresh(): Promise<void> {
+  return Promise.resolve();
+}
+
+function noopNavigate(): void {}
+
+function noopToast(): void {}
+
+describe("IntegrationsView", () => {
+  it("renders iMessage capability guard on linux, macOS ready state, and Signal QR link action", () => {
+    const linuxProviders: IntegrationProvider[] = [
+      {
+        id: "imessage",
+        name: "iMessage",
+        description: "macOS Messages integration",
+        category: "domain",
+        mcpServer: "big-boi-imessage",
+        skillName: "big-boi-imessage",
+        eventSource: "stream:imessage",
+        eventTransport: "sse",
+        supportsOAuth: false,
+        oauthConfigured: false,
+        readOnly: false,
+        hostSupported: false,
+        hostReason: "iMessage requires macOS (current host OS: linux)",
+        statusSummary: "Unsupported on linux",
+        imessageStatus: {
+          supported: false,
+          os: "linux",
+          dbExists: false,
+          dbReadable: false,
+          messagesAppFound: false,
+          cliFound: false,
+          reason: "iMessage requires macOS (current host OS: linux)",
+        },
+        accounts: [],
+      },
+      {
+        id: "signal",
+        name: "Signal",
+        description: "Signal integration",
+        category: "domain",
+        mcpServer: "big-boi-signal",
+        skillName: "big-boi-signal",
+        eventSource: "stream:signal",
+        eventTransport: "sse",
+        supportsOAuth: false,
+        oauthConfigured: false,
+        readOnly: false,
+        hostSupported: true,
+        statusSummary: "0/0 enabled",
+        signalStatus: {
+          supported: true,
+          os: "linux",
+          cliFound: true,
+          cliPath: "/usr/local/bin/signal-cli",
+          daemonRunning: false,
+          daemonMode: "none",
+          linkedAccounts: [],
+        },
+        accounts: [],
+      },
+    ];
+
+    const linuxHtml = renderToStaticMarkup(
+      createElement(IntegrationsView, {
+        providers: linuxProviders,
+        fleetUrl: "https://fleet.datbdo.com",
+        onRefresh: noopRefresh,
+        onNavigateTab: noopNavigate,
+        onToast: noopToast,
+      }),
+    );
+
+    expect(linuxHtml).toContain("Unsupported (linux)");
+    expect(linuxHtml).toContain("iMessage requires macOS (current host OS: linux)");
+    expect(linuxHtml).toContain("signal-cli ready");
+    expect(linuxHtml).toContain("Link Signal Device (QR)");
+
+    const darwinProviders: IntegrationProvider[] = [
+      {
+        id: "imessage",
+        name: "iMessage",
+        description: "macOS Messages integration",
+        category: "domain",
+        mcpServer: "big-boi-imessage",
+        skillName: "big-boi-imessage",
+        eventSource: "stream:imessage",
+        eventTransport: "sse",
+        supportsOAuth: false,
+        oauthConfigured: false,
+        readOnly: false,
+        hostSupported: true,
+        statusSummary: "macOS Messages ready (add account to customize)",
+        imessageStatus: {
+          supported: true,
+          os: "darwin",
+          dbPath: "/Users/datdo/Library/Messages/chat.db",
+          dbExists: true,
+          dbReadable: true,
+          messagesAppFound: true,
+          cliFound: false,
+        },
+        accounts: [],
+      },
+    ];
+
+    const darwinHtml = renderToStaticMarkup(
+      createElement(IntegrationsView, {
+        providers: darwinProviders,
+        fleetUrl: "https://fleet.datbdo.com",
+        onRefresh: noopRefresh,
+        onNavigateTab: noopNavigate,
+        onToast: noopToast,
+      }),
+    );
+
+    expect(darwinHtml).toContain("macOS (darwin)");
+    expect(darwinHtml).toContain("chat.db readable");
+    expect(darwinHtml).toContain("Messages.app ready");
+  });
+});

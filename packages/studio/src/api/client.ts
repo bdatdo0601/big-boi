@@ -28,6 +28,7 @@ import {
   IntegrationTestResultSchema,
   InterestStateResponseSchema,
   OutboundUpdateResponseSchema,
+  SignalLinkSessionSchema,
   VaultConfigResponseSchema,
   VaultStatusSchema,
   XDiagnosticsSchema,
@@ -58,6 +59,7 @@ import {
   type ObsidianSyncResult,
   type OutboundEventSpec,
   type PosterSearchResponse,
+  type SignalLinkSession,
   type VaultConfig,
   type VaultConfigResponse,
   type VaultStatus,
@@ -1170,7 +1172,16 @@ export interface UpsertIntegrationAccountInput {
   readonly default?: boolean | undefined;
   readonly apiKey?: string | undefined;
   readonly webhookSecret?: string | undefined;
-  readonly metadata?: { readonly api_base_url?: string; readonly mcp_url?: string } | undefined;
+  readonly metadata?:
+    | {
+        readonly api_base_url?: string;
+        readonly mcp_url?: string;
+        readonly db_path?: string;
+        readonly ignore_self?: string;
+        readonly account?: string;
+        readonly rpc_url?: string;
+      }
+    | undefined;
 }
 
 export interface PatchIntegrationAccountInput {
@@ -1316,4 +1327,49 @@ export async function finishDoorDashCLISignIn(
   );
 
   return res.account;
+}
+
+export interface StartSignalLinkInput {
+  readonly deviceName?: string | undefined;
+  readonly accountId?: string | undefined;
+  readonly label?: string | undefined;
+}
+
+export async function startSignalDeviceLink(
+  input: StartSignalLinkInput,
+  baseUrl = "",
+): Promise<SignalLinkSession> {
+  const res = await fetchJson(
+    `${baseUrl}/api/integrations/signal/link/start`,
+    z.object({ session: SignalLinkSessionSchema }),
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    },
+  );
+
+  return res.session;
+}
+
+export async function getSignalDeviceLinkStatus(
+  id: string,
+  baseUrl = "",
+): Promise<SignalLinkSession> {
+  const res = await fetchJson(
+    `${baseUrl}/api/integrations/signal/link/${encodeURIComponent(id)}`,
+    z.object({ session: SignalLinkSessionSchema }),
+  );
+
+  return res.session;
+}
+
+export async function cancelSignalDeviceLink(id: string, baseUrl = ""): Promise<SignalLinkSession> {
+  const res = await fetchJson(
+    `${baseUrl}/api/integrations/signal/link/${encodeURIComponent(id)}/cancel`,
+    z.object({ session: SignalLinkSessionSchema }),
+    { method: "POST" },
+  );
+
+  return res.session;
 }
