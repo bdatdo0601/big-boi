@@ -2,7 +2,7 @@
 
 ## Overview
 
-Big Boi v2 splits responsibilities strictly between a **Private Realm** (running on the Fleet Lighthouse as a self-contained Go plugin) and a **Public Realm** (a zero-database, scale-to-zero AWS CDK stack).
+Big Boi v2 splits responsibilities strictly between a **Private Realm** (running on the Fleet Lighthouse as a self-contained Go plugin) and a **Public Realm** (a zero-database, zero-Lambda, scale-to-zero AWS CDK stack).
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐
@@ -30,19 +30,18 @@ Big Boi v2 splits responsibilities strictly between a **Private Realm** (running
                                 │ (S3 diff sync, CF inval,  │ social/feed
                                 │ AppSync Events, backup)   │ pollers
 ┌───────────────────────────────┴───────────────────────────▼─────────────┐
-│                   PUBLIC REALM (AWS CDK — Zero-DB Stack)                │
+│              PUBLIC REALM (AWS CDK — Zero-DB, Zero-Lambda Stack)        │
 │                                                                         │
 │  CloudFront (OAC + ACM TLS + JS 2.0 viewer-request router.js)           │
 │   ├── /*, /assets/*, /images/*, /data/* -> S3: big-public-site-<stage>  │
 │   │    (Landing, Resume + /resume.pdf, Blogs + Giscus + RSS/JSON feeds, │
-│   │     Docs & Changelogs, Thoughts, Hall of Media, Interest, /events)  │
-│   ├── /media/*          -> S3: big-media-<stage> (OAC restricted        │
-│   │                        strictly to /public/* prefix)                │
-│   └── /api/interest/*   -> ARM64 Lambda Function URL                    │
-│                            ├── /api/ingest/health                       │
-│                            └── /api/interest/{rss.xml,feed.json}        │
-│                                (SSM token auth -> S3                    │
-│                                 big-private-backup/private-feeds/*)     │
+│   │     Docs & Changelogs, Thoughts, Hall of Media, Public Interest     │
+│   │     [/interest/, /interest/rss.xml, /interest/feed.json], /events)  │
+│   └── /media/*          -> S3: big-media-<stage> (OAC restricted        │
+│                            strictly to /public/* prefix)                │
+│                                                                         │
+│  S3 Private Backup (big-private-backup-<stage>):                        │
+│   └── Litestream SQLite backups (BLOCK_ALL public access, IAM write)    │
 │                                                                         │
 │  AppSync Events (big-boi-events-<stage>):                               │
 │   └── /public/events & /public/references (IAM publish, API_KEY/IAM sub)│
@@ -66,10 +65,10 @@ Big Boi v2 splits responsibilities strictly between a **Private Realm** (running
 - **Incremental Go SSG (`internal/render`, `web-islands/`, `internal/publish`)**: Compiles `templ` templates, `goldmark` + Chroma markdown, Tailwind CSS (`site.css`), and `esbuild`-bundled TypeScript + **Swup v4** client navigation islands (`app.js`), then diffs MD5/ETags via `.bigboi-site-manifest.json` to upload only changed files to S3 while preserving legacy `images/*` and `assets/legacy/*`.
 - **Giscus**: Public articles enable Giscus comments (`giscusEnabled: true`) backed by GitHub Discussions with zero backend compute.
 
-### 3. Real-Time Public Event Stream, References & Private Interest Feeds
+### 3. Real-Time Public Event Stream, References & Interest Stream
 
 - **AppSync Events**: Lighthouse pushes sanitized `PublicEvent` and `PublicReference` messages to the `/public` namespace (`IAM` SigV4 publish auth). Static clients load `/data/events/*.json` and `/data/references.json` from CloudFront and subscribe via AppSync Events WebSocket for live updates.
-- **References & Private Interest Streams (`internal/interest`, `packages/infra/src/lambdas/ingest.ts`)**: Public references render at `reference.datbdo.com` (and `/share-target` jumps into Studio when on Nebula). Private Interest RSS/JSON feeds are synced to `big-private-backup-<stage>/private-feeds/interest/*` and served through CloudFront `/api/interest/*` using revocable Bearer/Basic/query tokens stored in SSM Parameter Store (`/big-boi/<stage>/interest-feed-tokens`) with constant-time SHA-256 verification.
+- **References & Interest Stream (`internal/ingest`, `internal/interest`)**: Public references render at `reference.datbdo.com` (and `/share-target` jumps into Studio when on Nebula). Interest RSS/Atom feeds (`internal/interest`) are polled by Lighthouse for Studio curation; when Interest visibility is set to `public`, `internal/render` statically emits `/interest/`, `/interest/rss.xml`, and `/interest/feed.json` onto `big-public-site-<stage>` behind CloudFront with zero backend compute.
 
 ### 4. Fleet Plugin Perimeter, VPN Detection & Assistant Integration
 
