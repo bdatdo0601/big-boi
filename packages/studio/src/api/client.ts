@@ -20,6 +20,7 @@ import {
   EventStreamCatalogSchema,
   ExprValidationResultSchema,
   FleetBusEventsResponseSchema,
+  FleetHooksResponseSchema,
   FleetStreamPreviewSchema,
   FleetStreamReplaySchema,
   FleetStreamResponseSchema,
@@ -50,6 +51,7 @@ import {
   type EventStreamCatalog,
   type ExprValidationResult,
   type FleetBusEventsResponse,
+  type FleetHooksResponse,
   type FleetStreamConfig,
   type FleetStreamPreview,
   type FleetStreamReplay,
@@ -1206,6 +1208,10 @@ export async function getIntegrations(baseUrl = ""): Promise<IntegrationProvider
   const res = await fetchJson(`${baseUrl}/api/integrations`, IntegrationsResponseSchema);
 
   return res.providers;
+}
+
+export async function getFleetHooks(baseUrl = ""): Promise<FleetHooksResponse> {
+  return fetchJson(`${baseUrl}/api/fleet-hooks`, FleetHooksResponseSchema);
 }
 
 export async function upsertIntegrationAccount(

@@ -111,10 +111,11 @@ func TestIMessageLinuxUnsupportedGuard(t *testing.T) {
 		t.Fatalf("expected SendMessage error on linux, got %v", err)
 	}
 
-	mcpSrv := httptest.NewServer(client.MCPHandler())
+	msgClient := NewMessagesClient(st, client, nil, nil)
+	mcpSrv := httptest.NewServer(msgClient.MCPHandler())
 	defer mcpSrv.Close()
 
-	resp, err := mcpSrv.Client().Post(mcpSrv.URL, "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"imessage_list_chats","arguments":{}}}`))
+	resp, err := mcpSrv.Client().Post(mcpSrv.URL, "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"messages_list_chats","arguments":{"provider":"imessage"}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +287,8 @@ func TestIMessageMCPToolsRoundTrip(t *testing.T) {
 	client.GOOS = "darwin"
 	defer func() { _ = client.Close() }()
 
-	srv := httptest.NewServer(client.MCPHandler())
+	msgClient := NewMessagesClient(st, client, nil, nil)
+	srv := httptest.NewServer(msgClient.MCPHandler())
 	defer srv.Close()
 
 	body, _ := json.Marshal(map[string]any{
@@ -294,7 +296,7 @@ func TestIMessageMCPToolsRoundTrip(t *testing.T) {
 		"id":      1,
 		"method":  "tools/call",
 		"params": map[string]any{
-			"name": "imessage_read_messages",
+			"name": "messages_read_messages",
 			"arguments": map[string]any{
 				"channel": "iMessage;-;+14155550101",
 				"limit":   10,

@@ -6,7 +6,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -27,9 +26,8 @@ import (
 )
 
 const (
-	imessageServerName    = "big-boi-imessage"
-	imessageReadToolName  = "mcp__big-boi-imessage__imessage_read_messages"
-	imessageSendToolName  = "mcp__big-boi-imessage__imessage_send_message"
+	imessageReadToolName  = messagesReadToolName
+	imessageSendToolName  = messagesSendToolName
 	appleCoreDataEpochSec = int64(978307200) // 2001-01-01T00:00:00Z
 )
 
@@ -1013,153 +1011,6 @@ func (c *IMessageClient) runWatcherLoop(ctx context.Context) {
 			c.notifySubscribers()
 		}
 	}
-}
-
-// MCPHandler serves the Streamable HTTP MCP endpoint for big-boi-imessage (/mcp/imessage).
-func (c *IMessageClient) MCPHandler() http.Handler {
-	tools := []mcpToolDefinition{
-		{
-			Name:        "imessage_health",
-			Description: "Check macOS iMessage capability, chat.db readability, Messages.app presence, and Full Disk Access status.",
-			Annotations: &mcpToolAnnotations{ReadOnlyHint: true},
-			InputSchema: map[string]any{
-				"type":       "object",
-				"properties": map[string]any{},
-			},
-		},
-		{
-			Name:        "imessage_list_accounts",
-			Description: "List configured Big Boi iMessage accounts and host capability summary.",
-			Annotations: &mcpToolAnnotations{ReadOnlyHint: true},
-			InputSchema: map[string]any{
-				"type":       "object",
-				"properties": map[string]any{},
-			},
-		},
-		{
-			Name:        "imessage_list_chats",
-			Description: "List recent iMessage / SMS chats from macOS Messages chat.db.",
-			Annotations: &mcpToolAnnotations{ReadOnlyHint: true},
-			InputSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"account": map[string]any{"type": "string", "description": "Optional Big Boi account ID."},
-					"limit":   map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
-				},
-			},
-		},
-		{
-			Name:        "imessage_read_messages",
-			Description: "Read recent messages from an iMessage chat (supports Fleet conversation reconciliation).",
-			Annotations: &mcpToolAnnotations{ReadOnlyHint: true},
-			InputSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"account": map[string]any{"type": "string"},
-					"channel": map[string]any{"type": "string", "description": "Chat GUID or identifier (alias for chat_id)."},
-					"chat_id": map[string]any{"type": "string", "description": "Chat GUID or identifier."},
-					"limit":   map[string]any{"type": "integer", "minimum": 1, "maximum": 200},
-				},
-			},
-		},
-		{
-			Name:        "imessage_search_messages",
-			Description: "Search recent iMessage messages by keyword, optionally scoped to one chat.",
-			Annotations: &mcpToolAnnotations{ReadOnlyHint: true},
-			InputSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"account": map[string]any{"type": "string"},
-					"query":   map[string]any{"type": "string"},
-					"chat_id": map[string]any{"type": "string"},
-					"limit":   map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
-				},
-				"required": []string{"query"},
-			},
-		},
-		{
-			Name:        "imessage_send_message",
-			Description: "Send an iMessage to a phone number, email handle, or chat GUID via macOS Messages.app.",
-			InputSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"account":   map[string]any{"type": "string"},
-					"recipient": map[string]any{"type": "string", "description": "Phone number, email address, or chat GUID."},
-					"chat_id":   map[string]any{"type": "string", "description": "Alias for recipient when replying to a chat GUID."},
-					"text":      map[string]any{"type": "string"},
-				},
-				"required": []string{"text"},
-			},
-		},
-	}
-
-	return newMCPHTTPHandler(imessageServerName, tools, func(ctx context.Context, name string, rawArgs json.RawMessage) (string, bool) {
-		switch name {
-		case "imessage_health":
-			return marshalMCPText(c.HostStatus(ctx))
-		case "imessage_list_accounts":
-			return marshalMCPText(map[string]any{
-				"hostStatus": c.HostStatus(ctx),
-				"accounts":   c.Store.ListPublic(ProviderIMessage),
-			})
-		case "imessage_list_chats":
-			var args struct {
-				Account string `json:"account"`
-				Limit   int    `json:"limit"`
-			}
-			_ = json.Unmarshal(rawArgs, &args)
-			chats, err := c.ListChats(ctx, args.Account, args.Limit)
-			if err != nil {
-				return err.Error(), true
-			}
-			return marshalMCPText(map[string]any{"chats": chats})
-		case "imessage_read_messages":
-			var args struct {
-				Account string `json:"account"`
-				Channel string `json:"channel"`
-				ChatID  string `json:"chat_id"`
-				Limit   int    `json:"limit"`
-			}
-			_ = json.Unmarshal(rawArgs, &args)
-			snap, err := c.ReadMessages(ctx, args.Account, cmp.Or(args.ChatID, args.Channel), args.Limit)
-			if err != nil {
-				return err.Error(), true
-			}
-			return marshalMCPText(snap)
-		case "imessage_search_messages":
-			var args struct {
-				Account string `json:"account"`
-				Query   string `json:"query"`
-				ChatID  string `json:"chat_id"`
-				Limit   int    `json:"limit"`
-			}
-			if err := json.Unmarshal(rawArgs, &args); err != nil {
-				return "invalid arguments", true
-			}
-			msgs, err := c.SearchMessages(ctx, args.Account, args.Query, args.ChatID, args.Limit)
-			if err != nil {
-				return err.Error(), true
-			}
-			return marshalMCPText(map[string]any{"messages": msgs})
-		case "imessage_send_message":
-			var args struct {
-				Account   string `json:"account"`
-				Recipient string `json:"recipient"`
-				ChatID    string `json:"chat_id"`
-				Text      string `json:"text"`
-			}
-			if err := json.Unmarshal(rawArgs, &args); err != nil {
-				return "invalid arguments", true
-			}
-			res, err := c.SendMessage(ctx, args.Account, cmp.Or(args.Recipient, args.ChatID), args.Text)
-			if err != nil {
-				return err.Error(), true
-			}
-			return marshalMCPText(res)
-		default:
-			return "unknown tool: " + name, true
-		}
-	})
 }
 
 func resolveIMessageText(rawText string, attributedBody []byte) string {

@@ -411,6 +411,54 @@ func (c *Client) ProxyJSON(ctx context.Context, method, reqPath string, body []b
 	return resp.StatusCode, respBytes, nil
 }
 
+// MCPStatus mirrors Fleet's GET /v1/assistant/mcp status entry.
+type MCPStatus struct {
+	Name            string   `json:"name"`
+	Transport       string   `json:"transport,omitempty"`
+	LoadMode        string   `json:"load_mode,omitempty"`
+	Enabled         bool     `json:"enabled"`
+	Connected       bool     `json:"connected,omitempty"`
+	Dormant         bool     `json:"dormant,omitempty"`
+	Status          string   `json:"status,omitempty"`
+	ToolCount       int      `json:"tool_count"`
+	Tools           []string `json:"tools,omitempty"`
+	Error           string   `json:"error,omitempty"`
+	OAuthEnabled    bool     `json:"oauth_enabled,omitempty"`
+	OAuthAuthorized bool     `json:"oauth_authorized,omitempty"`
+}
+
+// SkillSummary mirrors Fleet's GET /v1/assistant/skills skill entry.
+type SkillSummary struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description,omitempty"`
+	Source      string   `json:"source,omitempty"`
+	PluginName  string   `json:"plugin_name,omitempty"`
+	MCPServers  []string `json:"mcp_servers,omitempty"`
+	Exposure    string   `json:"exposure,omitempty"`
+}
+
+// ListMCPStatuses fetches live MCP server statuses from Fleet (/v1/assistant/mcp).
+func (c *Client) ListMCPStatuses(ctx context.Context) ([]MCPStatus, error) {
+	var out struct {
+		Statuses []MCPStatus `json:"statuses"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, "/v1/assistant/mcp", nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Statuses, nil
+}
+
+// ListSkills fetches registered skills from Fleet (/v1/assistant/skills).
+func (c *Client) ListSkills(ctx context.Context) ([]SkillSummary, error) {
+	var out struct {
+		Skills []SkillSummary `json:"skills"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, "/v1/assistant/skills", nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Skills, nil
+}
+
 // AssistantStatus fetches Fleet's GET /v1/assistant/status diagnostic snapshot.
 func (c *Client) AssistantStatus(ctx context.Context) (map[string]any, error) {
 	var out map[string]any

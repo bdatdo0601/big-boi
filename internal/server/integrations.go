@@ -48,7 +48,7 @@ func registerIntegrationRoutes(
 	requireLocalOrAuth func(http.HandlerFunc) http.HandlerFunc,
 	requireJSONPost func(http.HandlerFunc) http.HandlerFunc,
 	requireAuth func(http.HandlerFunc) http.HandlerFunc,
-) {
+) map[string]http.Handler {
 	store := cfg.IntegrationsStore
 	if store == nil {
 		store = integrations.NewStore(cfg.DataDir, cfg.Auth.SessionSecret, integrations.EnvDefaults{
@@ -121,13 +121,21 @@ func registerIntegrationRoutes(
 		gmClient = integrations.NewGMessagesClient(store, gmHistory, cfg.DataDir)
 	}
 
+	msgClient := cfg.MessagesClient
+	if msgClient == nil {
+		msgClient = integrations.NewMessagesClient(store, imClient, sigClient, gmClient)
+	}
+
+	gsMCP := gsClient.MCPHandler()
+	ghMCP := ghClient.MCPHandler()
+	ddMCP := ddClient.MCPHandler()
+	msgMCP := msgClient.MCPHandler()
+
 	// Domain-scoped Streamable HTTP MCP endpoints.
-	mux.HandleFunc("/mcp/gsuite", requireLocalOrAuth(requireJSONPost(gsClient.MCPHandler().ServeHTTP)))
-	mux.HandleFunc("/mcp/github", requireLocalOrAuth(requireJSONPost(ghClient.MCPHandler().ServeHTTP)))
-	mux.HandleFunc("/mcp/doordash", requireLocalOrAuth(requireJSONPost(ddClient.MCPHandler().ServeHTTP)))
-	mux.HandleFunc("/mcp/imessage", requireLocalOrAuth(requireJSONPost(imClient.MCPHandler().ServeHTTP)))
-	mux.HandleFunc("/mcp/signal", requireLocalOrAuth(requireJSONPost(sigClient.MCPHandler().ServeHTTP)))
-	mux.HandleFunc("/mcp/gmessages", requireLocalOrAuth(requireJSONPost(gmClient.MCPHandler().ServeHTTP)))
+	mux.HandleFunc("/mcp/gsuite", requireLocalOrAuth(requireJSONPost(gsMCP.ServeHTTP)))
+	mux.HandleFunc("/mcp/github", requireLocalOrAuth(requireJSONPost(ghMCP.ServeHTTP)))
+	mux.HandleFunc("/mcp/doordash", requireLocalOrAuth(requireJSONPost(ddMCP.ServeHTTP)))
+	mux.HandleFunc("/mcp/messages", requireLocalOrAuth(requireJSONPost(msgMCP.ServeHTTP)))
 
 	// Fleet SSE stream sources (consumed by Fleet PluginStreamIngester).
 	mux.HandleFunc("GET /internal/stream/imessage", requireLocalOrAuth(imClient.StreamHandler().ServeHTTP))
@@ -585,6 +593,13 @@ func registerIntegrationRoutes(
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"session": sess})
 	}))
+
+	return map[string]http.Handler{
+		"big-boi-gsuite":   gsMCP,
+		"big-boi-github":   ghMCP,
+		"big-boi-doordash": ddMCP,
+		"big-boi-messages": msgMCP,
+	}
 }
 
 func buildIntegrationSummaries(
@@ -687,8 +702,8 @@ func buildIntegrationSummaries(
 			Name:           "iMessage",
 			Description:    "Personal macOS Messages (chat.db + AppleScript) MCP tools and real-time Fleet SSE stream.",
 			Category:       "domain",
-			MCPServer:      "big-boi-imessage",
-			SkillName:      "big-boi-imessage",
+			MCPServer:      "big-boi-messages",
+			SkillName:      "big-boi-messages",
 			EventSource:    "stream:imessage",
 			EventTransport: "sse",
 			HostSupported:  &imStatus.Supported,
@@ -702,8 +717,8 @@ func buildIntegrationSummaries(
 			Name:           "Signal",
 			Description:    "Personal Signal messaging via signal-cli JSON-RPC daemon, SQLite history, and Fleet SSE stream.",
 			Category:       "domain",
-			MCPServer:      "big-boi-signal",
-			SkillName:      "big-boi-signal",
+			MCPServer:      "big-boi-messages",
+			SkillName:      "big-boi-messages",
 			EventSource:    "stream:signal",
 			EventTransport: "sse",
 			HostSupported:  &sigStatus.Supported,
@@ -717,8 +732,8 @@ func buildIntegrationSummaries(
 			Name:            "Google Messages",
 			Description:     "Personal Android RCS, SMS, and MMS messaging via pure-Go libgm Google Account + emoji pairing, SQLite history, and Fleet SSE stream.",
 			Category:        "domain",
-			MCPServer:       "big-boi-gmessages",
-			SkillName:       "big-boi-gmessages",
+			MCPServer:       "big-boi-messages",
+			SkillName:       "big-boi-messages",
 			EventSource:     "stream:gmessages",
 			EventTransport:  "sse",
 			HostSupported:   &gmStatus.Supported,

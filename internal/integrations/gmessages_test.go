@@ -373,8 +373,9 @@ func TestGMessagesGooglePairIngestMCPAndSSE(t *testing.T) {
 		t.Fatalf("expected rotated tachyon token persisted in encrypted store")
 	}
 
-	// 3. Test MCP read/search/send/reaction tools.
-	mcpSrv := httptest.NewServer(client.MCPHandler())
+	// 3. Test MCP read/search/send/reaction tools via unified MessagesClient.
+	msgClient := NewMessagesClient(st, nil, nil, client)
+	mcpSrv := httptest.NewServer(msgClient.MCPHandler())
 	defer mcpSrv.Close()
 
 	callMCP := func(body string) string {
@@ -389,22 +390,22 @@ func TestGMessagesGooglePairIngestMCPAndSSE(t *testing.T) {
 	}
 
 	listOut := callMCP(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
-	for _, tool := range []string{"gmessages_health", "gmessages_list_chats", "gmessages_read_messages", "gmessages_search_messages", "gmessages_send_message", "gmessages_send_reaction"} {
+	for _, tool := range []string{"messages_health", "messages_list_accounts", "messages_list_chats", "messages_read_messages", "messages_search_messages", "messages_send_message", "messages_send_reaction"} {
 		if !strings.Contains(listOut, tool) {
 			t.Fatalf("missing tool %s in tools/list: %s", tool, listOut)
 		}
 	}
-	readOut := callMCP(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"gmessages_read_messages","arguments":{"account":"pixel","chat_id":"conv-42","limit":10}}}`)
+	readOut := callMCP(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"messages_read_messages","arguments":{"provider":"gmessages","account":"pixel","chat_id":"conv-42","limit":10}}}`)
 	if !strings.Contains(readOut, "Ping on RCS") || !strings.Contains(readOut, "Older history") {
-		t.Fatalf("unexpected gmessages_read_messages output: %s", readOut)
+		t.Fatalf("unexpected messages_read_messages output: %s", readOut)
 	}
-	sendOut := callMCP(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"gmessages_send_message","arguments":{"account":"pixel","chat_id":"conv-42","text":"Copy that"}}}`)
+	sendOut := callMCP(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"messages_send_message","arguments":{"provider":"gmessages","account":"pixel","chat_id":"conv-42","text":"Copy that"}}}`)
 	if !strings.Contains(sendOut, `"isError":false`) || !strings.Contains(sendOut, `SUCCESS`) {
-		t.Fatalf("unexpected gmessages_send_message output: %s", sendOut)
+		t.Fatalf("unexpected messages_send_message output: %s", sendOut)
 	}
-	reactOut := callMCP(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"gmessages_send_reaction","arguments":{"account":"pixel","message_id":"msg-live","emoji":"👍"}}}`)
+	reactOut := callMCP(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"messages_send_reaction","arguments":{"provider":"gmessages","account":"pixel","message_id":"msg-live","emoji":"👍"}}}`)
 	if !strings.Contains(reactOut, `"isError":false`) || !strings.Contains(reactOut, `msg-live`) {
-		t.Fatalf("unexpected gmessages_send_reaction output: %s", reactOut)
+		t.Fatalf("unexpected messages_send_reaction output: %s", reactOut)
 	}
 
 	// 4. TestAccount verification.

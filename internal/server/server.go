@@ -159,6 +159,7 @@ type Config struct {
 	IMessageClient       *integrations.IMessageClient
 	SignalClient         *integrations.SignalClient
 	GMessagesClient      *integrations.GMessagesClient
+	MessagesClient       *integrations.MessagesClient
 	HTTPClient           *http.Client
 	SSEBroker            *SSEBroker
 	OnPublish            func(ctx context.Context)
@@ -468,7 +469,9 @@ func NewHandler(cfg Config) http.Handler {
 	registerReferenceRoutes(mux, deps)
 	registerEventRoutes(mux, deps)
 	registerEventStreamRoutes(mux, deps)
-	registerIntegrationRoutes(mux, cfg, fleetEmitter, deps.requireLocalOrAuth, deps.requireJSONPost, deps.requireAuth)
+	integrationMCPHandlers := registerIntegrationRoutes(mux, cfg, fleetEmitter, deps.requireLocalOrAuth, deps.requireJSONPost, deps.requireAuth)
+	integrationMCPHandlers["big-boi"] = mcpHandler
+	registerFleetHooksRoutes(mux, cfg, integrationMCPHandlers, deps.requireAuth)
 	registerInterestRoutes(mux, cfg, broker, deps.schedulePublish, deps.requireAuth)
 	registerAssistantRoutes(mux, deps)
 	registerPublishRoutes(mux, deps)
