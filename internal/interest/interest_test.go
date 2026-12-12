@@ -612,3 +612,189 @@ func TestPollerDiffingAndBatchedSyncEvents(t *testing.T) {
 		t.Fatalf("unexpected single new item event: %+v", emitted)
 	}
 }
+
+type countingStore struct {
+	store.Store
+	mu      sync.Mutex
+	upserts map[string]int
+}
+
+func newCountingStore(inner store.Store) *countingStore {
+	return &countingStore{
+		Store:   inner,
+		upserts: make(map[string]int),
+	}
+}
+
+func (c *countingStore) Upsert(ctx context.Context, collection, id string, doc any) (store.Record, error) {
+	c.mu.Lock()
+	c.upserts[collection]++
+	c.mu.Unlock()
+	return c.Store.Upsert(ctx, collection, id, doc)
+}
+
+func (c *countingStore) upsertCount(collection string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.upserts[collection]
+}
+
+func (c *countingStore) resetCounts() {
+	c.mu.Lock()
+	clear(c.upserts)
+	c.mu.Unlock()
+}
+
+func TestPollerSkipsUnchangedFeedSourceUpserts(t *testing.T) {
+	ctx := context.Background()
+	ls, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatalf("open local store: %v", err)
+	}
+	defer func() { _ = ls.Close() }()
+	cs := newCountingStore(ls)
+	repo := store.NewRepository(cs)
+
+	var (
+		mu   sync.Mutex
+		mode = "ok"
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		cur := mode
+		mu.Unlock()
+		switch cur {
+		case "304":
+			w.WriteHeader(http.StatusNotModified)
+			return
+		case "500":
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("ETag", `"v1"`)
+		w.Header().Set("Last-Modified", "Fri, 11 Dec 2026 10:00:00 GMT")
+		_, _ = w.Write([]byte(`<?xml version="1.0"?>
+<rss version="2.0"><channel><title>Steady Feed</title>
+  <item><guid>s1</guid><title>Steady Item</title><link>https://steady.test/1</link><pubDate>Fri, 11 Dec 2026 10:00:00 +0000</pubDate></item>
+</channel></rss>`))
+	}))
+	defer srv.Close()
+
+	src, err := repo.UpsertFeedSource(ctx, model.FeedSource{
+		ID:      DeterministicSourceID(srv.URL),
+		Name:    "Steady Feed",
+		URL:     srv.URL,
+		Enabled: true,
+	})
+	if err != nil {
+		t.Fatalf("upsert source: %v", err)
+	}
+
+	now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	poller := &Poller{
+		Repo:              repo,
+		AllowPrivateHosts: true,
+		Now:               func() time.Time { return now },
+	}
+
+	// 1. Initial 200 OK writes feed_sources once and feed_items once.
+	cs.resetCounts()
+	if _, err := poller.PollSource(ctx, src); err != nil {
+		t.Fatalf("initial poll: %v", err)
+	}
+	if cs.upsertCount(store.CollectionFeedSources) != 1 || cs.upsertCount(store.CollectionFeedItems) != 1 {
+		t.Fatalf("expected 1 feed_sources and 1 feed_items upsert on initial 200, got sources=%d items=%d",
+			cs.upsertCount(store.CollectionFeedSources), cs.upsertCount(store.CollectionFeedItems))
+	}
+	if gotTS := poller.LastFetchedAt(src.ID); gotTS != "2026-12-12T10:00:00Z" {
+		t.Fatalf("LastFetchedAt() = %q, want 2026-12-12T10:00:00Z", gotTS)
+	}
+
+	// 2. Subsequent 304 Not Modified writes 0 feed_sources and 0 feed_items while updating in-memory timestamp.
+	mu.Lock()
+	mode = "304"
+	mu.Unlock()
+	now = now.Add(15 * time.Minute)
+	cs.resetCounts()
+	storedSrc, _ := repo.GetFeedSource(ctx, src.ID)
+	res304, err := poller.PollSource(ctx, *storedSrc)
+	if err != nil || !res304.NotModified {
+		t.Fatalf("expected 304 not modified, got res=%+v err=%v", res304, err)
+	}
+	if cs.upsertCount(store.CollectionFeedSources) != 0 || cs.upsertCount(store.CollectionFeedItems) != 0 {
+		t.Fatalf("expected 0 store upserts on 304, got sources=%d items=%d",
+			cs.upsertCount(store.CollectionFeedSources), cs.upsertCount(store.CollectionFeedItems))
+	}
+	if gotTS := poller.LastFetchedAt(src.ID); gotTS != "2026-12-12T10:15:00Z" {
+		t.Fatalf("LastFetchedAt() after 304 = %q, want 2026-12-12T10:15:00Z", gotTS)
+	}
+	overlaid := poller.OverlayLastFetched([]model.FeedSource{*storedSrc})
+	if overlaid[0].LastFetchedAt != "2026-12-12T10:15:00Z" || storedSrc.LastFetchedAt != "2026-12-12T10:00:00Z" {
+		t.Fatalf("expected OverlayLastFetched to apply in-memory timestamp without mutating stored copy, got overlaid=%q stored=%q",
+			overlaid[0].LastFetchedAt, storedSrc.LastFetchedAt)
+	}
+
+	// 3. Subsequent 200 OK with unchanged headers/content writes 0 feed_sources and 0 feed_items.
+	mu.Lock()
+	mode = "ok"
+	mu.Unlock()
+	now = now.Add(15 * time.Minute)
+	cs.resetCounts()
+	if _, err := poller.PollSource(ctx, *storedSrc); err != nil {
+		t.Fatalf("repeat 200 poll: %v", err)
+	}
+	if cs.upsertCount(store.CollectionFeedSources) != 0 || cs.upsertCount(store.CollectionFeedItems) != 0 {
+		t.Fatalf("expected 0 store upserts on unchanged 200, got sources=%d items=%d",
+			cs.upsertCount(store.CollectionFeedSources), cs.upsertCount(store.CollectionFeedItems))
+	}
+	if gotTS := poller.LastFetchedAt(src.ID); gotTS != "2026-12-12T10:30:00Z" {
+		t.Fatalf("LastFetchedAt() after unchanged 200 = %q, want 2026-12-12T10:30:00Z", gotTS)
+	}
+
+	// 4. First HTTP 500 error writes feed_sources once; repeated identical HTTP 500 writes 0 feed_sources.
+	mu.Lock()
+	mode = "500"
+	mu.Unlock()
+	now = now.Add(15 * time.Minute)
+	cs.resetCounts()
+	if _, err := poller.PollSource(ctx, *storedSrc); err == nil {
+		t.Fatal("expected error on first 500")
+	}
+	if cs.upsertCount(store.CollectionFeedSources) != 1 {
+		t.Fatalf("expected 1 feed_sources upsert on new error, got %d", cs.upsertCount(store.CollectionFeedSources))
+	}
+	errSrc, _ := repo.GetFeedSource(ctx, src.ID)
+	if !strings.Contains(errSrc.LastError, "500") {
+		t.Fatalf("expected persisted LastError with 500, got %q", errSrc.LastError)
+	}
+
+	now = now.Add(15 * time.Minute)
+	cs.resetCounts()
+	if _, err := poller.PollSource(ctx, *errSrc); err == nil {
+		t.Fatal("expected error on repeated 500")
+	}
+	if cs.upsertCount(store.CollectionFeedSources) != 0 {
+		t.Fatalf("expected 0 feed_sources upserts on repeated identical error, got %d", cs.upsertCount(store.CollectionFeedSources))
+	}
+	if gotTS := poller.LastFetchedAt(src.ID); gotTS != "2026-12-12T11:00:00Z" {
+		t.Fatalf("LastFetchedAt() after repeated 500 = %q, want 2026-12-12T11:00:00Z", gotTS)
+	}
+
+	// 5. Recovery 304 clears LastError with 1 feed_sources upsert.
+	mu.Lock()
+	mode = "304"
+	mu.Unlock()
+	now = now.Add(15 * time.Minute)
+	cs.resetCounts()
+	resRecover, err := poller.PollSource(ctx, *errSrc)
+	if err != nil || !resRecover.NotModified {
+		t.Fatalf("expected 304 recovery, got res=%+v err=%v", resRecover, err)
+	}
+	if cs.upsertCount(store.CollectionFeedSources) != 1 {
+		t.Fatalf("expected 1 feed_sources upsert to clear LastError, got %d", cs.upsertCount(store.CollectionFeedSources))
+	}
+	clearedSrc, _ := repo.GetFeedSource(ctx, src.ID)
+	if clearedSrc.LastError != "" || clearedSrc.LastFetchedAt != "2026-12-12T11:15:00Z" {
+		t.Fatalf("expected cleared LastError and updated LastFetchedAt, got %+v", clearedSrc)
+	}
+}

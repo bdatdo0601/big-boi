@@ -158,14 +158,26 @@ func TestInterestEndpoints(t *testing.T) {
 		t.Fatalf("expected removed /api/interest/token/rotate to not serve JSON token, got %d (%s)", rotResp.Code, rotResp.Body.String())
 	}
 
-	// 5. Refresh endpoint (unchanged feed emits 0 additional events) & source delete cleanup.
+	// 5. Refresh endpoint (unchanged feed emits 0 additional events & overlays in-memory lastFetchedAt) & source delete cleanup.
 	countBeforeRefresh := len(emitter.types())
+	time.Sleep(1100 * time.Millisecond)
 	refResp := doStudio(http.MethodPost, "/api/interest/refresh", map[string]any{})
 	if refResp.Code != http.StatusOK {
 		t.Fatalf("expected 200 on refresh, got %d: %s", refResp.Code, refResp.Body.String())
 	}
 	if len(emitter.types()) != countBeforeRefresh {
 		t.Fatalf("expected 0 additional events on unchanged refresh, got %+v", emitter.types())
+	}
+	var refOut struct {
+		State struct {
+			Sources []model.FeedSource `json:"sources"`
+		} `json:"state"`
+	}
+	if err := json.Unmarshal(refResp.Body.Bytes(), &refOut); err != nil {
+		t.Fatalf("decode refResp: %v", err)
+	}
+	if len(refOut.State.Sources) != 1 || refOut.State.Sources[0].LastFetchedAt <= addOut.Source.LastFetchedAt {
+		t.Fatalf("expected overlaid LastFetchedAt > %q after unchanged refresh, got %+v", addOut.Source.LastFetchedAt, refOut.State.Sources)
 	}
 	delResp := doStudio(http.MethodDelete, "/api/interest/sources/"+addOut.Source.ID, nil)
 	if delResp.Code != http.StatusOK {

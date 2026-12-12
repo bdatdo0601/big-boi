@@ -89,6 +89,9 @@ type Poller struct {
 	AllowPrivateHosts bool
 	Now               func() time.Time
 	OnSynced          func(ctx context.Context, evt SyncedEvent) error
+
+	lastFetchedMu sync.RWMutex
+	lastFetched   map[string]string
 }
 
 // PollSourceResult captures the outcome of polling one feed source.
@@ -125,6 +128,62 @@ func (p *Poller) client() *http.Client {
 	return &http.Client{Timeout: defaultPollTimeout}
 }
 
+func (p *Poller) recordLastFetched(sourceID, ts string) {
+	if p == nil || strings.TrimSpace(sourceID) == "" || strings.TrimSpace(ts) == "" {
+		return
+	}
+	p.lastFetchedMu.Lock()
+	defer p.lastFetchedMu.Unlock()
+	if p.lastFetched == nil {
+		p.lastFetched = make(map[string]string)
+	}
+	p.lastFetched[sourceID] = ts
+}
+
+// LastFetchedAt returns the most recent in-memory fetch timestamp recorded for sourceID.
+func (p *Poller) LastFetchedAt(sourceID string) string {
+	if p == nil || strings.TrimSpace(sourceID) == "" {
+		return ""
+	}
+	p.lastFetchedMu.RLock()
+	defer p.lastFetchedMu.RUnlock()
+	return p.lastFetched[sourceID]
+}
+
+// OverlayLastFetched returns a shallow copy of sources with any newer in-memory lastFetchedAt applied.
+func (p *Poller) OverlayLastFetched(sources []model.FeedSource) []model.FeedSource {
+	if len(sources) == 0 {
+		return sources
+	}
+	out := slices.Clone(sources)
+	if p == nil {
+		return out
+	}
+	p.lastFetchedMu.RLock()
+	defer p.lastFetchedMu.RUnlock()
+	if len(p.lastFetched) == 0 {
+		return out
+	}
+	for i := range out {
+		if ts := p.lastFetched[out[i].ID]; ts != "" && isNewerTimestamp(ts, out[i].LastFetchedAt) {
+			out[i].LastFetchedAt = ts
+		}
+	}
+	return out
+}
+
+func isNewerTimestamp(candidate, existing string) bool {
+	if existing == "" {
+		return true
+	}
+	ct, cErr := time.Parse(time.RFC3339Nano, candidate)
+	et, eErr := time.Parse(time.RFC3339Nano, existing)
+	if cErr == nil && eErr == nil {
+		return ct.After(et)
+	}
+	return candidate > existing
+}
+
 type syncedFeedItem struct {
 	Item   model.FeedItem
 	Action string // "added" | "updated"
@@ -150,6 +209,7 @@ func (p *Poller) PollSource(ctx context.Context, src model.FeedSource) (PollSour
 }
 
 func (p *Poller) pollSource(ctx context.Context, src model.FeedSource) (PollSourceResult, []syncedFeedItem, error) {
+	orig := src
 	res := PollSourceResult{
 		SourceID: src.ID,
 		Name:     src.Name,
@@ -160,9 +220,10 @@ func (p *Poller) pollSource(ctx context.Context, src model.FeedSource) (PollSour
 	persistErr := func(err error) (PollSourceResult, []syncedFeedItem, error) {
 		msg := err.Error()
 		res.Error = msg
-		src.LastFetchedAt = nowISO
-		src.LastError = msg
-		if p.Repo != nil {
+		p.recordLastFetched(src.ID, nowISO)
+		if p.Repo != nil && orig.LastError != msg {
+			src.LastFetchedAt = nowISO
+			src.LastError = msg
 			_, _ = p.Repo.UpsertFeedSource(ctx, src)
 		}
 		return res, nil, err
@@ -196,9 +257,10 @@ func (p *Poller) pollSource(ctx context.Context, src model.FeedSource) (PollSour
 
 	if resp.StatusCode == http.StatusNotModified {
 		res.NotModified = true
-		src.LastFetchedAt = nowISO
-		src.LastError = ""
-		if p.Repo != nil {
+		p.recordLastFetched(src.ID, nowISO)
+		if p.Repo != nil && orig.LastError != "" {
+			src.LastFetchedAt = nowISO
+			src.LastError = ""
 			if _, upErr := p.Repo.UpsertFeedSource(ctx, src); upErr != nil {
 				return res, nil, upErr
 			}
@@ -225,6 +287,7 @@ func (p *Poller) pollSource(ctx context.Context, src model.FeedSource) (PollSour
 	}
 
 	if p.Repo == nil {
+		p.recordLastFetched(src.ID, nowISO)
 		res.Added = len(parsed.Items)
 		res.Upserted = len(parsed.Items)
 		return res, nil, nil
@@ -302,17 +365,20 @@ func (p *Poller) pollSource(ctx context.Context, src model.FeedSource) (PollSour
 		}
 	}
 
+	p.recordLastFetched(src.ID, nowISO)
 	if etag := strings.TrimSpace(resp.Header.Get("ETag")); etag != "" {
 		src.ETag = etag
 	}
 	if lastMod := strings.TrimSpace(resp.Header.Get("Last-Modified")); lastMod != "" {
 		src.LastModified = lastMod
 	}
-	src.LastFetchedAt = nowISO
 	src.LastItemCount = len(parsed.Items)
 	src.LastError = ""
-	if _, err := p.Repo.UpsertFeedSource(ctx, src); err != nil {
-		return res, changes, err
+	if src.ETag != orig.ETag || src.LastModified != orig.LastModified || src.LastItemCount != orig.LastItemCount || orig.LastError != "" {
+		src.LastFetchedAt = nowISO
+		if _, err := p.Repo.UpsertFeedSource(ctx, src); err != nil {
+			return res, changes, err
+		}
 	}
 
 	res.Added = added
