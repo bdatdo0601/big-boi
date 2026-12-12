@@ -464,6 +464,13 @@ func runServe(args []string) error {
 	signalClient := integrations.NewSignalClient(integrationsStore, signalHistory, dataDir, nil)
 	signalClient.Start(ctx)
 	defer func() { _ = signalClient.Close() }()
+	gmessagesHistory, gmHistErr := integrations.OpenGMessagesHistoryStore(filepath.Join(dataDir, "gmessages.db"))
+	if gmHistErr != nil {
+		log.Printf("gmessages history store warning: %v", gmHistErr)
+	}
+	gmessagesClient := integrations.NewGMessagesClient(integrationsStore, gmessagesHistory, dataDir)
+	gmessagesClient.Start(ctx)
+	defer func() { _ = gmessagesClient.Close() }()
 
 	devBypass := *local || os.Getenv("BIGBOI_DEV_BYPASS_AUTH") == "true"
 	handler := server.NewHandler(server.Config{
@@ -548,6 +555,7 @@ func runServe(args []string) error {
 		GSuiteClient:         gsuiteClient,
 		IMessageClient:       imessageClient,
 		SignalClient:         signalClient,
+		GMessagesClient:      gmessagesClient,
 	})
 
 	var wg sync.WaitGroup

@@ -35,9 +35,10 @@ type IntegrationProviderSummary struct {
 	StudioTab       string                           `json:"studioTab,omitempty"`
 	CLIStatus       *integrations.DoorDashCLIStatus  `json:"cliStatus,omitempty"`
 	GoogleExtras    *integrations.GSuiteExtrasStatus `json:"googleExtras,omitempty"`
-	IMessageStatus  *integrations.IMessageHostStatus `json:"imessageStatus,omitempty"`
-	SignalStatus    *integrations.SignalHostStatus   `json:"signalStatus,omitempty"`
-	Accounts        []integrations.PublicAccount     `json:"accounts"`
+	IMessageStatus  *integrations.IMessageHostStatus  `json:"imessageStatus,omitempty"`
+	SignalStatus    *integrations.SignalHostStatus    `json:"signalStatus,omitempty"`
+	GMessagesStatus *integrations.GMessagesHostStatus `json:"gmessagesStatus,omitempty"`
+	Accounts        []integrations.PublicAccount      `json:"accounts"`
 }
 
 func registerIntegrationRoutes(
@@ -108,6 +109,18 @@ func registerIntegrationRoutes(
 		}
 		sigClient = integrations.NewSignalClient(store, sigHistory, cfg.DataDir, cfg.HTTPClient)
 	}
+	gmClient := cfg.GMessagesClient
+	if gmClient == nil {
+		gmDBPath := ":memory:"
+		if strings.TrimSpace(cfg.DataDir) != "" {
+			gmDBPath = filepath.Join(cfg.DataDir, "gmessages.db")
+		}
+		gmHistory, hErr := integrations.OpenGMessagesHistoryStore(gmDBPath)
+		if hErr != nil {
+			log.Printf("gmessages history store init warning (%s): %v", gmDBPath, hErr)
+		}
+		gmClient = integrations.NewGMessagesClient(store, gmHistory, cfg.DataDir)
+	}
 
 	// Domain-scoped Streamable HTTP MCP endpoints.
 	mux.HandleFunc("/mcp/gsuite", requireLocalOrAuth(requireJSONPost(gsClient.MCPHandler().ServeHTTP)))
@@ -115,10 +128,12 @@ func registerIntegrationRoutes(
 	mux.HandleFunc("/mcp/doordash", requireLocalOrAuth(requireJSONPost(ddClient.MCPHandler().ServeHTTP)))
 	mux.HandleFunc("/mcp/imessage", requireLocalOrAuth(requireJSONPost(imClient.MCPHandler().ServeHTTP)))
 	mux.HandleFunc("/mcp/signal", requireLocalOrAuth(requireJSONPost(sigClient.MCPHandler().ServeHTTP)))
+	mux.HandleFunc("/mcp/gmessages", requireLocalOrAuth(requireJSONPost(gmClient.MCPHandler().ServeHTTP)))
 
 	// Fleet SSE stream sources (consumed by Fleet PluginStreamIngester).
 	mux.HandleFunc("GET /internal/stream/imessage", requireLocalOrAuth(imClient.StreamHandler().ServeHTTP))
 	mux.HandleFunc("GET /internal/stream/signal", requireLocalOrAuth(sigClient.StreamHandler().ServeHTTP))
+	mux.HandleFunc("GET /internal/stream/gmessages", requireLocalOrAuth(gmClient.StreamHandler().ServeHTTP))
 
 	// Fleet inbox pull adapters.
 	handlePullGSuite := func(w http.ResponseWriter, r *http.Request) {
@@ -196,7 +211,7 @@ func registerIntegrationRoutes(
 	// Authenticated Studio Integrations Hub APIs.
 	mux.HandleFunc("GET /api/integrations", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"providers": buildIntegrationSummaries(r, cfg, store, gsClient, ghClient, ddClient, imClient, sigClient),
+			"providers": buildIntegrationSummaries(r, cfg, store, gsClient, ghClient, ddClient, imClient, sigClient, gmClient),
 		})
 	}))
 
@@ -248,6 +263,9 @@ func registerIntegrationRoutes(
 		if provider == integrations.ProviderSignal {
 			sigClient.Reload()
 		}
+		if provider == integrations.ProviderGMessages {
+			gmClient.Reload()
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"account": saved.Public()})
 	}))
 
@@ -293,6 +311,9 @@ func registerIntegrationRoutes(
 		if provider == integrations.ProviderSignal {
 			sigClient.Reload()
 		}
+		if provider == integrations.ProviderGMessages {
+			gmClient.Reload()
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"account": updated.Public()})
 	}))
 
@@ -315,6 +336,9 @@ func registerIntegrationRoutes(
 		if provider == integrations.ProviderSignal {
 			sigClient.Reload()
 		}
+		if provider == integrations.ProviderGMessages {
+			gmClient.Reload()
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 	}))
 
@@ -336,6 +360,8 @@ func registerIntegrationRoutes(
 			res, err = imClient.TestAccount(r.Context(), id)
 		case integrations.ProviderSignal:
 			res, err = sigClient.TestAccount(r.Context(), id)
+		case integrations.ProviderGMessages:
+			res, err = gmClient.TestAccount(r.Context(), id)
 		default:
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unsupported integration provider"})
 			return
@@ -481,6 +507,40 @@ func registerIntegrationRoutes(
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"session": sess})
 	}))
+
+	mux.HandleFunc("POST /api/integrations/gmessages/pair/start", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			AccountID string `json:"accountId"`
+			Label     string `json:"label"`
+		}
+		if r.Body != nil {
+			_ = json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req)
+		}
+		sess, err := gmClient.StartQRPair(r.Context(), req.AccountID, req.Label)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"session": sess})
+	}))
+
+	mux.HandleFunc("GET /api/integrations/gmessages/pair/{id}", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		sess, ok := gmClient.GetPairStatus(r.PathValue("id"))
+		if !ok {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "gmessages pair session not found"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"session": sess})
+	}))
+
+	mux.HandleFunc("POST /api/integrations/gmessages/pair/{id}/cancel", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		sess, ok := gmClient.CancelPair(r.PathValue("id"))
+		if !ok {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "gmessages pair session not found"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"session": sess})
+	}))
 }
 
 func buildIntegrationSummaries(
@@ -492,6 +552,7 @@ func buildIntegrationSummaries(
 	ddClient *integrations.DoorDashClient,
 	imClient *integrations.IMessageClient,
 	sigClient *integrations.SignalClient,
+	gmClient *integrations.GMessagesClient,
 ) []IntegrationProviderSummary {
 	gsAccounts := store.ListPublic(integrations.ProviderGSuite)
 	gsExtras := gsClient.ExtrasStatus(r.Context())
@@ -502,6 +563,8 @@ func buildIntegrationSummaries(
 	imStatus := imClient.HostStatus(r.Context())
 	sigAccounts := store.ListPublic(integrations.ProviderSignal)
 	sigStatus := sigClient.HostStatus(r.Context())
+	gmAccounts := store.ListPublic(integrations.ProviderGMessages)
+	gmStatus := gmClient.HostStatus()
 	if ddStatus.BridgeConnected && len(ddAccounts) == 0 {
 		ddAccounts = []integrations.PublicAccount{{
 			ID:         "keychain-bridge",
@@ -525,6 +588,11 @@ func buildIntegrationSummaries(
 	sigSummary := summarizeAccountCount(sigAccounts, "Signal account")
 	if len(sigAccounts) == 0 && len(sigStatus.LinkedAccounts) > 0 {
 		sigSummary = itoa(len(sigStatus.LinkedAccounts)) + " linked Signal number" + pluralSuffix(len(sigStatus.LinkedAccounts)) + " detected"
+	}
+
+	gmSummary := summarizeAccountCount(gmAccounts, "Google Messages phone")
+	if len(gmStatus.ConnectedAccounts) > 0 {
+		gmSummary = itoa(len(gmStatus.ConnectedAccounts)) + " connected Google Messages session" + pluralSuffix(len(gmStatus.ConnectedAccounts))
 	}
 
 	out := []IntegrationProviderSummary{
@@ -599,6 +667,21 @@ func buildIntegrationSummaries(
 			SignalStatus:   &sigStatus,
 			StatusSummary:  sigSummary,
 			Accounts:       sigAccounts,
+		},
+		{
+			ID:              "gmessages",
+			Name:            "Google Messages",
+			Description:     "Personal Android RCS, SMS, and MMS messaging via pure-Go libgm pairing, SQLite history, and Fleet SSE stream.",
+			Category:        "domain",
+			MCPServer:       "big-boi-gmessages",
+			SkillName:       "big-boi-gmessages",
+			EventSource:     "stream:gmessages",
+			EventTransport:  "sse",
+			HostSupported:   &gmStatus.Supported,
+			HostReason:      gmStatus.Reason,
+			GMessagesStatus: &gmStatus,
+			StatusSummary:   gmSummary,
+			Accounts:        gmAccounts,
 		},
 		{
 			ID:             "bluesky",

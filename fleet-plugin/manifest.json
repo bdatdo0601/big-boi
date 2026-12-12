@@ -452,6 +452,16 @@
       "approval_policy": "writes_only",
       "require_approval_tools": ["signal_send_message", "signal_send_reaction"],
       "tags": ["personal"]
+    },
+    {
+      "name": "big-boi-gmessages",
+      "url": "http://127.0.0.1:7810/mcp/gmessages",
+      "transport": "streamable-http",
+      "exposure": "personal_devices",
+      "load_mode": "on_demand",
+      "approval_policy": "writes_only",
+      "require_approval_tools": ["gmessages_send_message", "gmessages_send_reaction"],
+      "tags": ["personal"]
     }
   ],
   "events": {
@@ -592,6 +602,11 @@
         "name": "signal",
         "url": "http://127.0.0.1:7810/internal/stream/signal",
         "default_channel": "general"
+      },
+      {
+        "name": "gmessages",
+        "url": "http://127.0.0.1:7810/internal/stream/gmessages",
+        "default_channel": "general"
       }
     ]
   },
@@ -631,6 +646,7 @@
     "./skills/big-boi-github",
     "./skills/big-boi-doordash",
     "./skills/big-boi-imessage",
-    "./skills/big-boi-signal"
+    "./skills/big-boi-signal",
+    "./skills/big-boi-gmessages"
   ]
 }

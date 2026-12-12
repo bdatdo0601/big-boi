@@ -173,6 +173,7 @@ type Config struct {
 	DoorDashClient       *integrations.DoorDashClient
 	IMessageClient       *integrations.IMessageClient
 	SignalClient         *integrations.SignalClient
+	GMessagesClient      *integrations.GMessagesClient
 	HTTPClient           *http.Client
 	SSEBroker          *SSEBroker
 	OnPublish          func(ctx context.Context)

@@ -14,18 +14,26 @@ import { useEffect, useState, type FormEvent } from "react";
 import {
   buildGitHubOAuthStartUrl,
   buildGSuiteOAuthStartUrl,
+  cancelGMessagesPair,
   cancelSignalDeviceLink,
   deleteIntegrationAccount,
   finishDoorDashCLISignIn,
+  getGMessagesPairStatus,
   getSignalDeviceLinkStatus,
   patchIntegrationAccount,
   startDoorDashCLISignIn,
+  startGMessagesPair,
   startSignalDeviceLink,
   testIntegrationAccount,
   upsertIntegrationAccount,
   type UpsertIntegrationAccountInput,
 } from "../api/client.js";
-import type { IntegrationAccount, IntegrationProvider, SignalLinkSession } from "../api/schema.js";
+import type {
+  GMessagesPairSession,
+  IntegrationAccount,
+  IntegrationProvider,
+  SignalLinkSession,
+} from "../api/schema.js";
 import type { StudioTab } from "../lib/studioRoutes.js";
 import { AlertBanner, Badge } from "./ui.js";
 
@@ -134,6 +142,14 @@ function testResultSummary(
     return `Signal verified (${num})${ver}.`;
   }
 
+  if (providerId === "gmessages") {
+    const acct = result.account ?? "default";
+    const chats = result.chatCount !== undefined ? String(result.chatCount) : "0";
+    const state = result.connected ? "connected" : "paired";
+
+    return `Google Messages ${state} (${acct}, ${chats} chat(s)).`;
+  }
+
   return "Connection test succeeded.";
 }
 
@@ -191,6 +207,7 @@ export function IntegrationsView(props: IntegrationsViewProps) {
   const [ddPendingAuth, setDdPendingAuth] = useState<DoorDashPendingAuth | null>(null);
   const [ddCallbackUrl, setDdCallbackUrl] = useState<string>("");
   const [signalLinkSession, setSignalLinkSession] = useState<SignalLinkSession | null>(null);
+  const [gmPairSession, setGmPairSession] = useState<GMessagesPairSession | null>(null);
   const { onRefresh, onToast } = props;
 
   useEffect(() => {
@@ -237,6 +254,53 @@ export function IntegrationsView(props: IntegrationsViewProps) {
       globalThis.clearInterval(timer);
     };
   }, [onRefresh, onToast, signalLinkSession]);
+
+  useEffect(() => {
+    if (gmPairSession === null || gmPairSession.status !== "pending") {
+      return undefined;
+    }
+
+    const sessionId = gmPairSession.id;
+    let active = true;
+
+    async function pollPairSession(): Promise<void> {
+      try {
+        const next = await getGMessagesPairStatus(sessionId);
+
+        if (!active) {
+          return;
+        }
+
+        setGmPairSession(next);
+
+        if (next.status === "linked") {
+          await onRefresh();
+          onToast(
+            next.phoneId
+              ? `Paired Google Messages phone ${next.phoneId}.`
+              : "Paired Google Messages phone.",
+          );
+        } else if (next.status === "error" && next.error) {
+          setLocalError(next.error);
+        }
+      } catch (err) {
+        if (active) {
+          setLocalError(
+            err instanceof Error ? err.message : "Failed to check Google Messages pair status",
+          );
+        }
+      }
+    }
+
+    const timer = globalThis.setInterval(() => {
+      void pollPairSession();
+    }, 1500);
+
+    return () => {
+      active = false;
+      globalThis.clearInterval(timer);
+    };
+  }, [gmPairSession, onRefresh, onToast]);
 
   const domainProviders: IntegrationProvider[] = [];
   const platformProviders: IntegrationProvider[] = [];
@@ -410,6 +474,39 @@ export function IntegrationsView(props: IntegrationsViewProps) {
     }
   }
 
+  async function handleStartGMessagesPair(accountId?: string, label?: string): Promise<void> {
+    setBusyKey("gmessages-pair-start");
+    setLocalError("");
+
+    try {
+      const sess = await startGMessagesPair({ accountId, label });
+
+      setGmPairSession(sess);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to start Google Messages pairing");
+    } finally {
+      setBusyKey("");
+    }
+  }
+
+  async function handleCancelGMessagesPair(): Promise<void> {
+    if (gmPairSession === null) {
+      return;
+    }
+
+    setBusyKey("gmessages-pair-cancel");
+
+    try {
+      const next = await cancelGMessagesPair(gmPairSession.id);
+
+      setGmPairSession(next.status === "cancelled" ? null : next);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to cancel Google Messages pair");
+    } finally {
+      setBusyKey("");
+    }
+  }
+
   async function handleToggleEnabled(acct: IntegrationAccount): Promise<void> {
     const key = `toggle:${acct.provider}:${acct.id}`;
 
@@ -508,8 +605,8 @@ export function IntegrationsView(props: IntegrationsViewProps) {
             </div>
             <p className="mt-1 mb-0 text-xs text-muted-foreground">
               Connect personal accounts via Google OAuth, GitHub OAuth, DoorDash CLI, macOS
-              iMessage, or Signal (`signal-cli`). Live MCP health and SSE stream bindings appear in
-              Fleet.
+              iMessage, Signal (`signal-cli`), or Google Messages (QR). Live MCP health and SSE
+              stream bindings appear in Fleet.
             </p>
           </div>
 
@@ -540,6 +637,7 @@ export function IntegrationsView(props: IntegrationsViewProps) {
           const googleExtras = prov.googleExtras;
           const imStatus = prov.imessageStatus;
           const sigStatus = prov.signalStatus;
+          const gmStatus = prov.gmessagesStatus;
           const hostBlocked = prov.hostSupported === false;
 
           return (
@@ -627,6 +725,21 @@ export function IntegrationsView(props: IntegrationsViewProps) {
                         </Badge>
                       </>
                     )}
+                    {gmStatus && (
+                      <>
+                        <Badge variant={gmStatus.pairedAccounts.length > 0 ? "ok" : "neutral"}>
+                          Paired ({String(gmStatus.pairedAccounts.length)})
+                        </Badge>
+                        <Badge variant={gmStatus.connectedAccounts.length > 0 ? "ok" : "neutral"}>
+                          {gmStatus.connectedAccounts.length > 0
+                            ? `Connected (${String(gmStatus.connectedAccounts.length)})`
+                            : "Idle"}
+                        </Badge>
+                        {!gmStatus.phoneResponding && (
+                          <Badge variant="warn">Phone not responding</Badge>
+                        )}
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -658,15 +771,30 @@ export function IntegrationsView(props: IntegrationsViewProps) {
                       {busyKey === "signal-link-start" ? "Starting..." : "Link Signal Device (QR)"}
                     </button>
                   )}
-                  <button
-                    type="button"
-                    disabled={hostBlocked}
-                    onClick={() => startAdding(prov.id)}
-                    className="btn btn-sm"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    {isAdding ? "Cancel" : "Add Account"}
-                  </button>
+                  {prov.id === "gmessages" && (
+                    <button
+                      type="button"
+                      disabled={busyKey === "gmessages-pair-start"}
+                      onClick={() => void handleStartGMessagesPair()}
+                      className="btn btn-sm btn-primary"
+                    >
+                      <QrCode className="h-3.5 w-3.5" />
+                      {busyKey === "gmessages-pair-start"
+                        ? "Starting..."
+                        : "Pair Google Messages (QR)"}
+                    </button>
+                  )}
+                  {prov.id !== "gmessages" && (
+                    <button
+                      type="button"
+                      disabled={hostBlocked}
+                      onClick={() => startAdding(prov.id)}
+                      className="btn btn-sm"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      {isAdding ? "Cancel" : "Add Account"}
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -749,6 +877,77 @@ export function IntegrationsView(props: IntegrationsViewProps) {
 
                   {signalLinkSession.error && (
                     <div className="text-xs text-danger-text">{signalLinkSession.error}</div>
+                  )}
+                </div>
+              )}
+
+              {prov.id === "gmessages" && gmPairSession !== null && (
+                <div className="mt-3 space-y-3 rounded-[10px] border border-border bg-surface-alt p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                      <QrCode className="h-3.5 w-3.5" />
+                      <span>Google Messages QR Pairing ({gmPairSession.accountId})</span>
+                      <Badge
+                        variant={
+                          gmPairSession.status === "linked"
+                            ? "ok"
+                            : gmPairSession.status === "error"
+                              ? "danger"
+                              : "info"
+                        }
+                      >
+                        {gmPairSession.status}
+                      </Badge>
+                    </div>
+                    {gmPairSession.status === "pending" ? (
+                      <button
+                        type="button"
+                        disabled={busyKey === "gmessages-pair-cancel"}
+                        onClick={() => void handleCancelGMessagesPair()}
+                        className="btn btn-sm"
+                      >
+                        Cancel Pairing
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setGmPairSession(null)}
+                        className="btn btn-sm"
+                      >
+                        Dismiss
+                      </button>
+                    )}
+                  </div>
+
+                  {gmPairSession.status === "pending" && gmPairSession.qrDataUrl && (
+                    <div className="flex flex-wrap items-start gap-4">
+                      <img
+                        src={gmPairSession.qrDataUrl}
+                        alt="Google Messages QR pairing code"
+                        className="h-44 w-44 rounded-[8px] border border-border bg-white p-1.5"
+                      />
+                      <div className="min-w-[220px] flex-1 space-y-2 text-xs text-muted-foreground">
+                        <p className="m-0">
+                          Scan this QR code in Google Messages on your Android phone under{" "}
+                          <strong>Profile photo → Device pairing → Switch to QR pairing</strong>.
+                        </p>
+                        <p className="m-0">
+                          The QR code refreshes automatically every 28 seconds until paired.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {gmPairSession.status === "linked" && (
+                    <div className="text-xs text-foreground">
+                      Phone paired
+                      {gmPairSession.phoneId ? ` (${gmPairSession.phoneId})` : ""}. Google Messages
+                      SSE stream and MCP tools are activating.
+                    </div>
+                  )}
+
+                  {gmPairSession.error && (
+                    <div className="text-xs text-danger-text">{gmPairSession.error}</div>
                   )}
                 </div>
               )}

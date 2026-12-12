@@ -1,5 +1,5 @@
 // Package integrations manages multi-account credentials, OAuth flows, MCP servers,
-// and Fleet event adapters for GSuite, GitHub, DoorDash, iMessage, and Signal inside Big Boi.
+// and Fleet event adapters for GSuite, GitHub, DoorDash, iMessage, Signal, and Google Messages inside Big Boi.
 package integrations
 
 import (
@@ -32,6 +32,8 @@ const (
 	ProviderIMessage = "imessage"
 	// ProviderSignal manages Signal (signal-cli JSON-RPC + SQLite history) integration.
 	ProviderSignal = "signal"
+	// ProviderGMessages manages Google Messages (libgm long-polling + SQLite history) integration.
+	ProviderGMessages = "gmessages"
 
 	encryptedPrefix = "enc:v1:"
 )
@@ -144,10 +146,10 @@ type Store struct {
 	nowFn    func() time.Time
 }
 
-// IsSupportedProvider reports whether provider is one of gsuite, github, doordash, imessage, or signal.
+// IsSupportedProvider reports whether provider is one of gsuite, github, doordash, imessage, signal, or gmessages.
 func IsSupportedProvider(provider string) bool {
 	switch NormalizeProvider(provider) {
-	case ProviderGSuite, ProviderGitHub, ProviderDoorDash, ProviderIMessage, ProviderSignal:
+	case ProviderGSuite, ProviderGitHub, ProviderDoorDash, ProviderIMessage, ProviderSignal, ProviderGMessages:
 		return true
 	default:
 		return false
@@ -220,7 +222,7 @@ func (s *Store) List(provider string) []Account {
 		for _, acct := range out {
 			seenProv[acct.Provider] = true
 		}
-		for _, candidate := range []string{ProviderGSuite, ProviderGitHub, ProviderDoorDash, ProviderIMessage, ProviderSignal} {
+		for _, candidate := range []string{ProviderGSuite, ProviderGitHub, ProviderDoorDash, ProviderIMessage, ProviderSignal, ProviderGMessages} {
 			if !seenProv[candidate] {
 				if fallback, ok := s.envFallbackAccountLocked(candidate); ok {
 					out = append(out, fallback)

@@ -110,6 +110,29 @@ describe("IntegrationsView", () => {
         },
         accounts: [],
       },
+      {
+        id: "gmessages",
+        name: "Google Messages",
+        description: "Personal Android RCS, SMS, and MMS integration",
+        category: "domain",
+        mcpServer: "big-boi-gmessages",
+        skillName: "big-boi-gmessages",
+        eventSource: "stream:gmessages",
+        eventTransport: "sse",
+        supportsOAuth: false,
+        oauthConfigured: false,
+        readOnly: false,
+        hostSupported: true,
+        statusSummary: "1 connected Google Messages session",
+        gmessagesStatus: {
+          supported: true,
+          os: "darwin",
+          pairedAccounts: ["personal"],
+          connectedAccounts: ["personal"],
+          phoneResponding: true,
+        },
+        accounts: [],
+      },
     ];
 
     const darwinHtml = renderToStaticMarkup(
@@ -125,5 +148,8 @@ describe("IntegrationsView", () => {
     expect(darwinHtml).toContain("macOS (darwin)");
     expect(darwinHtml).toContain("chat.db readable");
     expect(darwinHtml).toContain("Messages.app ready");
+    expect(darwinHtml).toContain("Paired (1)");
+    expect(darwinHtml).toContain("Connected (1)");
+    expect(darwinHtml).toContain("Pair Google Messages (QR)");
   });
 });

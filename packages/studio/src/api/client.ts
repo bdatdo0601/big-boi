@@ -23,6 +23,7 @@ import {
   FleetStreamPreviewSchema,
   FleetStreamReplaySchema,
   FleetStreamResponseSchema,
+  GMessagesPairSessionSchema,
   IntegrationAccountSchema,
   IntegrationsResponseSchema,
   IntegrationTestResultSchema,
@@ -60,6 +61,7 @@ import {
   type OutboundEventSpec,
   type PosterSearchResponse,
   type SignalLinkSession,
+  type GMessagesPairSession,
   type VaultConfig,
   type VaultConfigResponse,
   type VaultStatus,
@@ -1368,6 +1370,50 @@ export async function cancelSignalDeviceLink(id: string, baseUrl = ""): Promise<
   const res = await fetchJson(
     `${baseUrl}/api/integrations/signal/link/${encodeURIComponent(id)}/cancel`,
     z.object({ session: SignalLinkSessionSchema }),
+    { method: "POST" },
+  );
+
+  return res.session;
+}
+
+export interface StartGMessagesPairInput {
+  readonly accountId?: string | undefined;
+  readonly label?: string | undefined;
+}
+
+export async function startGMessagesPair(
+  input: StartGMessagesPairInput,
+  baseUrl = "",
+): Promise<GMessagesPairSession> {
+  const res = await fetchJson(
+    `${baseUrl}/api/integrations/gmessages/pair/start`,
+    z.object({ session: GMessagesPairSessionSchema }),
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    },
+  );
+
+  return res.session;
+}
+
+export async function getGMessagesPairStatus(
+  id: string,
+  baseUrl = "",
+): Promise<GMessagesPairSession> {
+  const res = await fetchJson(
+    `${baseUrl}/api/integrations/gmessages/pair/${encodeURIComponent(id)}`,
+    z.object({ session: GMessagesPairSessionSchema }),
+  );
+
+  return res.session;
+}
+
+export async function cancelGMessagesPair(id: string, baseUrl = ""): Promise<GMessagesPairSession> {
+  const res = await fetchJson(
+    `${baseUrl}/api/integrations/gmessages/pair/${encodeURIComponent(id)}/cancel`,
+    z.object({ session: GMessagesPairSessionSchema }),
     { method: "POST" },
   );
 
