@@ -12,7 +12,7 @@ Use `mcp__big-boi-gmessages__*` tools to inspect paired Android Google Messages 
 ## Setup & Health
 
 1. Call `mcp__big-boi-gmessages__gmessages_health` or `mcp__big-boi-gmessages__gmessages_list_accounts` to verify paired phones and active connections.
-2. Pair an Android phone via QR code in Big Boi Studio (`https://bigboi.fleet.datbdo.com/integrations`) under **Google Messages → Pair Google Messages (QR)**.
+2. Pair an Android phone via Google Account + emoji confirmation in Big Boi Studio (`https://bigboi.fleet.datbdo.com/integrations`) under **Google Messages → Pair Google Messages**.
 
 ## Safety
 

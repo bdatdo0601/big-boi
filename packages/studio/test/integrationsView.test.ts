@@ -150,6 +150,6 @@ describe("IntegrationsView", () => {
     expect(darwinHtml).toContain("Messages.app ready");
     expect(darwinHtml).toContain("Paired (1)");
     expect(darwinHtml).toContain("Connected (1)");
-    expect(darwinHtml).toContain("Pair Google Messages (QR)");
+    expect(darwinHtml).toContain("Pair Google Messages");
   });
 });

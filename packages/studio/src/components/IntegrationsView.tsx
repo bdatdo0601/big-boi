@@ -211,6 +211,10 @@ export function IntegrationsView(props: IntegrationsViewProps) {
   const [ddCallbackUrl, setDdCallbackUrl] = useState<string>("");
   const [signalLinkSession, setSignalLinkSession] = useState<SignalLinkSession | null>(null);
   const [gmPairSession, setGmPairSession] = useState<GMessagesPairSession | null>(null);
+  const [gmPairOpen, setGmPairOpen] = useState<boolean>(false);
+  const [gmAccountIdDraft, setGmAccountIdDraft] = useState<string>("");
+  const [gmLabelDraft, setGmLabelDraft] = useState<string>("");
+  const [gmCookiesDraft, setGmCookiesDraft] = useState<string>("");
   const [mapsKeyDraft, setMapsKeyDraft] = useState<string>("");
   const { onRefresh, onToast } = props;
 
@@ -278,11 +282,15 @@ export function IntegrationsView(props: IntegrationsViewProps) {
         setGmPairSession(next);
 
         if (next.status === "linked") {
+          setGmCookiesDraft("");
+          setGmPairOpen(false);
           await onRefresh();
           onToast(
-            next.phoneId
-              ? `Paired Google Messages phone ${next.phoneId}.`
-              : "Paired Google Messages phone.",
+            next.email
+              ? `Paired Google Messages (${next.email}).`
+              : next.phoneId
+                ? `Paired Google Messages phone ${next.phoneId}.`
+                : "Paired Google Messages phone.",
           );
         } else if (next.status === "error" && next.error) {
           setLocalError(next.error);
@@ -478,12 +486,26 @@ export function IntegrationsView(props: IntegrationsViewProps) {
     }
   }
 
-  async function handleStartGMessagesPair(accountId?: string, label?: string): Promise<void> {
+  async function handleStartGMessagesPair(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+
+    const cleanCookies = gmCookiesDraft.trim();
+
+    if (cleanCookies.length === 0) {
+      setLocalError("Paste Google Messages cookies or a copied cURL command first.");
+
+      return;
+    }
+
     setBusyKey("gmessages-pair-start");
     setLocalError("");
 
     try {
-      const sess = await startGMessagesPair({ accountId, label });
+      const sess = await startGMessagesPair({
+        accountId: gmAccountIdDraft.trim() || undefined,
+        label: gmLabelDraft.trim() || undefined,
+        cookiesInput: cleanCookies,
+      });
 
       setGmPairSession(sess);
     } catch (err) {
@@ -694,8 +716,8 @@ export function IntegrationsView(props: IntegrationsViewProps) {
             </div>
             <p className="mt-1 mb-0 text-xs text-muted-foreground">
               Connect personal accounts via Google OAuth, GitHub OAuth, DoorDash CLI, macOS
-              iMessage, Signal (`signal-cli`), or Google Messages (QR). Live MCP health and SSE
-              stream bindings appear in Fleet.
+              iMessage, Signal (`signal-cli`), or Google Messages. Live MCP health and SSE stream
+              bindings appear in Fleet.
             </p>
           </div>
 
@@ -863,14 +885,20 @@ export function IntegrationsView(props: IntegrationsViewProps) {
                   {prov.id === "gmessages" && (
                     <button
                       type="button"
-                      disabled={busyKey === "gmessages-pair-start"}
-                      onClick={() => void handleStartGMessagesPair()}
+                      onClick={() => {
+                        if (gmPairSession !== null) {
+                          setGmPairSession(null);
+                          setGmPairOpen(true);
+                        } else {
+                          setGmPairOpen((prev) => !prev);
+                        }
+                      }}
                       className="btn btn-sm btn-primary"
                     >
-                      <QrCode className="h-3.5 w-3.5" />
-                      {busyKey === "gmessages-pair-start"
-                        ? "Starting..."
-                        : "Pair Google Messages (QR)"}
+                      <Shield className="h-3.5 w-3.5" />
+                      {gmPairOpen && gmPairSession === null
+                        ? "Close Pairing"
+                        : "Pair Google Messages"}
                     </button>
                   )}
                   {prov.id !== "gmessages" && (
@@ -970,25 +998,30 @@ export function IntegrationsView(props: IntegrationsViewProps) {
                 </div>
               )}
 
-              {prov.id === "gmessages" && gmPairSession !== null && (
+              {prov.id === "gmessages" && (gmPairOpen || gmPairSession !== null) && (
                 <div className="mt-3 space-y-3 rounded-[10px] border border-border bg-surface-alt p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
-                      <QrCode className="h-3.5 w-3.5" />
-                      <span>Google Messages QR Pairing ({gmPairSession.accountId})</span>
-                      <Badge
-                        variant={
-                          gmPairSession.status === "linked"
-                            ? "ok"
-                            : gmPairSession.status === "error"
-                              ? "danger"
-                              : "info"
-                        }
-                      >
-                        {gmPairSession.status}
-                      </Badge>
+                      <Shield className="h-3.5 w-3.5" />
+                      <span>
+                        Google Messages Account Pairing
+                        {gmPairSession ? ` (${gmPairSession.accountId})` : ""}
+                      </span>
+                      {gmPairSession !== null && (
+                        <Badge
+                          variant={
+                            gmPairSession.status === "linked"
+                              ? "ok"
+                              : gmPairSession.status === "error"
+                                ? "danger"
+                                : "info"
+                          }
+                        >
+                          {gmPairSession.status}
+                        </Badge>
+                      )}
                     </div>
-                    {gmPairSession.status === "pending" ? (
+                    {gmPairSession?.status === "pending" ? (
                       <button
                         type="button"
                         disabled={busyKey === "gmessages-pair-cancel"}
@@ -1000,43 +1033,156 @@ export function IntegrationsView(props: IntegrationsViewProps) {
                     ) : (
                       <button
                         type="button"
-                        onClick={() => setGmPairSession(null)}
+                        onClick={() => {
+                          setGmPairSession(null);
+                          setGmPairOpen(false);
+                        }}
                         className="btn btn-sm"
                       >
-                        Dismiss
+                        {gmPairSession ? "Dismiss" : "Close"}
                       </button>
                     )}
                   </div>
 
-                  {gmPairSession.status === "pending" && gmPairSession.qrDataUrl && (
-                    <div className="flex flex-wrap items-start gap-4">
-                      <img
-                        src={gmPairSession.qrDataUrl}
-                        alt="Google Messages QR pairing code"
-                        className="h-44 w-44 rounded-[8px] border border-border bg-white p-1.5"
-                      />
-                      <div className="min-w-[220px] flex-1 space-y-2 text-xs text-muted-foreground">
+                  {gmPairSession === null && (
+                    <form
+                      onSubmit={(e) => void handleStartGMessagesPair(e)}
+                      className="space-y-3 text-xs"
+                    >
+                      <div className="space-y-1 text-muted-foreground">
                         <p className="m-0">
-                          Scan this QR code in Google Messages on your Android phone under{" "}
-                          <strong>Profile photo → Device pairing → Switch to QR pairing</strong>.
+                          Google Messages uses Google Account + emoji confirmation instead of QR
+                          codes.
                         </p>
+                        <ol className="my-1 ml-4 list-decimal space-y-1">
+                          <li>
+                            Open{" "}
+                            <a
+                              href="https://accounts.google.com/AccountChooser?continue=https://messages.google.com/web/config"
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-accent-text underline"
+                            >
+                              messages.google.com/web/config
+                            </a>{" "}
+                            and sign in with the Google account linked on your phone.
+                          </li>
+                          <li>
+                            In browser DevTools → Network tab, right-click the <code>config</code>{" "}
+                            request → <strong>Copy → Copy as cURL</strong> (or paste a JSON/header
+                            containing <code>SID</code>, <code>HSID</code>, <code>OSID</code>,{" "}
+                            <code>SSID</code>, <code>APISID</code>, and <code>SAPISID</code>).
+                          </li>
+                          <li>Submit below, then tap the shown emoji on your phone.</li>
+                        </ol>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <label className="space-y-1">
+                          <span className="block text-[11px] text-muted-foreground">
+                            Account ID (optional)
+                          </span>
+                          <input
+                            type="text"
+                            value={gmAccountIdDraft}
+                            onChange={(e) => setGmAccountIdDraft(e.target.value)}
+                            placeholder="personal"
+                            className="input input-sm w-full"
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <span className="block text-[11px] text-muted-foreground">
+                            Label (optional)
+                          </span>
+                          <input
+                            type="text"
+                            value={gmLabelDraft}
+                            onChange={(e) => setGmLabelDraft(e.target.value)}
+                            placeholder="Personal Android"
+                            className="input input-sm w-full"
+                          />
+                        </label>
+                      </div>
+
+                      <label className="block space-y-1">
+                        <span className="block text-[11px] text-muted-foreground">
+                          Google Cookies (cURL, Cookie header, or JSON)
+                        </span>
+                        <textarea
+                          rows={3}
+                          value={gmCookiesDraft}
+                          onChange={(e) => setGmCookiesDraft(e.target.value)}
+                          placeholder="Paste copied cURL command or Cookie header..."
+                          className="input w-full font-mono text-[11px]"
+                        />
+                      </label>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="submit"
+                          disabled={busyKey === "gmessages-pair-start"}
+                          className="btn btn-sm btn-primary"
+                        >
+                          {busyKey === "gmessages-pair-start"
+                            ? "Requesting Emoji..."
+                            : "Start Emoji Pairing"}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {gmPairSession?.status === "pending" && gmPairSession.emoji && (
+                    <div className="flex flex-wrap items-center gap-4">
+                      <div className="flex h-20 w-20 items-center justify-center rounded-[10px] border border-border bg-white p-2">
+                        {gmPairSession.emojiSvgUrl ? (
+                          <img
+                            src={gmPairSession.emojiSvgUrl}
+                            alt={`Verification emoji ${gmPairSession.emoji}`}
+                            className="h-14 w-14"
+                          />
+                        ) : (
+                          <span className="text-4xl">{gmPairSession.emoji}</span>
+                        )}
+                      </div>
+                      <div className="min-w-[220px] flex-1 space-y-1.5 text-xs text-muted-foreground">
+                        <div className="text-sm font-semibold text-foreground">
+                          Tap emoji <span className="text-xl">{gmPairSession.emoji}</span> on your
+                          phone
+                        </div>
+                        {gmPairSession.email && (
+                          <p className="m-0">Account: {gmPairSession.email}</p>
+                        )}
                         <p className="m-0">
-                          The QR code refreshes automatically every 28 seconds until paired.
+                          Open Google Messages on your Android device and tap the matching emoji to
+                          approve this session.
                         </p>
                       </div>
                     </div>
                   )}
 
-                  {gmPairSession.status === "linked" && (
+                  {gmPairSession?.status === "linked" && (
                     <div className="text-xs text-foreground">
-                      Phone paired
-                      {gmPairSession.phoneId ? ` (${gmPairSession.phoneId})` : ""}. Google Messages
-                      SSE stream and MCP tools are activating.
+                      Paired Google Messages
+                      {gmPairSession.email ? ` (${gmPairSession.email})` : ""}
+                      {gmPairSession.phoneId ? ` · Phone ${gmPairSession.phoneId}` : ""}. SSE stream
+                      and MCP tools are activating.
                     </div>
                   )}
 
-                  {gmPairSession.error && (
-                    <div className="text-xs text-danger-text">{gmPairSession.error}</div>
+                  {gmPairSession?.error && (
+                    <div className="space-y-2">
+                      <div className="text-xs text-danger-text">{gmPairSession.error}</div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setGmPairSession(null);
+                          setGmPairOpen(true);
+                        }}
+                        className="btn btn-sm"
+                      >
+                        Try Again
+                      </button>
+                    </div>
                   )}
                 </div>
               )}

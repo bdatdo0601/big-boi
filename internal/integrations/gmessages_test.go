@@ -19,13 +19,12 @@ import (
 type fakeGMTransport struct {
 	auth         *libgm.AuthData
 	eventHandler libgm.EventHandler
-	pairCB       func(*gmproto.PairedData)
 
 	mu              sync.Mutex
 	connected       bool
-	loginCalls      int
-	refreshCalls    int
 	disconnectCalls int
+	configEmail     string
+	finishCh        chan string
 	sendReqs        []*gmproto.SendMessageRequest
 	reactionReqs    []*gmproto.SendReactionRequest
 	conversations   []*gmproto.Conversation
@@ -33,28 +32,30 @@ type fakeGMTransport struct {
 }
 
 func (f *fakeGMTransport) AuthData() *libgm.AuthData { return f.auth }
+func (f *fakeGMTransport) ConfigEmail() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.configEmail
+}
 func (f *fakeGMTransport) SetEventHandler(h libgm.EventHandler) {
 	f.mu.Lock()
 	f.eventHandler = h
 	f.mu.Unlock()
 }
-func (f *fakeGMTransport) SetPairCallback(cb func(*gmproto.PairedData)) {
-	f.mu.Lock()
-	f.pairCB = cb
-	f.mu.Unlock()
-}
 func (f *fakeGMTransport) FetchConfig(context.Context) error { return nil }
-func (f *fakeGMTransport) StartLogin(context.Context) (string, error) {
-	f.mu.Lock()
-	f.loginCalls++
-	f.mu.Unlock()
-	return "https://messages.google.com/web/authentication?c=initial-qr", nil
+func (f *fakeGMTransport) StartGaiaPairing(context.Context, context.Context) (string, *libgm.PairingSession, error) {
+	return "🥳", &libgm.PairingSession{}, nil
 }
-func (f *fakeGMTransport) RefreshPhoneRelay() (string, error) {
-	f.mu.Lock()
-	f.refreshCalls++
-	f.mu.Unlock()
-	return "https://messages.google.com/web/authentication?c=refreshed-qr", nil
+func (f *fakeGMTransport) FinishGaiaPairing(ctx context.Context, _ *libgm.PairingSession) (string, error) {
+	select {
+	case phoneID := <-f.finishCh:
+		f.auth.Browser = &gmproto.Device{SourceID: "browser-1"}
+		f.auth.Mobile = &gmproto.Device{SourceID: phoneID}
+		f.auth.TachyonAuthToken = []byte("secret-tachyon-token")
+		return phoneID, nil
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
 }
 func (f *fakeGMTransport) Connect(context.Context) error {
 	f.mu.Lock()
@@ -126,21 +127,7 @@ func (f *fakeGMTransport) SendReaction(_ context.Context, payload *gmproto.SendR
 func (f *fakeGMTransport) MarkRead(context.Context, string, string) error { return nil }
 
 func (f *fakeGMTransport) completePair(phoneID string) {
-	f.auth.Browser = &gmproto.Device{SourceID: "browser-1"}
-	f.auth.Mobile = &gmproto.Device{SourceID: phoneID}
-	f.auth.TachyonAuthToken = []byte("secret-tachyon-token")
-	f.mu.Lock()
-	cb := f.pairCB
-	f.mu.Unlock()
-	if cb != nil {
-		cb(&gmproto.PairedData{
-			Mobile:  f.auth.Mobile,
-			Browser: f.auth.Browser,
-			TokenData: &gmproto.TokenData{
-				TachyonAuthToken: f.auth.TachyonAuthToken,
-			},
-		})
-	}
+	f.finishCh <- phoneID
 }
 
 func (f *fakeGMTransport) emit(evt any) {
@@ -199,7 +186,34 @@ func TestGMessagesHistoryStoreAndStream(t *testing.T) {
 	}
 }
 
-func TestGMessagesQRPairIngestMCPAndSSE(t *testing.T) {
+func TestParseGoogleMessagesCookies(t *testing.T) {
+	t.Parallel()
+
+	curlInput := "curl 'https://messages.google.com/web/config' \\\n  -H 'accept: */*' \\\n  -b 'SID=s1; HSID=h1; OSID=o1; SSID=ss1; APISID=a1; SAPISID=sa1; __Secure-1PSIDTS=t1'"
+	parsed, err := ParseGoogleMessagesCookies(curlInput)
+	if err != nil {
+		t.Fatalf("expected cURL cookies to parse cleanly: %v", err)
+	}
+	if parsed["SID"] != "s1" || parsed["SAPISID"] != "sa1" || parsed["__Secure-1PSIDTS"] != "t1" {
+		t.Fatalf("unexpected parsed cURL cookies: %+v", parsed)
+	}
+
+	jsonInput := `{"SID":"s2","HSID":"h2","OSID":"o2","SSID":"ss2","APISID":"a2","SAPISID":"sa2"}`
+	if got, jErr := ParseGoogleMessagesCookies(jsonInput); jErr != nil || got["OSID"] != "o2" {
+		t.Fatalf("expected JSON object cookies to parse cleanly, got %+v err=%v", got, jErr)
+	}
+
+	arrInput := `[{"name":"SID","value":"s3"},{"name":"HSID","value":"h3"},{"name":"OSID","value":"o3"},{"name":"SSID","value":"ss3"},{"name":"APISID","value":"a3"},{"name":"SAPISID","value":"sa3"}]`
+	if got, aErr := ParseGoogleMessagesCookies(arrInput); aErr != nil || got["HSID"] != "h3" {
+		t.Fatalf("expected JSON array cookies to parse cleanly, got %+v err=%v", got, aErr)
+	}
+
+	if _, mErr := ParseGoogleMessagesCookies("Cookie: SID=onlyone; HSID=two"); mErr == nil || !strings.Contains(mErr.Error(), "SAPISID") {
+		t.Fatalf("expected missing required cookies error listing SAPISID, got %v", mErr)
+	}
+}
+
+func TestGMessagesGooglePairIngestMCPAndSSE(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()
 	st := NewStore(dataDir, "secret-key", EnvDefaults{})
@@ -224,11 +238,11 @@ func TestGMessagesQRPairIngestMCPAndSSE(t *testing.T) {
 	}
 
 	client := NewGMessagesClient(st, hist, dataDir)
-	client.PostPairDelay = 0
-	client.QRRefreshInterval = 30 * time.Millisecond
 	client.TransportFactory = func(auth *libgm.AuthData) GMessagesTransport {
 		tr := &fakeGMTransport{
 			auth:          auth,
+			configEmail:   "user@example.com",
+			finishCh:      make(chan string, 1),
 			conversations: []*gmproto.Conversation{sampleConv},
 		}
 		mu.Lock()
@@ -239,22 +253,14 @@ func TestGMessagesQRPairIngestMCPAndSSE(t *testing.T) {
 	client.Start(t.Context())
 	defer func() { _ = client.Close() }()
 
-	// 1. Start QR pairing and verify refresh updates the QR URL.
-	sess, err := client.StartQRPair(t.Context(), "pixel", "Pixel 9")
+	// 1. Start Google Account + emoji pairing and verify pending emoji session.
+	cookieHeader := "SID=s1; HSID=h1; OSID=o1; SSID=ss1; APISID=a1; SAPISID=sa1"
+	sess, err := client.StartGooglePair(t.Context(), "pixel", "", cookieHeader, nil)
 	if err != nil {
-		t.Fatalf("StartQRPair failed: %v", err)
+		t.Fatalf("StartGooglePair failed: %v", err)
 	}
-	if sess.Status != "pending" || !strings.HasPrefix(sess.QRDataURL, "data:image/png;base64,") {
+	if sess.Status != "pending" || sess.Emoji != "🥳" || sess.Email != "user@example.com" || !strings.Contains(sess.EmojiSVGURL, "notoemoji") {
 		t.Fatalf("unexpected initial pair session: %+v", sess)
-	}
-
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		cur, ok := client.GetPairStatus(sess.ID)
-		if ok && strings.Contains(cur.QRUrl, "refreshed-qr") {
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
 	}
 
 	mu.Lock()
@@ -263,7 +269,7 @@ func TestGMessagesQRPairIngestMCPAndSSE(t *testing.T) {
 	pairTr.completePair("phone-pixel-9")
 
 	var linked GMessagesPairSession
-	deadline = time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		cur, _ := client.GetPairStatus(sess.ID)
 		if cur.Status == "linked" {
@@ -272,13 +278,13 @@ func TestGMessagesQRPairIngestMCPAndSSE(t *testing.T) {
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if linked.Status != "linked" || linked.PhoneID != "phone-pixel-9" {
+	if linked.Status != "linked" || linked.PhoneID != "phone-pixel-9" || linked.Email != "user@example.com" {
 		t.Fatalf("expected linked pair session, got %+v", linked)
 	}
 
 	// Public account projection must hide the raw AccessToken session blob while marking Connected=true.
 	pubs := st.ListPublic(ProviderGMessages)
-	if len(pubs) != 1 || !pubs[0].Connected || !pubs[0].HasToken {
+	if len(pubs) != 1 || !pubs[0].Connected || !pubs[0].HasToken || pubs[0].Email != "user@example.com" || pubs[0].Metadata["pair_mode"] != "google" {
 		t.Fatalf("unexpected public gmessages account: %+v", pubs)
 	}
 
@@ -293,7 +299,7 @@ func TestGMessagesQRPairIngestMCPAndSSE(t *testing.T) {
 		time.Sleep(15 * time.Millisecond)
 	}
 	if runtimeTr == nil {
-		t.Fatal("expected connected gmessages runtime after QR pairing")
+		t.Fatal("expected connected gmessages runtime after Google emoji pairing")
 	}
 
 	// 2. Emit ClientReady, AuthTokenRefreshed, an old historical message, and a live incoming message.

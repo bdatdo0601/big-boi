@@ -386,6 +386,11 @@ func TestIMessageAndSignalRoutesAndManifestSafety(t *testing.T) {
 	if gmMissingRec.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for unknown gmessages pair session, got %d", gmMissingRec.Code)
 	}
+	gmStartBadRec := httptest.NewRecorder()
+	h.ServeHTTP(gmStartBadRec, newLocalJSONPost("/api/integrations/gmessages/pair/start", `{"accountId":"personal","cookiesInput":"Cookie: SID=only"}`))
+	if gmStartBadRec.Code != http.StatusBadRequest || !strings.Contains(gmStartBadRec.Body.String(), "missing required google cookies") {
+		t.Fatalf("expected 400 for incomplete google cookies, got %d %s", gmStartBadRec.Code, gmStartBadRec.Body.String())
+	}
 
 	// Verify fleet-plugin/manifest.json wires OS gating, conversation capability, and excludes messaging events from public rules.
 	manifestBytes, err := os.ReadFile(filepath.Join("..", "..", "fleet-plugin", "manifest.json"))
