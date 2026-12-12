@@ -86,11 +86,11 @@ func (t *libgmTransport) StartGaiaPairing(ctx, bgCtx context.Context) (string, *
 func (t *libgmTransport) FinishGaiaPairing(ctx context.Context, ps *libgm.PairingSession) (string, error) {
 	return t.cli.FinishGaiaPairing(ctx, ps)
 }
-func (t *libgmTransport) Connect(ctx context.Context) error  { return t.cli.Connect(ctx) }
-func (t *libgmTransport) Disconnect()                      { t.cli.Disconnect() }
-func (t *libgmTransport) IsConnected() bool                { return t.cli.IsConnected() }
-func (t *libgmTransport) IsLoggedIn() bool                 { return t.cli.IsLoggedIn() }
-func (t *libgmTransport) Unpair(ctx context.Context) error { return t.cli.Unpair(ctx) }
+func (t *libgmTransport) Connect(ctx context.Context) error { return t.cli.Connect(ctx) }
+func (t *libgmTransport) Disconnect()                       { t.cli.Disconnect() }
+func (t *libgmTransport) IsConnected() bool                 { return t.cli.IsConnected() }
+func (t *libgmTransport) IsLoggedIn() bool                  { return t.cli.IsLoggedIn() }
+func (t *libgmTransport) Unpair(ctx context.Context) error  { return t.cli.Unpair(ctx) }
 func (t *libgmTransport) ListConversations(ctx context.Context, req *gmproto.ListConversationsRequest) (*gmproto.ListConversationsResponse, error) {
 	return t.cli.ListConversations(ctx, req)
 }
@@ -1632,5 +1632,3 @@ func (c *GMessagesClient) StreamHandler() http.Handler {
 		)
 	})
 }
-
-

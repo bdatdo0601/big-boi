@@ -101,7 +101,7 @@ func TestMCPToolsAndHITLGuard(t *testing.T) {
 	})
 	compileRes := callMCP(t, h, `{"jsonrpc":"2.0","id":41,"method":"tools/call","params":{"name":"bigboi_upsert_resume_variant","arguments":`+string(upsertArgs)+`}}`)
 	compileTxt := compileRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
-	if !strings.Contains(compileTxt, `"fitsOnePage": true`) {
+	if !strings.Contains(compileTxt, `"fitsOnePage":true`) {
 		t.Fatalf("expected fitsOnePage telemetry from upsert+compile, got %s", compileTxt)
 	}
 
@@ -152,7 +152,7 @@ func TestMCPToolsAndHITLGuard(t *testing.T) {
 
 	curateRes := callMCP(t, h, `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"bigboi_curate_event","arguments":{"id":"evt-private-1","action":"promote"}}}`)
 	curateTxt := curateRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
-	if !strings.Contains(curateTxt, `"public": true`) {
+	if !strings.Contains(curateTxt, `"public":true`) {
 		t.Fatalf("expected promoted public event, got %s", curateTxt)
 	}
 
@@ -170,7 +170,7 @@ func TestMCPToolsAndHITLGuard(t *testing.T) {
 
 	ruleDelRes := callMCP(t, h, `{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"bigboi_delete_event_rule","arguments":{"id":"rule-rss-blog"}}}`)
 	ruleDelTxt := ruleDelRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
-	if !strings.Contains(ruleDelTxt, `"deleted": true`) {
+	if !strings.Contains(ruleDelTxt, `"deleted":true`) {
 		t.Fatalf("unexpected delete rule output: %s", ruleDelTxt)
 	}
 
@@ -203,7 +203,7 @@ func TestMCPToolsAndHITLGuard(t *testing.T) {
 	}
 	postDelRes := callMCP(t, h, `{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"bigboi_delete_post","arguments":{"idOrSlug":"post-mcp-del"}}}`)
 	postDelTxt := postDelRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
-	if !strings.Contains(postDelTxt, `"deleted": true`) {
+	if !strings.Contains(postDelTxt, `"deleted":true`) {
 		t.Fatalf("unexpected delete post output: %s", postDelTxt)
 	}
 	if gotPost, err := repo.GetPost(ctx, "post-mcp-del"); err != nil || gotPost != nil {
@@ -240,7 +240,7 @@ func TestMCPToolsAndHITLGuard(t *testing.T) {
 	}
 	artDelRes := callMCP(t, h, `{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"bigboi_delete_artifact","arguments":{"idOrAssetKey":"asset://art-mcp-del"}}}`)
 	artDelTxt := artDelRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
-	if !strings.Contains(artDelTxt, `"deleted": true`) {
+	if !strings.Contains(artDelTxt, `"deleted":true`) {
 		t.Fatalf("unexpected delete artifact output: %s", artDelTxt)
 	}
 	if gotArt, err := repo.GetArtifactByKey(ctx, "art-mcp-del"); err != nil || gotArt != nil {
@@ -253,7 +253,7 @@ func TestMCPToolsAndHITLGuard(t *testing.T) {
 	// Save reference with URL normalization, deterministic auto-tagging, deduplication, and enrich tool.
 	saveRefRes := callMCP(t, h, `{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"bigboi_save_reference","arguments":{"url":"https://go.dev/doc/effective_go?utm_source=rss","title":"Effective Go","source":"discord"}}}`)
 	saveRefTxt := saveRefRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
-	if !strings.Contains(saveRefTxt, `"dev.go"`) || !strings.Contains(saveRefTxt, `"source": "discord"`) {
+	if !strings.Contains(saveRefTxt, `"dev.go"`) || !strings.Contains(saveRefTxt, `"source":"discord"`) {
 		t.Fatalf("expected auto-tagged discord reference, got %s", saveRefTxt)
 	}
 
@@ -277,7 +277,7 @@ func TestMCPToolsAndHITLGuard(t *testing.T) {
 	}
 	enrichRes := callMCP(t, h, `{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"bigboi_enrich_references","arguments":{"id":"ref-mcp-untagged"}}}`)
 	enrichTxt := enrichRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
-	if !strings.Contains(enrichTxt, `"updated": true`) || !strings.Contains(enrichTxt, `"paper.research"`) {
+	if !strings.Contains(enrichTxt, `"updated":true`) || !strings.Contains(enrichTxt, `"paper.research"`) {
 		t.Fatalf("expected bigboi_enrich_references to tag paper.research, got %s", enrichTxt)
 	}
 }

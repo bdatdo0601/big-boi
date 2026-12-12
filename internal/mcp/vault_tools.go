@@ -30,8 +30,9 @@ func vaultToolDefinitions() []toolDefinition {
 			Name:        "bigboi_vault_search",
 			Description: "Full-text search across notes in the configured personal Obsidian vault.",
 			InputSchema: objSchema(map[string]any{
-				"query": map[string]any{"type": "string", "description": "Search query keywords or phrase"},
-				"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 30},
+				"query":  map[string]any{"type": "string", "description": "Search query keywords or phrase"},
+				"limit":  map[string]any{"type": "integer", "minimum": 1, "maximum": 30},
+				"detail": map[string]any{"type": "string", "enum": []string{"concise", "full"}, "description": "Response detail: concise (default) or full."},
 			}, "query"),
 			Annotations: &toolAnnotations{ReadOnlyHint: true},
 		},
@@ -50,6 +51,7 @@ func vaultToolDefinitions() []toolDefinition {
 			InputSchema: objSchema(map[string]any{
 				"prefix": map[string]any{"type": "string", "description": "Optional vault-relative folder prefix"},
 				"limit":  map[string]any{"type": "integer", "minimum": 1, "maximum": 500},
+				"detail": map[string]any{"type": "string", "enum": []string{"concise", "full"}, "description": "Response detail: concise (default) or full."},
 			}),
 			Annotations: &toolAnnotations{ReadOnlyHint: true},
 		},
@@ -89,7 +91,7 @@ func callVaultTool(
 	rawArgs json.RawMessage,
 	requestState string,
 	inputResponses map[string]json.RawMessage,
-) (rawResult any, textRes string, isErr bool, handled bool) {
+) (rawResult any, out toolOutput, handled bool) {
 	switch name {
 	case "bigboi_vault_search",
 		"bigboi_vault_read",
@@ -98,11 +100,11 @@ func callVaultTool(
 		"bigboi_vault_append",
 		"bigboi_vault_delete":
 	default:
-		return nil, "", false, false
+		return nil, toolOutput{}, false
 	}
 
 	if deps.VaultManager == nil {
-		return nil, `{"error":"personal vault manager is not configured"}`, true, true
+		return nil, errTextOut(`{"error":"personal vault manager is not configured"}`), true
 	}
 	if len(rawArgs) == 0 {
 		rawArgs = []byte("{}")
@@ -111,17 +113,19 @@ func callVaultTool(
 	switch name {
 	case "bigboi_vault_search":
 		var in struct {
-			Query string `json:"query"`
-			Limit int    `json:"limit"`
+			Query  string `json:"query"`
+			Limit  int    `json:"limit"`
+			Detail string `json:"detail"`
 		}
 		if err := json.Unmarshal(rawArgs, &in); err != nil || strings.TrimSpace(in.Query) == "" {
-			return nil, `{"error":"query is required"}`, true, true
+			return nil, errTextOut(`{"error":"query is required"}`), true
 		}
 		hits, err := deps.VaultManager.Search(ctx, in.Query, in.Limit)
 		if err != nil {
-			return nil, errJSON(err), true, true
+			return nil, errOut(err), true
 		}
-		return nil, prettyJSON(map[string]any{"hits": hits}), false, true
+		text, structured := formatVaultSearchResult(hits, in.Detail)
+		return nil, toolOutput{Text: text, Structured: structured}, true
 
 	case "bigboi_vault_read":
 		var in struct {
@@ -129,25 +133,26 @@ func callVaultTool(
 			MaxBytes int    `json:"max_bytes"`
 		}
 		if err := json.Unmarshal(rawArgs, &in); err != nil || strings.TrimSpace(in.Path) == "" {
-			return nil, `{"error":"path is required"}`, true, true
+			return nil, errTextOut(`{"error":"path is required"}`), true
 		}
 		normRel, content, truncated, err := deps.VaultManager.ReadFile(in.Path, in.MaxBytes)
 		if err != nil {
-			return nil, errJSON(err), true, true
+			return nil, errOut(err), true
 		}
-		return nil, prettyJSON(map[string]any{
+		return nil, jsonOut(map[string]any{
 			"path":      normRel,
 			"content":   content,
 			"truncated": truncated,
-		}), false, true
+		}), true
 
 	case "bigboi_vault_list":
 		var in struct {
 			Prefix string `json:"prefix"`
 			Limit  int    `json:"limit"`
+			Detail string `json:"detail"`
 		}
 		if err := json.Unmarshal(rawArgs, &in); err != nil {
-			return nil, errJSON(err), true, true
+			return nil, errOut(err), true
 		}
 		limit := in.Limit
 		if limit <= 0 {
@@ -158,9 +163,10 @@ func callVaultTool(
 		}
 		entries, err := deps.VaultManager.ListFiles(in.Prefix, limit)
 		if err != nil {
-			return nil, errJSON(err), true, true
+			return nil, errOut(err), true
 		}
-		return nil, prettyJSON(map[string]any{"entries": entries}), false, true
+		text, structured := formatVaultListResult(entries, in.Detail)
+		return nil, toolOutput{Text: text, Structured: structured}, true
 
 	case "bigboi_vault_write", "bigboi_vault_append":
 		var in struct {
@@ -168,26 +174,26 @@ func callVaultTool(
 			Content string `json:"content"`
 		}
 		if err := json.Unmarshal(rawArgs, &in); err != nil || strings.TrimSpace(in.Path) == "" {
-			return nil, `{"error":"path is required"}`, true, true
+			return nil, errTextOut(`{"error":"path is required"}`), true
 		}
 		eff := deps.VaultManager.EffectiveConfig()
 		if !eff.Enabled || eff.VaultDir == "" {
-			return nil, errJSON(vault.ErrVaultNotConfigured), true, true
+			return nil, errOut(vault.ErrVaultNotConfigured), true
 		}
 		normRel, err := vault.NormalizeRelPath(in.Path)
 		if err != nil {
-			return nil, errJSON(err), true, true
+			return nil, errOut(err), true
 		}
 		if eff.ReadOnly {
-			return nil, errJSON(vault.ErrVaultReadOnly), true, true
+			return nil, errOut(vault.ErrVaultReadOnly), true
 		}
 		if !vault.IsAutoWritable(normRel, eff.AutoWriteDirs) {
 			challenge, verr := checkOrIssueVaultElicitation(deps.ElicitationSecret, name, normRel, in.Content, requestState, inputResponses)
 			if verr != nil {
-				return nil, errJSON(verr), true, true
+				return nil, errOut(verr), true
 			}
 			if challenge != nil {
-				return challenge, "", false, true
+				return challenge, toolOutput{}, true
 			}
 		}
 		var savedPath string
@@ -197,51 +203,51 @@ func callVaultTool(
 			savedPath, err = deps.VaultManager.WriteFile(ctx, normRel, in.Content)
 		}
 		if err != nil {
-			return nil, errJSON(err), true, true
+			return nil, errOut(err), true
 		}
-		return nil, prettyJSON(map[string]string{
+		return nil, jsonOut(map[string]string{
 			"path":   savedPath,
 			"status": "saved",
-		}), false, true
+		}), true
 
 	case "bigboi_vault_delete":
 		var in struct {
 			Path string `json:"path"`
 		}
 		if err := json.Unmarshal(rawArgs, &in); err != nil || strings.TrimSpace(in.Path) == "" {
-			return nil, `{"error":"path is required"}`, true, true
+			return nil, errTextOut(`{"error":"path is required"}`), true
 		}
 		eff := deps.VaultManager.EffectiveConfig()
 		if !eff.Enabled || eff.VaultDir == "" {
-			return nil, errJSON(vault.ErrVaultNotConfigured), true, true
+			return nil, errOut(vault.ErrVaultNotConfigured), true
 		}
 		normRel, err := vault.NormalizeRelPath(in.Path)
 		if err != nil {
-			return nil, errJSON(err), true, true
+			return nil, errOut(err), true
 		}
 		if eff.ReadOnly {
-			return nil, errJSON(vault.ErrVaultReadOnly), true, true
+			return nil, errOut(vault.ErrVaultReadOnly), true
 		}
 		if !vault.IsAutoWritable(normRel, eff.AutoWriteDirs) {
 			challenge, verr := checkOrIssueVaultElicitation(deps.ElicitationSecret, name, normRel, "", requestState, inputResponses)
 			if verr != nil {
-				return nil, errJSON(verr), true, true
+				return nil, errOut(verr), true
 			}
 			if challenge != nil {
-				return challenge, "", false, true
+				return challenge, toolOutput{}, true
 			}
 		}
 		deletedPath, err := deps.VaultManager.DeleteFile(ctx, normRel)
 		if err != nil {
-			return nil, errJSON(err), true, true
+			return nil, errOut(err), true
 		}
-		return nil, prettyJSON(map[string]string{
+		return nil, jsonOut(map[string]string{
 			"path":   deletedPath,
 			"status": "deleted",
-		}), false, true
+		}), true
 	}
 
-	return nil, "", false, false
+	return nil, toolOutput{}, false
 }
 
 func checkOrIssueVaultElicitation(

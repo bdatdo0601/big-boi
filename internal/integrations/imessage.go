@@ -496,11 +496,11 @@ func (c *IMessageClient) ReadMessages(ctx context.Context, accountID, chatID str
 	var raw []IMessageMessage
 	for rows.Next() {
 		var (
-			m          IMessageMessage
-			isFromMe   int
-			rawText    string
-			attr       []byte
-			appleDate  int64
+			m         IMessageMessage
+			isFromMe  int
+			rawText   string
+			attr      []byte
+			appleDate int64
 		)
 		if sErr := rows.Scan(
 			&m.RowID, &m.GUID, &m.ChatID, &m.ChatName, &m.Sender,
