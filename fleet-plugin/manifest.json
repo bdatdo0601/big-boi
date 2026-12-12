@@ -595,6 +595,36 @@
       }
     ]
   },
+  "prerequisites": [
+    {
+      "id": "signal-cli",
+      "kind": "binary",
+      "name": "signal-cli",
+      "description": "Signal CLI daemon for linking and messaging via Signal",
+      "os": ["darwin", "linux"],
+      "optional": true,
+      "brew_formula": "signal-cli",
+      "help": "Install with Homebrew (`brew install signal-cli`) or configure Settings -> Integrations -> Signal."
+    },
+    {
+      "id": "imessage-fda",
+      "kind": "macos_full_disk_access",
+      "description": "macOS Full Disk Access to read Messages history (~/Library/Messages/chat.db)",
+      "os": ["darwin"],
+      "optional": true,
+      "probe_path": "~/Library/Messages/chat.db",
+      "help": "In System Settings -> Privacy & Security -> Full Disk Access, allow the big-boi binary (or your terminal when testing)."
+    },
+    {
+      "id": "imessage-automation",
+      "kind": "macos_automation",
+      "description": "macOS Automation permission to control Messages.app for sending iMessages",
+      "os": ["darwin"],
+      "optional": true,
+      "app": "Messages",
+      "help": "In System Settings -> Privacy & Security -> Automation, allow your terminal/big-boi to control Messages."
+    }
+  ],
   "skills": [
     "./skills/big-boi",
     "./skills/big-boi-gsuite",

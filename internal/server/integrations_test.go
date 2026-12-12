@@ -378,6 +378,15 @@ func TestIMessageAndSignalRoutesAndManifestSafety(t *testing.T) {
 				} `json:"rules"`
 			} `json:"stream"`
 		} `json:"events"`
+		Prerequisites []struct {
+			ID          string   `json:"id"`
+			Kind        string   `json:"kind"`
+			OS          []string `json:"os"`
+			Optional    bool     `json:"optional"`
+			BrewFormula string   `json:"brew_formula"`
+			ProbePath   string   `json:"probe_path"`
+			App         string   `json:"app"`
+		} `json:"prerequisites"`
 	}
 	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
 		t.Fatal(err)
@@ -404,5 +413,42 @@ func TestIMessageAndSignalRoutesAndManifestSafety(t *testing.T) {
 	}
 	if !sawIMessageMCP || !sawSignalMCP {
 		t.Fatalf("missing MCP servers in manifest: imessage=%v signal=%v", sawIMessageMCP, sawSignalMCP)
+	}
+	prereqByID := make(map[string]struct {
+		Kind        string
+		OS          []string
+		Optional    bool
+		BrewFormula string
+		ProbePath   string
+		App         string
+	}, len(manifest.Prerequisites))
+	for _, p := range manifest.Prerequisites {
+		prereqByID[p.ID] = struct {
+			Kind        string
+			OS          []string
+			Optional    bool
+			BrewFormula string
+			ProbePath   string
+			App         string
+		}{
+			Kind:        p.Kind,
+			OS:          p.OS,
+			Optional:    p.Optional,
+			BrewFormula: p.BrewFormula,
+			ProbePath:   p.ProbePath,
+			App:         p.App,
+		}
+	}
+	sigPrereq, ok := prereqByID["signal-cli"]
+	if !ok || sigPrereq.Kind != "binary" || !sigPrereq.Optional || sigPrereq.BrewFormula != "signal-cli" || len(sigPrereq.OS) != 2 {
+		t.Fatalf("unexpected signal-cli prerequisite: %+v ok=%v", sigPrereq, ok)
+	}
+	fdaPrereq, ok := prereqByID["imessage-fda"]
+	if !ok || fdaPrereq.Kind != "macos_full_disk_access" || !fdaPrereq.Optional || fdaPrereq.ProbePath != "~/Library/Messages/chat.db" || len(fdaPrereq.OS) != 1 || fdaPrereq.OS[0] != "darwin" {
+		t.Fatalf("unexpected imessage-fda prerequisite: %+v ok=%v", fdaPrereq, ok)
+	}
+	autoPrereq, ok := prereqByID["imessage-automation"]
+	if !ok || autoPrereq.Kind != "macos_automation" || !autoPrereq.Optional || autoPrereq.App != "Messages" || len(autoPrereq.OS) != 1 || autoPrereq.OS[0] != "darwin" {
+		t.Fatalf("unexpected imessage-automation prerequisite: %+v ok=%v", autoPrereq, ok)
 	}
 }

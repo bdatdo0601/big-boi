@@ -93,10 +93,10 @@ if [[ "${OP_MODE}" == "auto" ]]; then
 fi
 
 echo "==> Checking prerequisites..."
-for optional_cmd in go make aws pnpm node typst litestream op; do
+for optional_cmd in go make aws pnpm node typst litestream op signal-cli; do
   if ! command -v "${optional_cmd}" >/dev/null 2>&1; then
     case "${optional_cmd}" in
-      typst|litestream)
+      typst|litestream|signal-cli)
         echo "  [warn] '${optional_cmd}' not found (install with: brew install ${optional_cmd})"
         ;;
       op)
