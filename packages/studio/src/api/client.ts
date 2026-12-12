@@ -1385,6 +1385,8 @@ export async function cancelSignalDeviceLink(id: string, baseUrl = ""): Promise<
 export interface StartGMessagesPairInput {
   readonly accountId?: string | undefined;
   readonly label?: string | undefined;
+  readonly cookiesInput?: string | undefined;
+  readonly cookies?: Record<string, string> | undefined;
 }
 
 export async function startGMessagesPair(

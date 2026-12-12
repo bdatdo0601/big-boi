@@ -551,13 +551,16 @@ func registerIntegrationRoutes(
 
 	mux.HandleFunc("POST /api/integrations/gmessages/pair/start", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			AccountID string `json:"accountId"`
-			Label     string `json:"label"`
+			AccountID    string            `json:"accountId"`
+			Label        string            `json:"label"`
+			CookiesInput string            `json:"cookiesInput"`
+			Cookies      map[string]string `json:"cookies"`
 		}
-		if r.Body != nil {
-			_ = json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req)
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON request"})
+			return
 		}
-		sess, err := gmClient.StartQRPair(r.Context(), req.AccountID, req.Label)
+		sess, err := gmClient.StartGooglePair(r.Context(), req.AccountID, req.Label, req.CookiesInput, req.Cookies)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
@@ -712,7 +715,7 @@ func buildIntegrationSummaries(
 		{
 			ID:              "gmessages",
 			Name:            "Google Messages",
-			Description:     "Personal Android RCS, SMS, and MMS messaging via pure-Go libgm pairing, SQLite history, and Fleet SSE stream.",
+			Description:     "Personal Android RCS, SMS, and MMS messaging via pure-Go libgm Google Account + emoji pairing, SQLite history, and Fleet SSE stream.",
 			Category:        "domain",
 			MCPServer:       "big-boi-gmessages",
 			SkillName:       "big-boi-gmessages",

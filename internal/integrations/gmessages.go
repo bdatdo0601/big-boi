@@ -4,12 +4,12 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
-	qrcode "github.com/skip2/go-qrcode"
 	"go.mau.fi/mautrix-gmessages/pkg/libgm"
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/events"
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/gmproto"
@@ -29,19 +28,22 @@ const (
 	gmessagesServerName   = "big-boi-gmessages"
 	gmessagesReadToolName = "mcp__big-boi-gmessages__gmessages_read_messages"
 	gmessagesSendToolName = "mcp__big-boi-gmessages__gmessages_send_message"
+)
 
-	gmessagesQRRefreshInterval = 28 * time.Second
-	gmessagesMaxQRRefreshes    = 6
+var (
+	requiredGoogleMessagesCookies = []string{"SID", "HSID", "OSID", "SSID", "APISID", "SAPISID"}
+	curlCookieFlagPattern         = regexp.MustCompile(`(?:^|\s)(?:-b|--cookie)\s+(?:\$?'([^']*)'|"([^"]*)")`)
+	curlCookieHeaderPattern       = regexp.MustCompile(`(?i)(?:^|\s)(?:-H|--header)\s+(?:\$?'cookie:\s*([^']*)'|"cookie:\s*([^"]*)")`)
 )
 
 // GMessagesTransport abstracts libgm.Client so runtime behavior and pairing can be unit-tested offline.
 type GMessagesTransport interface {
 	AuthData() *libgm.AuthData
+	ConfigEmail() string
 	SetEventHandler(handler libgm.EventHandler)
-	SetPairCallback(cb func(data *gmproto.PairedData))
 	FetchConfig(ctx context.Context) error
-	StartLogin(ctx context.Context) (string, error)
-	RefreshPhoneRelay() (string, error)
+	StartGaiaPairing(ctx, bgCtx context.Context) (string, *libgm.PairingSession, error)
+	FinishGaiaPairing(ctx context.Context, ps *libgm.PairingSession) (string, error)
 	Connect(ctx context.Context) error
 	Disconnect()
 	IsConnected() bool
@@ -72,21 +74,19 @@ func defaultGMessagesTransportFactory(auth *libgm.AuthData) GMessagesTransport {
 }
 
 func (t *libgmTransport) AuthData() *libgm.AuthData { return t.cli.AuthData }
+func (t *libgmTransport) ConfigEmail() string {
+	return t.cli.Config.GetDeviceInfo().GetEmail()
+}
 func (t *libgmTransport) SetEventHandler(h libgm.EventHandler) {
 	t.cli.SetEventHandler(h)
 }
-func (t *libgmTransport) SetPairCallback(cb func(data *gmproto.PairedData)) {
-	if cb == nil {
-		t.cli.PairCallback.Store(nil)
-		return
-	}
-	t.cli.PairCallback.Store(&cb)
-}
 func (t *libgmTransport) FetchConfig(ctx context.Context) error { return t.cli.FetchConfig(ctx) }
-func (t *libgmTransport) StartLogin(ctx context.Context) (string, error) {
-	return t.cli.StartLogin(ctx)
+func (t *libgmTransport) StartGaiaPairing(ctx, bgCtx context.Context) (string, *libgm.PairingSession, error) {
+	return t.cli.StartGaiaPairing(ctx, bgCtx)
 }
-func (t *libgmTransport) RefreshPhoneRelay() (string, error) { return t.cli.RefreshPhoneRelay() }
+func (t *libgmTransport) FinishGaiaPairing(ctx context.Context, ps *libgm.PairingSession) (string, error) {
+	return t.cli.FinishGaiaPairing(ctx, ps)
+}
 func (t *libgmTransport) Connect(ctx context.Context) error  { return t.cli.Connect(ctx) }
 func (t *libgmTransport) Disconnect()                      { t.cli.Disconnect() }
 func (t *libgmTransport) IsConnected() bool                { return t.cli.IsConnected() }
@@ -125,17 +125,18 @@ type GMessagesHostStatus struct {
 	Reason            string   `json:"reason,omitempty"`
 }
 
-// GMessagesPairSession tracks an interactive QR device-pairing flow for Google Messages.
+// GMessagesPairSession tracks an interactive Google Account + emoji pairing flow for Google Messages.
 type GMessagesPairSession struct {
-	ID        string `json:"id"`
-	Status    string `json:"status"` // pending | linked | error | cancelled
-	AccountID string `json:"accountId"`
-	Label     string `json:"label"`
-	QRUrl     string `json:"qrUrl,omitempty"`
-	QRDataURL string `json:"qrDataUrl,omitempty"`
-	PhoneID   string `json:"phoneId,omitempty"`
-	Error     string `json:"error,omitempty"`
-	UpdatedAt string `json:"updatedAt"`
+	ID          string `json:"id"`
+	Status      string `json:"status"` // pending | linked | error | cancelled
+	AccountID   string `json:"accountId"`
+	Label       string `json:"label"`
+	Email       string `json:"email,omitempty"`
+	Emoji       string `json:"emoji,omitempty"`
+	EmojiSVGURL string `json:"emojiSvgUrl,omitempty"`
+	PhoneID     string `json:"phoneId,omitempty"`
+	Error       string `json:"error,omitempty"`
+	UpdatedAt   string `json:"updatedAt"`
 }
 
 type gmAccountRuntime struct {
@@ -156,15 +157,12 @@ type gmAccountRuntime struct {
 
 // GMessagesClient manages paired Google Messages sessions, SQLite history, SSE stream, and MCP tools.
 type GMessagesClient struct {
-	Store              *Store
-	History            *GMessagesHistoryStore
-	DataDir            string
-	GOOS               string
-	TransportFactory   GMessagesTransportFactory
-	PostPairDelay      time.Duration
-	QRRefreshInterval  time.Duration
-	MaxQRRefreshRounds int
-	nowFn              func() time.Time
+	Store            *Store
+	History          *GMessagesHistoryStore
+	DataDir          string
+	GOOS             string
+	TransportFactory GMessagesTransportFactory
+	nowFn            func() time.Time
 
 	mu          sync.Mutex
 	started     bool
@@ -181,19 +179,16 @@ type GMessagesClient struct {
 // NewGMessagesClient constructs a GMessagesClient backed by store and history.
 func NewGMessagesClient(store *Store, history *GMessagesHistoryStore, dataDir string) *GMessagesClient {
 	return &GMessagesClient{
-		Store:              store,
-		History:            history,
-		DataDir:            dataDir,
-		GOOS:               runtime.GOOS,
-		TransportFactory:   defaultGMessagesTransportFactory,
-		PostPairDelay:      2 * time.Second,
-		QRRefreshInterval:  gmessagesQRRefreshInterval,
-		MaxQRRefreshRounds: gmessagesMaxQRRefreshes,
-		nowFn:              time.Now,
-		runtimes:           make(map[string]*gmAccountRuntime),
-		reloadCh:           make(chan struct{}, 1),
-		pairSession:        make(map[string]*GMessagesPairSession),
-		pairCancel:         make(map[string]context.CancelFunc),
+		Store:            store,
+		History:          history,
+		DataDir:          dataDir,
+		GOOS:             runtime.GOOS,
+		TransportFactory: defaultGMessagesTransportFactory,
+		nowFn:            time.Now,
+		runtimes:         make(map[string]*gmAccountRuntime),
+		reloadCh:         make(chan struct{}, 1),
+		pairSession:      make(map[string]*GMessagesPairSession),
+		pairCancel:       make(map[string]context.CancelFunc),
 	}
 }
 
@@ -932,8 +927,107 @@ func (c *GMessagesClient) HostStatus() GMessagesHostStatus {
 	return st
 }
 
-// StartQRPair begins a Google Messages QR device-pairing flow and returns the initial pending session.
-func (c *GMessagesClient) StartQRPair(ctx context.Context, accountID, label string) (GMessagesPairSession, error) {
+// ParseGoogleMessagesCookies extracts Google Messages session cookies from JSON, cURL, or Cookie header text.
+func ParseGoogleMessagesCookies(raw string) (map[string]string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, errors.New("google cookies or cURL input is required")
+	}
+
+	if cookies, ok := parseGoogleCookiesJSON(trimmed); ok {
+		return validateRequiredGoogleCookies(cookies)
+	}
+
+	normalized := strings.NewReplacer("\\\r\n", " ", "\\\n", " ").Replace(trimmed)
+	cookies := make(map[string]string)
+
+	for _, match := range curlCookieFlagPattern.FindAllStringSubmatch(normalized, -1) {
+		parseCookieHeaderPairs(cmp.Or(match[1], match[2]), cookies)
+	}
+	for _, match := range curlCookieHeaderPattern.FindAllStringSubmatch(normalized, -1) {
+		parseCookieHeaderPairs(cmp.Or(match[1], match[2]), cookies)
+	}
+	if len(cookies) == 0 && !strings.HasPrefix(strings.ToLower(strings.TrimSpace(normalized)), "curl ") {
+		headerLine := strings.TrimSpace(trimmed)
+		if len(headerLine) >= 7 && strings.EqualFold(headerLine[:7], "cookie:") {
+			headerLine = strings.TrimSpace(headerLine[7:])
+		}
+		parseCookieHeaderPairs(headerLine, cookies)
+	}
+
+	return validateRequiredGoogleCookies(cookies)
+}
+
+func parseGoogleCookiesJSON(trimmed string) (map[string]string, bool) {
+	if strings.HasPrefix(trimmed, "{") {
+		var obj map[string]string
+		if err := json.Unmarshal([]byte(trimmed), &obj); err == nil {
+			out := make(map[string]string, len(obj))
+			for k, v := range obj {
+				if ck := strings.TrimSpace(k); ck != "" && strings.TrimSpace(v) != "" {
+					out[ck] = strings.TrimSpace(v)
+				}
+			}
+			return out, true
+		}
+	}
+	if strings.HasPrefix(trimmed, "[") {
+		var items []struct {
+			Name  string `json:"name"`
+			Value string `json:"value"`
+		}
+		if err := json.Unmarshal([]byte(trimmed), &items); err == nil {
+			out := make(map[string]string, len(items))
+			for _, it := range items {
+				if ck := strings.TrimSpace(it.Name); ck != "" && strings.TrimSpace(it.Value) != "" {
+					out[ck] = strings.TrimSpace(it.Value)
+				}
+			}
+			return out, true
+		}
+	}
+	return nil, false
+}
+
+func parseCookieHeaderPairs(header string, dst map[string]string) {
+	for part := range strings.SplitSeq(header, ";") {
+		name, val, ok := strings.Cut(part, "=")
+		if !ok {
+			continue
+		}
+		k := strings.TrimSpace(name)
+		v := strings.TrimSpace(val)
+		if k != "" && v != "" {
+			dst[k] = v
+		}
+	}
+}
+
+func validateRequiredGoogleCookies(cookies map[string]string) (map[string]string, error) {
+	var missing []string
+	for _, req := range requiredGoogleMessagesCookies {
+		if strings.TrimSpace(cookies[req]) == "" {
+			missing = append(missing, req)
+		}
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("missing required google cookies: %s", strings.Join(missing, ", "))
+	}
+	cleaned := make(map[string]string, len(cookies))
+	for k, v := range cookies {
+		if ck := strings.TrimSpace(k); ck != "" && strings.TrimSpace(v) != "" {
+			cleaned[ck] = strings.TrimSpace(v)
+		}
+	}
+	return cleaned, nil
+}
+
+// StartGooglePair begins a Google Account + emoji pairing flow and returns the pending session with the emoji to tap on Android.
+func (c *GMessagesClient) StartGooglePair(
+	ctx context.Context,
+	accountID, label, cookiesInput string,
+	cookiesMap map[string]string,
+) (GMessagesPairSession, error) {
 	if c == nil || c.Store == nil {
 		return GMessagesPairSession{}, errors.New("gmessages store is not initialized")
 	}
@@ -941,25 +1035,31 @@ func (c *GMessagesClient) StartQRPair(ctx context.Context, accountID, label stri
 	if !IsValidAccountID(cleanID) {
 		return GMessagesPairSession{}, errors.New("invalid account id")
 	}
-	cleanLabel := cmp.Or(strings.TrimSpace(label), "Google Messages ("+cleanID+")")
+
+	var (
+		cookies map[string]string
+		err     error
+	)
+	if len(cookiesMap) > 0 {
+		cookies, err = validateRequiredGoogleCookies(cookiesMap)
+	} else {
+		cookies, err = ParseGoogleMessagesCookies(cookiesInput)
+	}
+	if err != nil {
+		return GMessagesPairSession{}, err
+	}
 
 	var rnd [8]byte
 	_, _ = rand.Read(rnd[:])
 	sessID := hex.EncodeToString(rnd[:])
 
 	authData := libgm.NewAuthData()
+	authData.SetCookies(cookies)
 	tr := c.transportFactory()(authData)
-	pairedCh := make(chan *gmproto.PairedData, 1)
 	tr.SetEventHandler(func(any) {})
-	tr.SetPairCallback(func(data *gmproto.PairedData) {
-		select {
-		case pairedCh <- data:
-		default:
-		}
-	})
 
 	cfgCtx, cfgCancel := context.WithTimeout(ctx, 20*time.Second)
-	err := tr.FetchConfig(cfgCtx)
+	err = tr.FetchConfig(cfgCtx)
 	cfgCancel()
 	if err != nil {
 		return GMessagesPairSession{}, fmt.Errorf("fetch google messages config: %w", err)
@@ -970,27 +1070,26 @@ func (c *GMessagesClient) StartQRPair(ctx context.Context, accountID, label stri
 		parent = context.Background()
 	}
 	pairCtx, pairCancel := context.WithTimeout(parent, 3*time.Minute)
-	qrURL, err := tr.StartLogin(pairCtx)
+	initCtx, initCancel := context.WithTimeout(ctx, 30*time.Second)
+	emoji, ps, err := tr.StartGaiaPairing(initCtx, pairCtx)
+	initCancel()
 	if err != nil {
 		pairCancel()
 		tr.Disconnect()
-		return GMessagesPairSession{}, fmt.Errorf("start google messages qr login: %w", err)
-	}
-	qrDataURL, err := encodeQRDataURL(qrURL)
-	if err != nil {
-		pairCancel()
-		tr.Disconnect()
-		return GMessagesPairSession{}, err
+		return GMessagesPairSession{}, describeGaiaStartError(err)
 	}
 
+	email := strings.TrimSpace(tr.ConfigEmail())
+	cleanLabel := cmp.Or(strings.TrimSpace(label), email, "Google Messages ("+cleanID+")")
 	sess := &GMessagesPairSession{
-		ID:        sessID,
-		Status:    "pending",
-		AccountID: cleanID,
-		Label:     cleanLabel,
-		QRUrl:     qrURL,
-		QRDataURL: qrDataURL,
-		UpdatedAt: c.nowFn().UTC().Format(time.RFC3339),
+		ID:          sessID,
+		Status:      "pending",
+		AccountID:   cleanID,
+		Label:       cleanLabel,
+		Email:       email,
+		Emoji:       emoji,
+		EmojiSVGURL: libgm.GetEmojiSVG(emoji),
+		UpdatedAt:   c.nowFn().UTC().Format(time.RFC3339),
 	}
 
 	c.pairMu.Lock()
@@ -1001,78 +1100,35 @@ func (c *GMessagesClient) StartQRPair(ctx context.Context, accountID, label stri
 	}
 	c.pairMu.Unlock()
 
-	go c.awaitPairCompletion(pairCtx, sessID, cleanID, cleanLabel, tr, pairedCh)
+	go c.awaitGaiaPairCompletion(pairCtx, pairCancel, sessID, cleanID, cleanLabel, email, tr, ps)
 	return *clonePairSession(sess), nil
 }
 
-func (c *GMessagesClient) awaitPairCompletion(
+func (c *GMessagesClient) awaitGaiaPairCompletion(
 	ctx context.Context,
-	sessID, accountID, label string,
+	pairCancel context.CancelFunc,
+	sessID, accountID, label, email string,
 	tr GMessagesTransport,
-	pairedCh <-chan *gmproto.PairedData,
+	ps *libgm.PairingSession,
 ) {
-	refreshEvery := c.QRRefreshInterval
-	if refreshEvery <= 0 {
-		refreshEvery = gmessagesQRRefreshInterval
+	defer pairCancel()
+	phoneID, err := tr.FinishGaiaPairing(ctx, ps)
+	if err != nil {
+		tr.Disconnect()
+		c.failPairSession(sessID, describeGaiaFinishError(err))
+		return
 	}
-	maxRefreshes := c.MaxQRRefreshRounds
-	if maxRefreshes <= 0 {
-		maxRefreshes = gmessagesMaxQRRefreshes
-	}
-
-	ticker := time.NewTicker(refreshEvery)
-	defer ticker.Stop()
-
-	refreshes := 0
-	for {
-		select {
-		case data := <-pairedCh:
-			c.finishPairSession(sessID, accountID, label, tr, data)
-			return
-		case <-ticker.C:
-			refreshes++
-			if refreshes > maxRefreshes {
-				tr.Disconnect()
-				c.failPairSession(sessID, "qr pairing timed out waiting for phone scan")
-				return
-			}
-			nextQR, err := tr.RefreshPhoneRelay()
-			if err != nil {
-				continue
-			}
-			if dataURL, qErr := encodeQRDataURL(nextQR); qErr == nil {
-				c.pairMu.Lock()
-				if cur, ok := c.pairSession[sessID]; ok && cur.Status == "pending" {
-					cur.QRUrl = nextQR
-					cur.QRDataURL = dataURL
-					cur.UpdatedAt = c.nowFn().UTC().Format(time.RFC3339)
-				}
-				c.pairMu.Unlock()
-			}
-		case <-ctx.Done():
-			tr.Disconnect()
-			c.pairMu.Lock()
-			if cur, ok := c.pairSession[sessID]; ok && cur.Status == "pending" {
-				cur.Status = "error"
-				cur.Error = ctx.Err().Error()
-				cur.UpdatedAt = c.nowFn().UTC().Format(time.RFC3339)
-			}
-			delete(c.pairCancel, sessID)
-			c.pairMu.Unlock()
-			return
-		}
-	}
+	c.finishGaiaPairSession(sessID, accountID, label, email, tr, phoneID)
 }
 
-func (c *GMessagesClient) finishPairSession(
-	sessID, accountID, label string,
+func (c *GMessagesClient) finishGaiaPairSession(
+	sessID, accountID, label, email string,
 	tr GMessagesTransport,
-	data *gmproto.PairedData,
+	phoneID string,
 ) {
 	defer tr.Disconnect()
-	phoneID := strings.TrimSpace(data.GetMobile().GetSourceID())
-	auth := tr.AuthData()
-	rawAuth, err := json.Marshal(auth)
+	cleanPhoneID := strings.TrimSpace(phoneID)
+	rawAuth, err := json.Marshal(tr.AuthData())
 	if err != nil {
 		c.failPairSession(sessID, fmt.Sprintf("marshal paired auth data: %v", err))
 		return
@@ -1082,13 +1138,14 @@ func (c *GMessagesClient) finishPairSession(
 		ID:          accountID,
 		Provider:    ProviderGMessages,
 		Label:       label,
-		Username:    phoneID,
+		Email:       email,
+		Username:    cmp.Or(cleanPhoneID, email),
 		Enabled:     true,
 		Default:     len(c.Store.List(ProviderGMessages)) == 0,
 		AccessToken: string(rawAuth),
 		Metadata: map[string]string{
-			"phone_id":  phoneID,
-			"pair_mode": "qr",
+			"phone_id":  cleanPhoneID,
+			"pair_mode": "google",
 		},
 	})
 	if err != nil {
@@ -1099,19 +1156,46 @@ func (c *GMessagesClient) finishPairSession(
 	c.pairMu.Lock()
 	if cur, ok := c.pairSession[sessID]; ok {
 		cur.Status = "linked"
-		cur.PhoneID = phoneID
-		cur.QRUrl = ""
-		cur.QRDataURL = ""
+		cur.PhoneID = cleanPhoneID
+		cur.Emoji = ""
+		cur.EmojiSVGURL = ""
 		cur.Error = ""
 		cur.UpdatedAt = c.nowFn().UTC().Format(time.RFC3339)
 	}
 	delete(c.pairCancel, sessID)
 	c.pairMu.Unlock()
 
-	if c.PostPairDelay > 0 {
-		time.Sleep(c.PostPairDelay)
-	}
 	c.Reload()
+}
+
+func describeGaiaStartError(err error) error {
+	switch {
+	case errors.Is(err, libgm.ErrNoDevicesFound):
+		return errors.New("no devices found for this google account; enable device pairing in google messages on your phone")
+	case errors.Is(err, libgm.ErrPhoneNotFound):
+		return errors.New("phone not found for google account pairing; open google messages on your phone and retry")
+	case errors.Is(err, libgm.ErrPhoneInactive):
+		return errors.New("phone has not synced with google messages recently; open the app on your phone and retry")
+	case errors.Is(err, libgm.ErrPairingInitTimeout):
+		return errors.New("phone did not respond to pairing request; keep google messages open on your phone and retry")
+	case errors.Is(err, events.ErrCallerNoPermission):
+		return errors.New("this google account does not have permission for google messages web pairing")
+	default:
+		return fmt.Errorf("start google messages pairing: %w", err)
+	}
+}
+
+func describeGaiaFinishError(err error) string {
+	switch {
+	case errors.Is(err, libgm.ErrIncorrectEmoji):
+		return "incorrect emoji tapped on phone; start pairing again"
+	case errors.Is(err, libgm.ErrPairingCancelled):
+		return "pairing cancelled on phone"
+	case errors.Is(err, libgm.ErrPairingTimeout):
+		return "pairing timed out waiting for emoji confirmation on phone"
+	default:
+		return err.Error()
+	}
 }
 
 func (c *GMessagesClient) failPairSession(sessID, msg string) {
@@ -1125,7 +1209,7 @@ func (c *GMessagesClient) failPairSession(sessID, msg string) {
 	c.pairMu.Unlock()
 }
 
-// GetPairStatus returns the current snapshot of a QR pairing session.
+// GetPairStatus returns the current snapshot of a Google Account pairing session.
 func (c *GMessagesClient) GetPairStatus(id string) (GMessagesPairSession, bool) {
 	c.pairMu.Lock()
 	defer c.pairMu.Unlock()
@@ -1136,7 +1220,7 @@ func (c *GMessagesClient) GetPairStatus(id string) (GMessagesPairSession, bool) 
 	return *clonePairSession(sess), true
 }
 
-// CancelPair aborts an active QR pairing session.
+// CancelPair aborts an active Google Account pairing session.
 func (c *GMessagesClient) CancelPair(id string) (GMessagesPairSession, bool) {
 	clean := strings.TrimSpace(id)
 	c.pairMu.Lock()
@@ -1163,14 +1247,6 @@ func (c *GMessagesClient) CancelPair(id string) (GMessagesPairSession, bool) {
 func clonePairSession(s *GMessagesPairSession) *GMessagesPairSession {
 	cp := *s
 	return &cp
-}
-
-func encodeQRDataURL(content string) (string, error) {
-	pngBytes, err := qrcode.Encode(content, qrcode.Medium, 256)
-	if err != nil {
-		return "", fmt.Errorf("encode qr code: %w", err)
-	}
-	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes), nil
 }
 
 func (c *GMessagesClient) resolveAccount(accountID string) (Account, error) {
@@ -1214,7 +1290,7 @@ func (c *GMessagesClient) TestAccount(ctx context.Context, accountID string) (ma
 		return nil, err
 	}
 	if strings.TrimSpace(acct.AccessToken) == "" {
-		return nil, errors.New("gmessages account is not paired; use Pair Google Messages (QR) in Studio")
+		return nil, errors.New("gmessages account is not paired; use Pair Google Messages in Studio")
 	}
 	var auth libgm.AuthData
 	if uErr := json.Unmarshal([]byte(acct.AccessToken), &auth); uErr != nil {
