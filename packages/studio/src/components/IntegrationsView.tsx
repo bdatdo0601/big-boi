@@ -585,9 +585,7 @@ export function IntegrationsView(props: IntegrationsViewProps) {
       await onRefresh();
 
       if (res.ok) {
-        onToast(
-          `Managed fli-mcp runtime ready (${String(res.toolCount ?? 0)} Flights tools).`,
-        );
+        onToast(`Managed fli-mcp runtime ready (${String(res.toolCount ?? 0)} Flights tools).`);
       } else {
         setLocalError(res.error ?? "Failed to install fli-mcp runtime");
       }
