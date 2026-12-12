@@ -1085,3 +1085,80 @@ func TestBuilderDocsFilteringBacklinksTreeAndPagesJSON(t *testing.T) {
 		t.Fatalf("expected 3 published pages in docs-pages.json, got %d", len(payload.Pages))
 	}
 }
+
+func TestBuilderEmitsPrivacyAndTermsPages(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	if err := store.SeedLocalStoreIfEmpty(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+	master, _, err := repo.GetPortfolio(ctx)
+	if err != nil || master == nil {
+		t.Fatalf("GetPortfolio: %v", err)
+	}
+	master.Basic.Email = "user@example.com"
+	if _, err := repo.SavePortfolio(ctx, *master); err != nil {
+		t.Fatalf("SavePortfolio: %v", err)
+	}
+
+	outDir := filepath.Join(t.TempDir(), "site")
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+	if _, err := NewBuilder(repo).Build(ctx, BuildOptions{
+		OutDir:   outDir,
+		CacheDir: cacheDir,
+		Now:      time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+
+	privacyBytes, err := os.ReadFile(filepath.Join(outDir, "privacy/index.html"))
+	if err != nil {
+		t.Fatalf("read privacy/index.html: %v", err)
+	}
+	privacyHTML := string(privacyBytes)
+	for _, want := range []string{
+		"Privacy Policy",
+		"self-hosted",
+		"Google API Services User Data Policy",
+		"Limited Use",
+		"gmail.modify",
+		"calendar",
+		`href="/terms"`,
+		`href="mailto:user@example.com"`,
+	} {
+		if !strings.Contains(privacyHTML, want) {
+			t.Fatalf("privacy/index.html missing %q", want)
+		}
+	}
+
+	termsBytes, err := os.ReadFile(filepath.Join(outDir, "terms/index.html"))
+	if err != nil {
+		t.Fatalf("read terms/index.html: %v", err)
+	}
+	termsHTML := string(termsBytes)
+	for _, want := range []string{
+		"Terms of Service",
+		"self-hosted",
+		"as is",
+		`href="/privacy"`,
+		`href="mailto:user@example.com"`,
+	} {
+		if !strings.Contains(termsHTML, want) {
+			t.Fatalf("terms/index.html missing %q", want)
+		}
+	}
+
+	homeBytes, err := os.ReadFile(filepath.Join(outDir, "index.html"))
+	if err != nil {
+		t.Fatalf("read index.html: %v", err)
+	}
+	homeHTML := string(homeBytes)
+	if !strings.Contains(homeHTML, `href="/privacy"`) || !strings.Contains(homeHTML, `href="/terms"`) {
+		t.Fatalf("index.html missing footer links to /privacy and /terms")
+	}
+}

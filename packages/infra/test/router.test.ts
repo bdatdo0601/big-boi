@@ -161,4 +161,26 @@ describe("CloudFront subdomain router", () => {
     expect("uri" in docsWithPort && docsWithPort.uri).toBe("/docs/v2.0/index.html");
     expect("uri" in blogsWithPort && blogsWithPort.uri).toBe("/blogs/go-1.24/index.html");
   });
+
+  it("routes /privacy and /terms on apex and redirects subdomains to apex", () => {
+    const privacyApex = invokeRouter("datbdo.com", "/privacy");
+    const termsApex = invokeRouter("datbdo.com", "/terms");
+    const blogsToPrivacy = invokeRouter("blogs.datbdo.com", "/privacy");
+    const docsToTerms = invokeRouter("docs.datbdo.com", "/terms");
+
+    expect("uri" in privacyApex && privacyApex.uri).toBe("/privacy/index.html");
+    expect("uri" in termsApex && termsApex.uri).toBe("/terms/index.html");
+    expect(blogsToPrivacy).toMatchObject({
+      statusCode: 302,
+      headers: {
+        location: { value: "https://datbdo.com/privacy" },
+      },
+    });
+    expect(docsToTerms).toMatchObject({
+      statusCode: 302,
+      headers: {
+        location: { value: "https://datbdo.com/terms" },
+      },
+    });
+  });
 });

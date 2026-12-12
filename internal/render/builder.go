@@ -29,7 +29,7 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/store"
 )
 
-const templateEpochVersion = "v2.go.11"
+const templateEpochVersion = "v2.go.12"
 
 // BuildVersion is optionally stamped at build time via -ldflags
 // "-X github.com/bdatdo0601/big-boi/internal/render.BuildVersion=<tag>".
@@ -741,6 +741,14 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 	}
 	if err := renderTemplRoute("faq/index.html", []any{publicPortfolio.FAQ, siteCfg},
 		templates.FAQPage(templates.GroupFaqs(publicPortfolio.FAQ), siteCfg)); err != nil {
+		return report, err
+	}
+	if err := renderTemplRoute("privacy/index.html", []any{publicPortfolio.Basic, siteCfg},
+		templates.PrivacyPage(publicPortfolio, siteCfg)); err != nil {
+		return report, err
+	}
+	if err := renderTemplRoute("terms/index.html", []any{publicPortfolio.Basic, siteCfg},
+		templates.TermsPage(publicPortfolio, siteCfg)); err != nil {
 		return report, err
 	}
 	if err := renderTemplRoute("share-target/index.html", siteCfg,

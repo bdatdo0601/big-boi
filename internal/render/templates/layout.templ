@@ -53,6 +53,7 @@ templ Layout(meta PageMeta, cfg SiteConfig) {
 			>
 				{ children... }
 			</main>
+			@SiteFooter()
 			@FleetAssistantDrawer(cfg)
 			<script type="module" src={ appJSSrc(cfg) }></script>
 			<script>
@@ -310,6 +311,18 @@ templ FleetAssistantDrawer(cfg SiteConfig) {
 			></iframe>
 		</div>
 	</div>
+}
+
+templ SiteFooter() {
+	<footer class="no-print border-t border-border/40 bg-background/80 px-4 py-5 text-center text-xs text-muted-foreground">
+		<div class="mx-auto flex max-w-6xl flex-wrap items-center justify-center gap-x-4 gap-y-1.5">
+			<span>Big Boi — Personal self-hosted site</span>
+			<span aria-hidden="true">·</span>
+			<a href="/privacy" class="underline-offset-2 hover:text-primary hover:underline">Privacy Policy</a>
+			<span aria-hidden="true">·</span>
+			<a href="/terms" class="underline-offset-2 hover:text-primary hover:underline">Terms of Service</a>
+		</div>
+	</footer>
 }
 
 func meshPingURL(cfg SiteConfig) string {

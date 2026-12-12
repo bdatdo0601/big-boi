@@ -16,6 +16,8 @@ var PASSTHROUGH_PREFIXES = [
 var APEX_ONLY_PREFIXES = [
   "/resume",
   "/faq",
+  "/privacy",
+  "/terms",
   "/events",
   "/interest",
   "/hall-of-media",
