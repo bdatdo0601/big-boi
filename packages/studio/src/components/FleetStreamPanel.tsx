@@ -1435,7 +1435,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
                           {spec.type}
                         </code>
                         <span className="rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                          {isPush ? "push" : "fleet pull"}
+                          {isPush ? "push" : spec.transport === "sse" ? "fleet sse" : "fleet pull"}
                         </span>
                       </div>
                       <p className="text-[11px] text-muted-foreground">{spec.description}</p>
@@ -1456,7 +1456,9 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
                       </button>
                     ) : (
                       <span className="shrink-0 rounded border border-border bg-popover px-2 py-1 text-[10px] text-muted-foreground">
-                        Managed by Fleet pull
+                        {spec.transport === "sse"
+                          ? "Managed by Fleet SSE"
+                          : "Managed by Fleet pull"}
                       </span>
                     )}
                   </div>

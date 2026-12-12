@@ -510,4 +510,15 @@ func TestIMessageAndSignalRoutesAndManifestSafety(t *testing.T) {
 	if _, hasGM := prereqByID["gmessages"]; hasGM {
 		t.Fatal("pure-Go gmessages integration must not declare an external binary prerequisite")
 	}
+
+	outboundByType := make(map[string]OutboundEventSpec, len(catalogOutboundSpecs))
+	for _, spec := range NewEventEmitStore("").ListOutbound() {
+		outboundByType[spec.Type] = spec
+	}
+	for _, wantType := range []string{"bigboi.imessage.message", "bigboi.signal.message", "bigboi.gmessages.message"} {
+		spec, ok := outboundByType[wantType]
+		if !ok || spec.Transport != "sse" || !spec.Enabled {
+			t.Fatalf("expected enabled SSE outbound spec for %s, got %+v ok=%v", wantType, spec, ok)
+		}
+	}
 }

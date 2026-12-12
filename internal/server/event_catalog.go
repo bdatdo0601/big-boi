@@ -17,7 +17,7 @@ type OutboundEventSpec struct {
 	Type        string `json:"type"`
 	Label       string `json:"label"`
 	Description string `json:"description"`
-	Transport   string `json:"transport"` // "push" | "pull"
+	Transport   string `json:"transport"` // "push" | "pull" | "sse"
 	Enabled     bool   `json:"enabled"`
 }
 
@@ -131,6 +131,27 @@ var catalogOutboundSpecs = []OutboundEventSpec{
 		Label:       "DoorDash Order Updates (Pull)",
 		Description: "Pulled every 5 minutes by Fleet from /internal/pull/doordash.",
 		Transport:   "pull",
+		Enabled:     true,
+	},
+	{
+		Type:        "bigboi.imessage.message",
+		Label:       "iMessage Messages (SSE)",
+		Description: "Real-time private macOS Messages stream at /internal/stream/imessage (macOS host only).",
+		Transport:   "sse",
+		Enabled:     true,
+	},
+	{
+		Type:        "bigboi.signal.message",
+		Label:       "Signal Messages (SSE)",
+		Description: "Real-time private Signal messages, reactions, and deletions at /internal/stream/signal.",
+		Transport:   "sse",
+		Enabled:     true,
+	},
+	{
+		Type:        "bigboi.gmessages.message",
+		Label:       "Google Messages (SSE)",
+		Description: "Real-time private Android RCS/SMS/MMS stream at /internal/stream/gmessages.",
+		Transport:   "sse",
 		Enabled:     true,
 	},
 }

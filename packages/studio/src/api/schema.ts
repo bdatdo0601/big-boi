@@ -818,7 +818,7 @@ export const OutboundEventSpecSchema = z.object({
   type: z.string(),
   label: z.string(),
   description: z.string(),
-  transport: z.enum(["push", "pull"]),
+  transport: z.enum(["push", "pull", "sse"]),
   enabled: z.boolean(),
 });
 
