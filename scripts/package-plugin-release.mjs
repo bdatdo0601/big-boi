@@ -66,6 +66,47 @@ async function runCmd(cmd, args, cwd, extraEnv) {
   });
 }
 
+async function loadTypstArchive(archiveName, url, expectedSha256) {
+  const cacheDir = process.env.TYPST_CACHE_DIR?.trim();
+  const cachedFileName = `v${TYPST_VERSION}-${archiveName}`;
+
+  if (cacheDir) {
+    await fs.mkdir(cacheDir, { recursive: true });
+    const entries = await fs.readdir(cacheDir);
+
+    if (entries.includes(cachedFileName)) {
+      const cachedPath = path.join(cacheDir, cachedFileName);
+      const cachedBytes = await fs.readFile(cachedPath);
+      const cachedSha = crypto.createHash("sha256").update(cachedBytes).digest("hex");
+
+      if (cachedSha === expectedSha256) {
+        return cachedBytes;
+      }
+    }
+  }
+
+  const res = await fetch(url);
+
+  if (!res.ok) {
+    throw new Error(`Failed to fetch ${url}: HTTP ${res.status}`);
+  }
+
+  const archiveBytes = Buffer.from(await res.arrayBuffer());
+  const actualSha = crypto.createHash("sha256").update(archiveBytes).digest("hex");
+
+  if (actualSha !== expectedSha256) {
+    throw new Error(
+      `SHA-256 mismatch for ${archiveName}: got ${actualSha}, expected ${expectedSha256}`,
+    );
+  }
+
+  if (cacheDir) {
+    await fs.writeFile(path.join(cacheDir, cachedFileName), archiveBytes);
+  }
+
+  return archiveBytes;
+}
+
 async function bundleTypstBinary(goos, goarch, outRoot, runtimeDir, repoRoot) {
   const key = `${goos}/${goarch}`;
   const spec = TYPST_TARGETS[key];
@@ -76,20 +117,7 @@ async function bundleTypstBinary(goos, goarch, outRoot, runtimeDir, repoRoot) {
 
   const archiveName = `typst-${spec.triple}.tar.xz`;
   const url = `https://github.com/typst/typst/releases/download/v${TYPST_VERSION}/${archiveName}`;
-  const res = await fetch(url);
-
-  if (!res.ok) {
-    throw new Error(`Failed to fetch ${url}: HTTP ${res.status}`);
-  }
-
-  const archiveBytes = Buffer.from(await res.arrayBuffer());
-  const actualSha = crypto.createHash("sha256").update(archiveBytes).digest("hex");
-
-  if (actualSha !== spec.sha256) {
-    throw new Error(
-      `SHA-256 mismatch for ${archiveName}: got ${actualSha}, expected ${spec.sha256}`,
-    );
-  }
+  const archiveBytes = await loadTypstArchive(archiveName, url, spec.sha256);
 
   const workDir = path.join(outRoot, "typst-tmp");
   await fs.rm(workDir, { recursive: true, force: true });
@@ -125,19 +153,7 @@ async function sumDirBytes(dir) {
   return total;
 }
 
-async function main() {
-  const args = process.argv.slice(2);
-  const version = readFlag(args, "--version") ?? "2.0.0";
-  const goos = readFlag(args, "--goos") ?? "darwin";
-  const goarch = readFlag(args, "--goarch") ?? "arm64";
-  const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
-  const outRoot = path.join(repoRoot, "dist-release");
-  const stageDir = path.join(outRoot, "stage");
-  const runtimeDir = path.join(stageDir, "runtime");
-
-  await fs.rm(outRoot, { recursive: true, force: true });
-  await fs.mkdir(runtimeDir, { recursive: true });
-
+async function generateEmbeddedAssets(repoRoot) {
   // 1. Build Studio SPA and copy into internal/server/studiodist/ for //go:embed.
   await runCmd("pnpm", ["--filter", "@big-boi/studio", "build"], repoRoot);
   const studioEmbedDir = path.join(repoRoot, "internal", "server", "studiodist");
@@ -173,6 +189,40 @@ async function main() {
     repoRoot,
   );
   await runCmd("go", ["tool", "templ", "generate"], repoRoot);
+}
+
+async function verifyGeneratedAssets(repoRoot) {
+  const requiredPaths = [
+    path.join(repoRoot, "internal", "server", "studiodist", "index.html"),
+    path.join(repoRoot, "internal", "render", "assets", "app.js"),
+    path.join(repoRoot, "internal", "render", "assets", "site.css"),
+    path.join(repoRoot, "internal", "render", "data", "changelogs.json"),
+  ];
+
+  for (const requiredPath of requiredPaths) {
+    await fs.access(requiredPath);
+  }
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  const version = readFlag(args, "--version") ?? "2.0.0";
+  const goos = readFlag(args, "--goos") ?? "darwin";
+  const goarch = readFlag(args, "--goarch") ?? "arm64";
+  const skipGenerate = args.includes("--skip-generate");
+  const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+  const outRoot = path.join(repoRoot, "dist-release");
+  const stageDir = path.join(outRoot, "stage");
+  const runtimeDir = path.join(stageDir, "runtime");
+
+  await fs.rm(outRoot, { recursive: true, force: true });
+  await fs.mkdir(runtimeDir, { recursive: true });
+
+  if (skipGenerate) {
+    await verifyGeneratedAssets(repoRoot);
+  } else {
+    await generateEmbeddedAssets(repoRoot);
+  }
 
   // 3. Cross-compile single Go binary (zero Node runtime required on lighthouse).
   const sanitizedVersion = version.trim().replace(/\s+/g, "-");

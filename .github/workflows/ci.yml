@@ -7,8 +7,71 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  verify:
+  verify-ts:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          version: 12.28.0
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "26"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check TS formatting, lint, types, tests, and builds
+        run: |
+          pnpm check
+          pnpm build
+
+      - name: Synthesize AWS CDK stacks
+        run: |
+          pnpm --filter @big-boi/infra exec cdk synth --quiet
+          pnpm --filter @big-boi/infra exec cdk synth --quiet -c stage=prod -c attachCustomDomains=true
+
+  verify-go-lint:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        id: setup-go
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-go.outputs.go-version }}-
+
+      - name: Generate templ templates
+        run: go tool templ generate
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@9fae48acfc02a90574d7c304a1758ef9895495fa # v7
+        with:
+          version: v2.15.0
+
+  verify-go:
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -18,8 +81,19 @@ jobs:
           fetch-depth: 0
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        id: setup-go
         with:
           go-version-file: go.mod
+          cache: false
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-go.outputs.go-version }}-
 
       - uses: typst-community/setup-typst@f5c90506c7ae74fca20e339034af05c52e0eda92 # v3
         with:
@@ -34,6 +108,11 @@ jobs:
           node-version: "26"
           cache: "pnpm"
 
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/big-boi-typst-cache
+          key: typst-bundle-${{ runner.os }}-0.15.1-darwin-arm64
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
@@ -43,29 +122,33 @@ jobs:
       - name: Run Go tests (-race)
         run: go test -race ./...
 
-      - name: Run golangci-lint
-        uses: golangci/golangci-lint-action@9fae48acfc02a90574d7c304a1758ef9895495fa # v7
-        with:
-          version: v2.15.0
-
-      - name: Check TS formatting, lint, types, tests, and builds
-        run: |
-          pnpm check
-          pnpm build
-
-      - name: Synthesize AWS CDK stacks
-        run: |
-          pnpm --filter @big-boi/infra exec cdk synth --quiet
-          pnpm --filter @big-boi/infra exec cdk synth --quiet -c stage=prod -c attachCustomDomains=true
-
       - name: Package plugin release bundle and smoke-test native doctor
+        env:
+          TYPST_CACHE_DIR: ${{ runner.temp }}/big-boi-typst-cache
         run: |
-          node scripts/package-plugin-release.mjs --version "ci-${GITHUB_SHA::7}"
+          node scripts/package-plugin-release.mjs --skip-generate --version "ci-${GITHUB_SHA::7}"
           CGO_ENABLED=0 go build -o /tmp/big-boi-ci ./cmd/big-boi
           /tmp/big-boi-ci doctor
 
+      - name: Archive generated assets for release-plugin
+        if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+        run: |
+          tar -czf "${{ runner.temp }}/generated-assets.tar.gz" \
+            internal/server/studiodist \
+            internal/render/assets \
+            internal/render/data/changelogs.json \
+            internal/render/templates/*_templ.go
+
+      - name: Upload generated assets
+        if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: generated-assets
+          path: ${{ runner.temp }}/generated-assets.tar.gz
+          retention-days: 1
+
   deploy-infra:
-    needs: [verify]
+    needs: [verify-ts, verify-go-lint, verify-go]
     if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
     permissions:
@@ -105,7 +188,7 @@ jobs:
             --require-approval never
 
   release-plugin:
-    needs: [verify, deploy-infra]
+    needs: [verify-ts, verify-go-lint, verify-go, deploy-infra]
     if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
     permissions:
@@ -119,24 +202,44 @@ jobs:
           fetch-depth: 0
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        id: setup-go
         with:
           go-version-file: go.mod
+          cache: false
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          version: 12.28.0
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-go.outputs.go-version }}-
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "26"
-          cache: "pnpm"
 
-      - name: Build and package plugin release tarball
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/big-boi-typst-cache
+          key: typst-bundle-${{ runner.os }}-0.15.1-darwin-arm64
+
+      - name: Download generated assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: generated-assets
+          path: ${{ runner.temp }}
+
+      - name: Package plugin release tarball
+        env:
+          TYPST_CACHE_DIR: ${{ runner.temp }}/big-boi-typst-cache
         run: |
-          pnpm install --frozen-lockfile
+          rm -rf internal/server/studiodist
+          tar -xzf "${{ runner.temp }}/generated-assets.tar.gz"
           TAG="develop-$(date -u +%Y%m%d%H%M%S)-${GITHUB_SHA::7}"
           echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
-          node scripts/package-plugin-release.mjs --version "${TAG}"
+          node scripts/package-plugin-release.mjs --skip-generate --version "${TAG}"
 
       - name: Publish GitHub Release and prune older releases
         env:
