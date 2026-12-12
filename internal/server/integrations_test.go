@@ -200,7 +200,6 @@ func TestGSuiteIntegrationsRouteWithMapsAndFlights(t *testing.T) {
 	repo := store.NewRepository(st)
 
 	tmp := t.TempDir()
-	fakeFli := filepath.Join(tmp, "fli-mcp")
 	script := `#!/bin/sh
 while IFS= read -r line; do
   case "$line" in
@@ -215,9 +214,6 @@ while IFS= read -r line; do
   esac
 done
 `
-	if err := os.WriteFile(fakeFli, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
 
 	mapsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -239,11 +235,17 @@ done
 	defer mapsSrv.Close()
 
 	intStore := integrations.NewStore(tmp, "s", integrations.EnvDefaults{
-		GoogleMapsAPIKey:    "maps-test-key",
-		GoogleMapsMCPURL:    mapsSrv.URL,
-		GoogleFlightsMCPBin: fakeFli,
+		GoogleMapsAPIKey: "maps-test-key",
+		GoogleMapsMCPURL: mapsSrv.URL,
 	})
 	gsClient := integrations.NewGSuiteClient(intStore, "s", mapsSrv.Client())
+	gsClient.RuntimeInstallFn = func(_ context.Context, venvDir string) error {
+		binDir := filepath.Join(venvDir, "bin")
+		if err := os.MkdirAll(binDir, 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(binDir, "fli-mcp"), []byte(script), 0o755)
+	}
 	defer func() { _ = gsClient.Close() }()
 
 	h := NewHandler(Config{
@@ -255,6 +257,28 @@ done
 		IntegrationsStore: intStore,
 		GSuiteClient:      gsClient,
 	})
+
+	// Install managed fli-mcp runtime via Studio endpoint.
+	installRec := httptest.NewRecorder()
+	h.ServeHTTP(installRec, httptest.NewRequest(http.MethodPost, "/api/integrations/gsuite/flights/install", nil))
+	if installRec.Code != http.StatusOK || !strings.Contains(installRec.Body.String(), `"flightsSource":"managed"`) {
+		t.Fatalf("POST /api/integrations/gsuite/flights/install unexpected: %d %s", installRec.Code, installRec.Body.String())
+	}
+
+	// Save encrypted Studio Maps key override without leaking raw secret, then test Maps.
+	putKeyReq := httptest.NewRequest(http.MethodPut, "/api/integrations/gsuite/maps-key", strings.NewReader(`{"apiKey":"studio-maps-secret"}`))
+	putKeyReq.Header.Set("Content-Type", "application/json")
+	putKeyRec := httptest.NewRecorder()
+	h.ServeHTTP(putKeyRec, putKeyReq)
+	if putKeyRec.Code != http.StatusOK || strings.Contains(putKeyRec.Body.String(), "studio-maps-secret") || !strings.Contains(putKeyRec.Body.String(), `"mapsStudioOverride":true`) {
+		t.Fatalf("PUT /api/integrations/gsuite/maps-key unexpected: %d %s", putKeyRec.Code, putKeyRec.Body.String())
+	}
+
+	testMapsRec := httptest.NewRecorder()
+	h.ServeHTTP(testMapsRec, httptest.NewRequest(http.MethodPost, "/api/integrations/gsuite/maps/test", nil))
+	if testMapsRec.Code != http.StatusOK || !strings.Contains(testMapsRec.Body.String(), `"keySource":"studio"`) {
+		t.Fatalf("POST /api/integrations/gsuite/maps/test unexpected: %d %s", testMapsRec.Code, testMapsRec.Body.String())
+	}
 
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/integrations", nil))
@@ -271,7 +295,7 @@ done
 		t.Fatalf("expected gsuite provider with googleExtras, got %+v", listResp.Providers)
 	}
 	extras := listResp.Providers[0].GoogleExtras
-	if !extras.MapsConfigured || extras.MapsKeySource != "env" || !extras.FlightsFound {
+	if !extras.MapsConfigured || extras.MapsKeySource != "studio" || !extras.MapsStudioOverride || !extras.FlightsFound || extras.FlightsSource != "managed" {
 		t.Fatalf("unexpected googleExtras: %+v", extras)
 	}
 

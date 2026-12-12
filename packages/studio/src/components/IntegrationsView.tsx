@@ -6,8 +6,11 @@ import {
   buildGSuiteOAuthStartUrl,
   deleteIntegrationAccount,
   finishDoorDashCLISignIn,
+  installGSuiteFlightsRuntime,
   patchIntegrationAccount,
+  setGSuiteMapsKey,
   startDoorDashCLISignIn,
+  testGSuiteMaps,
   testIntegrationAccount,
   upsertIntegrationAccount,
   type UpsertIntegrationAccountInput,
@@ -110,6 +113,7 @@ export function IntegrationsView(props: IntegrationsViewProps) {
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [ddPendingAuth, setDdPendingAuth] = useState<DoorDashPendingAuth | null>(null);
   const [ddCallbackUrl, setDdCallbackUrl] = useState<string>("");
+  const [mapsKeyDraft, setMapsKeyDraft] = useState<string>("");
 
   const domainProviders: IntegrationProvider[] = [];
   const platformProviders: IntegrationProvider[] = [];
@@ -242,6 +246,93 @@ export function IntegrationsView(props: IntegrationsViewProps) {
       props.onToast(`Connected DoorDash account "${saved.id}" via dd-cli.`);
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : "Failed to complete DoorDash sign-in");
+    } finally {
+      setBusyKey("");
+    }
+  }
+
+  async function handleSaveMapsKey(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+
+    const cleanKey = mapsKeyDraft.trim();
+
+    if (cleanKey.length === 0) {
+      setLocalError("Enter a Google Maps API key to save.");
+
+      return;
+    }
+
+    setBusyKey("gsuite-maps-save");
+    setLocalError("");
+
+    try {
+      await setGSuiteMapsKey(cleanKey);
+      setMapsKeyDraft("");
+      await props.onRefresh();
+      props.onToast("Saved encrypted Google Maps API key override.");
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to save Google Maps API key");
+    } finally {
+      setBusyKey("");
+    }
+  }
+
+  async function handleClearMapsKey(): Promise<void> {
+    setBusyKey("gsuite-maps-clear");
+    setLocalError("");
+
+    try {
+      await setGSuiteMapsKey("");
+      await props.onRefresh();
+      props.onToast("Cleared Studio Google Maps API key override.");
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to clear Google Maps API key");
+    } finally {
+      setBusyKey("");
+    }
+  }
+
+  async function handleTestMaps(): Promise<void> {
+    setBusyKey("gsuite-maps-test");
+    setLocalError("");
+
+    try {
+      const res = await testGSuiteMaps();
+
+      await props.onRefresh();
+
+      if (res.ok) {
+        props.onToast(
+          `Google Maps connected (${String(res.toolCount ?? 0)} tools via ${res.keySource ?? "key"}).`,
+        );
+      } else {
+        setLocalError(res.error ?? "Google Maps test failed");
+      }
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Google Maps test failed");
+    } finally {
+      setBusyKey("");
+    }
+  }
+
+  async function handleInstallFlights(): Promise<void> {
+    setBusyKey("gsuite-flights-install");
+    setLocalError("");
+
+    try {
+      const res = await installGSuiteFlightsRuntime();
+
+      await props.onRefresh();
+
+      if (res.ok) {
+        props.onToast(
+          `Managed fli-mcp runtime ready (${String(res.toolCount ?? 0)} Flights tools).`,
+        );
+      } else {
+        setLocalError(res.error ?? "Failed to install fli-mcp runtime");
+      }
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to install fli-mcp runtime");
     } finally {
       setBusyKey("");
     }
@@ -397,12 +488,12 @@ export function IntegrationsView(props: IntegrationsViewProps) {
                       <>
                         <Badge variant={googleExtras.mapsConfigured ? "ok" : "neutral"}>
                           {googleExtras.mapsConfigured
-                            ? "Google Maps ready"
+                            ? `Google Maps ready (${googleExtras.mapsKeySource === "studio" ? "studio" : "plugin-big-boi"})`
                             : "Google Maps unconfigured"}
                         </Badge>
                         <Badge variant={googleExtras.flightsFound ? "ok" : "neutral"}>
                           {googleExtras.flightsFound
-                            ? "Google Flights (fli-mcp) ready"
+                            ? `Google Flights (${googleExtras.flightsSource ?? "ready"})`
                             : "fli-mcp missing"}
                         </Badge>
                       </>
@@ -456,6 +547,71 @@ export function IntegrationsView(props: IntegrationsViewProps) {
                       : "google_client_id / google_client_secret"}
                   </code>{" "}
                   via <code>fleet plugin setup big-boi</code> to enable 1-click browser sign-in.
+                </div>
+              )}
+
+              {prov.id === "gsuite" && googleExtras && (
+                <div className="mt-3 space-y-2.5 rounded-[10px] border border-border bg-surface-alt/50 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-semibold text-foreground">
+                      Google Maps & Flights Controls
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={busyKey === "gsuite-maps-test"}
+                        onClick={() => void handleTestMaps()}
+                        className="btn btn-sm"
+                      >
+                        <Shield className="h-3 w-3" />
+                        {busyKey === "gsuite-maps-test" ? "Testing Maps..." : "Test Maps"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyKey === "gsuite-flights-install"}
+                        onClick={() => void handleInstallFlights()}
+                        className="btn btn-sm"
+                      >
+                        <Terminal className="h-3 w-3" />
+                        {busyKey === "gsuite-flights-install"
+                          ? "Installing fli-mcp..."
+                          : "Install / Update fli-mcp"}
+                      </button>
+                    </div>
+                  </div>
+                  <form
+                    onSubmit={(ev) => void handleSaveMapsKey(ev)}
+                    className="flex flex-wrap items-center gap-2"
+                  >
+                    <input
+                      type="password"
+                      placeholder={
+                        googleExtras.mapsStudioOverride
+                          ? "Encrypted Studio Maps key active (enter new key to replace)"
+                          : "Optional Studio override for Google Maps API key"
+                      }
+                      value={mapsKeyDraft}
+                      onChange={(e) => setMapsKeyDraft(e.target.value)}
+                      className="min-w-[260px] flex-1 rounded-[8px] border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+                    />
+                    <button
+                      type="submit"
+                      disabled={busyKey === "gsuite-maps-save"}
+                      className="btn btn-sm btn-primary"
+                    >
+                      {busyKey === "gsuite-maps-save" ? "Saving..." : "Save Maps Key"}
+                    </button>
+                    {googleExtras.mapsStudioOverride && (
+                      <button
+                        type="button"
+                        disabled={busyKey === "gsuite-maps-clear"}
+                        onClick={() => void handleClearMapsKey()}
+                        className="btn btn-sm"
+                      >
+                        {busyKey === "gsuite-maps-clear" ? "Clearing..." : "Clear Override"}
+                      </button>
+                    )}
+                  </form>
                 </div>
               )}
 
