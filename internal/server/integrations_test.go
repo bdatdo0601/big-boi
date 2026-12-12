@@ -57,7 +57,7 @@ func TestIntegrationRoutesMCPWebhookPullAndStudioCRUD(t *testing.T) {
 		IntegrationsStore: intStore,
 	})
 
-	// 1. Studio GET /api/integrations returns all 6 grouped providers with redacted secrets.
+	// 1. Studio GET /api/integrations returns all 8 grouped providers with redacted secrets.
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/integrations", nil))
 	if rec.Code != http.StatusOK {
@@ -72,8 +72,8 @@ func TestIntegrationRoutesMCPWebhookPullAndStudioCRUD(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
 		t.Fatalf("decode /api/integrations: %v", err)
 	}
-	if len(listResp.Providers) != 6 {
-		t.Fatalf("expected 6 providers, got %d", len(listResp.Providers))
+	if len(listResp.Providers) != 9 {
+		t.Fatalf("expected 9 providers, got %d", len(listResp.Providers))
 	}
 
 	// 2. Add a second GitHub account via POST /api/integrations/github/accounts.
@@ -84,7 +84,7 @@ func TestIntegrationRoutesMCPWebhookPullAndStudioCRUD(t *testing.T) {
 	}
 
 	// 3. Domain MCP endpoints respond to tools/list.
-	for _, path := range []string{"/mcp/gsuite", "/mcp/github", "/mcp/doordash"} {
+	for _, path := range []string{"/mcp/gsuite", "/mcp/github", "/mcp/doordash", "/mcp/imessage", "/mcp/signal", "/mcp/gmessages"} {
 		mcpRec := httptest.NewRecorder()
 		h.ServeHTTP(mcpRec, newLocalJSONPost(path, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
 		if mcpRec.Code != http.StatusOK || !strings.Contains(mcpRec.Body.String(), `"tools"`) {
@@ -303,5 +303,206 @@ done
 	h.ServeHTTP(mcpRec, newLocalJSONPost("/mcp/gsuite", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
 	if mcpRec.Code != http.StatusOK || !strings.Contains(mcpRec.Body.String(), "search_places") || !strings.Contains(mcpRec.Body.String(), "search_flights") {
 		t.Fatalf("expected proxied maps and flights tools in /mcp/gsuite, got %d %s", mcpRec.Code, mcpRec.Body.String())
+	}
+}
+
+func TestIMessageAndSignalRoutesAndManifestSafety(t *testing.T) {
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+
+	dataDir := t.TempDir()
+	intStore := integrations.NewStore(dataDir, "s", integrations.EnvDefaults{})
+	imClient := integrations.NewIMessageClient(intStore)
+	imClient.GOOS = "linux"
+	defer func() { _ = imClient.Close() }()
+
+	sigHistory, err := integrations.OpenSignalHistoryStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sigClient := integrations.NewSignalClient(intStore, sigHistory, dataDir, nil)
+	sigClient.GOOS = "linux"
+	defer func() { _ = sigClient.Close() }()
+
+	h := NewHandler(Config{
+		Repo: repo,
+		Auth: auth.Config{
+			SessionSecret: "s",
+			DevBypassAuth: true,
+		},
+		DataDir:           dataDir,
+		IntegrationsStore: intStore,
+		IMessageClient:    imClient,
+		SignalClient:      sigClient,
+	})
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/integrations", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/integrations status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var listResp struct {
+		Providers []IntegrationProviderSummary `json:"providers"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
+		t.Fatal(err)
+	}
+	byID := make(map[string]IntegrationProviderSummary, len(listResp.Providers))
+	for _, p := range listResp.Providers {
+		byID[p.ID] = p
+	}
+	imProv, ok := byID["imessage"]
+	if !ok || imProv.HostSupported == nil || *imProv.HostSupported || imProv.EventTransport != "sse" || imProv.MCPServer != "big-boi-imessage" {
+		t.Fatalf("unexpected imessage summary on linux: %+v", imProv)
+	}
+	sigProv, ok := byID["signal"]
+	if !ok || sigProv.HostSupported == nil || !*sigProv.HostSupported || sigProv.EventTransport != "sse" || sigProv.MCPServer != "big-boi-signal" {
+		t.Fatalf("unexpected signal summary: %+v", sigProv)
+	}
+	gmProv, ok := byID["gmessages"]
+	if !ok || gmProv.HostSupported == nil || !*gmProv.HostSupported || gmProv.EventTransport != "sse" || gmProv.MCPServer != "big-boi-gmessages" {
+		t.Fatalf("unexpected gmessages summary: %+v", gmProv)
+	}
+
+	for _, ep := range []string{"/mcp/imessage", "/mcp/signal", "/mcp/gmessages"} {
+		mcpRec := httptest.NewRecorder()
+		h.ServeHTTP(mcpRec, newLocalJSONPost(ep, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+		if mcpRec.Code != http.StatusOK || !strings.Contains(mcpRec.Body.String(), `"tools"`) {
+			t.Fatalf("expected MCP tools/list on %s, got %d %s", ep, mcpRec.Code, mcpRec.Body.String())
+		}
+	}
+
+	linkMissingRec := httptest.NewRecorder()
+	h.ServeHTTP(linkMissingRec, httptest.NewRequest(http.MethodGet, "/api/integrations/signal/link/nonexistent", nil))
+	if linkMissingRec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for unknown signal link session, got %d", linkMissingRec.Code)
+	}
+	gmMissingRec := httptest.NewRecorder()
+	h.ServeHTTP(gmMissingRec, httptest.NewRequest(http.MethodGet, "/api/integrations/gmessages/pair/nonexistent", nil))
+	if gmMissingRec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for unknown gmessages pair session, got %d", gmMissingRec.Code)
+	}
+
+	// Verify fleet-plugin/manifest.json wires OS gating, conversation capability, and excludes messaging events from public rules.
+	manifestBytes, err := os.ReadFile(filepath.Join("..", "..", "fleet-plugin", "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest struct {
+		Capabilities []string `json:"capabilities"`
+		MCPServers   []struct {
+			Name                 string   `json:"name"`
+			OS                   []string `json:"os"`
+			ApprovalPolicy       string   `json:"approval_policy"`
+			RequireApprovalTools []string `json:"require_approval_tools"`
+		} `json:"mcp_servers"`
+		Events struct {
+			StreamSources []struct {
+				Name string   `json:"name"`
+				OS   []string `json:"os"`
+			} `json:"stream_sources"`
+			Stream struct {
+				ExcludePrivate bool `json:"exclude_private"`
+				Rules          []struct {
+					ID   string `json:"id"`
+					Expr string `json:"expr"`
+				} `json:"rules"`
+			} `json:"stream"`
+		} `json:"events"`
+		Prerequisites []struct {
+			ID          string   `json:"id"`
+			Kind        string   `json:"kind"`
+			OS          []string `json:"os"`
+			Optional    bool     `json:"optional"`
+			BrewFormula string   `json:"brew_formula"`
+			ProbePath   string   `json:"probe_path"`
+			App         string   `json:"app"`
+		} `json:"prerequisites"`
+	}
+	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if !manifest.Events.Stream.ExcludePrivate {
+		t.Fatal("expected exclude_private=true in manifest stream config")
+	}
+	for _, r := range manifest.Events.Stream.Rules {
+		low := strings.ToLower(r.Expr)
+		if strings.Contains(low, "imessage") || strings.Contains(low, "signal") || strings.Contains(low, "gmessages") {
+			t.Fatalf("public stream rule %q must never match imessage, signal, or gmessages events", r.ID)
+		}
+	}
+	var sawIMessageMCP, sawSignalMCP, sawGMessagesMCP bool
+	for _, s := range manifest.MCPServers {
+		if s.Name == "big-boi-imessage" {
+			sawIMessageMCP = true
+			if len(s.OS) != 1 || s.OS[0] != "darwin" {
+				t.Fatalf("expected big-boi-imessage os=[darwin], got %+v", s.OS)
+			}
+		}
+		if s.Name == "big-boi-signal" {
+			sawSignalMCP = true
+		}
+		if s.Name == "big-boi-gmessages" {
+			sawGMessagesMCP = true
+			if len(s.OS) != 0 || s.ApprovalPolicy != "writes_only" || len(s.RequireApprovalTools) != 2 {
+				t.Fatalf("unexpected big-boi-gmessages MCP config: %+v", s)
+			}
+		}
+	}
+	if !sawIMessageMCP || !sawSignalMCP || !sawGMessagesMCP {
+		t.Fatalf("missing MCP servers in manifest: imessage=%v signal=%v gmessages=%v", sawIMessageMCP, sawSignalMCP, sawGMessagesMCP)
+	}
+	var sawGMessagesStream bool
+	for _, ss := range manifest.Events.StreamSources {
+		if ss.Name == "gmessages" {
+			sawGMessagesStream = true
+		}
+	}
+	if !sawGMessagesStream {
+		t.Fatal("missing gmessages stream_source in manifest")
+	}
+	prereqByID := make(map[string]struct {
+		Kind        string
+		OS          []string
+		Optional    bool
+		BrewFormula string
+		ProbePath   string
+		App         string
+	}, len(manifest.Prerequisites))
+	for _, p := range manifest.Prerequisites {
+		prereqByID[p.ID] = struct {
+			Kind        string
+			OS          []string
+			Optional    bool
+			BrewFormula string
+			ProbePath   string
+			App         string
+		}{
+			Kind:        p.Kind,
+			OS:          p.OS,
+			Optional:    p.Optional,
+			BrewFormula: p.BrewFormula,
+			ProbePath:   p.ProbePath,
+			App:         p.App,
+		}
+	}
+	sigPrereq, ok := prereqByID["signal-cli"]
+	if !ok || sigPrereq.Kind != "binary" || !sigPrereq.Optional || sigPrereq.BrewFormula != "signal-cli" || len(sigPrereq.OS) != 2 {
+		t.Fatalf("unexpected signal-cli prerequisite: %+v ok=%v", sigPrereq, ok)
+	}
+	fdaPrereq, ok := prereqByID["imessage-fda"]
+	if !ok || fdaPrereq.Kind != "macos_full_disk_access" || !fdaPrereq.Optional || fdaPrereq.ProbePath != "~/Library/Messages/chat.db" || len(fdaPrereq.OS) != 1 || fdaPrereq.OS[0] != "darwin" {
+		t.Fatalf("unexpected imessage-fda prerequisite: %+v ok=%v", fdaPrereq, ok)
+	}
+	autoPrereq, ok := prereqByID["imessage-automation"]
+	if !ok || autoPrereq.Kind != "macos_automation" || !autoPrereq.Optional || autoPrereq.App != "Messages" || len(autoPrereq.OS) != 1 || autoPrereq.OS[0] != "darwin" {
+		t.Fatalf("unexpected imessage-automation prerequisite: %+v ok=%v", autoPrereq, ok)
+	}
+	if _, hasGM := prereqByID["gmessages"]; hasGM {
+		t.Fatal("pure-Go gmessages integration must not declare an external binary prerequisite")
 	}
 }

@@ -1292,6 +1292,86 @@ export const GSuiteExtrasStatusSchema = z.object({
 
 export type GSuiteExtrasStatus = z.infer<typeof GSuiteExtrasStatusSchema>;
 
+export const IMessageHostStatusSchema = z.object({
+  supported: z.boolean(),
+  os: z.string(),
+  dbPath: z.string().optional(),
+  dbExists: z.boolean(),
+  dbReadable: z.boolean(),
+  messagesAppFound: z.boolean(),
+  cliFound: z.boolean(),
+  cliPath: z.string().optional(),
+  reason: z.string().optional(),
+});
+
+export type IMessageHostStatus = z.infer<typeof IMessageHostStatusSchema>;
+
+export const SignalHostStatusSchema = z.object({
+  supported: z.boolean(),
+  os: z.string(),
+  cliFound: z.boolean(),
+  cliPath: z.string().optional(),
+  version: z.string().optional(),
+  configDir: z.string().optional(),
+  daemonRunning: z.boolean(),
+  daemonMode: z.string().optional(),
+  daemonEndpoint: z.string().optional(),
+  linkedAccounts: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? []),
+  reason: z.string().optional(),
+});
+
+export type SignalHostStatus = z.infer<typeof SignalHostStatusSchema>;
+
+export const SignalLinkSessionSchema = z.object({
+  id: z.string(),
+  status: z.string(),
+  deviceName: z.string(),
+  accountId: z.string(),
+  label: z.string(),
+  linkUri: z.string().optional(),
+  qrDataUrl: z.string().optional(),
+  linkedNumber: z.string().optional(),
+  error: z.string().optional(),
+  updatedAt: z.string(),
+});
+
+export type SignalLinkSession = z.infer<typeof SignalLinkSessionSchema>;
+
+export const GMessagesHostStatusSchema = z.object({
+  supported: z.boolean(),
+  os: z.string(),
+  pairedAccounts: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? []),
+  connectedAccounts: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? []),
+  phoneResponding: z.boolean(),
+  lastError: z.string().optional(),
+  reason: z.string().optional(),
+});
+
+export type GMessagesHostStatus = z.infer<typeof GMessagesHostStatusSchema>;
+
+export const GMessagesPairSessionSchema = z.object({
+  id: z.string(),
+  status: z.string(),
+  accountId: z.string(),
+  label: z.string(),
+  qrUrl: z.string().optional(),
+  qrDataUrl: z.string().optional(),
+  phoneId: z.string().optional(),
+  error: z.string().optional(),
+  updatedAt: z.string(),
+});
+
+export type GMessagesPairSession = z.infer<typeof GMessagesPairSessionSchema>;
+
 export const GSuiteMapsKeyResultSchema = z.object({
   ok: z.boolean(),
   googleExtras: GSuiteExtrasStatusSchema,
@@ -1332,10 +1412,15 @@ export const IntegrationProviderSchema = z.object({
   supportsOAuth: z.boolean(),
   oauthConfigured: z.boolean(),
   readOnly: z.boolean(),
+  hostSupported: z.boolean().optional(),
+  hostReason: z.string().optional(),
   statusSummary: z.string(),
   studioTab: z.string().optional(),
   cliStatus: IntegrationCLIStatusSchema.optional(),
   googleExtras: GSuiteExtrasStatusSchema.optional(),
+  imessageStatus: IMessageHostStatusSchema.optional(),
+  signalStatus: SignalHostStatusSchema.optional(),
+  gmessagesStatus: GMessagesHostStatusSchema.optional(),
   accounts: z
     .array(IntegrationAccountSchema)
     .nullish()
@@ -1361,6 +1446,15 @@ export const IntegrationTestResultSchema = z.object({
   emailAddress: z.string().optional(),
   orderCount: z.number().optional(),
   authSource: z.string().optional(),
+  chatCount: z.number().optional(),
+  messageCount: z.number().optional(),
+  automationOk: z.boolean().optional(),
+  automationWarning: z.string().optional(),
+  phoneNumber: z.string().optional(),
+  version: z.string().optional(),
+  connected: z.boolean().optional(),
+  phoneId: z.string().optional(),
+  phoneResponding: z.boolean().optional(),
 });
 
 export type IntegrationTestResult = z.infer<typeof IntegrationTestResultSchema>;

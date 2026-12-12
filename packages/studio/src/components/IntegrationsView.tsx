@@ -1,21 +1,42 @@
-import { Check, ExternalLink, Plug, Plus, RefreshCw, Shield, Terminal, Trash2 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import {
+  Check,
+  ExternalLink,
+  Plug,
+  Plus,
+  QrCode,
+  RefreshCw,
+  Shield,
+  Terminal,
+  Trash2,
+} from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
 
 import {
   buildGitHubOAuthStartUrl,
   buildGSuiteOAuthStartUrl,
+  cancelGMessagesPair,
+  cancelSignalDeviceLink,
   deleteIntegrationAccount,
   finishDoorDashCLISignIn,
+  getGMessagesPairStatus,
+  getSignalDeviceLinkStatus,
   installGSuiteFlightsRuntime,
   patchIntegrationAccount,
   setGSuiteMapsKey,
   startDoorDashCLISignIn,
+  startGMessagesPair,
+  startSignalDeviceLink,
   testGSuiteMaps,
   testIntegrationAccount,
   upsertIntegrationAccount,
   type UpsertIntegrationAccountInput,
 } from "../api/client.js";
-import type { IntegrationAccount, IntegrationProvider } from "../api/schema.js";
+import type {
+  GMessagesPairSession,
+  IntegrationAccount,
+  IntegrationProvider,
+  SignalLinkSession,
+} from "../api/schema.js";
 import type { StudioTab } from "../lib/studioRoutes.js";
 import { AlertBanner, Badge } from "./ui.js";
 
@@ -35,6 +56,9 @@ interface AccountDraft {
   readonly apiKey: string;
   readonly webhookSecret: string;
   readonly apiBaseUrl: string;
+  readonly dbPath: string;
+  readonly ignoreSelf: boolean;
+  readonly rpcUrl: string;
   readonly setDefault: boolean;
 }
 
@@ -52,6 +76,9 @@ const EMPTY_DRAFT: AccountDraft = {
   apiKey: "",
   webhookSecret: "",
   apiBaseUrl: "",
+  dbPath: "",
+  ignoreSelf: false,
+  rpcUrl: "",
   setDefault: false,
 };
 
@@ -101,7 +128,76 @@ function testResultSummary(
     }
   }
 
+  if (providerId === "imessage") {
+    const chats = result.chatCount !== undefined ? String(result.chatCount) : "0";
+    const msgs = result.messageCount !== undefined ? String(result.messageCount) : "0";
+    const baseMsg = `iMessage ready (${chats} chat(s), ${msgs} message(s)).`;
+
+    return result.automationWarning
+      ? `${baseMsg} Automation warning: ${result.automationWarning}`
+      : baseMsg;
+  }
+
+  if (providerId === "signal") {
+    const num = result.phoneNumber ?? result.account ?? "default";
+    const ver = result.version ? ` via signal-cli ${result.version}` : "";
+
+    return `Signal verified (${num})${ver}.`;
+  }
+
+  if (providerId === "gmessages") {
+    const acct = result.account ?? "default";
+    const chats = result.chatCount !== undefined ? String(result.chatCount) : "0";
+    const state = result.connected ? "connected" : "paired";
+
+    return `Google Messages ${state} (${acct}, ${chats} chat(s)).`;
+  }
+
   return "Connection test succeeded.";
+}
+
+function buildAccountMetadata(
+  providerId: string,
+  draft: AccountDraft,
+): UpsertIntegrationAccountInput["metadata"] {
+  if (providerId === "doordash" && draft.apiBaseUrl.trim().length > 0) {
+    return { api_base_url: draft.apiBaseUrl.trim() };
+  }
+
+  if (providerId === "imessage") {
+    const dbPath = draft.dbPath.trim();
+
+    if (dbPath.length > 0 && draft.ignoreSelf) {
+      return { db_path: dbPath, ignore_self: "true" };
+    }
+
+    if (dbPath.length > 0) {
+      return { db_path: dbPath };
+    }
+
+    if (draft.ignoreSelf) {
+      return { ignore_self: "true" };
+    }
+  }
+
+  if (providerId === "signal") {
+    const phone = draft.username.trim();
+    const rpcUrl = draft.rpcUrl.trim();
+
+    if (phone.length > 0 && rpcUrl.length > 0) {
+      return { account: phone, rpc_url: rpcUrl };
+    }
+
+    if (phone.length > 0) {
+      return { account: phone };
+    }
+
+    if (rpcUrl.length > 0) {
+      return { rpc_url: rpcUrl };
+    }
+  }
+
+  return undefined;
 }
 
 export function IntegrationsView(props: IntegrationsViewProps) {
@@ -113,7 +209,102 @@ export function IntegrationsView(props: IntegrationsViewProps) {
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [ddPendingAuth, setDdPendingAuth] = useState<DoorDashPendingAuth | null>(null);
   const [ddCallbackUrl, setDdCallbackUrl] = useState<string>("");
+  const [signalLinkSession, setSignalLinkSession] = useState<SignalLinkSession | null>(null);
+  const [gmPairSession, setGmPairSession] = useState<GMessagesPairSession | null>(null);
   const [mapsKeyDraft, setMapsKeyDraft] = useState<string>("");
+  const { onRefresh, onToast } = props;
+
+  useEffect(() => {
+    if (signalLinkSession === null || signalLinkSession.status !== "pending") {
+      return undefined;
+    }
+
+    const sessionId = signalLinkSession.id;
+    let active = true;
+
+    async function pollSession(): Promise<void> {
+      try {
+        const next = await getSignalDeviceLinkStatus(sessionId);
+
+        if (!active) {
+          return;
+        }
+
+        setSignalLinkSession(next);
+
+        if (next.status === "linked") {
+          await onRefresh();
+          onToast(
+            next.linkedNumber
+              ? `Linked Signal device ${next.linkedNumber}.`
+              : "Linked Signal device.",
+          );
+        } else if (next.status === "error" && next.error) {
+          setLocalError(next.error);
+        }
+      } catch (err) {
+        if (active) {
+          setLocalError(err instanceof Error ? err.message : "Failed to check Signal link status");
+        }
+      }
+    }
+
+    const timer = globalThis.setInterval(() => {
+      void pollSession();
+    }, 1500);
+
+    return () => {
+      active = false;
+      globalThis.clearInterval(timer);
+    };
+  }, [onRefresh, onToast, signalLinkSession]);
+
+  useEffect(() => {
+    if (gmPairSession === null || gmPairSession.status !== "pending") {
+      return undefined;
+    }
+
+    const sessionId = gmPairSession.id;
+    let active = true;
+
+    async function pollPairSession(): Promise<void> {
+      try {
+        const next = await getGMessagesPairStatus(sessionId);
+
+        if (!active) {
+          return;
+        }
+
+        setGmPairSession(next);
+
+        if (next.status === "linked") {
+          await onRefresh();
+          onToast(
+            next.phoneId
+              ? `Paired Google Messages phone ${next.phoneId}.`
+              : "Paired Google Messages phone.",
+          );
+        } else if (next.status === "error" && next.error) {
+          setLocalError(next.error);
+        }
+      } catch (err) {
+        if (active) {
+          setLocalError(
+            err instanceof Error ? err.message : "Failed to check Google Messages pair status",
+          );
+        }
+      }
+    }
+
+    const timer = globalThis.setInterval(() => {
+      void pollPairSession();
+    }, 1500);
+
+    return () => {
+      active = false;
+      globalThis.clearInterval(timer);
+    };
+  }, [gmPairSession, onRefresh, onToast]);
 
   const domainProviders: IntegrationProvider[] = [];
   const platformProviders: IntegrationProvider[] = [];
@@ -172,8 +363,7 @@ export function IntegrationsView(props: IntegrationsViewProps) {
     setLocalError("");
 
     try {
-      const metadata =
-        draft.apiBaseUrl.trim().length > 0 ? { api_base_url: draft.apiBaseUrl.trim() } : undefined;
+      const metadata = buildAccountMetadata(providerId, draft);
 
       const payload: UpsertIntegrationAccountInput = {
         id: cleanId,
@@ -251,6 +441,76 @@ export function IntegrationsView(props: IntegrationsViewProps) {
     }
   }
 
+  async function handleStartSignalLink(accountId?: string, label?: string): Promise<void> {
+    setBusyKey("signal-link-start");
+    setLocalError("");
+
+    try {
+      const sess = await startSignalDeviceLink({
+        deviceName: "big-boi",
+        accountId,
+        label,
+      });
+
+      setSignalLinkSession(sess);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to start Signal QR link");
+    } finally {
+      setBusyKey("");
+    }
+  }
+
+  async function handleCancelSignalLink(): Promise<void> {
+    if (signalLinkSession === null) {
+      return;
+    }
+
+    setBusyKey("signal-link-cancel");
+
+    try {
+      const next = await cancelSignalDeviceLink(signalLinkSession.id);
+
+      setSignalLinkSession(next.status === "cancelled" ? null : next);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to cancel Signal link");
+    } finally {
+      setBusyKey("");
+    }
+  }
+
+  async function handleStartGMessagesPair(accountId?: string, label?: string): Promise<void> {
+    setBusyKey("gmessages-pair-start");
+    setLocalError("");
+
+    try {
+      const sess = await startGMessagesPair({ accountId, label });
+
+      setGmPairSession(sess);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to start Google Messages pairing");
+    } finally {
+      setBusyKey("");
+    }
+  }
+
+  async function handleCancelGMessagesPair(): Promise<void> {
+    if (gmPairSession === null) {
+      return;
+    }
+
+    setBusyKey("gmessages-pair-cancel");
+
+    try {
+      const next = await cancelGMessagesPair(gmPairSession.id);
+
+      setGmPairSession(next.status === "cancelled" ? null : next);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to cancel Google Messages pair");
+    } finally {
+      setBusyKey("");
+    }
+  }
+
   async function handleSaveMapsKey(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
 
@@ -268,8 +528,8 @@ export function IntegrationsView(props: IntegrationsViewProps) {
     try {
       await setGSuiteMapsKey(cleanKey);
       setMapsKeyDraft("");
-      await props.onRefresh();
-      props.onToast("Saved encrypted Google Maps API key override.");
+      await onRefresh();
+      onToast("Saved encrypted Google Maps API key override.");
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : "Failed to save Google Maps API key");
     } finally {
@@ -283,8 +543,8 @@ export function IntegrationsView(props: IntegrationsViewProps) {
 
     try {
       await setGSuiteMapsKey("");
-      await props.onRefresh();
-      props.onToast("Cleared Studio Google Maps API key override.");
+      await onRefresh();
+      onToast("Cleared Studio Google Maps API key override.");
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : "Failed to clear Google Maps API key");
     } finally {
@@ -299,10 +559,10 @@ export function IntegrationsView(props: IntegrationsViewProps) {
     try {
       const res = await testGSuiteMaps();
 
-      await props.onRefresh();
+      await onRefresh();
 
       if (res.ok) {
-        props.onToast(
+        onToast(
           `Google Maps connected (${String(res.toolCount ?? 0)} tools via ${res.keySource ?? "key"}).`,
         );
       } else {
@@ -322,10 +582,10 @@ export function IntegrationsView(props: IntegrationsViewProps) {
     try {
       const res = await installGSuiteFlightsRuntime();
 
-      await props.onRefresh();
+      await onRefresh();
 
       if (res.ok) {
-        props.onToast(
+        onToast(
           `Managed fli-mcp runtime ready (${String(res.toolCount ?? 0)} Flights tools).`,
         );
       } else {
@@ -435,8 +695,9 @@ export function IntegrationsView(props: IntegrationsViewProps) {
               </h1>
             </div>
             <p className="mt-1 mb-0 text-xs text-muted-foreground">
-              Connect multiple accounts via Google OAuth, GitHub OAuth, or DoorDash CLI (`dd-cli`).
-              Live MCP health and skill bindings appear in Fleet.
+              Connect personal accounts via Google OAuth, GitHub OAuth, DoorDash CLI, macOS
+              iMessage, Signal (`signal-cli`), or Google Messages (QR). Live MCP health and SSE
+              stream bindings appear in Fleet.
             </p>
           </div>
 
@@ -465,6 +726,10 @@ export function IntegrationsView(props: IntegrationsViewProps) {
           const isAdding = openAddProvider === prov.id;
           const cli = prov.cliStatus;
           const googleExtras = prov.googleExtras;
+          const imStatus = prov.imessageStatus;
+          const sigStatus = prov.signalStatus;
+          const gmStatus = prov.gmessagesStatus;
+          const hostBlocked = prov.hostSupported === false;
 
           return (
             <section
@@ -475,7 +740,9 @@ export function IntegrationsView(props: IntegrationsViewProps) {
                 <div className="min-w-0 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="m-0 text-sm font-bold text-foreground">{prov.name}</h2>
-                    <Badge variant={prov.accounts.length > 0 ? "ok" : "neutral"}>
+                    <Badge
+                      variant={hostBlocked ? "danger" : prov.accounts.length > 0 ? "ok" : "neutral"}
+                    >
                       {prov.statusSummary}
                     </Badge>
                   </div>
@@ -511,6 +778,59 @@ export function IntegrationsView(props: IntegrationsViewProps) {
                         </Badge>
                       </>
                     )}
+                    {imStatus && (
+                      <>
+                        <Badge variant={imStatus.supported ? "ok" : "danger"}>
+                          {imStatus.supported
+                            ? `macOS (${imStatus.os})`
+                            : `Unsupported (${imStatus.os})`}
+                        </Badge>
+                        {imStatus.supported && (
+                          <>
+                            <Badge variant={imStatus.dbReadable ? "ok" : "warn"}>
+                              {imStatus.dbReadable
+                                ? "chat.db readable"
+                                : "Full Disk Access required"}
+                            </Badge>
+                            <Badge variant={imStatus.messagesAppFound ? "ok" : "neutral"}>
+                              {imStatus.messagesAppFound
+                                ? "Messages.app ready"
+                                : "Messages.app missing"}
+                            </Badge>
+                          </>
+                        )}
+                      </>
+                    )}
+                    {sigStatus && (
+                      <>
+                        <Badge variant={sigStatus.cliFound ? "ok" : "neutral"}>
+                          {sigStatus.cliFound ? "signal-cli ready" : "signal-cli missing"}
+                        </Badge>
+                        <Badge variant={sigStatus.daemonRunning ? "ok" : "neutral"}>
+                          {sigStatus.daemonRunning
+                            ? `Daemon active (${sigStatus.daemonMode ?? "rpc"})`
+                            : "Daemon idle"}
+                        </Badge>
+                        <Badge variant={sigStatus.linkedAccounts.length > 0 ? "ok" : "neutral"}>
+                          {String(sigStatus.linkedAccounts.length)} linked number(s)
+                        </Badge>
+                      </>
+                    )}
+                    {gmStatus && (
+                      <>
+                        <Badge variant={gmStatus.pairedAccounts.length > 0 ? "ok" : "neutral"}>
+                          Paired ({String(gmStatus.pairedAccounts.length)})
+                        </Badge>
+                        <Badge variant={gmStatus.connectedAccounts.length > 0 ? "ok" : "neutral"}>
+                          {gmStatus.connectedAccounts.length > 0
+                            ? `Connected (${String(gmStatus.connectedAccounts.length)})`
+                            : "Idle"}
+                        </Badge>
+                        {!gmStatus.phoneResponding && (
+                          <Badge variant="warn">Phone not responding</Badge>
+                        )}
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -531,12 +851,197 @@ export function IntegrationsView(props: IntegrationsViewProps) {
                       {busyKey === "dd-auth-start" ? "Starting..." : "Sign in to DoorDash"}
                     </button>
                   )}
-                  <button type="button" onClick={() => startAdding(prov.id)} className="btn btn-sm">
-                    <Plus className="h-3.5 w-3.5" />
-                    {isAdding ? "Cancel" : "Add Account"}
-                  </button>
+                  {prov.id === "signal" && sigStatus?.cliFound && (
+                    <button
+                      type="button"
+                      disabled={busyKey === "signal-link-start"}
+                      onClick={() => void handleStartSignalLink()}
+                      className="btn btn-sm btn-primary"
+                    >
+                      <QrCode className="h-3.5 w-3.5" />
+                      {busyKey === "signal-link-start" ? "Starting..." : "Link Signal Device (QR)"}
+                    </button>
+                  )}
+                  {prov.id === "gmessages" && (
+                    <button
+                      type="button"
+                      disabled={busyKey === "gmessages-pair-start"}
+                      onClick={() => void handleStartGMessagesPair()}
+                      className="btn btn-sm btn-primary"
+                    >
+                      <QrCode className="h-3.5 w-3.5" />
+                      {busyKey === "gmessages-pair-start"
+                        ? "Starting..."
+                        : "Pair Google Messages (QR)"}
+                    </button>
+                  )}
+                  {prov.id !== "gmessages" && (
+                    <button
+                      type="button"
+                      disabled={hostBlocked}
+                      onClick={() => startAdding(prov.id)}
+                      className="btn btn-sm"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      {isAdding ? "Cancel" : "Add Account"}
+                    </button>
+                  )}
                 </div>
               </div>
+
+              {prov.hostReason && (
+                <div className="mt-3">
+                  <AlertBanner variant={hostBlocked ? "danger" : "warn"}>
+                    {prov.hostReason}
+                  </AlertBanner>
+                </div>
+              )}
+
+              {prov.id === "signal" && signalLinkSession !== null && (
+                <div className="mt-3 space-y-3 rounded-[10px] border border-border bg-surface-alt p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                      <QrCode className="h-3.5 w-3.5" />
+                      <span>Signal Device Linking ({signalLinkSession.accountId})</span>
+                      <Badge
+                        variant={
+                          signalLinkSession.status === "linked"
+                            ? "ok"
+                            : signalLinkSession.status === "error"
+                              ? "danger"
+                              : "info"
+                        }
+                      >
+                        {signalLinkSession.status}
+                      </Badge>
+                    </div>
+                    {signalLinkSession.status === "pending" ? (
+                      <button
+                        type="button"
+                        disabled={busyKey === "signal-link-cancel"}
+                        onClick={() => void handleCancelSignalLink()}
+                        className="btn btn-sm"
+                      >
+                        Cancel Linking
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setSignalLinkSession(null)}
+                        className="btn btn-sm"
+                      >
+                        Dismiss
+                      </button>
+                    )}
+                  </div>
+
+                  {signalLinkSession.status === "pending" && signalLinkSession.qrDataUrl && (
+                    <div className="flex flex-wrap items-start gap-4">
+                      <img
+                        src={signalLinkSession.qrDataUrl}
+                        alt="Signal device link QR code"
+                        className="h-44 w-44 rounded-[8px] border border-border bg-white p-1.5"
+                      />
+                      <div className="min-w-[220px] flex-1 space-y-2 text-xs text-muted-foreground">
+                        <p className="m-0">
+                          Scan this QR code in the Signal mobile app under{" "}
+                          <strong>Settings → Linked Devices → Link New Device</strong>.
+                        </p>
+                        {signalLinkSession.linkUri && (
+                          <div className="rounded-[6px] border border-border bg-background px-2 py-1 font-mono text-[11px] break-all text-foreground">
+                            {signalLinkSession.linkUri}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {signalLinkSession.status === "linked" && (
+                    <div className="text-xs text-foreground">
+                      Device linked
+                      {signalLinkSession.linkedNumber
+                        ? ` as ${signalLinkSession.linkedNumber}`
+                        : ""}
+                      . Signal SSE event stream and MCP tools are now active.
+                    </div>
+                  )}
+
+                  {signalLinkSession.error && (
+                    <div className="text-xs text-danger-text">{signalLinkSession.error}</div>
+                  )}
+                </div>
+              )}
+
+              {prov.id === "gmessages" && gmPairSession !== null && (
+                <div className="mt-3 space-y-3 rounded-[10px] border border-border bg-surface-alt p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                      <QrCode className="h-3.5 w-3.5" />
+                      <span>Google Messages QR Pairing ({gmPairSession.accountId})</span>
+                      <Badge
+                        variant={
+                          gmPairSession.status === "linked"
+                            ? "ok"
+                            : gmPairSession.status === "error"
+                              ? "danger"
+                              : "info"
+                        }
+                      >
+                        {gmPairSession.status}
+                      </Badge>
+                    </div>
+                    {gmPairSession.status === "pending" ? (
+                      <button
+                        type="button"
+                        disabled={busyKey === "gmessages-pair-cancel"}
+                        onClick={() => void handleCancelGMessagesPair()}
+                        className="btn btn-sm"
+                      >
+                        Cancel Pairing
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setGmPairSession(null)}
+                        className="btn btn-sm"
+                      >
+                        Dismiss
+                      </button>
+                    )}
+                  </div>
+
+                  {gmPairSession.status === "pending" && gmPairSession.qrDataUrl && (
+                    <div className="flex flex-wrap items-start gap-4">
+                      <img
+                        src={gmPairSession.qrDataUrl}
+                        alt="Google Messages QR pairing code"
+                        className="h-44 w-44 rounded-[8px] border border-border bg-white p-1.5"
+                      />
+                      <div className="min-w-[220px] flex-1 space-y-2 text-xs text-muted-foreground">
+                        <p className="m-0">
+                          Scan this QR code in Google Messages on your Android phone under{" "}
+                          <strong>Profile photo → Device pairing → Switch to QR pairing</strong>.
+                        </p>
+                        <p className="m-0">
+                          The QR code refreshes automatically every 28 seconds until paired.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {gmPairSession.status === "linked" && (
+                    <div className="text-xs text-foreground">
+                      Phone paired
+                      {gmPairSession.phoneId ? ` (${gmPairSession.phoneId})` : ""}. Google Messages
+                      SSE stream and MCP tools are activating.
+                    </div>
+                  )}
+
+                  {gmPairSession.error && (
+                    <div className="text-xs text-danger-text">{gmPairSession.error}</div>
+                  )}
+                </div>
+              )}
 
               {prov.supportsOAuth && !prov.oauthConfigured && (
                 <div className="mt-3 rounded-[8px] border border-border bg-surface-alt px-3 py-2 text-xs text-muted-foreground">
@@ -718,7 +1223,61 @@ export function IntegrationsView(props: IntegrationsViewProps) {
                       </label>
                     )}
 
-                    {prov.id !== "gsuite" && (
+                    {prov.id === "signal" && (
+                      <>
+                        <label className="space-y-1 text-xs">
+                          <span className="font-medium text-foreground">
+                            Signal Phone Number (E.164)
+                          </span>
+                          <input
+                            type="text"
+                            placeholder="+14155551234"
+                            value={draft.username}
+                            onChange={(e) => setDraft({ ...draft, username: e.target.value })}
+                            className="w-full rounded-[8px] border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+                          />
+                        </label>
+                        <label className="space-y-1 text-xs">
+                          <span className="font-medium text-foreground">
+                            External JSON-RPC URL (optional)
+                          </span>
+                          <input
+                            type="url"
+                            placeholder="http://127.0.0.1:8080"
+                            value={draft.rpcUrl}
+                            onChange={(e) => setDraft({ ...draft, rpcUrl: e.target.value })}
+                            className="w-full rounded-[8px] border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+                          />
+                        </label>
+                      </>
+                    )}
+
+                    {prov.id === "imessage" && (
+                      <>
+                        <label className="space-y-1 text-xs">
+                          <span className="font-medium text-foreground">
+                            chat.db Path (optional)
+                          </span>
+                          <input
+                            type="text"
+                            placeholder="~/Library/Messages/chat.db"
+                            value={draft.dbPath}
+                            onChange={(e) => setDraft({ ...draft, dbPath: e.target.value })}
+                            className="w-full rounded-[8px] border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+                          />
+                        </label>
+                        <label className="inline-flex items-center gap-2 self-end pb-1.5 text-xs text-foreground">
+                          <input
+                            type="checkbox"
+                            checked={draft.ignoreSelf}
+                            onChange={(e) => setDraft({ ...draft, ignoreSelf: e.target.checked })}
+                          />
+                          Ignore self-sent messages in SSE stream
+                        </label>
+                      </>
+                    )}
+
+                    {(prov.id === "github" || prov.id === "doordash") && (
                       <label className="space-y-1 text-xs">
                         <span className="font-medium text-foreground">
                           {prov.id === "github"

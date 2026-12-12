@@ -4,6 +4,7 @@
   "description": "Private second-brain studio, US Letter Typst resume engine, and incremental Go public publisher plugin",
   "source": "github:bdatdo0601/big-boi",
   "auto_update": true,
+  "capabilities": ["conversation"],
   "service": {
     "upstream": "http://127.0.0.1:7810",
     "health": "/healthz",
@@ -346,6 +347,34 @@
         "required": false,
         "concealed": false,
         "description": "Optional external DoorDash API/MCP upstream URL override"
+      },
+      {
+        "env": "BIGBOI_IMESSAGE_DB_PATH",
+        "field": "imessage_db_path",
+        "required": false,
+        "concealed": false,
+        "description": "Optional macOS Messages chat.db path override (defaults to ~/Library/Messages/chat.db)"
+      },
+      {
+        "env": "BIGBOI_SIGNAL_CLI_BIN",
+        "field": "signal_cli_bin",
+        "required": false,
+        "concealed": false,
+        "description": "Optional signal-cli binary path override"
+      },
+      {
+        "env": "BIGBOI_SIGNAL_RPC_URL",
+        "field": "signal_rpc_url",
+        "required": false,
+        "concealed": false,
+        "description": "Optional external signal-cli JSON-RPC HTTP base URL override"
+      },
+      {
+        "env": "BIGBOI_SIGNAL_ACCOUNT",
+        "field": "signal_account",
+        "required": false,
+        "concealed": false,
+        "description": "Optional default Signal E.164 account number"
       }
     ]
   },
@@ -401,6 +430,37 @@
       "load_mode": "on_demand",
       "approval_policy": "none",
       "require_approval_tools": ["doordash_submit_order", "doordash_delete_cart"],
+      "tags": ["personal"]
+    },
+    {
+      "name": "big-boi-imessage",
+      "url": "http://127.0.0.1:7810/mcp/imessage",
+      "transport": "streamable-http",
+      "os": ["darwin"],
+      "exposure": "personal_devices",
+      "load_mode": "on_demand",
+      "approval_policy": "writes_only",
+      "require_approval_tools": ["imessage_send_message"],
+      "tags": ["personal"]
+    },
+    {
+      "name": "big-boi-signal",
+      "url": "http://127.0.0.1:7810/mcp/signal",
+      "transport": "streamable-http",
+      "exposure": "personal_devices",
+      "load_mode": "on_demand",
+      "approval_policy": "writes_only",
+      "require_approval_tools": ["signal_send_message", "signal_send_reaction"],
+      "tags": ["personal"]
+    },
+    {
+      "name": "big-boi-gmessages",
+      "url": "http://127.0.0.1:7810/mcp/gmessages",
+      "transport": "streamable-http",
+      "exposure": "personal_devices",
+      "load_mode": "on_demand",
+      "approval_policy": "writes_only",
+      "require_approval_tools": ["gmessages_send_message", "gmessages_send_reaction"],
       "tags": ["personal"]
     }
   ],
@@ -530,12 +590,63 @@
         "url": "http://127.0.0.1:7810/internal/pull/doordash",
         "default_channel": "general"
       }
+    ],
+    "stream_sources": [
+      {
+        "name": "imessage",
+        "url": "http://127.0.0.1:7810/internal/stream/imessage",
+        "os": ["darwin"],
+        "default_channel": "general"
+      },
+      {
+        "name": "signal",
+        "url": "http://127.0.0.1:7810/internal/stream/signal",
+        "default_channel": "general"
+      },
+      {
+        "name": "gmessages",
+        "url": "http://127.0.0.1:7810/internal/stream/gmessages",
+        "default_channel": "general"
+      }
     ]
   },
+  "prerequisites": [
+    {
+      "id": "signal-cli",
+      "kind": "binary",
+      "name": "signal-cli",
+      "description": "Signal CLI daemon for linking and messaging via Signal",
+      "os": ["darwin", "linux"],
+      "optional": true,
+      "brew_formula": "signal-cli",
+      "help": "Install with Homebrew (`brew install signal-cli`) or configure Settings -> Integrations -> Signal."
+    },
+    {
+      "id": "imessage-fda",
+      "kind": "macos_full_disk_access",
+      "description": "macOS Full Disk Access to read Messages history (~/Library/Messages/chat.db)",
+      "os": ["darwin"],
+      "optional": true,
+      "probe_path": "~/Library/Messages/chat.db",
+      "help": "In System Settings -> Privacy & Security -> Full Disk Access, allow the big-boi binary (or your terminal when testing)."
+    },
+    {
+      "id": "imessage-automation",
+      "kind": "macos_automation",
+      "description": "macOS Automation permission to control Messages.app for sending iMessages",
+      "os": ["darwin"],
+      "optional": true,
+      "app": "Messages",
+      "help": "In System Settings -> Privacy & Security -> Automation, allow your terminal/big-boi to control Messages."
+    }
+  ],
   "skills": [
     "./skills/big-boi",
     "./skills/big-boi-gsuite",
     "./skills/big-boi-github",
-    "./skills/big-boi-doordash"
+    "./skills/big-boi-doordash",
+    "./skills/big-boi-imessage",
+    "./skills/big-boi-signal",
+    "./skills/big-boi-gmessages"
   ]
 }
