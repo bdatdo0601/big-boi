@@ -402,7 +402,6 @@ func runServe(args []string) error {
 	googleRedirectURI := envOrDefault("BIGBOI_GOOGLE_REDIRECT_URI", "https://bigboi.fleet.datbdo.com/api/integrations/gsuite/oauth/callback")
 	googleMapsAPIKey := firstNonEmptyEnv("BIGBOI_GOOGLE_MAPS_API_KEY", "GOOGLE_MAPS_API_KEY")
 	googleMapsMCPURL := os.Getenv("BIGBOI_GOOGLE_MAPS_MCP_URL")
-	googleMapsOPRef := resolveGoogleMapsOPRef(*local, os.Getenv("BIGBOI_GOOGLE_MAPS_OP_REF"))
 	googleFlightsMCPBin := firstNonEmptyEnv("BIGBOI_GOOGLE_FLIGHTS_MCP_BIN", "FLI_MCP_BIN")
 	githubClientID := os.Getenv("BIGBOI_GITHUB_CLIENT_ID")
 	githubClientSecret := os.Getenv("BIGBOI_GITHUB_CLIENT_SECRET")
@@ -430,7 +429,6 @@ func runServe(args []string) error {
 		GoogleRedirectURI:    googleRedirectURI,
 		GoogleMapsAPIKey:     googleMapsAPIKey,
 		GoogleMapsMCPURL:     googleMapsMCPURL,
-		GoogleMapsOPRef:      googleMapsOPRef,
 		GoogleFlightsMCPBin:  googleFlightsMCPBin,
 		GitHubClientID:       githubClientID,
 		GitHubClientSecret:   githubClientSecret,
@@ -529,7 +527,6 @@ func runServe(args []string) error {
 		GoogleRedirectURI:    googleRedirectURI,
 		GoogleMapsAPIKey:     googleMapsAPIKey,
 		GoogleMapsMCPURL:     googleMapsMCPURL,
-		GoogleMapsOPRef:      googleMapsOPRef,
 		GoogleFlightsMCPBin:  googleFlightsMCPBin,
 		GitHubClientID:       githubClientID,
 		GitHubClientSecret:   githubClientSecret,
@@ -560,6 +557,18 @@ func runServe(args []string) error {
 
 	var wg sync.WaitGroup
 	errCh := make(chan error, 2)
+
+	if !*local && strings.TrimSpace(googleFlightsMCPBin) == "" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			bootCtx, bootCancel := context.WithTimeout(ctx, 3*time.Minute)
+			defer bootCancel()
+			if err := gsuiteClient.EnsureFlightsRuntime(bootCtx); err != nil {
+				log.Printf("managed fli-mcp bootstrap warning: %v", err)
+			}
+		}()
+	}
 
 	if os.Getenv("BIGBOI_DISABLE_INTEREST_POLLER") != "true" {
 		wg.Add(1)
@@ -1158,18 +1167,4 @@ func splitCSVEnv(key string) []string {
 		}
 	}
 	return out
-}
-
-func resolveGoogleMapsOPRef(local bool, explicit string) string {
-	trimmed := strings.TrimSpace(explicit)
-	if strings.EqualFold(trimmed, "none") || strings.EqualFold(trimmed, "disabled") {
-		return ""
-	}
-	if trimmed != "" {
-		return trimmed
-	}
-	if local {
-		return ""
-	}
-	return "op://FleetAgent/GoogleMaps/credential"
 }

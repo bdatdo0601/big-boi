@@ -57,7 +57,6 @@ func registerIntegrationRoutes(
 			GoogleRedirectURI:    cmp.Or(strings.TrimSpace(cfg.GoogleRedirectURI), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_REDIRECT_URI")), "https://bigboi.fleet.datbdo.com/api/integrations/gsuite/oauth/callback"),
 			GoogleMapsAPIKey:     cmp.Or(strings.TrimSpace(cfg.GoogleMapsAPIKey), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_MAPS_API_KEY")), strings.TrimSpace(os.Getenv("GOOGLE_MAPS_API_KEY"))),
 			GoogleMapsMCPURL:     cmp.Or(strings.TrimSpace(cfg.GoogleMapsMCPURL), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_MAPS_MCP_URL"))),
-			GoogleMapsOPRef:      cmp.Or(strings.TrimSpace(cfg.GoogleMapsOPRef), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_MAPS_OP_REF"))),
 			GoogleFlightsMCPBin:  cmp.Or(strings.TrimSpace(cfg.GoogleFlightsMCPBin), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_FLIGHTS_MCP_BIN")), strings.TrimSpace(os.Getenv("FLI_MCP_BIN"))),
 			GitHubClientID:       cmp.Or(strings.TrimSpace(cfg.GitHubClientID), strings.TrimSpace(os.Getenv("BIGBOI_GITHUB_CLIENT_ID"))),
 			GitHubClientSecret:   cmp.Or(strings.TrimSpace(cfg.GitHubClientSecret), strings.TrimSpace(os.Getenv("BIGBOI_GITHUB_CLIENT_SECRET"))),
@@ -404,6 +403,48 @@ func registerIntegrationRoutes(
 			return
 		}
 		http.Redirect(w, r, "/integrations?gsuite=connected", http.StatusFound)
+	}))
+
+	mux.HandleFunc("PUT /api/integrations/gsuite/maps-key", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			APIKey string `json:"apiKey"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+			return
+		}
+		if err := store.SetGoogleMapsAPIKey(req.APIKey); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		gsClient.ResetMapsCache()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":           true,
+			"googleExtras": gsClient.ExtrasStatus(r.Context()),
+		})
+	}))
+
+	mux.HandleFunc("POST /api/integrations/gsuite/maps/test", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		res, err := gsClient.TestMaps(r.Context())
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	}))
+
+	mux.HandleFunc("POST /api/integrations/gsuite/flights/install", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		status, tools, err := gsClient.InstallFlightsRuntime(r.Context())
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":           true,
+			"googleExtras": status,
+			"toolCount":    len(tools),
+			"tools":        tools,
+		})
 	}))
 
 	mux.HandleFunc("GET /api/integrations/github/oauth/start", requireAuth(func(w http.ResponseWriter, r *http.Request) {

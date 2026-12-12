@@ -22,11 +22,11 @@ Use `mcp__big-boi-gsuite__*` tools to search/read/send email, manage calendar ev
 ## Google Maps
 
 - Read-only Maps tools (`search_places`, `lookup_weather`, `compute_routes`, `search_along_route`, `resolve_names`, `resolve_maps_urls`) are proxied from `https://mapstools.googleapis.com/mcp`.
-- Authenticated via `BIGBOI_GOOGLE_MAPS_API_KEY` or `op://FleetAgent/GoogleMaps/credential` on the lighthouse.
+- Authenticated via `BIGBOI_GOOGLE_MAPS_API_KEY` from `plugin-big-boi` or an encrypted Studio override in Big Boi Studio -> Integrations.
 
 ## Google Flights
 
-- Read-only flight and date search tools are proxied from `fli-mcp` (`BIGBOI_GOOGLE_FLIGHTS_MCP_BIN` or `~/.local/bin/fli-mcp`).
+- Read-only flight and date search tools are proxied from Big Boi's managed `fli-mcp` runtime (`${DATA_DIR}/runtimes/fli-mcp`, overridable via `BIGBOI_GOOGLE_FLIGHTS_MCP_BIN`).
 - Pairs with Gmail booking confirmations, Calendar trip events, and Google Maps airport/hotel routing inside the same `big-boi-gsuite` server.
 
 ## Safety

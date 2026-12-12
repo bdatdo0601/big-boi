@@ -47,7 +47,6 @@ type EnvDefaults struct {
 	GoogleRedirectURI    string
 	GoogleMapsAPIKey     string
 	GoogleMapsMCPURL     string
-	GoogleMapsOPRef      string
 	GoogleFlightsMCPBin  string
 	GitHubClientID       string
 	GitHubClientSecret   string
@@ -132,18 +131,20 @@ type AccountPatch struct {
 }
 
 type persistedFile struct {
-	Version  int       `json:"version"`
-	Accounts []Account `json:"accounts"`
+	Version          int       `json:"version"`
+	GoogleMapsAPIKey string    `json:"googleMapsApiKey,omitempty"`
+	Accounts         []Account `json:"accounts"`
 }
 
 // Store persists multi-account integration credentials atomically on disk with optional AES-GCM encryption.
 type Store struct {
-	mu       sync.RWMutex
-	path     string
-	key      []byte
-	defaults EnvDefaults
-	accounts []Account
-	nowFn    func() time.Time
+	mu               sync.RWMutex
+	path             string
+	key              []byte
+	defaults         EnvDefaults
+	googleMapsAPIKey string
+	accounts         []Account
+	nowFn            func() time.Time
 }
 
 // IsSupportedProvider reports whether provider is one of gsuite, github, doordash, imessage, signal, or gmessages.
@@ -195,6 +196,56 @@ func (s *Store) Defaults() EnvDefaults {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.defaults
+}
+
+// DataDir returns the directory backing integrations.json, or empty for in-memory stores.
+func (s *Store) DataDir() string {
+	if s == nil || s.path == "" {
+		return ""
+	}
+	return filepath.Dir(s.path)
+}
+
+// GoogleMapsAPIKey returns the active Google Maps API key and its source ("studio", "env", or "").
+func (s *Store) GoogleMapsAPIKey() (string, string) {
+	if s == nil {
+		return "", ""
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if k := strings.TrimSpace(s.googleMapsAPIKey); k != "" {
+		return k, "studio"
+	}
+	if k := strings.TrimSpace(s.defaults.GoogleMapsAPIKey); k != "" {
+		return k, "env"
+	}
+	return "", ""
+}
+
+// HasStudioGoogleMapsAPIKey reports whether an encrypted Studio override is stored for Google Maps.
+func (s *Store) HasStudioGoogleMapsAPIKey() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return strings.TrimSpace(s.googleMapsAPIKey) != ""
+}
+
+// SetGoogleMapsAPIKey stores (or clears when empty) the encrypted Studio override for Google Maps.
+func (s *Store) SetGoogleMapsAPIKey(apiKey string) error {
+	if s == nil {
+		return errors.New("integrations store is not initialized")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prev := s.googleMapsAPIKey
+	s.googleMapsAPIKey = strings.TrimSpace(apiKey)
+	if err := s.saveLocked(); err != nil {
+		s.googleMapsAPIKey = prev
+		return err
+	}
+	return nil
 }
 
 // List returns persisted accounts (plus an env-managed "default" fallback if no persisted account exists).
@@ -698,6 +749,7 @@ func (s *Store) loadFromDisk() {
 		a.WebhookSecret = s.decryptField(a.WebhookSecret)
 		loaded = append(loaded, a)
 	}
+	s.googleMapsAPIKey = strings.TrimSpace(s.decryptField(file.GoogleMapsAPIKey))
 	s.accounts = loaded
 }
 
@@ -708,9 +760,14 @@ func (s *Store) saveLocked() error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
 		return fmt.Errorf("create integrations dir: %w", err)
 	}
+	encMapsKey, err := s.encryptField(s.googleMapsAPIKey)
+	if err != nil {
+		return err
+	}
 	file := persistedFile{
-		Version:  1,
-		Accounts: make([]Account, 0, len(s.accounts)),
+		Version:          1,
+		GoogleMapsAPIKey: encMapsKey,
+		Accounts:         make([]Account, 0, len(s.accounts)),
 	}
 	for _, a := range s.accounts {
 		enc := cloneAccount(a)

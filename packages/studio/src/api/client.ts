@@ -24,6 +24,9 @@ import {
   FleetStreamReplaySchema,
   FleetStreamResponseSchema,
   GMessagesPairSessionSchema,
+  GSuiteFlightsInstallResultSchema,
+  GSuiteMapsKeyResultSchema,
+  GSuiteMapsTestResultSchema,
   IntegrationAccountSchema,
   IntegrationsResponseSchema,
   IntegrationTestResultSchema,
@@ -51,6 +54,9 @@ import {
   type FleetStreamPreview,
   type FleetStreamReplay,
   type FleetStreamResponse,
+  type GSuiteFlightsInstallResult,
+  type GSuiteMapsKeyResult,
+  type GSuiteMapsTestResult,
   type IntegrationAccount,
   type IntegrationProvider,
   type IntegrationTestResult,
@@ -1418,4 +1424,30 @@ export async function cancelGMessagesPair(id: string, baseUrl = ""): Promise<GMe
   );
 
   return res.session;
+}
+
+export async function setGSuiteMapsKey(apiKey: string, baseUrl = ""): Promise<GSuiteMapsKeyResult> {
+  return fetchJson(`${baseUrl}/api/integrations/gsuite/maps-key`, GSuiteMapsKeyResultSchema, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ apiKey }),
+  });
+}
+
+export async function testGSuiteMaps(baseUrl = ""): Promise<GSuiteMapsTestResult> {
+  return fetchJson(`${baseUrl}/api/integrations/gsuite/maps/test`, GSuiteMapsTestResultSchema, {
+    method: "POST",
+  });
+}
+
+export async function installGSuiteFlightsRuntime(
+  baseUrl = "",
+): Promise<GSuiteFlightsInstallResult> {
+  return fetchJson(
+    `${baseUrl}/api/integrations/gsuite/flights/install`,
+    GSuiteFlightsInstallResultSchema,
+    {
+      method: "POST",
+    },
+  );
 }
