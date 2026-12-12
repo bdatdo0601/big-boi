@@ -1283,11 +1283,42 @@ export const GSuiteExtrasStatusSchema = z.object({
   mapsConfigured: z.boolean(),
   mapsMcpUrl: z.string().optional(),
   mapsKeySource: z.string().optional(),
+  mapsStudioOverride: z.boolean().optional(),
   flightsFound: z.boolean(),
   flightsBinPath: z.string().optional(),
+  flightsSource: z.string().optional(),
+  flightsManagedDir: z.string().optional(),
 });
 
 export type GSuiteExtrasStatus = z.infer<typeof GSuiteExtrasStatusSchema>;
+
+export const GSuiteMapsKeyResultSchema = z.object({
+  ok: z.boolean(),
+  googleExtras: GSuiteExtrasStatusSchema,
+});
+
+export type GSuiteMapsKeyResult = z.infer<typeof GSuiteMapsKeyResultSchema>;
+
+export const GSuiteMapsTestResultSchema = z.object({
+  ok: z.boolean().optional(),
+  error: z.string().optional(),
+  keySource: z.string().optional(),
+  mcpUrl: z.string().optional(),
+  toolCount: z.number().optional(),
+  tools: z.array(z.string()).optional(),
+});
+
+export type GSuiteMapsTestResult = z.infer<typeof GSuiteMapsTestResultSchema>;
+
+export const GSuiteFlightsInstallResultSchema = z.object({
+  ok: z.boolean().optional(),
+  error: z.string().optional(),
+  googleExtras: GSuiteExtrasStatusSchema.optional(),
+  toolCount: z.number().optional(),
+  tools: z.array(z.string()).optional(),
+});
+
+export type GSuiteFlightsInstallResult = z.infer<typeof GSuiteFlightsInstallResultSchema>;
 
 export const IntegrationProviderSchema = z.object({
   id: z.string(),

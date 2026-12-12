@@ -537,20 +537,48 @@ done
 	defer mapsSrv.Close()
 
 	st := NewStore(tmp, "gsuite-ext-secret", EnvDefaults{
-		GoogleMapsMCPURL:    mapsSrv.URL,
-		GoogleMapsOPRef:     "op://FleetAgent/GoogleMaps/credential",
-		GoogleFlightsMCPBin: fakeFli,
+		GoogleMapsMCPURL: mapsSrv.URL,
+		GoogleMapsAPIKey: "env-maps-fallback",
 	})
-	opCalls := 0
-	gs := NewGSuiteClient(st, "state-secret", mapsSrv.Client())
-	gs.OPReadFn = func(_ context.Context, ref string) (string, error) {
-		opCalls++
-		if ref != "op://FleetAgent/GoogleMaps/credential" {
-			return "", context.DeadlineExceeded
+	// Studio override encrypts on disk and takes precedence over env fallback.
+	if err := st.SetGoogleMapsAPIKey("maps-secret-key"); err != nil {
+		t.Fatalf("SetGoogleMapsAPIKey: %v", err)
+	}
+	rawDisk, err := os.ReadFile(filepath.Join(tmp, "integrations.json"))
+	if err != nil {
+		t.Fatalf("read integrations.json: %v", err)
+	}
+	if strings.Contains(string(rawDisk), "maps-secret-key") || !strings.Contains(string(rawDisk), "enc:v1:") {
+		t.Fatalf("expected encrypted GoogleMapsAPIKey on disk, got %s", string(rawDisk))
+	}
+	reloaded := NewStore(tmp, "gsuite-ext-secret", EnvDefaults{
+		GoogleMapsMCPURL: mapsSrv.URL,
+		GoogleMapsAPIKey: "env-maps-fallback",
+	})
+	if k, src := reloaded.GoogleMapsAPIKey(); k != "maps-secret-key" || src != "studio" || !reloaded.HasStudioGoogleMapsAPIKey() {
+		t.Fatalf("unexpected reloaded maps key: key=%q src=%q override=%v", k, src, reloaded.HasStudioGoogleMapsAPIKey())
+	}
+
+	gs := NewGSuiteClient(reloaded, "state-secret", mapsSrv.Client())
+	gs.RuntimeInstallFn = func(_ context.Context, venvDir string) error {
+		binDir := filepath.Join(venvDir, "bin")
+		if err := os.MkdirAll(binDir, 0o755); err != nil {
+			return err
 		}
-		return "maps-secret-key", nil
+		return os.WriteFile(filepath.Join(binDir, "fli-mcp"), []byte(script), 0o755)
 	}
 	defer func() { _ = gs.Close() }()
+
+	if err := gs.EnsureFlightsRuntime(context.Background()); err != nil {
+		t.Fatalf("EnsureFlightsRuntime: %v", err)
+	}
+	if _, _, err := gs.InstallFlightsRuntime(context.Background()); err != nil {
+		t.Fatalf("InstallFlightsRuntime: %v", err)
+	}
+	testMapsRes, err := gs.TestMaps(context.Background())
+	if err != nil || testMapsRes["keySource"] != "studio" {
+		t.Fatalf("TestMaps failed: %+v err=%v", testMapsRes, err)
+	}
 
 	h := gs.MCPHandler()
 	postMCP := func(body string) (int, string) {
@@ -613,13 +641,18 @@ done
 		t.Fatalf("second search_flights call after child exit failed: code=%d body=%s", code, fliRes2)
 	}
 
-	// 4. gsuite_list_accounts reports extras status and OP key was cached.
+	// 4. gsuite_list_accounts reports extras status with managed flightsSource.
 	code, acctBody := postMCP(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"gsuite_list_accounts","arguments":{}}}`)
-	if code != http.StatusOK || !strings.Contains(acctBody, `\"mapsConfigured\":true`) || !strings.Contains(acctBody, `\"flightsFound\":true`) {
+	if code != http.StatusOK || !strings.Contains(acctBody, `\"mapsConfigured\":true`) || !strings.Contains(acctBody, `\"flightsSource\":\"managed\"`) {
 		t.Fatalf("expected extras status in gsuite_list_accounts, got code=%d body=%s", code, acctBody)
 	}
-	if opCalls != 1 {
-		t.Fatalf("expected OPReadFn to be cached after 1 call, got %d", opCalls)
+
+	// Clearing Studio override falls back to env key.
+	if err := reloaded.SetGoogleMapsAPIKey(""); err != nil {
+		t.Fatalf("clear maps key: %v", err)
+	}
+	if k, src := reloaded.GoogleMapsAPIKey(); k != "env-maps-fallback" || src != "env" || reloaded.HasStudioGoogleMapsAPIKey() {
+		t.Fatalf("expected fallback to env key, got key=%q src=%q override=%v", k, src, reloaded.HasStudioGoogleMapsAPIKey())
 	}
 
 	// 5. Graceful degradation when Maps key and fli-mcp are missing: core 9 tools remain intact.

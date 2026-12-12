@@ -43,13 +43,14 @@ type GSuiteClient struct {
 	CalendarBaseURL             string
 	MapsMCPURL                  string
 	HTTPClient                  *http.Client
-	OPReadFn                    OPReadFn
+	RuntimeInstallFn            RuntimeInstallFn
 	DisableDefaultFlightsLookup bool
 	SessionSecret               string
 	pkceMu                      sync.Mutex
 	pkcePending                 map[string]pendingGSuiteOAuth
 	mapsProxy                   *googleMapsHTTPProxy
 	flightsProxy                *googleFlightsStdioProxy
+	flightsInstallMu            sync.Mutex
 	nowFn                       func() time.Time
 }
 

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,25 +21,27 @@ import (
 )
 
 const (
-	defaultGoogleMapsMCPURL = "https://mapstools.googleapis.com/mcp"
-	gsuiteToolsSuccessTTL   = 5 * time.Minute
-	gsuiteToolsErrorTTL     = 15 * time.Second
-	gsuiteKeySuccessTTL     = 10 * time.Minute
-	gsuiteKeyErrorTTL       = 60 * time.Second
-	gsuiteUpstreamTimeout   = 10 * time.Second
-	gsuiteMaxHTTPRespBytes  = 4 << 20
+	defaultGoogleMapsMCPURL    = "https://mapstools.googleapis.com/mcp"
+	gsuiteToolsSuccessTTL      = 5 * time.Minute
+	gsuiteToolsErrorTTL        = 15 * time.Second
+	gsuiteUpstreamTimeout      = 10 * time.Second
+	gsuiteFlightsInstallTimeout = 3 * time.Minute
+	gsuiteMaxHTTPRespBytes     = 4 << 20
 )
 
-// OPReadFn resolves a 1Password op:// reference (injected in tests).
-type OPReadFn func(ctx context.Context, ref string) (string, error)
+// RuntimeInstallFn provisions a Python virtual environment containing fli-mcp (injected in tests).
+type RuntimeInstallFn func(ctx context.Context, venvDir string) error
 
 // GSuiteExtrasStatus describes Google Maps MCP and Google Flights (fli-mcp) availability inside big-boi-gsuite.
 type GSuiteExtrasStatus struct {
-	MapsConfigured bool   `json:"mapsConfigured"`
-	MapsMCPURL     string `json:"mapsMcpUrl,omitempty"`
-	MapsKeySource  string `json:"mapsKeySource,omitempty"` // "env" | "op" | ""
-	FlightsFound   bool   `json:"flightsFound"`
-	FlightsBinPath string `json:"flightsBinPath,omitempty"`
+	MapsConfigured     bool   `json:"mapsConfigured"`
+	MapsMCPURL         string `json:"mapsMcpUrl,omitempty"`
+	MapsKeySource      string `json:"mapsKeySource,omitempty"` // "studio" | "env" | ""
+	MapsStudioOverride bool   `json:"mapsStudioOverride"`
+	FlightsFound       bool   `json:"flightsFound"`
+	FlightsBinPath     string `json:"flightsBinPath,omitempty"`
+	FlightsSource      string `json:"flightsSource,omitempty"` // "managed" | "env" | "host" | ""
+	FlightsManagedDir  string `json:"flightsManagedDir,omitempty"`
 }
 
 // Close shuts down any active Google Flights stdio child process.
@@ -49,18 +52,60 @@ func (c *GSuiteClient) Close() error {
 	return c.flightsProxy.close()
 }
 
-// ExtrasStatus inspects Google Maps API key/URL availability and fli-mcp binary detection.
-func (c *GSuiteClient) ExtrasStatus(ctx context.Context) GSuiteExtrasStatus {
+// ExtrasStatus inspects Google Maps API key/URL availability and fli-mcp runtime detection.
+func (c *GSuiteClient) ExtrasStatus(_ context.Context) GSuiteExtrasStatus {
 	mapsURL := c.resolveMapsMCPURL()
-	key, src, err := c.resolveMapsAPIKey(ctx)
-	flightsBin := c.resolveFlightsMCPBin()
+	key, keySource, err := c.resolveMapsAPIKey()
+	flightsBin, flightsSource := c.resolveFlightsMCPBinWithSource()
 	return GSuiteExtrasStatus{
-		MapsConfigured: err == nil && key != "" && mapsURL != "",
-		MapsMCPURL:     mapsURL,
-		MapsKeySource:  src,
-		FlightsFound:   flightsBin != "",
-		FlightsBinPath: flightsBin,
+		MapsConfigured:     err == nil && key != "" && mapsURL != "",
+		MapsMCPURL:         mapsURL,
+		MapsKeySource:      keySource,
+		MapsStudioOverride: c != nil && c.Store != nil && c.Store.HasStudioGoogleMapsAPIKey(),
+		FlightsFound:       flightsBin != "",
+		FlightsBinPath:     flightsBin,
+		FlightsSource:      flightsSource,
+		FlightsManagedDir:  c.managedFlightsVenvDir(),
 	}
+}
+
+// ResetMapsCache clears cached Maps MCP session and tool discovery state so updated credentials take effect immediately.
+func (c *GSuiteClient) ResetMapsCache() {
+	if c == nil || c.mapsProxy == nil {
+		return
+	}
+	c.mapsProxy.reset()
+}
+
+// TestMaps verifies Google Maps MCP connectivity using the currently active API key.
+func (c *GSuiteClient) TestMaps(ctx context.Context) (map[string]any, error) {
+	if c == nil {
+		return nil, errors.New("gsuite client is not initialized")
+	}
+	c.ResetMapsCache()
+	mapsURL := c.resolveMapsMCPURL()
+	apiKey, keySource, err := c.resolveMapsAPIKey()
+	if err != nil {
+		return nil, err
+	}
+	tools, err := c.mapsProxy.listTools(ctx, defaultHTTPClient(c.HTTPClient), mapsURL, apiKey)
+	if err != nil {
+		return nil, errors.New(scrubSecret(err.Error(), apiKey))
+	}
+	c.mapsProxy.storeTools(tools, c.now())
+	names := make([]string, 0, len(tools))
+	for _, t := range tools {
+		if t.Name != "" {
+			names = append(names, t.Name)
+		}
+	}
+	return map[string]any{
+		"ok":        true,
+		"keySource": keySource,
+		"mcpUrl":    mapsURL,
+		"toolCount": len(names),
+		"tools":     names,
+	}, nil
 }
 
 func (c *GSuiteClient) resolveMapsMCPURL() string {
@@ -77,70 +122,214 @@ func (c *GSuiteClient) resolveMapsMCPURL() string {
 	return defaultGoogleMapsMCPURL
 }
 
-func (c *GSuiteClient) resolveMapsOPRef() string {
+func (c *GSuiteClient) resolveMapsAPIKey() (key string, source string, err error) {
+	if c == nil || c.Store == nil {
+		return "", "", errors.New("gsuite client is not initialized")
+	}
+	k, src := c.Store.GoogleMapsAPIKey()
+	if k == "" {
+		return "", "", errors.New("google maps API key is not configured; set BIGBOI_GOOGLE_MAPS_API_KEY in plugin-big-boi or save one in Studio -> Integrations")
+	}
+	return k, src, nil
+}
+
+func (c *GSuiteClient) managedFlightsVenvDir() string {
 	if c == nil || c.Store == nil {
 		return ""
 	}
-	ref := strings.TrimSpace(c.Store.Defaults().GoogleMapsOPRef)
-	if ref == "" || strings.EqualFold(ref, "none") || strings.EqualFold(ref, "disabled") {
+	dataDir := strings.TrimSpace(c.Store.DataDir())
+	if dataDir == "" {
 		return ""
 	}
-	return ref
+	return filepath.Join(dataDir, "runtimes", "fli-mcp")
 }
 
-func (c *GSuiteClient) resolveMapsAPIKey(ctx context.Context) (key string, source string, err error) {
-	if c == nil {
-		return "", "", errors.New("gsuite client is not initialized")
+func (c *GSuiteClient) managedFlightsBinPath() string {
+	venvDir := c.managedFlightsVenvDir()
+	if venvDir == "" {
+		return ""
 	}
-	if c.Store != nil {
-		if envKey := strings.TrimSpace(c.Store.Defaults().GoogleMapsAPIKey); envKey != "" {
-			return envKey, "env", nil
-		}
-	}
-	opRef := c.resolveMapsOPRef()
-	if opRef == "" {
-		return "", "", errors.New("google maps API key is not configured")
-	}
-	if c.mapsProxy == nil {
-		c.mapsProxy = &googleMapsHTTPProxy{}
-	}
-	readFn := c.OPReadFn
-	if readFn == nil {
-		readFn = defaultOPRead
-	}
-	return c.mapsProxy.getOrResolveKey(ctx, opRef, readFn, c.now())
+	return filepath.Join(venvDir, "bin", "fli-mcp")
 }
 
 func (c *GSuiteClient) resolveFlightsMCPBin() string {
+	binPath, _ := c.resolveFlightsMCPBinWithSource()
+	return binPath
+}
+
+func (c *GSuiteClient) resolveFlightsMCPBinWithSource() (string, string) {
 	if c == nil {
-		return ""
+		return "", ""
 	}
 	if c.Store != nil {
 		custom := strings.TrimSpace(c.Store.Defaults().GoogleFlightsMCPBin)
 		if strings.EqualFold(custom, "none") || strings.EqualFold(custom, "disabled") {
-			return ""
+			return "", ""
 		}
 		if custom != "" {
 			expanded := expandHomePath(custom)
 			if fileExists(expanded) {
-				return expanded
+				return expanded, "env"
 			}
-			return ""
+			return "", ""
 		}
 	}
+	if managedBin := c.managedFlightsBinPath(); managedBin != "" && fileExists(managedBin) {
+		return managedBin, "managed"
+	}
 	if c.DisableDefaultFlightsLookup {
-		return ""
+		return "", ""
 	}
 	if found, err := exec.LookPath("fli-mcp"); err == nil && found != "" {
-		return found
+		return found, "host"
 	}
 	for _, candidate := range []string{"~/.local/bin/fli-mcp", "/opt/homebrew/bin/fli-mcp", "/usr/local/bin/fli-mcp"} {
+		expanded := expandHomePath(candidate)
+		if fileExists(expanded) {
+			return expanded, "host"
+		}
+	}
+	return "", ""
+}
+
+// InstallFlightsRuntime installs or upgrades flights[mcp] into Big Boi's managed ${DATA_DIR}/runtimes/fli-mcp venv and refreshes tool discovery.
+func (c *GSuiteClient) InstallFlightsRuntime(ctx context.Context) (GSuiteExtrasStatus, []string, error) {
+	if c == nil {
+		return GSuiteExtrasStatus{}, nil, errors.New("gsuite client is not initialized")
+	}
+	venvDir := c.managedFlightsVenvDir()
+	if venvDir == "" {
+		return c.ExtrasStatus(ctx), nil, errors.New("cannot install managed fli-mcp runtime without a persistent Big Boi data directory")
+	}
+
+	c.flightsInstallMu.Lock()
+	defer c.flightsInstallMu.Unlock()
+
+	if c.flightsProxy != nil {
+		_ = c.flightsProxy.close()
+		c.flightsProxy.clearCache()
+	}
+
+	installFn := c.RuntimeInstallFn
+	if installFn == nil {
+		installFn = defaultInstallFlightsRuntime
+	}
+	if err := installFn(ctx, venvDir); err != nil {
+		return c.ExtrasStatus(ctx), nil, err
+	}
+
+	subCtx, cancel := context.WithTimeout(ctx, gsuiteUpstreamTimeout)
+	defer cancel()
+	tools := c.discoverFlightsTools(subCtx, true)
+	names := make([]string, 0, len(tools))
+	for _, t := range tools {
+		if t.Name != "" {
+			names = append(names, t.Name)
+		}
+	}
+	if len(names) == 0 {
+		return c.ExtrasStatus(ctx), nil, errors.New("installed fli-mcp runtime, but failed to discover tools from fli-mcp")
+	}
+	return c.ExtrasStatus(ctx), names, nil
+}
+
+// EnsureFlightsRuntime provisions Big Boi's managed fli-mcp venv if it does not yet exist and no explicit override/disable flag is set.
+func (c *GSuiteClient) EnsureFlightsRuntime(ctx context.Context) error {
+	if c == nil {
+		return nil
+	}
+	if c.Store != nil && strings.TrimSpace(c.Store.Defaults().GoogleFlightsMCPBin) != "" {
+		return nil
+	}
+	managedBin := c.managedFlightsBinPath()
+	if managedBin == "" || fileExists(managedBin) {
+		return nil
+	}
+	_, _, err := c.InstallFlightsRuntime(ctx)
+	return err
+}
+
+func defaultInstallFlightsRuntime(ctx context.Context, venvDir string) error {
+	runCtx := ctx
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		runCtx, cancel = context.WithTimeout(ctx, gsuiteFlightsInstallTimeout)
+		defer cancel()
+	}
+
+	pyBin := resolveFlightsPython3()
+	if pyBin == "" {
+		return errors.New("python3 is required to install Big Boi's managed fli-mcp runtime")
+	}
+	if err := os.MkdirAll(filepath.Dir(venvDir), 0o755); err != nil {
+		return fmt.Errorf("create runtimes dir: %w", err)
+	}
+
+	env := augmentedFlightsEnv()
+	if uvBin := resolveUVBin(); uvBin != "" {
+		if err := runFlightInstallCmd(runCtx, env, uvBin, "venv", "--clear", "--python", pyBin, venvDir); err != nil {
+			return fmt.Errorf("uv venv failed: %w", err)
+		}
+		venvPy := filepath.Join(venvDir, "bin", "python")
+		if err := runFlightInstallCmd(runCtx, env, uvBin, "pip", "install", "--python", venvPy, "--upgrade", "flights[mcp]"); err != nil {
+			return fmt.Errorf("uv pip install flights[mcp] failed: %w", err)
+		}
+	} else {
+		if err := runFlightInstallCmd(runCtx, env, pyBin, "-m", "venv", "--clear", venvDir); err != nil {
+			return fmt.Errorf("python3 -m venv failed: %w", err)
+		}
+		venvPip := filepath.Join(venvDir, "bin", "pip")
+		if err := runFlightInstallCmd(runCtx, env, venvPip, "install", "--upgrade", "flights[mcp]"); err != nil {
+			return fmt.Errorf("pip install flights[mcp] failed: %w", err)
+		}
+	}
+
+	targetBin := filepath.Join(venvDir, "bin", "fli-mcp")
+	if !fileExists(targetBin) {
+		return fmt.Errorf("fli-mcp binary was not created at %s", targetBin)
+	}
+	return nil
+}
+
+func resolveFlightsPython3() string {
+	for _, candidate := range []string{"/opt/homebrew/bin/python3", "/usr/local/bin/python3"} {
+		if fileExists(candidate) {
+			return candidate
+		}
+	}
+	if found, err := exec.LookPath("python3"); err == nil && found != "" {
+		return found
+	}
+	return ""
+}
+
+func resolveUVBin() string {
+	for _, candidate := range []string{"~/.local/bin/uv", "/opt/homebrew/bin/uv", "/usr/local/bin/uv"} {
 		expanded := expandHomePath(candidate)
 		if fileExists(expanded) {
 			return expanded
 		}
 	}
+	if found, err := exec.LookPath("uv"); err == nil && found != "" {
+		return found
+	}
 	return ""
+}
+
+func runFlightInstallCmd(ctx context.Context, env []string, bin string, args ...string) error {
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Env = env
+	var outBuf, errBuf bytes.Buffer
+	cmd.Stdout = &outBuf
+	cmd.Stderr = &errBuf
+	if err := cmd.Run(); err != nil {
+		detail := cmp.Or(strings.TrimSpace(errBuf.String()), strings.TrimSpace(outBuf.String()), err.Error())
+		if len(detail) > 600 {
+			detail = detail[len(detail)-600:]
+		}
+		return errors.New(detail)
+	}
+	return nil
 }
 
 func (c *GSuiteClient) now() time.Time {
@@ -148,57 +337,6 @@ func (c *GSuiteClient) now() time.Time {
 		return c.nowFn()
 	}
 	return time.Now()
-}
-
-func defaultOPRead(ctx context.Context, ref string) (string, error) {
-	if strings.TrimSpace(ref) == "" {
-		return "", errors.New("1Password reference is empty")
-	}
-	opBin := ""
-	if found, err := exec.LookPath("op"); err == nil && found != "" {
-		opBin = found
-	} else {
-		for _, candidate := range []string{"/opt/homebrew/bin/op", "/usr/local/bin/op"} {
-			if fileExists(candidate) {
-				opBin = candidate
-				break
-			}
-		}
-	}
-	if opBin == "" {
-		return "", errors.New("1Password CLI (op) not found")
-	}
-
-	runCtx, cancel := context.WithTimeout(ctx, gsuiteUpstreamTimeout)
-	defer cancel()
-
-	cmd := exec.CommandContext(runCtx, opBin, "read", "--no-newline", ref)
-	env := os.Environ()
-	if strings.TrimSpace(os.Getenv("OP_SERVICE_ACCOUNT_TOKEN")) == "" {
-		tokPath := expandHomePath("~/.fleet/op-service-account.token")
-		if raw, err := os.ReadFile(tokPath); err == nil {
-			if tok := strings.TrimSpace(string(raw)); tok != "" {
-				env = append(env, "OP_SERVICE_ACCOUNT_TOKEN="+tok)
-			}
-		}
-	}
-	cmd.Env = env
-
-	var outBuf, errBuf bytes.Buffer
-	cmd.Stdout = &outBuf
-	cmd.Stderr = &errBuf
-	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(errBuf.String())
-		if msg == "" {
-			msg = err.Error()
-		}
-		return "", fmt.Errorf("op read failed: %s", msg)
-	}
-	val := strings.TrimSpace(outBuf.String())
-	if val == "" {
-		return "", errors.New("op read returned empty secret")
-	}
-	return val, nil
 }
 
 func (c *GSuiteClient) listMCPTools(ctx context.Context) []mcpToolDefinition {
@@ -277,7 +415,7 @@ func (c *GSuiteClient) dispatchMCPTool(ctx context.Context, name string, rawArgs
 	switch target {
 	case "maps":
 		mapsURL := c.resolveMapsMCPURL()
-		apiKey, _, err := c.resolveMapsAPIKey(ctx)
+		apiKey, _, err := c.resolveMapsAPIKey()
 		if err != nil {
 			return mcpTextResult(err.Error(), true), nil
 		}
@@ -293,7 +431,7 @@ func (c *GSuiteClient) dispatchMCPTool(ctx context.Context, name string, rawArgs
 	case "flights":
 		binPath := c.resolveFlightsMCPBin()
 		if binPath == "" {
-			return mcpTextResult("fli-mcp binary not found; install fli-mcp or set BIGBOI_GOOGLE_FLIGHTS_MCP_BIN", true), nil
+			return mcpTextResult("fli-mcp runtime not found; install via Studio -> Integrations or set BIGBOI_GOOGLE_FLIGHTS_MCP_BIN", true), nil
 		}
 		var args any = map[string]any{}
 		if trimmed := bytes.TrimSpace(rawArgs); len(trimmed) > 0 {
@@ -357,7 +495,7 @@ func (c *GSuiteClient) discoverMapsTools(ctx context.Context, force bool) []mcpT
 		}
 	}
 	mapsURL := c.resolveMapsMCPURL()
-	apiKey, _, err := c.resolveMapsAPIKey(ctx)
+	apiKey, _, err := c.resolveMapsAPIKey()
 	if err != nil || mapsURL == "" || apiKey == "" {
 		c.mapsProxy.storeToolsError(now)
 		return nil
@@ -403,19 +541,28 @@ func (c *GSuiteClient) discoverFlightsTools(ctx context.Context, force bool) []m
 }
 
 type googleMapsHTTPProxy struct {
-	mu           sync.Mutex
-	sessionID    string
-	sessionURL   string
-	nextID       atomic.Int64
-	cachedKey    string
-	cachedKeyRef string
-	cachedKeyErr error
-	keyExpiresAt time.Time
+	mu         sync.Mutex
+	sessionID  string
+	sessionURL string
+	nextID     atomic.Int64
 
 	cacheMu        sync.RWMutex
 	tools          []mcpToolDefinition
 	toolNames      map[string]bool
 	toolsExpiresAt time.Time
+}
+
+func (p *googleMapsHTTPProxy) reset() {
+	p.mu.Lock()
+	p.sessionID = ""
+	p.sessionURL = ""
+	p.mu.Unlock()
+
+	p.cacheMu.Lock()
+	p.tools = nil
+	p.toolNames = nil
+	p.toolsExpiresAt = time.Time{}
+	p.cacheMu.Unlock()
 }
 
 func (p *googleMapsHTTPProxy) cachedTools(now time.Time) ([]mcpToolDefinition, bool) {
@@ -458,34 +605,6 @@ func (p *googleMapsHTTPProxy) hasTool(name string) bool {
 	p.cacheMu.RLock()
 	defer p.cacheMu.RUnlock()
 	return p.toolNames[name]
-}
-
-func (p *googleMapsHTTPProxy) getOrResolveKey(ctx context.Context, opRef string, readFn OPReadFn, now time.Time) (string, string, error) {
-	p.mu.Lock()
-	if p.cachedKeyRef == opRef && now.Before(p.keyExpiresAt) {
-		k, e := p.cachedKey, p.cachedKeyErr
-		p.mu.Unlock()
-		if e != nil {
-			return "", "", e
-		}
-		return k, "op", nil
-	}
-	p.mu.Unlock()
-
-	k, err := readFn(ctx, opRef)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.cachedKeyRef = opRef
-	if err != nil {
-		p.cachedKey = ""
-		p.cachedKeyErr = err
-		p.keyExpiresAt = now.Add(gsuiteKeyErrorTTL)
-		return "", "", err
-	}
-	p.cachedKey = k
-	p.cachedKeyErr = nil
-	p.keyExpiresAt = now.Add(gsuiteKeySuccessTTL)
-	return k, "op", nil
 }
 
 func (p *googleMapsHTTPProxy) listTools(ctx context.Context, httpClient *http.Client, endpoint, apiKey string) ([]mcpToolDefinition, error) {
@@ -688,6 +807,14 @@ type googleFlightsStdioProxy struct {
 	tools          []mcpToolDefinition
 	toolNames      map[string]bool
 	toolsExpiresAt time.Time
+}
+
+func (p *googleFlightsStdioProxy) clearCache() {
+	p.cacheMu.Lock()
+	p.tools = nil
+	p.toolNames = nil
+	p.toolsExpiresAt = time.Time{}
+	p.cacheMu.Unlock()
 }
 
 func (p *googleFlightsStdioProxy) cachedTools(now time.Time) ([]mcpToolDefinition, bool) {

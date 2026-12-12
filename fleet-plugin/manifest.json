@@ -275,14 +275,14 @@
         "field": "google_maps_api_key",
         "required": false,
         "concealed": true,
-        "description": "Optional Google Maps API key for Google Maps MCP tools (defaults to op://FleetAgent/GoogleMaps/credential on lighthouse)"
+        "description": "Optional Google Maps API key for Google Maps MCP tools (also configurable in Studio -> Integrations)"
       },
       {
         "env": "BIGBOI_GOOGLE_FLIGHTS_MCP_BIN",
         "field": "google_flights_mcp_bin",
         "required": false,
         "concealed": false,
-        "description": "Optional path to fli-mcp binary for Google Flights MCP tools (defaults to PATH or ~/.local/bin/fli-mcp)"
+        "description": "Optional override path to fli-mcp binary (defaults to Big Boi managed runtime under ${DATA_DIR}/runtimes/fli-mcp)"
       },
       {
         "env": "BIGBOI_GITHUB_CLIENT_ID",

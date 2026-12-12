@@ -9,8 +9,11 @@ import {
   deleteIntegrationAccount,
   finishDoorDashCLISignIn,
   getIntegrations,
+  installGSuiteFlightsRuntime,
   patchIntegrationAccount,
+  setGSuiteMapsKey,
   startDoorDashCLISignIn,
+  testGSuiteMaps,
   testIntegrationAccount,
   upsertIntegrationAccount,
 } from "../src/api/client.js";
@@ -216,6 +219,59 @@ describe("Studio integrations client", () => {
           return;
         }
 
+        if (req.method === "PUT" && url.pathname === "/api/integrations/gsuite/maps-key") {
+          const parsed: { apiKey?: string } = JSON.parse(bodyText);
+          const hasOverride = Boolean(parsed.apiKey && parsed.apiKey.trim().length > 0);
+
+          res.end(
+            JSON.stringify({
+              ok: true,
+              googleExtras: {
+                mapsConfigured: true,
+                mapsMcpUrl: "https://mapstools.googleapis.com/mcp",
+                mapsKeySource: hasOverride ? "studio" : "env",
+                mapsStudioOverride: hasOverride,
+                flightsFound: true,
+                flightsSource: "managed",
+              },
+            }),
+          );
+
+          return;
+        }
+
+        if (req.method === "POST" && url.pathname === "/api/integrations/gsuite/maps/test") {
+          res.end(
+            JSON.stringify({
+              ok: true,
+              keySource: "studio",
+              toolCount: 6,
+              tools: ["search_places"],
+            }),
+          );
+
+          return;
+        }
+
+        if (req.method === "POST" && url.pathname === "/api/integrations/gsuite/flights/install") {
+          res.end(
+            JSON.stringify({
+              ok: true,
+              toolCount: 5,
+              tools: ["search_flights"],
+              googleExtras: {
+                mapsConfigured: true,
+                mapsKeySource: "studio",
+                mapsStudioOverride: true,
+                flightsFound: true,
+                flightsSource: "managed",
+              },
+            }),
+          );
+
+          return;
+        }
+
         res.statusCode = 404;
         res.end(JSON.stringify({ error: "not found" }));
       });
@@ -300,5 +356,22 @@ describe("Studio integrations client", () => {
 
     expect(ddDone.hasToken).toBe(true);
     expect(ddDone.connected).toBe(true);
+
+    const mapsSaved = await setGSuiteMapsKey("studio-key-123", baseUrl);
+
+    expect(mapsSaved.ok).toBe(true);
+    expect(mapsSaved.googleExtras.mapsKeySource).toBe("studio");
+    expect(mapsSaved.googleExtras.mapsStudioOverride).toBe(true);
+
+    const mapsTested = await testGSuiteMaps(baseUrl);
+
+    expect(mapsTested.ok).toBe(true);
+    expect(mapsTested.toolCount).toBe(6);
+
+    const fliInstalled = await installGSuiteFlightsRuntime(baseUrl);
+
+    expect(fliInstalled.ok).toBe(true);
+    expect(fliInstalled.googleExtras?.flightsSource).toBe("managed");
+    expect(fliInstalled.toolCount).toBe(5);
   });
 });

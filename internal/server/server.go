@@ -145,7 +145,6 @@ type Config struct {
 	GoogleRedirectURI    string
 	GoogleMapsAPIKey     string
 	GoogleMapsMCPURL     string
-	GoogleMapsOPRef      string
 	GoogleFlightsMCPBin  string
 	GitHubClientID       string
 	GitHubClientSecret   string
