@@ -554,13 +554,17 @@ func ExtractInstagramShortcode(rawURL string) string {
 	return ""
 }
 
-// ResolveArtifactURL resolves an asset://key to its published /assets/... or external URL.
+// ResolveArtifactURL resolves an asset://key or artifact ID to its published URL or /assets/<id> fallback.
 func ResolveArtifactURL(pub model.PublicPortfolio, assetKey string) string {
-	if assetKey == "" {
+	trimmed := strings.TrimSpace(assetKey)
+	if trimmed == "" {
 		return ""
 	}
+	trimmedNoPrefix := strings.TrimPrefix(trimmed, "asset://")
 	for _, art := range pub.Artifacts {
-		if art.AssetKey == assetKey {
+		artKey := strings.TrimSpace(art.AssetKey)
+		artID := strings.TrimSpace(art.ID)
+		if artKey == trimmed || strings.TrimPrefix(artKey, "asset://") == trimmedNoPrefix || (artID != "" && (artID == trimmed || artID == trimmedNoPrefix)) {
 			if art.URL != "" {
 				return art.URL
 			}
@@ -638,7 +642,11 @@ func heroAvatarURL(pub model.PublicPortfolio) string {
 	if resolved := strings.TrimSpace(ResolveArtifactURL(pub, pub.Basic.PictureAssetKey)); resolved != "" {
 		return resolved
 	}
-	return strings.TrimSpace(pub.Basic.Picture)
+	pic := strings.TrimSpace(pub.Basic.Picture)
+	if strings.HasPrefix(pic, "asset://") {
+		return strings.TrimSpace(ResolveArtifactURL(pub, pic))
+	}
+	return pic
 }
 
 func ownerInitials(name string) string {

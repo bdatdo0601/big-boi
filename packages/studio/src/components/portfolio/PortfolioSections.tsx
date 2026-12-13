@@ -175,7 +175,7 @@ export function BasicSection(props: SectionEditorProps) {
             <input
               value={basic.picture ?? ""}
               onChange={(e) => updateBasic({ picture: e.target.value })}
-              placeholder="/images/main_picture.jpg"
+              placeholder="https://example.com/avatar.jpg"
               className={INPUT_CLASS}
             />
           </FieldShell>

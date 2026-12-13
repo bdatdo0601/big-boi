@@ -4,14 +4,15 @@
     "repo": "bdatdo0601/big-boi",
     "series": "v2",
     "version": "v2 · 2026-12-13",
-    "title": "add file attachment support to gsuite_send_email (#185)",
-    "bodyMarkdown": "### Features\n\n* **gsuite,mcp:** add file attachment support to gsuite_send_email ([#185](https://github.com/bdatdo0601/big-boi/pull/185)) ([49da9d1](https://github.com/bdatdo0601/big-boi/commit/49da9d134bc7ad23ac024fc02f79e8168573d90c))",
-    "releaseUrl": "https://github.com/bdatdo0601/big-boi/commit/49da9d134bc7ad23ac024fc02f79e8168573d90c",
-    "publishedAt": "2026-12-13T04:49:48Z",
+    "title": "2 updates — 2 features",
+    "bodyMarkdown": "### Features\n\n* make big-boi a portable self-hostable Fleet plugin ([#186](https://github.com/bdatdo0601/big-boi/pull/186)) ([2c2b960](https://github.com/bdatdo0601/big-boi/commit/2c2b9600a61dec890486947911f6f000e0610fcf))\n* **gsuite,mcp:** add file attachment support to gsuite_send_email ([#185](https://github.com/bdatdo0601/big-boi/pull/185)) ([49da9d1](https://github.com/bdatdo0601/big-boi/commit/49da9d134bc7ad23ac024fc02f79e8168573d90c))",
+    "releaseUrl": "https://github.com/bdatdo0601/big-boi/compare/f42d540f353b0f6336d8aa683881d5b536019f51...2c2b9600a61dec890486947911f6f000e0610fcf",
+    "compareUrl": "https://github.com/bdatdo0601/big-boi/compare/f42d540f353b0f6336d8aa683881d5b536019f51...2c2b9600a61dec890486947911f6f000e0610fcf",
+    "publishedAt": "2026-12-13T22:11:51Z",
     "categories": [
       "feat"
     ],
-    "commitCount": 1
+    "commitCount": 2
   },
   {
     "id": "v2-2026-12-12",
