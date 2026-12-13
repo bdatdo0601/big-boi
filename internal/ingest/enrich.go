@@ -407,7 +407,7 @@ func (e *HybridEnricher) classifyWithJev(ctx context.Context, in EnrichInput, cu
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(e.cfg.OpenRouterAPIKey))
-	req.Header.Set("HTTP-Referer", "https://datbdo.com")
+	req.Header.Set("HTTP-Referer", "https://github.com/bdatdo0601/big-boi")
 	req.Header.Set("X-Title", "Big Boi Reference Tagger")
 
 	resp, err := e.cfg.HTTPClient.Do(req)
@@ -511,7 +511,7 @@ func (e *HybridEnricher) fallbackWithLLM(ctx context.Context, in EnrichInput, ne
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(e.cfg.OpenRouterAPIKey))
-	req.Header.Set("HTTP-Referer", "https://datbdo.com")
+	req.Header.Set("HTTP-Referer", "https://github.com/bdatdo0601/big-boi")
 	req.Header.Set("X-Title", "Big Boi Reference Tagger")
 
 	resp, err := e.cfg.HTTPClient.Do(req)

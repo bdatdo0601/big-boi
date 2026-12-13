@@ -10,7 +10,7 @@ exposure: personal_devices
 
 # Big Boi DoorDash Integration
 
-Use `mcp__big-boi-doordash__*` tools (fronted by `doordash-mcp` + `dd-cli` when installed on the lighthouse) and manage accounts or sign in via Big Boi Studio (`https://bigboi.fleet.datbdo.com/integrations`).
+Use `mcp__big-boi-doordash__*` tools (fronted by `doordash-mcp` + `dd-cli` when installed on the lighthouse) and manage accounts or sign in via Big Boi Studio (`/integrations`).
 
 ## Multi-Account Usage
 
@@ -30,4 +30,4 @@ Use `mcp__big-boi-doordash__*` tools (fronted by `doordash-mcp` + `dd-cli` when 
 ## Auth Recovery (`AUTH_REQUIRED` / `AUTH_EXPIRED`)
 
 1. Call `doordash_health(refresh_auth: true)` to check Keychain bridge and `dd-cli` session status.
-2. Re-authenticate via **Sign in to DoorDash** in Big Boi Studio (`https://bigboi.fleet.datbdo.com/integrations`) or run `dd-cli login` on the lighthouse.
+2. Re-authenticate via **Sign in to DoorDash** in Big Boi Studio (`/integrations`) or run `dd-cli login` on the lighthouse.

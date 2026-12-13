@@ -1386,7 +1386,7 @@ export function IntegrationsView(props: IntegrationsViewProps) {
                         <span className="font-medium text-foreground">GitHub Username</span>
                         <input
                           type="text"
-                          placeholder="bdatdo0601"
+                          placeholder="octocat"
                           value={draft.username}
                           onChange={(e) => setDraft({ ...draft, username: e.target.value })}
                           className="w-full rounded-[8px] border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"

@@ -515,11 +515,11 @@ func MediaPage(items []RenderedMediaReview, cfg SiteConfig) templ.Component {
 			return nil
 		})
 		templ_7745c5c3_Err = Layout(PageMeta{
-			Title:       "Hall of Media — Dat Do",
+			Title:       pageTitle("Hall of Media", cfg),
 			Description: "TV series, movies, anime, books, games, and media reviews tracked from Obsidian.",
 			CurrentPath: "/hall-of-media",
 			Wide:        true,
-			EmbedJSON:   BuildEmbedJSON("media", "Hall of Media", "/hall-of-media", "", "Tracked media, ratings, and reviews"),
+			EmbedJSON:   BuildEmbedJSONForOrigin(cfg.PublicOrigin, "media", "Hall of Media", "/hall-of-media", "", "Tracked media, ratings, and reviews"),
 		}, cfg).Render(templ.WithChildren(ctx, templ_7745c5c3_Var2), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err

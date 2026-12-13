@@ -8,7 +8,20 @@ REPO="${GITHUB_REPOSITORY:-bdatdo0601/big-boi}"
 REGION="${AWS_REGION:-us-east-1}"
 ROLE_NAME="BigBoiGitHubActionsRole"
 STACK_NAME="BigBoiPublicStack-prod"
-DISTRIBUTION_ID="${CLOUDFRONT_DISTRIBUTION_ID:-E27S979RGN208F}"
+DISTRIBUTION_ID="${CLOUDFRONT_DISTRIBUTION_ID:-}"
+
+if [[ -z "${DISTRIBUTION_ID}" ]]; then
+  DISTRIBUTION_ID="$(aws cloudformation describe-stacks \
+    --stack-name "${STACK_NAME}" \
+    --region "${REGION}" \
+    --query "Stacks[0].Outputs[?OutputKey=='DistributionId'].OutputValue | [0]" \
+    --output text 2>/dev/null || true)"
+fi
+
+if [[ -z "${DISTRIBUTION_ID}" || "${DISTRIBUTION_ID}" == "None" ]]; then
+  echo "Set CLOUDFRONT_DISTRIBUTION_ID or deploy ${STACK_NAME} first" >&2
+  exit 1
+fi
 
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text --region "${REGION}")"
 OIDC_ARN="arn:aws:iam::${ACCOUNT_ID}:oidc-provider/token.actions.githubusercontent.com"

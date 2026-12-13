@@ -7,7 +7,7 @@ exposure: personal_devices
 
 # Big Boi GitHub Integration
 
-Use `mcp__big-boi-github__*` tools for GitHub repository, PR, issue, and GitHub Actions workflow inspection and approved actions across connected accounts managed in Big Boi Studio (`https://bigboi.fleet.datbdo.com/integrations`).
+Use `mcp__big-boi-github__*` tools for GitHub repository, PR, issue, and GitHub Actions workflow inspection and approved actions across connected accounts managed in Big Boi Studio (`/integrations`).
 
 ## Multi-Account Usage
 

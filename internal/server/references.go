@@ -23,7 +23,7 @@ func registerReferenceRoutes(mux *http.ServeMux, d *serverDeps) {
 	}
 
 	mux.HandleFunc("OPTIONS /api/references", func(w http.ResponseWriter, r *http.Request) {
-		applyMeshCORS(w, r.Header.Get("Origin"), d.cfg.Auth.DevBypassAuth)
+		d.applyMeshCORS(w, r.Header.Get("Origin"))
 		w.WriteHeader(http.StatusNoContent)
 	})
 
@@ -41,7 +41,7 @@ func registerReferenceRoutes(mux *http.ServeMux, d *serverDeps) {
 	}))
 
 	mux.HandleFunc("POST /api/references", func(w http.ResponseWriter, r *http.Request) {
-		applyMeshCORS(w, r.Header.Get("Origin"), d.cfg.Auth.DevBypassAuth)
+		d.applyMeshCORS(w, r.Header.Get("Origin"))
 		d.requireAuth(func(w http.ResponseWriter, r *http.Request) {
 			var in struct {
 				URL        string   `json:"url"`

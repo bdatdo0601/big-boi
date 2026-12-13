@@ -27,25 +27,38 @@ templ HomePage(
 	galleryPhotos []model.GalleryPhoto,
 	cfg SiteConfig,
 ) {
+	{{ avatarURL := heroAvatarURL(portfolio) }}
 	@Layout(PageMeta{
 		Title:       portfolio.Basic.Name + " — " + portfolio.Basic.Label,
 		Description: portfolio.Basic.Summary,
 		CurrentPath: "/",
 		Wide:        true,
-		EmbedJSON:   BuildEmbedJSON("home", portfolio.Basic.Name+" — Home", "/", "", portfolio.Basic.Summary),
+		EmbedJSON:   BuildEmbedJSONForOrigin(cfg.PublicOrigin, "home", portfolio.Basic.Name+" — Home", "/", "", portfolio.Basic.Summary),
 	}, cfg) {
 		<div class="mx-auto flex w-full flex-col items-center gap-20 text-center">
 			<!-- 1. Hero: Draggable spring avatar + ruled 3D index-card stack -->
 			<section class="flex w-full flex-col items-center">
 				<div class="mt-4 flex flex-col items-center text-center">
-					<img
-						data-hero-avatar
-						src="/images/main_picture.jpg"
-						alt={ portfolio.Basic.Name }
-						draggable="false"
-						style="touch-action: pan-y;"
-						class="mb-6 h-56 w-56 cursor-grab select-none rounded-full border-8 border-foreground object-cover shadow-2xl active:cursor-grabbing"
-					/>
+					if avatarURL != "" {
+						<img
+							data-hero-avatar
+							src={ avatarURL }
+							alt={ portfolio.Basic.Name }
+							draggable="false"
+							style="touch-action: pan-y;"
+							class="mb-6 h-56 w-56 cursor-grab select-none rounded-full border-8 border-foreground object-cover shadow-2xl active:cursor-grabbing"
+						/>
+					} else {
+						<div
+							data-hero-avatar
+							role="img"
+							aria-label={ portfolio.Basic.Name }
+							style="touch-action: pan-y;"
+							class="mb-6 flex h-56 w-56 cursor-grab select-none items-center justify-center rounded-full border-8 border-foreground bg-popover text-5xl font-bold tracking-tight text-foreground shadow-2xl active:cursor-grabbing"
+						>
+							{ ownerInitials(portfolio.Basic.Name) }
+						</div>
+					}
 					<h1 class="fn-heading text-5xl font-bold tracking-tight text-foreground">{ portfolio.Basic.Name }</h1>
 					<p class="mt-2 text-xl text-muted-foreground">{ portfolio.Basic.Label }</p>
 				</div>

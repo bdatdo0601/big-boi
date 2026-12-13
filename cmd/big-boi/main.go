@@ -109,26 +109,152 @@ func openStoreAndRepo(ctx context.Context, local bool, dataDir string) (*store.R
 	return store.NewRepository(fs), fs.Close, nil
 }
 
-func siteConfigFromEnv(local bool, publicURL string) templates.SiteConfig {
-	pingURL := "https://bigboi.fleet.datbdo.com/api/ping"
-	studioURL := "https://bigboi.fleet.datbdo.com"
+func cleanEnvValue(key string) string {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" || strings.Contains(v, "${") {
+		return ""
+	}
+	return v
+}
+
+func cleanEnvURL(key string) string {
+	return strings.TrimRight(cleanEnvValue(key), "/")
+}
+
+func resolveFleetAdminToken() string {
+	if tok := strings.TrimSpace(os.Getenv("FLEET_ADMIN_TOKEN")); tok != "" {
+		return tok
+	}
+	tokenFile := strings.TrimSpace(os.Getenv("FLEET_ADMIN_TOKEN_FILE"))
+	if tokenFile == "" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			tokenFile = filepath.Join(home, ".fleet", "admin.token")
+		}
+	}
+	if tokenFile != "" {
+		if raw, err := os.ReadFile(tokenFile); err == nil {
+			if tok := strings.TrimSpace(string(raw)); tok != "" {
+				return tok
+			}
+		}
+	}
+	return ""
+}
+
+func detectFleetDomain(ctx context.Context, fleetAPIURL string) string {
+	if dom := cleanEnvValue("FLEET_DOMAIN"); dom != "" {
+		return strings.ToLower(dom)
+	}
+	base := strings.TrimRight(strings.TrimSpace(fleetAPIURL), "/")
+	if base == "" {
+		return ""
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, base+"/v1/overview", nil)
+	if err != nil {
+		return ""
+	}
+	if tok := resolveFleetAdminToken(); tok != "" {
+		req.Header.Set("X-Fleet-Admin-Token", tok)
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	resp, err := (&http.Client{Timeout: 2 * time.Second}).Do(req)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	var payload struct {
+		Server struct {
+			TLSDomain string `json:"tls_domain"`
+		} `json:"server"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(payload.Server.TLSDomain))
+}
+
+func baseSiteConfigFromEnv(local bool, host, port, publicPort, fleetDomain string) templates.SiteConfig {
+	studioURL := cleanEnvURL("BIGBOI_STUDIO_URL")
+	if studioURL == "" && fleetDomain != "" {
+		studioURL = "https://bigboi." + fleetDomain
+	}
+	fleetURL := cleanEnvURL("FLEET_UI_URL")
+	if fleetURL == "" && fleetDomain != "" {
+		fleetURL = "https://" + fleetDomain
+	}
+	publicOrigin := cleanEnvURL("BIGBOI_PUBLIC_ORIGIN")
 	if local {
-		pingURL = "http://127.0.0.1:7810/api/ping"
-		studioURL = "http://127.0.0.1:7810"
-		_ = publicURL
+		studioURL = "http://" + host + ":" + port
+		if publicOrigin == "" {
+			publicOrigin = "http://" + host + ":" + publicPort
+		}
+	}
+	pingURL := ""
+	if studioURL != "" {
+		pingURL = studioURL + "/api/ping"
 	}
 	return templates.SiteConfig{
-		AppSyncRealtimeDNS: os.Getenv("BIGBOI_APPSYNC_REALTIME_DNS"),
-		AppSyncHTTPDNS:     os.Getenv("BIGBOI_APPSYNC_HTTP_DNS"),
-		AppSyncAPIKey:      os.Getenv("BIGBOI_APPSYNC_API_KEY"),
+		OwnerName:          cleanEnvValue("BIGBOI_OWNER_NAME"),
+		SiteTitle:          cleanEnvValue("BIGBOI_SITE_TITLE"),
+		SiteDescription:    cleanEnvValue("BIGBOI_SITE_DESCRIPTION"),
+		PublicOrigin:       publicOrigin,
+		SubdomainRouting:   envBoolDefault("BIGBOI_SUBDOMAIN_ROUTING", false),
+		ChangelogRepo:      cleanEnvValue("BIGBOI_CHANGELOG_REPO"),
+		AppSyncRealtimeDNS: cleanEnvValue("BIGBOI_APPSYNC_REALTIME_DNS"),
+		AppSyncHTTPDNS:     cleanEnvValue("BIGBOI_APPSYNC_HTTP_DNS"),
+		AppSyncAPIKey:      cleanEnvValue("BIGBOI_APPSYNC_API_KEY"),
 		GiscusRepo:         firstNonEmptyEnv("BIGBOI_GISCUS_REPO", "PUBLIC_GISCUS_REPO"),
 		GiscusRepoID:       firstNonEmptyEnv("BIGBOI_GISCUS_REPO_ID", "PUBLIC_GISCUS_REPO_ID"),
 		GiscusCategory:     firstNonEmptyEnv("BIGBOI_GISCUS_CATEGORY", "PUBLIC_GISCUS_CATEGORY"),
 		GiscusCategoryID:   firstNonEmptyEnv("BIGBOI_GISCUS_CATEGORY_ID", "PUBLIC_GISCUS_CATEGORY_ID"),
 		PingURL:            pingURL,
 		StudioURL:          studioURL,
-		FleetURL:           envOrDefault("FLEET_UI_URL", "https://fleet.datbdo.com"),
+		FleetURL:           fleetURL,
 	}
+}
+
+func mergeSiteConfig(base templates.SiteConfig, mgr *vault.Manager) templates.SiteConfig {
+	if mgr == nil {
+		return base
+	}
+	return mergeSiteSettingsStruct(base, mgr.SiteConfig())
+}
+
+func mergeSiteSettingsStruct(base templates.SiteConfig, site vault.SiteSettings) templates.SiteConfig {
+	out := base
+	if v := strings.TrimSpace(site.OwnerName); v != "" {
+		out.OwnerName = v
+	}
+	if v := strings.TrimSpace(site.SiteTitle); v != "" {
+		out.SiteTitle = v
+	} else if out.SiteTitle == "" && out.OwnerName != "" {
+		out.SiteTitle = out.OwnerName
+	}
+	if v := strings.TrimSpace(site.SiteDescription); v != "" {
+		out.SiteDescription = v
+	}
+	if v := strings.TrimRight(strings.TrimSpace(site.PublicOrigin), "/"); v != "" {
+		out.PublicOrigin = v
+	}
+	if site.EnableSubdomainRouting {
+		out.SubdomainRouting = true
+	}
+	if v := strings.TrimSpace(site.ChangelogRepo); v != "" {
+		out.ChangelogRepo = v
+	}
+	if v := strings.TrimRight(strings.TrimSpace(site.StudioURL), "/"); v != "" {
+		out.StudioURL = v
+		out.PingURL = v + "/api/ping"
+	}
+	if v := strings.TrimRight(strings.TrimSpace(site.FleetURL), "/"); v != "" {
+		out.FleetURL = v
+	}
+	return out
 }
 
 func runServe(args []string) error {
@@ -161,12 +287,6 @@ func runServe(args []string) error {
 		return err
 	}
 	defer func() { _ = closeStore() }()
-
-	if imported, gErr := store.EnsureLegacyGalleryImported(ctx, repo); gErr != nil {
-		log.Printf("legacy gallery import warning: %v", gErr)
-	} else if imported > 0 {
-		log.Printf("imported %d legacy gallery photos", imported)
-	}
 
 	repairCtx, repairCancel := context.WithTimeout(ctx, 15*time.Second)
 	if tsReport, tsErr := ingest.RepairSocialTimestamps(repairCtx, repo); tsErr != nil {
@@ -233,16 +353,83 @@ func runServe(args []string) error {
 			}
 		}
 	}
-	emitStore := server.NewEventEmitStore(dataDir)
+	fleetAPIURL := strings.TrimSpace(os.Getenv("FLEET_API_URL"))
+	if !*local && fleetAPIURL == "" {
+		fleetAPIURL = "http://127.0.0.1:7443"
+	}
+	fleetDomain := ""
 	if !*local {
-		if fleetURL := os.Getenv("FLEET_API_URL"); fleetURL != "" {
-			fleetEmitter = server.NewFilteringFleetEventEmitter(publish.NewHTTPFleetEventEmitter(fleetURL, ""), emitStore)
-		}
+		fleetDomain = detectFleetDomain(ctx, fleetAPIURL)
+	}
+	baseSiteCfg := baseSiteConfigFromEnv(*local, *host, *port, *publicPort, fleetDomain)
+
+	emitStore := server.NewEventEmitStore(dataDir)
+	if !*local && fleetAPIURL != "" {
+		fleetEmitter = server.NewFilteringFleetEventEmitter(publish.NewHTTPFleetEventEmitter(fleetAPIURL, ""), emitStore)
 	}
 
-	siteCfg := siteConfigFromEnv(*local, "http://127.0.0.1:"+*publicPort)
 	typstRunner := resume.NewCLITypstRunner(os.Getenv("TYPST_BIN"))
 	heicConverter := media.NewCLIHEICConverter()
+
+	autoPublishEnabled := envBoolDefault("BIGBOI_AUTO_PUBLISH", true)
+	autoPublishOnStartup := envBoolDefault("BIGBOI_AUTO_PUBLISH_ON_STARTUP", true)
+	autoPublishDebounce := envDurationDefault("BIGBOI_AUTO_PUBLISH_DEBOUNCE", 10*time.Second)
+	autoPublishMaxWait := envDurationDefault("BIGBOI_AUTO_PUBLISH_MAX_WAIT", 30*time.Second)
+	watchDebounce := envDurationDefault("BIGBOI_OBSIDIAN_WATCH_DEBOUNCE", 750*time.Millisecond)
+	fallbackSyncInterval := envDurationDefault("BIGBOI_OBSIDIAN_SYNC_INTERVAL", 5*time.Minute)
+
+	var (
+		initialSyncDone atomic.Bool
+		autoPub         *publish.AutoPublisher
+	)
+	vaultCfgStore := newVaultConfigStore(*local, dataDir)
+	vaultManager, err := vault.NewManager(vault.ManagerOptions{
+		Store:            vaultCfgStore,
+		DataDir:          dataDir,
+		EnvLookup:        vaultEnvLookup,
+		Debounce:         watchDebounce,
+		FallbackInterval: fallbackSyncInterval,
+		Logf:             log.Printf,
+		OnContentSync: func(syncCtx context.Context, eff vault.EffectiveVaultConfig, changes content.VaultChangeSet) {
+			retryNotFound := initialSyncDone.CompareAndSwap(false, true)
+			runObsidianSyncPass(
+				syncCtx,
+				obsidianSyncMu,
+				eff.VaultDir,
+				eff.DraftsDir,
+				eff.MediaDir,
+				eff.DocsDir,
+				repo,
+				mediaStore,
+				posterFetcher,
+				sseBroker,
+				changes,
+				retryNotFound,
+				func(reason string) {
+					if autoPub != nil {
+						autoPub.Schedule(reason)
+					}
+				},
+			)
+		},
+		OnStatusChange: func(st vault.Status) {
+			b, _ := json.Marshal(st)
+			sseBroker.Publish("vault.status", string(b))
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("init vault manager: %w", err)
+	}
+	if err := vaultManager.Start(ctx); err != nil {
+		log.Printf("vault manager initial reload warning: %v", err)
+	}
+	defer func() { _ = vaultManager.Close() }()
+
+	resolveSiteCfg := func() templates.SiteConfig {
+		return mergeSiteConfig(baseSiteCfg, vaultManager)
+	}
+	siteCfg := resolveSiteCfg()
+
 	pubCfg := publish.Config{
 		Repo:           repo,
 		OutDir:         outDir,
@@ -250,6 +437,7 @@ func runServe(args []string) error {
 		SiteBucket:     siteBucket,
 		DistributionID: distID,
 		SiteConfig:     siteCfg,
+		SiteConfigFunc: resolveSiteCfg,
 		S3Sync:         s3Sync,
 		CloudFront:     cfInv,
 		AppSync:        appSyncPub,
@@ -259,14 +447,7 @@ func runServe(args []string) error {
 		HEICConverter:  heicConverter,
 	}
 
-	autoPublishEnabled := envBoolDefault("BIGBOI_AUTO_PUBLISH", true)
-	autoPublishOnStartup := envBoolDefault("BIGBOI_AUTO_PUBLISH_ON_STARTUP", true)
-	autoPublishDebounce := envDurationDefault("BIGBOI_AUTO_PUBLISH_DEBOUNCE", 10*time.Second)
-	autoPublishMaxWait := envDurationDefault("BIGBOI_AUTO_PUBLISH_MAX_WAIT", 30*time.Second)
-	watchDebounce := envDurationDefault("BIGBOI_OBSIDIAN_WATCH_DEBOUNCE", 750*time.Millisecond)
-	fallbackSyncInterval := envDurationDefault("BIGBOI_OBSIDIAN_SYNC_INTERVAL", 5*time.Minute)
-
-	autoPub := publish.NewAutoPublisher(publish.AutoPublishConfig{
+	autoPub = publish.NewAutoPublisher(publish.AutoPublishConfig{
 		BaseConfig: pubCfg,
 		Enabled:    autoPublishEnabled,
 		Debounce:   autoPublishDebounce,
@@ -295,45 +476,6 @@ func runServe(args []string) error {
 		autoPub.Schedule("startup")
 	}
 
-	var initialSyncDone atomic.Bool
-	vaultCfgStore := newVaultConfigStore(*local, dataDir)
-	vaultManager, err := vault.NewManager(vault.ManagerOptions{
-		Store:            vaultCfgStore,
-		DataDir:          dataDir,
-		EnvLookup:        vaultEnvLookup,
-		Debounce:         watchDebounce,
-		FallbackInterval: fallbackSyncInterval,
-		Logf:             log.Printf,
-		OnContentSync: func(syncCtx context.Context, eff vault.EffectiveVaultConfig, changes content.VaultChangeSet) {
-			retryNotFound := initialSyncDone.CompareAndSwap(false, true)
-			runObsidianSyncPass(
-				syncCtx,
-				obsidianSyncMu,
-				eff.VaultDir,
-				eff.DraftsDir,
-				eff.MediaDir,
-				eff.DocsDir,
-				repo,
-				mediaStore,
-				posterFetcher,
-				sseBroker,
-				changes,
-				retryNotFound,
-				autoPub.Schedule,
-			)
-		},
-		OnStatusChange: func(st vault.Status) {
-			b, _ := json.Marshal(st)
-			sseBroker.Publish("vault.status", string(b))
-		},
-	})
-	if err != nil {
-		return fmt.Errorf("init vault manager: %w", err)
-	}
-	if err := vaultManager.Start(ctx); err != nil {
-		log.Printf("vault manager initial reload warning: %v", err)
-	}
-	defer func() { _ = vaultManager.Close() }()
 	effVault := vaultManager.EffectiveConfig()
 	log.Printf("personal vault config: enabled=%t source=%s configStore=%s drafts=%t media=%t docs=%t obSync=%t tmdbConfigured=%t",
 		effVault.Enabled, effVault.Source, vaultCfgStore.Source(),
@@ -344,7 +486,7 @@ func runServe(args []string) error {
 		if _, err := render.NewBuilder(repo).Build(ctx, render.BuildOptions{
 			OutDir:        outDir,
 			CacheDir:      cacheDir,
-			Config:        siteCfg,
+			Config:        resolveSiteCfg(),
 			TypstRunner:   typstRunner,
 			MediaStore:    mediaStore,
 			HEICConverter: heicConverter,
@@ -365,24 +507,14 @@ func runServe(args []string) error {
 		resumeAgent        resume.TailorAgent
 		fleetEventsFetcher interest.FleetEventsFetcher
 	)
-	fleetAPIURL := strings.TrimSpace(os.Getenv("FLEET_API_URL"))
-	if !*local && fleetAPIURL == "" {
-		fleetAPIURL = "http://127.0.0.1:7443"
-	}
 	if fleetAPIURL != "" {
 		assistantClient = fleetassistant.NewClient(fleetAPIURL, "")
 		resumeAgent = resume.NewFleetAssistantTailorAgent(assistantClient, os.Getenv("BIGBOI_RESUME_ASSISTANT_CHANNEL"))
 		fleetEventsFetcher = interest.NewHTTPFleetEventsFetcher(fleetAPIURL, "")
 	}
 
-	publicSiteOrigin := strings.TrimSpace(os.Getenv("BIGBOI_PUBLIC_ORIGIN"))
-	if publicSiteOrigin == "" {
-		if *local {
-			publicSiteOrigin = "http://" + *host + ":" + *port
-		} else {
-			publicSiteOrigin = "https://datbdo.com"
-		}
-	}
+	studioBase := strings.TrimRight(siteCfg.StudioURL, "/")
+	publicSiteOrigin := siteCfg.PublicOrigin
 
 	interestPoller := &interest.Poller{
 		Repo:     repo,
@@ -400,13 +532,31 @@ func runServe(args []string) error {
 
 	googleClientID := os.Getenv("BIGBOI_GOOGLE_CLIENT_ID")
 	googleClientSecret := os.Getenv("BIGBOI_GOOGLE_CLIENT_SECRET")
-	googleRedirectURI := envOrDefault("BIGBOI_GOOGLE_REDIRECT_URI", "https://bigboi.fleet.datbdo.com/api/integrations/gsuite/oauth/callback")
+	googleRedirectURI := cleanEnvURL("BIGBOI_GOOGLE_REDIRECT_URI")
+	if googleRedirectURI == "" && studioBase != "" {
+		googleRedirectURI = studioBase + "/api/integrations/gsuite/oauth/callback"
+	}
 	googleMapsAPIKey := firstNonEmptyEnv("BIGBOI_GOOGLE_MAPS_API_KEY", "GOOGLE_MAPS_API_KEY")
 	googleMapsMCPURL := os.Getenv("BIGBOI_GOOGLE_MAPS_MCP_URL")
 	googleFlightsMCPBin := firstNonEmptyEnv("BIGBOI_GOOGLE_FLIGHTS_MCP_BIN", "FLI_MCP_BIN")
 	githubClientID := os.Getenv("BIGBOI_GITHUB_CLIENT_ID")
 	githubClientSecret := os.Getenv("BIGBOI_GITHUB_CLIENT_SECRET")
-	githubRedirectURI := envOrDefault("BIGBOI_GITHUB_REDIRECT_URI", "https://bigboi.fleet.datbdo.com/api/integrations/github/oauth/callback")
+	githubRedirectURI := cleanEnvURL("BIGBOI_GITHUB_REDIRECT_URI")
+	if githubRedirectURI == "" && studioBase != "" {
+		githubRedirectURI = studioBase + "/api/integrations/github/oauth/callback"
+	}
+	xRedirectURI := cleanEnvURL("BIGBOI_X_REDIRECT_URI")
+	if xRedirectURI == "" && studioBase != "" {
+		xRedirectURI = studioBase + "/api/events/x/oauth/callback"
+	}
+	pocketIssuer := cleanEnvURL("POCKET_ID_ISSUER")
+	if pocketIssuer == "" && fleetDomain != "" {
+		pocketIssuer = "https://auth." + fleetDomain
+	}
+	pocketRedirectURI := cleanEnvURL("POCKET_ID_REDIRECT_URI")
+	if pocketRedirectURI == "" && studioBase != "" {
+		pocketRedirectURI = studioBase + "/auth/callback"
+	}
 	githubToken := os.Getenv("BIGBOI_GITHUB_TOKEN")
 	githubWebhookSecret := os.Getenv("BIGBOI_GITHUB_WEBHOOK_SECRET")
 	githubUsername := os.Getenv("BIGBOI_GITHUB_USERNAME")
@@ -475,10 +625,10 @@ func runServe(args []string) error {
 	handler := server.NewHandler(server.Config{
 		Repo: repo,
 		Auth: auth.Config{
-			IssuerURL:     envOrDefault("POCKET_ID_ISSUER", "https://auth.fleet.datbdo.com"),
+			IssuerURL:     pocketIssuer,
 			ClientID:      envOrDefault("POCKET_ID_CLIENT_ID", "big-boi-studio"),
 			ClientSecret:  os.Getenv("POCKET_ID_CLIENT_SECRET"),
-			RedirectURI:   envOrDefault("POCKET_ID_REDIRECT_URI", "https://bigboi.fleet.datbdo.com/auth/callback"),
+			RedirectURI:   pocketRedirectURI,
 			SessionSecret: sessionSecret,
 			DevBypassAuth: devBypass,
 			AllowedEmails: splitCSVEnv("BIGBOI_ALLOWED_EMAILS"),
@@ -499,18 +649,22 @@ func runServe(args []string) error {
 		SocialMediaEnricher: socialMediaEnricher,
 		ReferenceEnricher:   referenceEnricher,
 		SyncMutex:           obsidianSyncMu,
-		SSEBroker:          sseBroker,
-		FleetUIURL:         envOrDefault("FLEET_UI_URL", "https://fleet.datbdo.com"),
-		BlueskyHandle:      os.Getenv("BIGBOI_BLUESKY_HANDLE"),
-		BlueskyBaseURL:     os.Getenv("BIGBOI_BLUESKY_BASE_URL"),
-		XHandle:            os.Getenv("BIGBOI_X_HANDLE"),
-		XUserID:            os.Getenv("BIGBOI_X_USER_ID"),
-		XAPIBaseURL:        os.Getenv("BIGBOI_X_API_BASE_URL"),
-		XAuthorizeURL:      os.Getenv("BIGBOI_X_AUTHORIZE_URL"),
-		XBearerToken:       os.Getenv("BIGBOI_X_BEARER_TOKEN"),
-		XClientID:          os.Getenv("BIGBOI_X_CLIENT_ID"),
-		XClientSecret:      os.Getenv("BIGBOI_X_CLIENT_SECRET"),
-		XRedirectURI:       os.Getenv("BIGBOI_X_REDIRECT_URI"),
+		SSEBroker:           sseBroker,
+		FleetUIURL:          siteCfg.FleetURL,
+		StudioURL:           siteCfg.StudioURL,
+		DetectedFleetDomain: fleetDomain,
+		AllowedOrigins:      splitCSVEnv("BIGBOI_ALLOWED_ORIGINS"),
+		BaseSiteConfig:      baseSiteCfg,
+		BlueskyHandle:       os.Getenv("BIGBOI_BLUESKY_HANDLE"),
+		BlueskyBaseURL:      os.Getenv("BIGBOI_BLUESKY_BASE_URL"),
+		XHandle:             os.Getenv("BIGBOI_X_HANDLE"),
+		XUserID:             os.Getenv("BIGBOI_X_USER_ID"),
+		XAPIBaseURL:         os.Getenv("BIGBOI_X_API_BASE_URL"),
+		XAuthorizeURL:       os.Getenv("BIGBOI_X_AUTHORIZE_URL"),
+		XBearerToken:        os.Getenv("BIGBOI_X_BEARER_TOKEN"),
+		XClientID:           os.Getenv("BIGBOI_X_CLIENT_ID"),
+		XClientSecret:       os.Getenv("BIGBOI_X_CLIENT_SECRET"),
+		XRedirectURI:        xRedirectURI,
 		XTokenStore:        ingest.NewXOAuth2TokenStore(dataDir),
 		XUserCache:         ingest.NewXUserCache(dataDir),
 		PublishConfig:      pubCfg,
@@ -607,7 +761,7 @@ func runServe(args []string) error {
 					if _, bErr := render.NewBuilder(repo).Build(ctx, render.BuildOptions{
 						OutDir:        outDir,
 						CacheDir:      cacheDir,
-						Config:        siteCfg,
+						Config:        resolveSiteCfg(),
 						TypstRunner:   typstRunner,
 						MediaStore:    mediaStore,
 						HEICConverter: heicConverter,
@@ -726,9 +880,16 @@ func runBuild(args []string) error {
 	}
 	defer func() { _ = closeStore() }()
 
+	cfgStore := newVaultConfigStore(*local, *dataDir)
+	loadedCfg, _ := cfgStore.Load(ctx)
+	fleetDomain := ""
+	if !*local {
+		fleetDomain = detectFleetDomain(ctx, strings.TrimSpace(os.Getenv("FLEET_API_URL")))
+	}
+	baseSiteCfg := baseSiteConfigFromEnv(*local, "127.0.0.1", "7810", "4321", fleetDomain)
 	report, err := render.NewBuilder(repo).Build(ctx, render.BuildOptions{
 		OutDir:        *outDir,
-		Config:        siteConfigFromEnv(*local, ""),
+		Config:        mergeSiteSettingsStruct(baseSiteCfg, loadedCfg.Site),
 		HEICConverter: media.NewCLIHEICConverter(),
 	})
 	if err != nil {
@@ -866,8 +1027,15 @@ func runDoctor(_ []string) error {
 		}
 	}
 
+	docCtx, docCancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer docCancel()
+
 	fleetURL := envOrDefault("FLEET_API_URL", "http://127.0.0.1:7443")
-	pocketIssuer := envOrDefault("POCKET_ID_ISSUER", "https://auth.fleet.datbdo.com")
+	fleetDomain := detectFleetDomain(docCtx, fleetURL)
+	pocketIssuer := cleanEnvURL("POCKET_ID_ISSUER")
+	if pocketIssuer == "" && fleetDomain != "" {
+		pocketIssuer = "https://auth." + fleetDomain
+	}
 	port := envOrDefault("BIGBOI_PORT", "7810")
 	siteBucket := firstNonEmptyEnv("BIGBOI_SITE_BUCKET", "BIGBOI_PUBLIC_BUCKET")
 	if siteBucket == "" {
@@ -877,7 +1045,10 @@ func runDoctor(_ []string) error {
 	distID := envOrDefault("BIGBOI_DISTRIBUTION_ID", "UNCONFIGURED")
 
 	fleetStatus := checkHTTP(strings.TrimRight(fleetURL, "/") + "/v1/plugins/big-boi/store/collections")
-	oidcStatus := checkHTTP(strings.TrimRight(pocketIssuer, "/") + "/.well-known/openid-configuration")
+	oidcStatus := "unconfigured"
+	if pocketIssuer != "" {
+		oidcStatus = checkHTTP(strings.TrimRight(pocketIssuer, "/") + "/.well-known/openid-configuration")
+	}
 	localStatus := checkHTTP("http://127.0.0.1:" + port + "/healthz")
 
 	heicKind, heicPath := media.ResolveHEICConverter()
@@ -890,11 +1061,9 @@ func runDoctor(_ []string) error {
 	fmt.Printf("[%s] heic converter: %s\n", okWarn(heicKind != ""), heicStatus)
 	fmt.Printf("[%s] public stack: bucket=%s media=%s distribution=%s\n", okWarn(siteBucket != "UNCONFIGURED" && distID != "UNCONFIGURED"), siteBucket, mediaBucket, distID)
 	fmt.Printf("[%s] fleet plugin store (%s): %s\n", okWarn(fleetStatus == "HTTP 200" || fleetStatus == "HTTP 401"), fleetURL, fleetStatus)
-	fmt.Printf("[%s] pocket-id oidc (%s): %s\n", okWarn(oidcStatus == "HTTP 200"), pocketIssuer, oidcStatus)
+	fmt.Printf("[%s] pocket-id oidc (%s): %s\n", okWarn(oidcStatus == "HTTP 200"), cmpOr(pocketIssuer, "UNCONFIGURED"), oidcStatus)
 	fmt.Printf("[%s] local daemon (127.0.0.1:%s): %s\n", okWarn(localStatus == "HTTP 200"), port, localStatus)
 
-	docCtx, docCancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer docCancel()
 	cfgStore := newVaultConfigStore(strings.TrimSpace(os.Getenv("FLEET_API_URL")) == "" && strings.TrimSpace(os.Getenv("FLEET_PLUGIN_CONFIG_PATH")) == "", defaultDataDir())
 	loadedCfg, cfgErr := cfgStore.Load(docCtx)
 	effVault := vault.ResolveEffective(loadedCfg, vaultEnvLookup)
@@ -906,7 +1075,7 @@ func runDoctor(_ []string) error {
 	obPath := vault.FindOBBinary(effVault.ObsidianSync.OBBin)
 	fmt.Printf("[%s] ob cli: %s\n", okWarn(!effVault.ObsidianSync.Enabled || obPath != ""), cmpOr(obPath, "not found"))
 	if vault.HasLegacyFleetPersonalSync() {
-		fmt.Printf("[warn] legacy fleet personal sync LaunchAgent detected (~Library/LaunchAgents/io.github.bdatdo0601.fleet.obsidian-sync.personal.plist); run `fleet assistant sync-uninstall --name personal`\n")
+		fmt.Printf("[warn] legacy fleet personal sync LaunchAgent detected; run `fleet assistant sync-uninstall --name personal`\n")
 	}
 	return nil
 }

@@ -21,7 +21,7 @@ describe("FleetHooksView", () => {
       },
       fleet: {
         reachable: true,
-        fleetUrl: "https://fleet.datbdo.com",
+        fleetUrl: "https://fleet.example.com",
       },
       mcpServers: [
         {
@@ -142,7 +142,7 @@ describe("FleetHooksView", () => {
     const html = renderToStaticMarkup(
       <FleetHooksView
         data={data}
-        fleetUrl="https://fleet.datbdo.com"
+        fleetUrl="https://fleet.example.com"
         onRefresh={noopRefresh}
         onNavigateTab={noopNavigate}
       />,
@@ -166,7 +166,7 @@ describe("FleetHooksView", () => {
       plugin: { name: "big-boi", version: "2.0.0", os: "linux", capabilities: [] },
       fleet: {
         reachable: false,
-        fleetUrl: "https://fleet.datbdo.com",
+        fleetUrl: "https://fleet.example.com",
         error: "dial tcp: connection refused",
       },
       mcpServers: [],
@@ -184,7 +184,7 @@ describe("FleetHooksView", () => {
     const html = renderToStaticMarkup(
       <FleetHooksView
         data={offlineData}
-        fleetUrl="https://fleet.datbdo.com"
+        fleetUrl="https://fleet.example.com"
         onRefresh={noopRefresh}
         onNavigateTab={noopNavigate}
       />,

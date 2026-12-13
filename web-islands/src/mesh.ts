@@ -200,8 +200,8 @@ function isAllowedEmbedOrigin(origin: string, studioUrl: string): boolean {
       return true;
     }
 
-    if (parsed.protocol === "https:") {
-      return parsed.hostname === "datbdo.com" || parsed.hostname.endsWith(".datbdo.com");
+    if (typeof window !== "undefined" && origin === window.location.origin) {
+      return true;
     }
 
     if (parsed.protocol === "http:") {
@@ -229,7 +229,7 @@ export function postCurrentEmbedContext(): void {
     return;
   }
 
-  const studioUrl = drawer.dataset["studioUrl"] ?? "https://bigboi.fleet.datbdo.com";
+  const studioUrl = drawer.dataset["studioUrl"] ?? "";
   const targetOrigin = resolveEmbedTargetOrigin(studioUrl);
 
   if (targetOrigin === null) {
@@ -256,14 +256,12 @@ export function initMeshBanner(): void {
     return;
   }
 
-  const rawPingUrl = firstBanner.dataset["pingUrl"] ?? "https://bigboi.fleet.datbdo.com/api/ping";
+  const rawPingUrl = firstBanner.dataset["pingUrl"] ?? "";
   const pingUrl = safeHttpUrl(rawPingUrl);
 
-  const defaultStudio =
-    safeHttpUrl(firstBanner.dataset["studioUrl"] ?? "") ?? "https://bigboi.fleet.datbdo.com";
+  const defaultStudio = safeHttpUrl(firstBanner.dataset["studioUrl"] ?? "") ?? "";
 
-  const defaultFleet =
-    safeHttpUrl(firstBanner.dataset["fleetUrl"] ?? "") ?? "https://fleet.datbdo.com";
+  const defaultFleet = safeHttpUrl(firstBanner.dataset["fleetUrl"] ?? "") ?? "";
 
   const showBanners = (rawStudioUrl: string, rawFleetUrl: string): void => {
     const safeStudio = safeHttpUrl(rawStudioUrl);

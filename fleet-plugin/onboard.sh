@@ -180,7 +180,8 @@ fi
 SITE_BUCKET="${SITE_BUCKET:-big-public-site-${STAGE}}"
 BACKUP_BUCKET="${BACKUP_BUCKET:-big-private-backup-${STAGE}}"
 MEDIA_BUCKET="${MEDIA_BUCKET:-big-media-${STAGE}}"
-POCKET_ID_ISSUER="${POCKET_ID_ISSUER:-https://auth.fleet.datbdo.com}"
+FLEET_DOMAIN_VALUE="${FLEET_DOMAIN:-fleet.example.com}"
+POCKET_ID_ISSUER="${POCKET_ID_ISSUER:-https://auth.${FLEET_DOMAIN_VALUE}}"
 POCKET_ID_CLIENT_ID="${POCKET_ID_CLIENT_ID:-big-boi-studio}"
 
 if [[ -z "${SESSION_SECRET}" ]]; then
@@ -344,5 +345,5 @@ echo "       # Or from a local repo checkout:"
 echo "       ./fleet-plugin/install.sh --bootstrap --with-1password --op-vault \"${VAULT}\" --op-item \"${ITEM}\""
 echo "       ./fleet-plugin/bin/run-with-op.sh ./bin/big-boi doctor"
 echo "  3) Private Studio & Interest RSS/JSON feeds:"
-echo "       Studio: https://bigboi.fleet.datbdo.com"
+echo "       Studio: https://bigboi.${FLEET_DOMAIN_VALUE}"
 echo "       Private Interest RSS/JSON token: op://${VAULT}/${ITEM}/interest_feed_tokens"

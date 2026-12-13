@@ -41,7 +41,7 @@ check: generate
 	pnpm check
 	pnpm build
 	pnpm --filter @big-boi/infra exec cdk synth --quiet
-	pnpm --filter @big-boi/infra exec cdk synth --quiet -c stage=prod -c attachCustomDomains=true
+	pnpm --filter @big-boi/infra exec cdk synth --quiet -c stage=prod -c attachCustomDomains=true -c domain=example.com -c hostedZoneId=ZEXAMPLE123456 -c account=111111111111
 
 dev: generate
 	go run ./cmd/big-boi serve --local

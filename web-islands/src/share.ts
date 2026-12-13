@@ -353,9 +353,9 @@ export function initShareAndComments(): void {
       },
       { once: true },
     );
-    const rawStudioUrl = form.dataset["studioUrl"] ?? "https://bigboi.fleet.datbdo.com";
-    const studioUrl = safeHttpUrl(rawStudioUrl) ?? "https://bigboi.fleet.datbdo.com";
-    const rawPingUrl = form.dataset["pingUrl"] ?? "https://bigboi.fleet.datbdo.com/api/ping";
+    const rawStudioUrl = form.dataset["studioUrl"] ?? "";
+    const studioUrl = safeHttpUrl(rawStudioUrl);
+    const rawPingUrl = form.dataset["pingUrl"] ?? "";
     const pingUrl = safeHttpUrl(rawPingUrl);
     const params = new URLSearchParams(window.location.search);
     const extracted = extractShareFields(params);
@@ -501,6 +501,12 @@ export function initShareAndComments(): void {
     );
 
     const runSyncNow = async (): Promise<void> => {
+      if (studioUrl === null) {
+        setStatus("Studio URL is not configured on this page.", "warn");
+
+        return;
+      }
+
       const res = await flushPendingShares(studioUrl);
 
       if (signal.aborted) {
@@ -613,6 +619,12 @@ export function initShareAndComments(): void {
 
         if (url === undefined && note === undefined && title === undefined) {
           setStatus("Enter a URL or note first.", "error");
+
+          return;
+        }
+
+        if (studioUrl === null) {
+          setStatus("Studio URL is not configured on this site.", "error");
 
           return;
         }

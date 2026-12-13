@@ -26,6 +26,7 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/mcp"
 	"github.com/bdatdo0601/big-boi/internal/media"
 	"github.com/bdatdo0601/big-boi/internal/publish"
+	"github.com/bdatdo0601/big-boi/internal/render/templates"
 	"github.com/bdatdo0601/big-boi/internal/resume"
 	"github.com/bdatdo0601/big-boi/internal/store"
 	"github.com/bdatdo0601/big-boi/internal/vault"
@@ -104,6 +105,10 @@ type Config struct {
 	PublishMutex         *sync.Mutex
 	IngestWebhookSecret  string
 	FleetUIURL           string
+	StudioURL            string
+	DetectedFleetDomain  string
+	AllowedOrigins       []string
+	BaseSiteConfig       templates.SiteConfig
 	BlueskyHandle        string
 	BlueskyBaseURL       string
 	XHandle              string
@@ -371,7 +376,7 @@ func NewHandler(cfg Config) http.Handler {
 		ObsidianPostsDir:  draftsDir,
 		MediaDir:          cfg.MediaDir,
 		MediaStore:        mediaStore,
-		PublishConfig:     cfg.PublishConfig,
+		PublishConfig:     deps.effectivePublishConfig(),
 		AutoPublisher:     cfg.AutoPublisher,
 		PublishMutex:      publishMu,
 		FleetEmitter:      fleetEmitter,
@@ -388,21 +393,19 @@ func NewHandler(cfg Config) http.Handler {
 	})
 
 	mux.HandleFunc("OPTIONS /api/ping", func(w http.ResponseWriter, r *http.Request) {
-		applyMeshCORS(w, r.Header.Get("Origin"), cfg.Auth.DevBypassAuth)
+		deps.applyMeshCORS(w, r.Header.Get("Origin"))
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /api/ping", func(w http.ResponseWriter, r *http.Request) {
-		applyMeshCORS(w, r.Header.Get("Origin"), cfg.Auth.DevBypassAuth)
-		fleetURL := cfg.FleetUIURL
-		if fleetURL == "" {
-			fleetURL = "https://fleet.datbdo.com"
-		}
+		deps.applyMeshCORS(w, r.Header.Get("Origin"))
+		eff := deps.resolveEffectiveSiteSettings()
 		writeJSON(w, http.StatusOK, map[string]any{
-			"ok":        true,
-			"mesh":      true,
-			"service":   "big-boi",
-			"studioUrl": "https://bigboi.fleet.datbdo.com",
-			"fleetUrl":  fleetURL,
+			"ok":           true,
+			"mesh":         true,
+			"service":      "big-boi",
+			"studioUrl":    eff.StudioURL,
+			"fleetUrl":     eff.FleetURL,
+			"publicOrigin": eff.PublicOrigin,
 		})
 	})
 
@@ -460,6 +463,7 @@ func NewHandler(cfg Config) http.Handler {
 	}))
 
 	registerAuthRoutes(mux, deps)
+	registerSiteConfigRoutes(mux, deps)
 	registerVaultRoutes(mux, deps)
 	registerPortfolioRoutes(mux, deps)
 	registerArtifactRoutes(mux, deps)
@@ -469,16 +473,16 @@ func NewHandler(cfg Config) http.Handler {
 	registerReferenceRoutes(mux, deps)
 	registerEventRoutes(mux, deps)
 	registerEventStreamRoutes(mux, deps)
-	integrationMCPHandlers := registerIntegrationRoutes(mux, cfg, fleetEmitter, deps.requireLocalOrAuth, deps.requireJSONPost, deps.requireAuth)
+	integrationMCPHandlers := registerIntegrationRoutes(mux, deps)
 	integrationMCPHandlers["big-boi"] = mcpHandler
-	registerFleetHooksRoutes(mux, cfg, integrationMCPHandlers, deps.requireAuth)
-	registerInterestRoutes(mux, cfg, broker, deps.schedulePublish, deps.requireAuth)
+	registerFleetHooksRoutes(mux, deps, integrationMCPHandlers)
+	registerInterestRoutes(mux, deps)
 	registerAssistantRoutes(mux, deps)
 	registerPublishRoutes(mux, deps)
 
 	mux.Handle("/", serveEmbeddedStudio(studioFS))
 
-	return csrfProtect(cfg, mux)
+	return csrfProtect(deps, mux)
 }
 
 func serveEmbeddedStudio(studioFS fs.FS) http.Handler {

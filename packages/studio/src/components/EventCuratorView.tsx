@@ -35,6 +35,7 @@ import { FleetStreamPanel, type PendingTypeAction } from "./FleetStreamPanel.js"
 export interface EventCuratorViewProps {
   readonly events: readonly CuratedEvent[];
   readonly publicEvents: readonly PublicEvent[];
+  readonly publicSiteLabel?: string | undefined;
   readonly onEventsChange: (events: CuratedEvent[]) => void;
   readonly onRefreshEvents: () => Promise<void>;
   readonly onPostPromoted?: (() => Promise<void>) | undefined;
@@ -633,7 +634,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
 
           <p className="text-xs text-muted-foreground">
             {rightTab === "preview"
-              ? "Live stream as visitors and AppSync subscribers see it on datbdo.com."
+              ? `Live stream as visitors and AppSync subscribers see it on ${props.publicSiteLabel ?? "your public site"}.`
               : fleetBusAvailable
                 ? `Showing ${String(publicEvents.length)} public · ${String(events.length)} stored · ${String(unprojectedFleetCount)} Fleet bus filtered events.`
                 : `Showing ${String(events.length)} stored events${fleetBusReason ? ` (${fleetBusReason})` : ""}.`}

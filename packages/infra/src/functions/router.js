@@ -141,12 +141,19 @@ function toCleanHtmlPath(uri) {
   return uri;
 }
 
+var ROOT_DOMAIN = "__BIGBOI_ROOT_DOMAIN__";
+var APEX_ORIGIN = ROOT_DOMAIN ? "https://" + ROOT_DOMAIN : "";
+var WWW_HOST = ROOT_DOMAIN ? "www." + ROOT_DOMAIN : "";
+var BLOGS_HOST = ROOT_DOMAIN ? "blogs." + ROOT_DOMAIN : "";
+var DOCS_HOST = ROOT_DOMAIN ? "docs." + ROOT_DOMAIN : "";
+var REFERENCE_HOST = ROOT_DOMAIN ? "reference." + ROOT_DOMAIN : "";
+
 function shouldRedirectToApexFromSubdomain(host, uri) {
-  if (
-    host !== "reference.datbdo.com" &&
-    host !== "docs.datbdo.com" &&
-    host !== "blogs.datbdo.com"
-  ) {
+  if (!ROOT_DOMAIN) {
+    return false;
+  }
+
+  if (host !== REFERENCE_HOST && host !== DOCS_HOST && host !== BLOGS_HOST) {
     return false;
   }
 
@@ -154,7 +161,7 @@ function shouldRedirectToApexFromSubdomain(host, uri) {
     return true;
   }
 
-  if (host === "blogs.datbdo.com") {
+  if (host === BLOGS_HOST) {
     return (
       matchesSegmentPrefix(uri, "/docs") ||
       matchesSegmentPrefix(uri, "/reference") ||
@@ -162,7 +169,7 @@ function shouldRedirectToApexFromSubdomain(host, uri) {
     );
   }
 
-  if (host === "docs.datbdo.com") {
+  if (host === DOCS_HOST) {
     return (
       matchesSegmentPrefix(uri, "/blogs") ||
       matchesSegmentPrefix(uri, "/reference") ||
@@ -170,7 +177,7 @@ function shouldRedirectToApexFromSubdomain(host, uri) {
     );
   }
 
-  if (host === "reference.datbdo.com") {
+  if (host === REFERENCE_HOST) {
     return matchesSegmentPrefix(uri, "/blogs") || matchesSegmentPrefix(uri, "/docs");
   }
 
@@ -178,7 +185,11 @@ function shouldRedirectToApexFromSubdomain(host, uri) {
 }
 
 function rewriteSubdomainUri(host, uri) {
-  if (host === "reference.datbdo.com") {
+  if (!ROOT_DOMAIN) {
+    return uri;
+  }
+
+  if (host === REFERENCE_HOST) {
     if (uri === "/share-target" || uri.indexOf("/share-target/") === 0) {
       return uri;
     }
@@ -191,7 +202,7 @@ function rewriteSubdomainUri(host, uri) {
     return "/reference" + uri;
   }
 
-  if (host === "docs.datbdo.com") {
+  if (host === DOCS_HOST) {
     if (uri === "/") {
       return "/docs/";
     }
@@ -201,7 +212,7 @@ function rewriteSubdomainUri(host, uri) {
     return "/docs" + uri;
   }
 
-  if (host === "blogs.datbdo.com") {
+  if (host === BLOGS_HOST) {
     if (uri === "/") {
       return "/blogs/";
     }
@@ -222,12 +233,12 @@ function handler(event) {
   var uri = request.uri || "/";
   var query = formatQueryString(request.querystring);
 
-  if (host === "www.datbdo.com") {
+  if (WWW_HOST && host === WWW_HOST) {
     return {
       statusCode: 301,
       statusDescription: "Moved Permanently",
       headers: {
-        location: { value: "https://datbdo.com" + uri + query },
+        location: { value: APEX_ORIGIN + uri + query },
       },
     };
   }
@@ -243,7 +254,7 @@ function handler(event) {
       statusCode: 302,
       statusDescription: "Found",
       headers: {
-        location: { value: "https://datbdo.com" + normalizedUri + query },
+        location: { value: APEX_ORIGIN + normalizedUri + query },
       },
     };
   }

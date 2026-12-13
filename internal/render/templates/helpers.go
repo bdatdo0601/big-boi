@@ -26,8 +26,14 @@ type PageMeta struct {
 	EmbedJSON   string
 }
 
-// SiteConfig carries optional public site configuration (AppSync + Giscus + Fleet).
+// SiteConfig carries optional public site configuration (AppSync + Giscus + Fleet + site identity).
 type SiteConfig struct {
+	OwnerName          string
+	SiteTitle          string
+	SiteDescription    string
+	PublicOrigin       string
+	SubdomainRouting   bool
+	ChangelogRepo      string
 	AppSyncRealtimeDNS string
 	AppSyncHTTPDNS     string
 	AppSyncAPIKey      string
@@ -564,13 +570,103 @@ func ResolveArtifactURL(pub model.PublicPortfolio, assetKey string) string {
 	return ""
 }
 
-// BuildEmbedJSON creates JSON metadata for <meta name="bigboi-embed-context">.
-func BuildEmbedJSON(view, title, relURL, entityID, summary string) string {
+// SiteBrandName returns the configured site title, owner name, or "Big Boi".
+func SiteBrandName(cfg SiteConfig) string {
+	if v := strings.TrimSpace(cfg.SiteTitle); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(cfg.OwnerName); v != "" {
+		return v
+	}
+	return "Big Boi"
+}
+
+// SiteOwnerName returns the configured owner name, site title, or "Big Boi".
+func SiteOwnerName(cfg SiteConfig) string {
+	if v := strings.TrimSpace(cfg.OwnerName); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(cfg.SiteTitle); v != "" {
+		return v
+	}
+	return "Big Boi"
+}
+
+func pageTitle(section string, cfg SiteConfig) string {
+	return section + " — " + SiteBrandName(cfg)
+}
+
+func sitePublicOrigin(cfg SiteConfig) string {
+	return strings.TrimRight(strings.TrimSpace(cfg.PublicOrigin), "/")
+}
+
+func siteSubdomainRoutingAttr(cfg SiteConfig) string {
+	return strconv.FormatBool(cfg.SubdomainRouting)
+}
+
+func siteRSSLinkTitle(cfg SiteConfig) string {
+	return SiteBrandName(cfg) + " RSS"
+}
+
+func shareHostLabel(cfg SiteConfig) string {
+	if h := sitePublicHost(cfg); h != "" {
+		return h
+	}
+	return "this site"
+}
+
+func shareAPIEndpointExample(cfg SiteConfig) string {
+	if s := strings.TrimRight(strings.TrimSpace(cfg.StudioURL), "/"); s != "" {
+		return s + "/api/references"
+	}
+	return "https://<your-studio-host>/api/references"
+}
+
+func sitePublicHost(cfg SiteConfig) string {
+	origin := sitePublicOrigin(cfg)
+	if origin == "" {
+		return ""
+	}
+	u, err := url.Parse(origin)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(u.Hostname()))
+}
+
+func heroAvatarURL(pub model.PublicPortfolio) string {
+	if resolved := strings.TrimSpace(ResolveArtifactURL(pub, pub.Basic.PictureAssetKey)); resolved != "" {
+		return resolved
+	}
+	return strings.TrimSpace(pub.Basic.Picture)
+}
+
+func ownerInitials(name string) string {
+	fields := strings.Fields(strings.TrimSpace(name))
+	if len(fields) == 0 {
+		return "BB"
+	}
+	if len(fields) == 1 {
+		r := []rune(fields[0])
+		return strings.ToUpper(string(r[:min(2, len(r))]))
+	}
+	first := []rune(fields[0])
+	last := []rune(fields[len(fields)-1])
+	return strings.ToUpper(string(first[0]) + string(last[0]))
+}
+
+// BuildEmbedJSONForOrigin creates JSON metadata for <meta name="bigboi-embed-context">.
+func BuildEmbedJSONForOrigin(publicOrigin, view, title, relURL, entityID, summary string) string {
+	origin := strings.TrimRight(strings.TrimSpace(publicOrigin), "/")
+	fullURL := relURL
+	if origin != "" {
+		fullURL = origin + relURL
+	}
 	m := map[string]string{
 		"plugin": "big-boi",
 		"view":   view,
 		"title":  title,
-		"url":    "https://datbdo.com" + relURL,
+		"url":    fullURL,
 	}
 	if entityID != "" {
 		m["entity_id"] = entityID
@@ -580,6 +676,11 @@ func BuildEmbedJSON(view, title, relURL, entityID, summary string) string {
 	}
 	b, _ := json.Marshal(m)
 	return string(b)
+}
+
+// BuildEmbedJSON creates JSON metadata for <meta name="bigboi-embed-context">.
+func BuildEmbedJSON(view, title, relURL, entityID, summary string) string {
+	return BuildEmbedJSONForOrigin("", view, title, relURL, entityID, summary)
 }
 
 // ComputeGraphLayout arranges doc nodes on a circle for the SVG graph.

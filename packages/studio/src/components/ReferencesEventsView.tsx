@@ -24,6 +24,8 @@ import { AlertBanner } from "./ui.js";
 
 export interface ReferencesEventsViewProps {
   readonly references: readonly Reference[];
+  readonly publicOrigin?: string | undefined;
+  readonly studioUrl?: string | undefined;
   readonly onRefresh: () => Promise<void>;
 }
 
@@ -519,14 +521,20 @@ export function ReferencesEventsView(props: ReferencesEventsViewProps) {
         <div className="mt-2 space-y-1.5 leading-relaxed">
           <p>
             <strong className="text-foreground">Android / Desktop PWA:</strong> Install{" "}
-            <code>datbdo.com</code> and share directly to <code>/share-target</code> (posts straight
-            here on Nebula, or queues in local outbox off-VPN).
+            <code>{props.publicOrigin ?? "your public site"}</code> and share directly to{" "}
+            <code>/share-target</code> (posts straight here on Nebula, or queues in local outbox
+            off-VPN).
           </p>
           <p>
             <strong className="text-foreground">iOS &amp; Off-VPN:</strong> Share links into Fleet
             Discord <code>#references</code> (include <code>#public</code> to publish), or build an
             Apple Share-Sheet Shortcut posting to your Discord webhook or{" "}
-            <code>https://bigboi.fleet.datbdo.com/api/references</code>.
+            <code>
+              {props.studioUrl
+                ? `${props.studioUrl.replace(/\/+$/, "")}/api/references`
+                : "<your-studio-url>/api/references"}
+            </code>
+            .
           </p>
         </div>
       </details>

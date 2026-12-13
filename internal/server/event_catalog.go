@@ -219,7 +219,7 @@ var catalogKnownTypes = []KnownStreamEventType{
 		Type:                 "bigboi.reference.published",
 		Group:                "Big Boi",
 		Label:                "Reference Made Public",
-		Description:          "Bookmarks shared publicly on datbdo.com/references.",
+		Description:          "Bookmarks shared publicly on your references page.",
 		DefaultPublicKind:    "reference",
 		DefaultDisplayLabel:  "Shared Link",
 		DefaultDisplaySource: "Bookmarks",

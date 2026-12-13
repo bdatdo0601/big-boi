@@ -36,9 +36,9 @@ describe("Interest stream Studio schemas", () => {
         },
       ],
       feedUrls: {
-        publicRss: "https://datbdo.com/interest/rss.xml",
-        publicJson: "https://datbdo.com/interest/feed.json",
-        publicPage: "https://datbdo.com/interest/",
+        publicRss: "https://example.com/interest/rss.xml",
+        publicJson: "https://example.com/interest/feed.json",
+        publicPage: "https://example.com/interest/",
       },
     });
 

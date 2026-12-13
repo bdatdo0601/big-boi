@@ -32,14 +32,15 @@ type Status struct {
 
 // ManagerOptions configures Manager creation.
 type ManagerOptions struct {
-	Store            ConfigStore
-	DataDir          string
-	EnvLookup        func(string) string
-	Debounce         time.Duration
-	FallbackInterval time.Duration
-	OnContentSync    func(ctx context.Context, eff EffectiveVaultConfig, changes content.VaultChangeSet)
-	OnStatusChange   func(Status)
-	Logf             func(format string, args ...any)
+	Store              ConfigStore
+	DataDir            string
+	EnvLookup          func(string) string
+	Debounce           time.Duration
+	FallbackInterval   time.Duration
+	OnContentSync      func(ctx context.Context, eff EffectiveVaultConfig, changes content.VaultChangeSet)
+	OnStatusChange     func(Status)
+	OnSiteConfigChange func(SiteSettings)
+	Logf               func(format string, args ...any)
 }
 
 // Manager coordinates plugin config reload, vault watcher, FTS5 search index, and `ob sync`.
@@ -118,12 +119,17 @@ func (m *Manager) Reload(ctx context.Context) error {
 	}
 	err := m.applyConfig(ctx, loaded, loadErr)
 	m.emitStatus()
+	m.emitSiteConfig()
 	return err
 }
 
-// UpdateVaultConfig validates, persists, and live-applies new VaultConfig settings.
+// UpdateVaultConfig validates, persists, and live-applies new VaultConfig settings while preserving Site settings.
 func (m *Manager) UpdateVaultConfig(ctx context.Context, vcfg VaultConfig) error {
-	cfg := PluginConfig{Vault: vcfg}
+	current := m.PluginConfig()
+	cfg := PluginConfig{
+		Site:  current.Site,
+		Vault: vcfg,
+	}
 	if cfg.Vault.AutoWriteDirs == nil {
 		cfg.Vault.AutoWriteDirs = []string{"Inbox"}
 	}
@@ -138,6 +144,40 @@ func (m *Manager) UpdateVaultConfig(ctx context.Context, vcfg VaultConfig) error
 	err := m.applyConfig(ctx, cfg, nil)
 	m.emitStatus()
 	return err
+}
+
+// UpdateSiteConfig validates, persists, and live-applies SiteSettings while preserving Vault settings.
+func (m *Manager) UpdateSiteConfig(ctx context.Context, scfg SiteSettings) error {
+	current := m.PluginConfig()
+	cfg := PluginConfig{
+		Site:  scfg,
+		Vault: current.Vault,
+	}
+	if cfg.Vault.AutoWriteDirs == nil {
+		cfg.Vault.AutoWriteDirs = []string{"Inbox"}
+	}
+	normalized, err := validateAndNormalizeSiteSettings(normalizePluginConfigForWire(cfg))
+	if err != nil {
+		return err
+	}
+	if err := ValidatePluginConfig(normalized); err != nil {
+		return err
+	}
+	if m.opts.Store != nil {
+		if err := m.opts.Store.Save(ctx, normalized); err != nil {
+			return err
+		}
+	}
+	if err := m.applyConfig(ctx, normalized, nil); err != nil {
+		return err
+	}
+	m.emitSiteConfig()
+	return nil
+}
+
+// SiteConfig returns a copy of the latest loaded/saved SiteSettings.
+func (m *Manager) SiteConfig() SiteSettings {
+	return m.PluginConfig().Site
 }
 
 func (m *Manager) applyConfig(ctx context.Context, cfg PluginConfig, loadErr error) error {
@@ -300,6 +340,11 @@ func (m *Manager) PluginConfig() PluginConfig {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	out := m.cfg
+	if out.Site.AllowedOrigins != nil {
+		copiedOrigins := make([]string, len(out.Site.AllowedOrigins))
+		copy(copiedOrigins, out.Site.AllowedOrigins)
+		out.Site.AllowedOrigins = copiedOrigins
+	}
 	if out.Vault.AutoWriteDirs != nil {
 		copied := make([]string, len(out.Vault.AutoWriteDirs))
 		copy(copied, out.Vault.AutoWriteDirs)
@@ -446,6 +491,13 @@ func (m *Manager) emitStatus() {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	m.opts.OnStatusChange(m.Status(ctx))
+}
+
+func (m *Manager) emitSiteConfig() {
+	if m.opts.OnSiteConfigChange == nil {
+		return
+	}
+	m.opts.OnSiteConfigChange(m.SiteConfig())
 }
 
 func (m *Manager) logf(format string, args ...any) {

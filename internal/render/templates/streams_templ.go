@@ -618,10 +618,10 @@ func ChangelogsPage(entries []RenderedChangelog, cfg SiteConfig) templ.Component
 			return nil
 		})
 		templ_7745c5c3_Err = Layout(PageMeta{
-			Title:       "Changelogs — Dat Do",
+			Title:       pageTitle("Changelogs", cfg),
 			Description: "Release history and engineering updates for Big Boi.",
 			CurrentPath: "/changelogs",
-			EmbedJSON:   BuildEmbedJSON("changelogs", "Changelogs", "/changelogs", "", "Release history"),
+			EmbedJSON:   BuildEmbedJSONForOrigin(cfg.PublicOrigin, "changelogs", "Changelogs", "/changelogs", "", "Release history"),
 		}, cfg).Render(templ.WithChildren(ctx, templ_7745c5c3_Var2), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
@@ -831,11 +831,11 @@ func ReferencesPage(refs []model.PublicReference, cfg SiteConfig) templ.Componen
 			return nil
 		})
 		templ_7745c5c3_Err = Layout(PageMeta{
-			Title:       "References — Dat Do",
+			Title:       pageTitle("References", cfg),
 			Description: "Public bookmarks, articles, and tools.",
 			CurrentPath: "/reference",
 			Wide:        true,
-			EmbedJSON:   BuildEmbedJSON("reference", "Curated References", "/reference", "", "Public reference bookmarks"),
+			EmbedJSON:   BuildEmbedJSONForOrigin(cfg.PublicOrigin, "reference", "Curated References", "/reference", "", "Public reference bookmarks"),
 		}, cfg).Render(templ.WithChildren(ctx, templ_7745c5c3_Var28), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
@@ -1172,10 +1172,10 @@ func InterestPage(stream model.MergedFeedStream, cfg SiteConfig) templ.Component
 			return nil
 		})
 		templ_7745c5c3_Err = Layout(PageMeta{
-			Title:       stream.Config.Title + " — Dat Do",
+			Title:       pageTitle(stream.Config.Title, cfg),
 			Description: stream.Config.Description,
 			CurrentPath: "/interest",
-			EmbedJSON:   BuildEmbedJSON("interest", stream.Config.Title, "/interest", "", stream.Config.Description),
+			EmbedJSON:   BuildEmbedJSONForOrigin(cfg.PublicOrigin, "interest", stream.Config.Title, "/interest", "", stream.Config.Description),
 		}, cfg).Render(templ.WithChildren(ctx, templ_7745c5c3_Var35), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err

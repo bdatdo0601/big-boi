@@ -48,7 +48,7 @@ describe("Studio integrations client", () => {
         id: "personal",
         provider: "github",
         label: "Personal GitHub",
-        username: "bdatdo0601",
+        username: "octocat",
         enabled: true,
         default: true,
         scopes: [],
@@ -310,7 +310,7 @@ describe("Studio integrations client", () => {
           req.method === "POST" &&
           url.pathname === "/api/integrations/github/accounts/personal/test"
         ) {
-          res.end(JSON.stringify({ ok: true, account: "personal", login: "bdatdo0601" }));
+          res.end(JSON.stringify({ ok: true, account: "personal", login: "octocat" }));
 
           return;
         }
@@ -443,7 +443,7 @@ describe("Studio integrations client", () => {
     const tested = await testIntegrationAccount("github", "personal", baseUrl);
 
     expect(tested.ok).toBe(true);
-    expect(tested.login).toBe("bdatdo0601");
+    expect(tested.login).toBe("octocat");
 
     const toggled = await patchIntegrationAccount("github", "work", { enabled: false }, baseUrl);
 

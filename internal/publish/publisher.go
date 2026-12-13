@@ -138,15 +138,16 @@ type Config struct {
 	SiteBucket     string
 	DistributionID string
 	SiteConfig     templates.SiteConfig
+	SiteConfigFunc func() templates.SiteConfig
 	Changelogs     []model.ChangelogEntry
 	S3Sync         S3SyncClient
 	CloudFront     CloudFrontInvalidator
-	AppSync      AppSyncPublisher
-	FleetEmitter FleetEventEmitter
-	TypstRunner   resume.TypstRunner
-	MediaStore    media.ObjectStore
-	HEICConverter media.HEICConverter
-	Now           time.Time
+	AppSync        AppSyncPublisher
+	FleetEmitter   FleetEventEmitter
+	TypstRunner    resume.TypstRunner
+	MediaStore     media.ObjectStore
+	HEICConverter  media.HEICConverter
+	Now            time.Time
 }
 
 // Outcome summarizes a public site publish run.
@@ -182,11 +183,15 @@ func PublishSite(ctx context.Context, cfg Config) (Outcome, error) {
 		}
 	}
 
+	siteCfg := cfg.SiteConfig
+	if cfg.SiteConfigFunc != nil {
+		siteCfg = cfg.SiteConfigFunc()
+	}
 	builder := render.NewBuilder(cfg.Repo)
 	buildReport, err := builder.Build(ctx, render.BuildOptions{
 		OutDir:        cfg.OutDir,
 		CacheDir:      cfg.CacheDir,
-		Config:        cfg.SiteConfig,
+		Config:        siteCfg,
 		Changelogs:    cfg.Changelogs,
 		TypstRunner:   cfg.TypstRunner,
 		MediaStore:    cfg.MediaStore,

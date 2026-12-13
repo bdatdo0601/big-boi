@@ -6,6 +6,7 @@ import {
   FileText,
   Film,
   FolderKey,
+  Globe,
   Images,
   PanelLeftClose,
   PanelLeftOpen,
@@ -84,6 +85,7 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
     items: [
       { tab: "integrations", label: "Integrations", shortLabel: "Integrations", icon: Plug },
       { tab: "mcp-skills", label: "MCP & Skills", shortLabel: "MCP & Skills", icon: Blocks },
+      { tab: "site", label: "Site & Domain", shortLabel: "Site", icon: Globe },
       { tab: "vault", label: "Vault", shortLabel: "Vault", icon: FolderKey },
     ],
   },

@@ -66,9 +66,10 @@ jobs:
           aws s3 cp "s3://${BACKUP_BUCKET}/bootstrap/bigboi.db" /tmp/bigboi.db --region us-east-1
           go run ./cmd/big-boi migrate --from /tmp/bigboi.db --local --data-dir /tmp/bigboi-local
           go run ./cmd/big-boi build --data-dir /tmp/bigboi-local --out /tmp/public-dist
-          node -e '
+          STUDIO_URL="${{ vars.BIGBOI_STUDIO_URL }}" node -e '
             const fs = require("node:fs");
             const path = require("node:path");
+            const studioUrl = (process.env.STUDIO_URL || "").trim().replace(/\/+$/, "");
             function walk(dir) {
               for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
                 const full = path.join(dir, entry.name);
@@ -76,9 +77,11 @@ jobs:
                   walk(full);
                 } else if (entry.name.endsWith(".html")) {
                   const html = fs.readFileSync(full, "utf8");
-                  const next = html
-                    .replaceAll("http://127.0.0.1:7810/api/ping", "https://bigboi.fleet.datbdo.com/api/ping")
-                    .replaceAll("http://127.0.0.1:7810", "https://bigboi.fleet.datbdo.com");
+                  const next = studioUrl
+                    ? html
+                        .replaceAll("http://127.0.0.1:7810/api/ping", `${studioUrl}/api/ping`)
+                        .replaceAll("http://127.0.0.1:7810", studioUrl)
+                    : html;
                   if (next !== html) {
                     fs.writeFileSync(full, next, "utf8");
                   }

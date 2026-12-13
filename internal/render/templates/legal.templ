@@ -13,11 +13,31 @@ func legalOperatorName(portfolio model.PublicPortfolio) string {
 	return "the site operator"
 }
 
-func legalSiteOrigin(portfolio model.PublicPortfolio) string {
+func legalSiteOrigin(cfg SiteConfig, portfolio model.PublicPortfolio) string {
+	if origin := sitePublicOrigin(cfg); origin != "" {
+		return origin
+	}
 	if site := strings.TrimSpace(portfolio.Basic.Website); site != "" {
 		return site
 	}
-	return "https://datbdo.com"
+	return "this website"
+}
+
+func legalSiteLinkHref(cfg SiteConfig, portfolio model.PublicPortfolio) string {
+	if origin := sitePublicOrigin(cfg); origin != "" {
+		return origin
+	}
+	if site := strings.TrimSpace(portfolio.Basic.Website); site != "" {
+		return site
+	}
+	return "/"
+}
+
+func legalRepoURL(cfg SiteConfig) string {
+	if repo := strings.TrimSpace(cfg.ChangelogRepo); repo != "" {
+		return "https://github.com/" + strings.TrimPrefix(repo, "/")
+	}
+	return "https://github.com/bdatdo0601/big-boi"
 }
 
 func legalContactEmail(portfolio model.PublicPortfolio) string {
@@ -26,18 +46,18 @@ func legalContactEmail(portfolio model.PublicPortfolio) string {
 
 templ PrivacyPage(portfolio model.PublicPortfolio, cfg SiteConfig) {
 	@Layout(PageMeta{
-		Title:       "Privacy Policy — Big Boi",
+		Title:       pageTitle("Privacy Policy", cfg),
 		Description: "Privacy Policy for Big Boi, a strictly personal self-hosted website and private automation suite.",
 		CurrentPath: "/privacy",
-		EmbedJSON:   BuildEmbedJSON("privacy", "Privacy Policy", "/privacy", "", "Privacy Policy"),
+		EmbedJSON:   BuildEmbedJSONForOrigin(cfg.PublicOrigin, "privacy", "Privacy Policy", "/privacy", "", "Privacy Policy"),
 	}, cfg) {
 		<div class="mx-auto max-w-4xl py-6">
 			<div class="mb-12 text-center">
 				<h1 class="fn-heading text-4xl font-bold text-foreground sm:text-5xl">Privacy Policy</h1>
 				<p class="mt-3 text-sm text-muted-foreground">
 					Effective for{" "}
-					<a href={ templ.SafeURL(legalSiteOrigin(portfolio)) } class="font-medium text-primary hover:underline">
-						{ legalSiteOrigin(portfolio) }
+					<a href={ templ.SafeURL(legalSiteLinkHref(cfg, portfolio)) } class="font-medium text-primary hover:underline">
+						{ legalSiteOrigin(cfg, portfolio) }
 					</a>{" "}
 					and private self-hosted Big Boi services ·{" "}
 					<a href="/terms" class="font-medium text-primary hover:underline">Terms of Service</a>
@@ -149,7 +169,7 @@ templ PrivacyPage(portfolio model.PublicPortfolio, cfg SiteConfig) {
 								<span>Terms of Service</span>
 							</a>
 							<a
-								href="https://github.com/bdatdo0601/big-boi"
+								href={ templ.SafeURL(legalRepoURL(cfg)) }
 								target="_blank"
 								rel="noreferrer"
 								class="btn btn-sm"
@@ -166,18 +186,18 @@ templ PrivacyPage(portfolio model.PublicPortfolio, cfg SiteConfig) {
 
 templ TermsPage(portfolio model.PublicPortfolio, cfg SiteConfig) {
 	@Layout(PageMeta{
-		Title:       "Terms of Service — Big Boi",
+		Title:       pageTitle("Terms of Service", cfg),
 		Description: "Terms of Service for Big Boi, a strictly personal self-hosted website and private automation suite.",
 		CurrentPath: "/terms",
-		EmbedJSON:   BuildEmbedJSON("terms", "Terms of Service", "/terms", "", "Terms of Service"),
+		EmbedJSON:   BuildEmbedJSONForOrigin(cfg.PublicOrigin, "terms", "Terms of Service", "/terms", "", "Terms of Service"),
 	}, cfg) {
 		<div class="mx-auto max-w-4xl py-6">
 			<div class="mb-12 text-center">
 				<h1 class="fn-heading text-4xl font-bold text-foreground sm:text-5xl">Terms of Service</h1>
 				<p class="mt-3 text-sm text-muted-foreground">
 					Effective for{" "}
-					<a href={ templ.SafeURL(legalSiteOrigin(portfolio)) } class="font-medium text-primary hover:underline">
-						{ legalSiteOrigin(portfolio) }
+					<a href={ templ.SafeURL(legalSiteLinkHref(cfg, portfolio)) } class="font-medium text-primary hover:underline">
+						{ legalSiteOrigin(cfg, portfolio) }
 					</a>{" "}
 					and private self-hosted Big Boi services ·{" "}
 					<a href="/privacy" class="font-medium text-primary hover:underline">Privacy Policy</a>
@@ -190,7 +210,7 @@ templ TermsPage(portfolio model.PublicPortfolio, cfg SiteConfig) {
 							Big Boi is a non-commercial personal website and private self-hosted software suite operated solely by { legalOperatorName(portfolio) }. It is not offered as a public platform, commercial product, or multi-tenant service.
 						</p>
 						<p class="text-muted-foreground">
-							By accessing { legalSiteOrigin(portfolio) }, you agree to these Terms of Service and the accompanying{" "}
+							By accessing { legalSiteOrigin(cfg, portfolio) }, you agree to these Terms of Service and the accompanying{" "}
 							<a href="/privacy" class="font-medium text-primary underline hover:opacity-80">Privacy Policy</a>.
 						</p>
 					</div>
@@ -240,7 +260,7 @@ templ TermsPage(portfolio model.PublicPortfolio, cfg SiteConfig) {
 								<span>Privacy Policy</span>
 							</a>
 							<a
-								href="https://github.com/bdatdo0601/big-boi"
+								href={ templ.SafeURL(legalRepoURL(cfg)) }
 								target="_blank"
 								rel="noreferrer"
 								class="btn btn-sm"

@@ -1240,6 +1240,49 @@ export const VaultConfigResponseSchema = z.object({
 
 export type VaultConfigResponse = z.infer<typeof VaultConfigResponseSchema>;
 
+export const SiteConfigSchema = z.object({
+  ownerName: z.string().default(""),
+  siteTitle: z.string().default(""),
+  siteDescription: z.string().default(""),
+  publicOrigin: z.string().default(""),
+  enableSubdomainRouting: z.boolean().default(false),
+  changelogRepo: z.string().default(""),
+  studioUrl: z.string().default(""),
+  fleetUrl: z.string().default(""),
+  allowedOrigins: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? []),
+});
+
+export type SiteConfig = z.infer<typeof SiteConfigSchema>;
+
+export const EffectiveSiteConfigSchema = SiteConfigSchema.extend({
+  pingUrl: z.string().default(""),
+});
+
+export type EffectiveSiteConfig = z.infer<typeof EffectiveSiteConfigSchema>;
+
+export const SiteOAuthCallbacksSchema = z.object({
+  pocketIdIssuer: z.string().default(""),
+  pocketIdRedirectUri: z.string().default(""),
+  googleRedirectUri: z.string().default(""),
+  githubRedirectUri: z.string().default(""),
+  xRedirectUri: z.string().default(""),
+});
+
+export type SiteOAuthCallbacks = z.infer<typeof SiteOAuthCallbacksSchema>;
+
+export const SiteConfigResponseSchema = z.object({
+  config: SiteConfigSchema,
+  effective: EffectiveSiteConfigSchema,
+  detectedFleetDomain: z.string().default(""),
+  configSource: z.string().default("none"),
+  oauthCallbacks: SiteOAuthCallbacksSchema,
+});
+
+export type SiteConfigResponse = z.infer<typeof SiteConfigResponseSchema>;
+
 export const IntegrationAccountSchema = z.object({
   id: z.string(),
   provider: z.string(),

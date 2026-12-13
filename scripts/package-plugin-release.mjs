@@ -204,25 +204,19 @@ async function verifyGeneratedAssets(repoRoot) {
   }
 }
 
-async function main() {
-  const args = process.argv.slice(2);
-  const version = readFlag(args, "--version") ?? "2.0.0";
-  const goos = readFlag(args, "--goos") ?? "darwin";
-  const goarch = readFlag(args, "--goarch") ?? "arm64";
-  const skipGenerate = args.includes("--skip-generate");
-  const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
-  const outRoot = path.join(repoRoot, "dist-release");
-  const stageDir = path.join(outRoot, "stage");
+async function buildTargetPackage({
+  goos,
+  goarch,
+  version,
+  repoRoot,
+  outRoot,
+  includeTargetSuffix,
+}) {
+  const stageDir = path.join(outRoot, `stage-${goos}-${goarch}`);
   const runtimeDir = path.join(stageDir, "runtime");
 
-  await fs.rm(outRoot, { recursive: true, force: true });
+  await fs.rm(stageDir, { recursive: true, force: true });
   await fs.mkdir(runtimeDir, { recursive: true });
-
-  if (skipGenerate) {
-    await verifyGeneratedAssets(repoRoot);
-  } else {
-    await generateEmbeddedAssets(repoRoot);
-  }
 
   // 3. Cross-compile single Go binary (zero Node runtime required on lighthouse).
   const sanitizedVersion = version.trim().replace(/\s+/g, "-");
@@ -245,7 +239,7 @@ async function main() {
 
   if (runtimeBytes > MAX_RUNTIME_BYTES) {
     throw new Error(
-      `Bundled runtime/ size ${runtimeBytes} exceeds ${MAX_RUNTIME_BYTES} byte limit`,
+      `Bundled runtime/ size ${runtimeBytes} exceeds ${MAX_RUNTIME_BYTES} byte limit for ${goos}/${goarch}`,
     );
   }
 
@@ -276,21 +270,66 @@ async function main() {
     new Set(),
   );
 
-  const tarName = `big-boi-plugin-${version}.tar.gz`;
+  const tarName = includeTargetSuffix
+    ? `big-boi-plugin-${version}-${goos}-${goarch}.tar.gz`
+    : `big-boi-plugin-${version}.tar.gz`;
+
   const tarPath = path.join(outRoot, tarName);
   await runCmd("tar", ["-czf", tarPath, "-C", stageDir, "."], repoRoot);
 
   const tarBytes = await fs.readFile(tarPath);
   const sha256 = crypto.createHash("sha256").update(tarBytes).digest("hex");
-  await fs.writeFile(path.join(outRoot, "SHA256SUMS"), `${sha256}  ${tarName}\n`, "utf8");
+  await fs.rm(stageDir, { recursive: true, force: true });
 
-  console.info(
-    JSON.stringify(
-      { tarName, tarPath, sha256, bytes: tarBytes.length, runtimeBytes, goos, goarch },
-      null,
-      2,
-    ),
-  );
+  return { tarName, tarPath, sha256, bytes: tarBytes.length, runtimeBytes, goos, goarch };
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  const version = readFlag(args, "--version") ?? "2.0.0";
+  const allTargets = args.includes("--all-targets");
+  const goosFlag = readFlag(args, "--goos") ?? "darwin";
+  const goarchFlag = readFlag(args, "--goarch") ?? "arm64";
+  const skipGenerate = args.includes("--skip-generate");
+  const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+  const outRoot = path.join(repoRoot, "dist-release");
+
+  await fs.rm(outRoot, { recursive: true, force: true });
+  await fs.mkdir(outRoot, { recursive: true });
+
+  if (skipGenerate) {
+    await verifyGeneratedAssets(repoRoot);
+  } else {
+    await generateEmbeddedAssets(repoRoot);
+  }
+
+  const targets = allTargets
+    ? Object.keys(TYPST_TARGETS).map((key) => {
+        const [goos, goarch] = key.split("/");
+
+        return { goos, goarch };
+      })
+    : [{ goos: goosFlag, goarch: goarchFlag }];
+
+  const results = [];
+
+  for (const target of targets) {
+    const res = await buildTargetPackage({
+      goos: target.goos,
+      goarch: target.goarch,
+      version,
+      repoRoot,
+      outRoot,
+      includeTargetSuffix: allTargets,
+    });
+
+    results.push(res);
+  }
+
+  const checksumLines = results.map((res) => `${res.sha256}  ${res.tarName}`).join("\n");
+  await fs.writeFile(path.join(outRoot, "SHA256SUMS"), `${checksumLines}\n`, "utf8");
+
+  console.info(JSON.stringify(allTargets ? { targets: results } : results[0], null, 2));
 }
 
 await main();

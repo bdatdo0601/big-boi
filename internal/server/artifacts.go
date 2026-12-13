@@ -232,8 +232,10 @@ func registerArtifactRoutes(mux *http.ServeMux, d *serverDeps) {
 			return
 		}
 		if strings.HasPrefix(art.URL, "/") {
-			http.Redirect(w, r, "https://datbdo.com"+art.URL, http.StatusFound)
-			return
+			if publicOrigin := d.resolvePublicOrigin(); publicOrigin != "" {
+				http.Redirect(w, r, publicOrigin+art.URL, http.StatusFound)
+				return
+			}
 		}
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "Artifact file not found"})
 	}))

@@ -29,7 +29,7 @@ templ ResumePage(doc model.ResumeDocument, hasPDF bool, cfg SiteConfig) {
 		Title:       "Resume — " + doc.Header.Name,
 		Description: "Single-page US Letter resume for " + doc.Header.Name,
 		CurrentPath: "/resume",
-		EmbedJSON:   BuildEmbedJSON("resume", "Resume — "+doc.Header.Name, "/resume", "", doc.Header.Label),
+		EmbedJSON:   BuildEmbedJSONForOrigin(cfg.PublicOrigin, "resume", "Resume — "+doc.Header.Name, "/resume", "", doc.Header.Label),
 	}, cfg) {
 		<div class="no-print mb-4 flex flex-wrap items-center justify-between gap-3">
 			<h1 class="fn-heading text-3xl font-bold text-foreground">Single-Page US Letter Resume</h1>
@@ -196,10 +196,10 @@ templ ResumePage(doc model.ResumeDocument, hasPDF bool, cfg SiteConfig) {
 
 templ FAQPage(groups []FaqGroup, cfg SiteConfig) {
 	@Layout(PageMeta{
-		Title:       "FAQ — Dat Do",
+		Title:       pageTitle("FAQ", cfg),
 		Description: "Frequently asked questions.",
 		CurrentPath: "/faq",
-		EmbedJSON:   BuildEmbedJSON("faq", "Frequently Asked Questions", "/faq", "", "FAQ"),
+		EmbedJSON:   BuildEmbedJSONForOrigin(cfg.PublicOrigin, "faq", "Frequently Asked Questions", "/faq", "", "FAQ"),
 	}, cfg) {
 		<div class="mx-auto max-w-4xl py-6">
 			<h1 class="fn-heading mb-14 text-center text-4xl font-bold text-foreground sm:text-5xl">Frequently Asked Questions</h1>
@@ -226,7 +226,7 @@ templ ShareTargetPage(cfg SiteConfig) {
 		Title:       "Share to Big Boi",
 		Description: "Quickly capture links and notes from mobile or desktop.",
 		CurrentPath: "/share-target",
-		EmbedJSON:   BuildEmbedJSON("share_target", "Share to Big Boi", "/share-target", "", "Mobile share capture"),
+		EmbedJSON:   BuildEmbedJSONForOrigin(cfg.PublicOrigin, "share_target", "Share to Big Boi", "/share-target", "", "Mobile share capture"),
 	}, cfg) {
 		<div class="mx-auto max-w-xl space-y-6">
 			<form
@@ -291,9 +291,9 @@ templ ShareTargetPage(cfg SiteConfig) {
 					Capture everywhere (Android PWA, iOS Shortcuts &amp; Off-VPN Discord)
 				</summary>
 				<div class="mt-3 space-y-2 leading-relaxed">
-					<p><strong class="text-foreground">On Nebula VPN (Android / Desktop):</strong> Install <code>datbdo.com</code> as an app to share directly here from any app. Saves go straight to Lighthouse with zero tokens.</p>
-					<p><strong class="text-foreground">Off-VPN (Local Outbox):</strong> Captures submitted off-VPN are stored on this device and auto-sync the next time you visit <code>datbdo.com</code> on Nebula.</p>
-					<p><strong class="text-foreground">iOS &amp; Instant Off-VPN:</strong> Safari does not support PWA share targets. Share links straight to your Fleet Discord <code>#references</code> channel (append <code>#public</code> to publish), or create an Apple Shortcut with &ldquo;Show in Share Sheet&rdquo; that POSTs <code>{`{"url": "..."}`}</code> to your Discord webhook or <code>https://bigboi.fleet.datbdo.com/api/references</code>.</p>
+					<p><strong class="text-foreground">On Nebula VPN (Android / Desktop):</strong> Install <code>{ shareHostLabel(cfg) }</code> as an app to share directly here from any app. Saves go straight to Lighthouse with zero tokens.</p>
+					<p><strong class="text-foreground">Off-VPN (Local Outbox):</strong> Captures submitted off-VPN are stored on this device and auto-sync the next time you visit <code>{ shareHostLabel(cfg) }</code> on Nebula.</p>
+					<p><strong class="text-foreground">iOS &amp; Instant Off-VPN:</strong> Safari does not support PWA share targets. Share links straight to your Fleet Discord <code>#references</code> channel (append <code>#public</code> to publish), or create an Apple Shortcut with &ldquo;Show in Share Sheet&rdquo; that POSTs <code>{`{"url": "..."}`}</code> to your Discord webhook or <code>{ shareAPIEndpointExample(cfg) }</code>.</p>
 				</div>
 			</details>
 		</div>

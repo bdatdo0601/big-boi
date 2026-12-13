@@ -1933,7 +1933,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
             <div>
               <h3 className="font-bold text-foreground">Muted Senders &amp; Noisy Patterns</h3>
               <p className="text-[11px] text-muted-foreground">
-                Mutes override all allow rules so matching events never appear on datbdo.com.
+                Mutes override all allow rules so matching events never appear on your public site.
               </p>
             </div>
 

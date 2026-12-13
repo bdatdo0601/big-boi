@@ -14,13 +14,13 @@
       "BIGBOI_PORT": "7810",
       "BIGBOI_DATA_DIR": "${DATA_DIR}",
       "AWS_REGION": "us-east-1",
-      "POCKET_ID_ISSUER": "https://auth.fleet.datbdo.com",
-      "POCKET_ID_REDIRECT_URI": "https://bigboi.fleet.datbdo.com/auth/callback",
-      "BIGBOI_GOOGLE_REDIRECT_URI": "https://bigboi.fleet.datbdo.com/api/integrations/gsuite/oauth/callback",
-      "BIGBOI_GITHUB_REDIRECT_URI": "https://bigboi.fleet.datbdo.com/api/integrations/github/oauth/callback",
-      "BIGBOI_X_REDIRECT_URI": "https://bigboi.fleet.datbdo.com/api/events/x/oauth/callback",
+      "POCKET_ID_ISSUER": "https://auth.${FLEET_DOMAIN}",
+      "POCKET_ID_REDIRECT_URI": "${PLUGIN_URL}/auth/callback",
+      "BIGBOI_GOOGLE_REDIRECT_URI": "${PLUGIN_URL}/api/integrations/gsuite/oauth/callback",
+      "BIGBOI_GITHUB_REDIRECT_URI": "${PLUGIN_URL}/api/integrations/github/oauth/callback",
+      "BIGBOI_X_REDIRECT_URI": "${PLUGIN_URL}/api/events/x/oauth/callback",
       "FLEET_API_URL": "http://127.0.0.1:7443",
-      "FLEET_UI_URL": "https://fleet.datbdo.com",
+      "FLEET_UI_URL": "${FLEET_UI_URL}",
       "TYPST_BIN": "${PLUGIN_DIR}/runtime/typst"
     }
   },
@@ -389,7 +389,7 @@
   "edge": {
     "subdomain": "bigboi",
     "exposure": "mesh_only",
-    "frame_ancestors": ["https://datbdo.com", "https://*.datbdo.com"]
+    "allow_parent_domain_framing": true
   },
   "mcp": {
     "url": "http://127.0.0.1:7810/mcp",

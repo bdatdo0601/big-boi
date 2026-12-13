@@ -1,13 +1,13 @@
 ---
 name: big-boi-gsuite
-description: Access Dat's personal Gmail messages, Google Calendar events, Google Maps (places, routes, weather, URLs), and Google Flights searches via `mcp__big-boi-gsuite__*`.
+description: Access personal Gmail messages, Google Calendar events, Google Maps (places, routes, weather, URLs), and Google Flights searches via `mcp__big-boi-gsuite__*`.
 mcp_servers: [big-boi-gsuite]
 exposure: personal_devices
 ---
 
 # Big Boi GSuite Integration
 
-Use `mcp__big-boi-gsuite__*` tools to search/read/send email, manage calendar events, query Google Maps, and search Google Flights across personal accounts managed in Big Boi Studio (`https://bigboi.fleet.datbdo.com/integrations`).
+Use `mcp__big-boi-gsuite__*` tools to search/read/send email, manage calendar events, query Google Maps, and search Google Flights across personal accounts managed in Big Boi Studio (`/integrations`).
 
 ## Multi-Account Usage
 

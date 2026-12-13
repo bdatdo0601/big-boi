@@ -9,6 +9,7 @@ import {
   getInterestState,
   getPortfolio,
   getPublishStatus,
+  getSiteConfig,
   getVaultConfig,
   listArtifacts,
   listCuratedEvents,
@@ -25,6 +26,7 @@ import {
 } from "./api/client.js";
 import {
   PublishStatusSchema,
+  SiteConfigResponseSchema,
   VaultStatusSchema,
   type Artifact,
   type CuratedEvent,
@@ -38,6 +40,7 @@ import {
   type PublishStatus,
   type Reference,
   type ResumeVersion,
+  type SiteConfigResponse,
   type VaultConfigResponse,
 } from "./api/schema.js";
 import { AssistantPanel, type StudioEmbedContext } from "./components/AssistantPanel.js";
@@ -52,6 +55,7 @@ import { MediaView } from "./components/MediaView.js";
 import { PortfolioView } from "./components/PortfolioView.js";
 import { ReferencesEventsView } from "./components/ReferencesEventsView.js";
 import { ResumeStudioView } from "./components/ResumeStudioView.js";
+import { SiteSettingsView } from "./components/SiteSettingsView.js";
 import { StudioSidebar, getStudioNavItem } from "./components/StudioSidebar.js";
 import { VaultSettingsView } from "./components/VaultSettingsView.js";
 import { resolveAllowedParentOrigin } from "./lib/safeUrl.js";
@@ -68,8 +72,8 @@ const EmbedContextEventSchema = z.object({
   context: z.object({
     plugin: z.literal("big-boi").default("big-boi"),
     view: z.string().default("public-site"),
-    title: z.string().default("datbdo.com"),
-    url: z.string().default("https://datbdo.com"),
+    title: z.string().default("Public Site"),
+    url: z.string().default(""),
     entity_id: z.string().optional(),
     summary: z.string().optional(),
   }),
@@ -84,16 +88,52 @@ const PublishFailedEventSchema = z.object({
   error: z.string().min(1),
 });
 
-function isAllowedEmbedParentOrigin(origin: string): boolean {
+function isAllowedEmbedParentOrigin(origin: string, siteState: SiteConfigResponse | null): boolean {
   try {
     const parsed = new URL(origin);
 
-    if (parsed.protocol === "https:") {
-      return parsed.hostname === "datbdo.com" || parsed.hostname.endsWith(".datbdo.com");
+    if (origin === window.location.origin) {
+      return true;
     }
 
     if (parsed.protocol === "http:") {
       return parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
+    }
+
+    if (parsed.protocol !== "https:") {
+      return false;
+    }
+
+    const candidates = [
+      ...(siteState?.effective.allowedOrigins ?? []),
+      siteState?.effective.publicOrigin ?? "",
+      siteState?.effective.studioUrl ?? "",
+      siteState?.effective.fleetUrl ?? "",
+    ];
+
+    for (const raw of candidates) {
+      const trimmed = raw.trim().replace(/\/+$/, "");
+
+      if (trimmed.length === 0) {
+        continue;
+      }
+
+      try {
+        const candUrl = new URL(trimmed);
+
+        if (origin === `${candUrl.protocol}//${candUrl.host}`) {
+          return true;
+        }
+
+        const host = parsed.hostname.toLowerCase();
+        const candHost = candUrl.hostname.toLowerCase();
+
+        if (host === candHost || host.endsWith(`.${candHost}`)) {
+          return true;
+        }
+      } catch {
+        continue;
+      }
     }
   } catch (err) {
     console.debug("Rejected invalid embed origin", err);
@@ -181,8 +221,8 @@ export function App() {
   const [externalEmbedContext, setExternalEmbedContext] = useState<StudioEmbedContext>({
     plugin: "big-boi",
     view: "public-site",
-    title: "datbdo.com",
-    url: "https://datbdo.com",
+    title: "Public Site",
+    url: "",
   });
 
   const [posts, setPosts] = useState<PostDocument[]>([]);
@@ -196,6 +236,7 @@ export function App() {
   const [interestState, setInterestState] = useState<InterestStateResponse | null>(null);
   const [integrations, setIntegrations] = useState<IntegrationProvider[]>([]);
   const [fleetHooks, setFleetHooks] = useState<FleetHooksResponse | null>(null);
+  const [siteState, setSiteState] = useState<SiteConfigResponse | null>(null);
   const [vaultState, setVaultState] = useState<VaultConfigResponse | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readInitialSidebarCollapsed);
@@ -277,6 +318,16 @@ export function App() {
 
       return next;
     });
+  }, []);
+
+  const refreshSiteOnly = useCallback(async () => {
+    try {
+      const nextSite = await getSiteConfig();
+
+      setSiteState(nextSite);
+    } catch (err) {
+      console.debug("Site config unavailable", err);
+    }
   }, []);
 
   const refreshVaultOnly = useCallback(async () => {
@@ -397,6 +448,7 @@ export function App() {
         nextInterest,
         nextIntegrations,
         nextFleetHooks,
+        nextSite,
         nextVault,
       ] = await Promise.all([
         listPosts(),
@@ -416,6 +468,11 @@ export function App() {
         }),
         getFleetHooks().catch((err) => {
           console.debug("Fleet hooks unavailable", err);
+
+          return null;
+        }),
+        getSiteConfig().catch((err) => {
+          console.debug("Site config unavailable", err);
 
           return null;
         }),
@@ -444,6 +501,10 @@ export function App() {
 
       if (nextFleetHooks !== null) {
         setFleetHooks(nextFleetHooks);
+      }
+
+      if (nextSite !== null) {
+        setSiteState(nextSite);
       }
 
       if (nextVault !== null) {
@@ -649,6 +710,17 @@ export function App() {
         console.debug("Ignored malformed vault.status SSE payload", err);
       }
     });
+    source.addEventListener("config.site.updated", (event) => {
+      try {
+        const parsed = SiteConfigResponseSchema.safeParse(JSON.parse(event.data));
+
+        if (parsed.success) {
+          setSiteState(parsed.data);
+        }
+      } catch (err) {
+        console.debug("Ignored malformed config.site.updated SSE payload", err);
+      }
+    });
     source.onerror = () => setSseConnected(false);
 
     return () => {
@@ -669,8 +741,10 @@ export function App() {
       return;
     }
 
+    const isAllowed = (origin: string): boolean => isAllowedEmbedParentOrigin(origin, siteState);
+
     const onMessage = (event: MessageEvent): void => {
-      if (event.source !== window.parent || !isAllowedEmbedParentOrigin(event.origin)) {
+      if (event.source !== window.parent || !isAllowed(event.origin)) {
         return;
       }
 
@@ -684,10 +758,7 @@ export function App() {
     window.addEventListener("message", onMessage);
 
     if (window.parent !== window) {
-      const targetOrigin = resolveAllowedParentOrigin(
-        document.referrer,
-        isAllowedEmbedParentOrigin,
-      );
+      const targetOrigin = resolveAllowedParentOrigin(document.referrer, isAllowed);
 
       if (targetOrigin !== null) {
         window.parent.postMessage({ type: "fleet:embed-ready" }, targetOrigin);
@@ -697,7 +768,7 @@ export function App() {
     return () => {
       window.removeEventListener("message", onMessage);
     };
-  }, [isAssistantEmbed]);
+  }, [isAssistantEmbed, siteState]);
 
   const embedContext = useMemo<StudioEmbedContext>(() => {
     const origin = window.location.origin;
@@ -949,14 +1020,6 @@ export function App() {
             >
               Sign in with Pocket ID
             </a>
-            <a
-              href="https://fleet.datbdo.com"
-              target="_blank"
-              rel="noreferrer"
-              className="btn btn-sm"
-            >
-              Open Fleet
-            </a>
           </div>
         </main>
       );
@@ -1137,12 +1200,18 @@ export function App() {
             />
           )}
           {activeTab === "references" && (
-            <ReferencesEventsView references={references} onRefresh={refreshAll} />
+            <ReferencesEventsView
+              references={references}
+              publicOrigin={siteState?.effective.publicOrigin}
+              studioUrl={siteState?.effective.studioUrl}
+              onRefresh={refreshAll}
+            />
           )}
           {activeTab === "events" && (
             <EventCuratorView
               events={curatedEvents}
               publicEvents={events}
+              publicSiteLabel={siteState?.effective.siteTitle || undefined}
               onEventsChange={applyCuratedEventsUpdate}
               onRefreshEvents={refreshEventsOnly}
               onPostPromoted={refreshAll}
@@ -1173,6 +1242,14 @@ export function App() {
               fleetUrl={fleetUrl}
               onRefresh={refreshFleetHooksOnly}
               onNavigateTab={navigateToTab}
+            />
+          )}
+          {activeTab === "site" && (
+            <SiteSettingsView
+              state={siteState}
+              onStateChange={setSiteState}
+              onRefresh={refreshSiteOnly}
+              onToast={setStatusBanner}
             />
           )}
           {activeTab === "vault" && (

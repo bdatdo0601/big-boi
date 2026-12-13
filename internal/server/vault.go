@@ -24,6 +24,7 @@ func registerVaultRoutes(mux *http.ServeMux, d *serverDeps) {
 		}
 		st := d.cfg.VaultManager.Status(r.Context())
 		d.publishVaultStatus(st)
+		d.publishSiteConfigUpdated()
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": st})
 	}))
 

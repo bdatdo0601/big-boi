@@ -1,7 +1,6 @@
 package server
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"io"
@@ -50,11 +49,12 @@ type interestStatePayload struct {
 
 func registerInterestRoutes(
 	mux *http.ServeMux,
-	cfg Config,
-	broker *SSEBroker,
-	schedulePublish func(string),
-	requireAuth func(http.HandlerFunc) http.HandlerFunc,
+	d *serverDeps,
 ) {
+	cfg := d.cfg
+	broker := d.broker
+	schedulePublish := d.schedulePublish
+	requireAuth := d.requireAuth
 	poller := cfg.InterestPoller
 	if poller == nil {
 		poller = &interest.Poller{
@@ -66,9 +66,9 @@ func registerInterestRoutes(
 	} else if poller.OnSynced == nil && cfg.FleetEmitter != nil {
 		poller.OnSynced = NewInterestSyncEmitter(cfg.FleetEmitter)
 	}
-	publicOrigin := strings.TrimRight(cmp.Or(strings.TrimSpace(cfg.PublicSiteOrigin), "https://datbdo.com"), "/")
 
 	buildState := func(ctx context.Context) (interestStatePayload, error) {
+		publicOrigin := d.resolvePublicOrigin()
 		stream, err := interest.BuildMergedStream(ctx, cfg.Repo, interest.BuildOptions{
 			ForcePublicOnly: false,
 			FeedBaseURL:     publicOrigin,

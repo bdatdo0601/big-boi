@@ -582,13 +582,13 @@ describe("web-islands utilities", () => {
     expect(safeHref("   ")).toBeNull();
     expect(safeHref("example.com/no-scheme")).toBeNull();
 
-    expect(safeHttpUrl("https://bigboi.fleet.datbdo.com")).toBe("https://bigboi.fleet.datbdo.com");
-    expect(safeHttpUrl("mailto:dat@example.com")).toBeNull();
+    expect(safeHttpUrl("https://studio.example.com")).toBe("https://studio.example.com");
+    expect(safeHttpUrl("mailto:user@example.com")).toBeNull();
     expect(safeHttpUrl("/docs")).toBeNull();
 
     expect(safeMediaUrl("/images/poster.png")).toBe("/images/poster.png");
     expect(safeMediaUrl("https://cdn.example.com/a.webp")).toBe("https://cdn.example.com/a.webp");
-    expect(safeMediaUrl("mailto:dat@example.com")).toBeNull();
+    expect(safeMediaUrl("mailto:user@example.com")).toBeNull();
     expect(safeMediaUrl("data:image/svg+xml,<svg/>")).toBeNull();
   });
 
@@ -681,11 +681,11 @@ describe("web-islands utilities", () => {
     expect(graph?.nodes[0]?.section).toBe("root");
     expect(graph?.edges).toHaveLength(1);
 
-    const rawPing: JsonRecord = { ok: true, studioUrl: "https://bigboi.fleet.datbdo.com" };
+    const rawPing: JsonRecord = { ok: true, studioUrl: "https://studio.example.com" };
 
     expect(parseMeshPing(rawPing)).toEqual({
       ok: true,
-      studioUrl: "https://bigboi.fleet.datbdo.com",
+      studioUrl: "https://studio.example.com",
       fleetUrl: undefined,
     });
 
@@ -696,30 +696,34 @@ describe("web-islands utilities", () => {
       fleetUrl: undefined,
     });
 
-    expect(resolveEmbedTargetOrigin("https://bigboi.fleet.datbdo.com/path")).toBe(
-      "https://bigboi.fleet.datbdo.com",
+    expect(resolveEmbedTargetOrigin("https://studio.example.com/path")).toBe(
+      "https://studio.example.com",
     );
     expect(resolveEmbedTargetOrigin("javascript:alert(1)")).toBeNull();
     expect(resolveEmbedTargetOrigin("not-a-url")).toBeNull();
   });
 
   it("highlights active nav links accurately on apex and subdomain roots", () => {
-    expect(resolveEffectiveNavPath("datbdo.com", "/")).toBe("/");
-    expect(isNavTargetActive("datbdo.com", "/", "/")).toBe(true);
-    expect(isNavTargetActive("datbdo.com", "/", "/blogs")).toBe(false);
+    expect(resolveEffectiveNavPath("example.com", "/", "example.com")).toBe("/");
+    expect(isNavTargetActive("example.com", "/", "/", "example.com")).toBe(true);
+    expect(isNavTargetActive("example.com", "/", "/blogs", "example.com")).toBe(false);
 
-    expect(resolveEffectiveNavPath("blogs.datbdo.com", "/")).toBe("/blogs");
-    expect(isNavTargetActive("blogs.datbdo.com", "/", "/")).toBe(false);
-    expect(isNavTargetActive("blogs.datbdo.com", "/", "/blogs")).toBe(true);
-    expect(isNavTargetActive("blogs.datbdo.com", "/my-post", "/blogs")).toBe(true);
+    expect(resolveEffectiveNavPath("blogs.example.com", "/", "example.com")).toBe("/blogs");
+    expect(isNavTargetActive("blogs.example.com", "/", "/", "example.com")).toBe(false);
+    expect(isNavTargetActive("blogs.example.com", "/", "/blogs", "example.com")).toBe(true);
+    expect(isNavTargetActive("blogs.example.com", "/my-post", "/blogs", "example.com")).toBe(true);
 
-    expect(resolveEffectiveNavPath("docs.datbdo.com", "/")).toBe("/docs");
-    expect(isNavTargetActive("docs.datbdo.com", "/", "/docs")).toBe(true);
-    expect(isNavTargetActive("docs.datbdo.com", "/v2/architecture", "/docs")).toBe(true);
+    expect(resolveEffectiveNavPath("docs.example.com", "/", "example.com")).toBe("/docs");
+    expect(isNavTargetActive("docs.example.com", "/", "/docs", "example.com")).toBe(true);
+    expect(isNavTargetActive("docs.example.com", "/v2/architecture", "/docs", "example.com")).toBe(
+      true,
+    );
 
-    expect(resolveEffectiveNavPath("reference.datbdo.com", "/")).toBe("/reference");
-    expect(isNavTargetActive("reference.datbdo.com", "/", "/reference")).toBe(true);
-    expect(isNavTargetActive("reference.datbdo.com", "/share-target", "/reference")).toBe(false);
+    expect(resolveEffectiveNavPath("reference.example.com", "/", "example.com")).toBe("/reference");
+    expect(isNavTargetActive("reference.example.com", "/", "/reference", "example.com")).toBe(true);
+    expect(
+      isNavTargetActive("reference.example.com", "/share-target", "/reference", "example.com"),
+    ).toBe(false);
   });
 
   it("registers Swup visit:start cleanup and page:view initialization hooks", () => {

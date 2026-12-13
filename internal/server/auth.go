@@ -35,14 +35,15 @@ func registerAuthRoutes(mux *http.ServeMux, d *serverDeps) {
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"authenticated": false, "user": nil})
 			return
 		}
-		fleetURL := d.cfg.FleetUIURL
-		if fleetURL == "" {
-			fleetURL = "https://fleet.datbdo.com"
-		}
+		eff := d.resolveEffectiveSiteSettings()
 		writeJSON(w, http.StatusOK, map[string]any{
 			"authenticated": true,
 			"user":          user,
-			"fleetUrl":      fleetURL,
+			"fleetUrl":      eff.FleetURL,
+			"studioUrl":     eff.StudioURL,
+			"publicOrigin":  eff.PublicOrigin,
+			"ownerName":     eff.OwnerName,
+			"siteTitle":     eff.SiteTitle,
 		})
 	})
 }
@@ -197,40 +198,9 @@ func handleCallback(cfg Config, verifier auth.TokenVerifier) http.HandlerFunc {
 	}
 }
 
-func parseAllowedMeshOrigin(origin string, devMode bool) (string, bool) {
-	trimmed := strings.TrimSpace(origin)
-	if trimmed == "" || strings.EqualFold(trimmed, "null") {
-		return "", false
-	}
-	u, err := url.Parse(trimmed)
-	if err != nil || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
-		return "", false
-	}
-	scheme := strings.ToLower(u.Scheme)
-	host := strings.ToLower(u.Hostname())
-	if host == "" {
-		return "", false
-	}
-	if scheme == "https" {
-		if u.Port() != "" {
-			return "", false
-		}
-		if host == "datbdo.com" || (strings.HasSuffix(host, ".datbdo.com") && len(host) > len(".datbdo.com") && !strings.HasPrefix(host, ".")) {
-			return trimmed, true
-		}
-		return "", false
-	}
-	if devMode && scheme == "http" {
-		if host == "localhost" || host == "127.0.0.1" {
-			return trimmed, true
-		}
-	}
-	return "", false
-}
-
-func applyMeshCORS(w http.ResponseWriter, origin string, devMode bool) {
+func applyMeshCORSWithConfig(w http.ResponseWriter, origin string, devMode bool, allowedOrigins []string) {
 	w.Header().Add("Vary", "Origin")
-	allowedOrigin, ok := parseAllowedMeshOrigin(origin, devMode)
+	allowedOrigin, ok := parseAllowedMeshOriginWithConfig(origin, devMode, allowedOrigins)
 	if !ok {
 		return
 	}
@@ -309,7 +279,8 @@ func isSameOriginStudio(r *http.Request, origin string, cfg Config) bool {
 	return false
 }
 
-func csrfProtect(cfg Config, next http.Handler) http.Handler {
+func csrfProtect(d *serverDeps, next http.Handler) http.Handler {
+	cfg := d.cfg
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
@@ -336,7 +307,8 @@ func csrfProtect(cfg Config, next http.Handler) http.Handler {
 				next.ServeHTTP(w, r)
 				return
 			}
-			if _, ok := parseAllowedMeshOrigin(origin, cfg.Auth.DevBypassAuth); ok {
+			eff := d.resolveEffectiveSiteSettings()
+			if _, ok := parseAllowedMeshOriginWithConfig(origin, cfg.Auth.DevBypassAuth, eff.AllowedOrigins); ok {
 				next.ServeHTTP(w, r)
 				return
 			}

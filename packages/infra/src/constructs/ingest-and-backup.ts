@@ -25,7 +25,10 @@ export class IngestAndBackupConstruct extends Construct {
     const { config } = props;
 
     this.backupBucket = new s3.Bucket(this, "PrivateBackupBucket", {
-      bucketName: `big-private-backup-${config.stage}`,
+      bucketName:
+        config.bucketPrefix !== undefined
+          ? `${config.bucketPrefix}-private-backup-${config.stage}`
+          : undefined,
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
       encryption: s3.BucketEncryption.S3_MANAGED,
       enforceSSL: true,

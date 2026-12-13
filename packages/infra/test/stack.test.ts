@@ -3,7 +3,11 @@ import { Match, Template } from "aws-cdk-lib/assertions";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { InfraStageWithDefaultSchema, resolveInfraConfig } from "../src/config.js";
+import {
+  InfraStageWithDefaultSchema,
+  resolveInfraConfig,
+  type ResolveInfraConfigOptions,
+} from "../src/config.js";
 import { BigBoiPublicStack } from "../src/stacks/big-boi-stack.js";
 
 const CloudFrontDistributionResourceSchema = z.object({
@@ -42,23 +46,32 @@ const BucketPolicyResourceSchema = z.object({
   }),
 });
 
-function synthTemplate(stage: "staging" | "prod", attachCustomDomains: boolean): Template {
+function synthTemplate(
+  stage: "staging" | "prod",
+  attachCustomDomains: boolean,
+  options?: ResolveInfraConfigOptions,
+): Template {
   const app = new cdk.App();
-  const config = resolveInfraConfig(stage, attachCustomDomains);
+  const config = resolveInfraConfig(stage, attachCustomDomains, options);
 
   const stack = new BigBoiPublicStack(app, `TestStack-${stage}`, {
     config,
-    env: {
-      account: config.account,
-      region: config.region,
-    },
+    env:
+      config.account !== undefined
+        ? {
+            account: config.account,
+            region: config.region,
+          }
+        : {
+            region: config.region,
+          },
   });
 
   return Template.fromStack(stack);
 }
 
 describe("BigBoiPublicStack", () => {
-  it("provisions zero-DB serverless public infrastructure in staging without custom domains", () => {
+  it("provisions zero-DB serverless public infrastructure in staging without custom domains or explicit bucket names", () => {
     const template = synthTemplate("staging", false);
 
     expect(template.toJSON()).toBeDefined();
@@ -75,28 +88,22 @@ describe("BigBoiPublicStack", () => {
     template.resourceCountIs("AWS::CloudFront::Distribution", 1);
     template.resourceCountIs("AWS::CloudFront::OriginAccessControl", 2);
 
-    template.hasResourceProperties("AWS::S3::Bucket", {
-      BucketName: "big-media-staging",
-    });
+    const buckets = template.findResources("AWS::S3::Bucket");
 
-    for (const bucketName of [
-      "big-public-site-staging",
-      "big-media-staging",
-      "big-private-backup-staging",
-    ]) {
-      template.hasResourceProperties("AWS::S3::Bucket", {
-        BucketName: bucketName,
-        PublicAccessBlockConfiguration: {
-          BlockPublicAcls: true,
-          BlockPublicPolicy: true,
-          IgnorePublicAcls: true,
-          RestrictPublicBuckets: true,
-        },
+    for (const resource of Object.values(buckets)) {
+      const props = resource["Properties"];
+
+      expect(props).toBeDefined();
+      expect(props?.["BucketName"]).toBeUndefined();
+      expect(props?.["PublicAccessBlockConfiguration"]).toEqual({
+        BlockPublicAcls: true,
+        BlockPublicPolicy: true,
+        IgnorePublicAcls: true,
+        RestrictPublicBuckets: true,
       });
     }
 
     template.hasResourceProperties("AWS::S3::Bucket", {
-      BucketName: "big-private-backup-staging",
       LifecycleConfiguration: {
         Rules: Match.arrayWith([
           Match.objectLike({
@@ -234,13 +241,19 @@ describe("BigBoiPublicStack", () => {
   });
 
   it("attaches Route 53 records and ACM cert only for site domains when attachCustomDomains=true", () => {
-    const template = synthTemplate("prod", true);
+    const prodOpts: ResolveInfraConfigOptions = {
+      domain: "example.com",
+      hostedZoneId: "ZEXAMPLE123456",
+      account: "111111111111",
+    };
+
+    const template = synthTemplate("prod", true, prodOpts);
 
     template.resourceCountIs("AWS::Lambda::Function", 0);
     template.resourceCountIs("AWS::CertificateManager::Certificate", 1);
     template.hasResourceProperties("AWS::CertificateManager::Certificate", {
-      DomainName: "datbdo.com",
-      SubjectAlternativeNames: ["*.datbdo.com"],
+      DomainName: "example.com",
+      SubjectAlternativeNames: ["*.example.com"],
     });
 
     const recordSets = template.findResources("AWS::Route53::RecordSet");
@@ -256,30 +269,63 @@ describe("BigBoiPublicStack", () => {
     });
 
     expect(recordNames).toHaveLength(10);
-    expect(recordNames).toContain("datbdo.com.");
-    expect(recordNames).toContain("www.datbdo.com.");
-    expect(recordNames).toContain("reference.datbdo.com.");
-    expect(recordNames).toContain("docs.datbdo.com.");
-    expect(recordNames).toContain("blogs.datbdo.com.");
-    expect(recordNames).not.toContain("fleet.datbdo.com.");
-    expect(recordNames).not.toContain("lighthouse.datbdo.com.");
+    expect(recordNames).toContain("example.com.");
+    expect(recordNames).toContain("www.example.com.");
+    expect(recordNames).toContain("reference.example.com.");
+    expect(recordNames).toContain("docs.example.com.");
+    expect(recordNames).toContain("blogs.example.com.");
+    expect(recordNames).not.toContain("fleet.example.com.");
+    expect(recordNames).not.toContain("lighthouse.example.com.");
 
     template.hasResourceProperties("AWS::CloudFront::Distribution", {
       DistributionConfig: {
         Aliases: Match.arrayWith([
-          "datbdo.com",
-          "www.datbdo.com",
-          "reference.datbdo.com",
-          "docs.datbdo.com",
-          "blogs.datbdo.com",
+          "example.com",
+          "www.example.com",
+          "reference.example.com",
+          "docs.example.com",
+          "blogs.example.com",
         ]),
       },
     });
   });
 
-  it("rejects custom domains in staging and invalid CDK stage context", () => {
+  it("preserves deterministic bucket names and logical IDs when bucketPrefix is provided", () => {
+    const defaultTemplate = synthTemplate("prod", true, {
+      domain: "example.com",
+      hostedZoneId: "ZEXAMPLE123456",
+      account: "111111111111",
+    });
+
+    const prefixedTemplate = synthTemplate("prod", true, {
+      domain: "example.com",
+      hostedZoneId: "ZEXAMPLE123456",
+      account: "111111111111",
+      bucketPrefix: "big",
+    });
+
+    expect(Object.keys(prefixedTemplate.findResources("AWS::S3::Bucket"))).toEqual(
+      Object.keys(defaultTemplate.findResources("AWS::S3::Bucket")),
+    );
+
+    prefixedTemplate.hasResourceProperties("AWS::S3::Bucket", {
+      BucketName: "big-public-site-prod",
+    });
+    prefixedTemplate.hasResourceProperties("AWS::S3::Bucket", {
+      BucketName: "big-media-prod",
+    });
+    prefixedTemplate.hasResourceProperties("AWS::S3::Bucket", {
+      BucketName: "big-private-backup-prod",
+    });
+  });
+
+  it("rejects custom domains in staging, missing domain/hostedZoneId, and invalid CDK stage context", () => {
     expect(() => resolveInfraConfig("staging", true)).toThrow(
       "attachCustomDomains=true is only allowed when stage=prod",
+    );
+
+    expect(() => resolveInfraConfig("prod", true, { domain: "", hostedZoneId: "" })).toThrow(
+      "attachCustomDomains=true requires domain and hostedZoneId",
     );
 
     const defaulted = InfraStageWithDefaultSchema.safeParse(undefined);

@@ -28,7 +28,7 @@ Shipped at `./fleet-plugin/manifest.json` (and bundled into release tarballs by 
   "edge": {
     "subdomain": "bigboi",
     "exposure": "mesh_only",
-    "frame_ancestors": ["https://datbdo.com", "https://*.datbdo.com"]
+    "allow_parent_domain_framing": true
   },
   "mcp": {
     "url": "http://127.0.0.1:7810/mcp",
@@ -51,9 +51,9 @@ Shipped at `./fleet-plugin/manifest.json` (and bundled into release tarballs by 
   2. Downloads the release tarball (`./runtime/big-boi`, `./runtime/typst`, `schemas/`, `skills/`), registers `storage.collections` in Fleet Plugin Store v2 (`store.db`), and resolves `secrets` from `FleetAgent/plugin-big-boi`.
   3. Registers `mcp` (`url`, `transport`, `tags`) into `fleet assistant` MCP registry and installs declared `skills` to `~/.local/share/fleet/skills/<name>/`.
   4. Registers `events.webhook`, `events.subscribes`, `events.stream`, and `events.pull_sources` into the Lighthouse Event Dispatcher (`fleet events`) and enforces `emits_prefix` ownership.
-  5. Reloads `fleet edge` route table so `https://<edge.subdomain>.fleet.datbdo.com` proxies strictly on the Nebula mesh interface to `service.upstream` (never exposed publicly), preserving CORS + Private Network Access (`Access-Control-Allow-Private-Network: true`) headers on `/api/ping`.
+  5. Reloads `fleet edge` route table so `https://<edge.subdomain>.fleet.example.com` proxies strictly on the Nebula mesh interface to `service.upstream` (never exposed publicly), preserving CORS + Private Network Access (`Access-Control-Allow-Private-Network: true`) headers on `/api/ping`.
 - `fleet plugin list` — show installed plugins, edge URLs, health (`/healthz`), MCP tool counts, and subscription status.
-- `fleet plugin doctor <name>` — probe `service.upstream + service.health`, check `mcp` handshake, verify TLS/DNS on `<subdomain>.fleet.datbdo.com`, and verify event webhook delivery.
+- `fleet plugin doctor <name>` — probe `service.upstream + service.health`, check `mcp` handshake, verify TLS/DNS on `<subdomain>.fleet.example.com`, and verify event webhook delivery.
 - `fleet plugin remove <name>` — stop service, remove edge route + MCP + webhook registrations, and uninstall skills cleanly.
 
 ## 3. Target UX

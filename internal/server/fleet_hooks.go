@@ -199,12 +199,11 @@ type FleetHooksResponse struct {
 
 func registerFleetHooksRoutes(
 	mux *http.ServeMux,
-	cfg Config,
+	d *serverDeps,
 	mcpHandlers map[string]http.Handler,
-	requireAuth func(http.HandlerFunc) http.HandlerFunc,
 ) {
-	mux.HandleFunc("GET /api/fleet-hooks", requireAuth(func(w http.ResponseWriter, r *http.Request) {
-		resp, err := buildFleetHooksResponse(r.Context(), cfg, mcpHandlers)
+	mux.HandleFunc("GET /api/fleet-hooks", d.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		resp, err := buildFleetHooksResponse(r.Context(), d, mcpHandlers)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
@@ -215,9 +214,10 @@ func registerFleetHooksRoutes(
 
 func buildFleetHooksResponse(
 	ctx context.Context,
-	cfg Config,
+	d *serverDeps,
 	mcpHandlers map[string]http.Handler,
 ) (FleetHooksResponse, error) {
+	cfg := d.cfg
 	var out FleetHooksResponse
 	manifestBytes, err := fs.ReadFile(fleetplugin.FS, "manifest.json")
 	if err != nil {
@@ -233,7 +233,7 @@ func buildFleetHooksResponse(
 	out.Plugin.Version = cmp.Or(strings.TrimSpace(mf.Version), "2.0.0")
 	out.Plugin.OS = hostOS
 	out.Plugin.Capabilities = nonNilStrings(mf.Capabilities)
-	out.Fleet.FleetURL = cmp.Or(strings.TrimSpace(cfg.FleetUIURL), "https://fleet.datbdo.com")
+	out.Fleet.FleetURL = d.resolveEffectiveSiteSettings().FleetURL
 
 	skills := loadEmbeddedSkills(mf.Skills)
 	servers := collectManifestServers(mf)

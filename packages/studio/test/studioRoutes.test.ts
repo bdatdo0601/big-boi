@@ -24,6 +24,7 @@ describe("studioRoutes", () => {
       "/interest",
       "/integrations",
       "/mcp-skills",
+      "/site",
       "/vault",
     ]);
   });

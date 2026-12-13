@@ -28,7 +28,7 @@ import (
 
 const (
 	maxPosterBytes      = 10 << 20
-	posterUserAgent     = "big-boi/2.0 (media-poster-lookup; https://datbdo.com)"
+	posterUserAgent     = "big-boi/2.0 (media-poster-lookup; +https://github.com/bdatdo0601/big-boi)"
 	defaultSteamBaseURL = "https://store.steampowered.com"
 )
 

@@ -1,10 +1,67 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Big Boi Plugin Configuration",
-  "description": "Configuration for the Big Boi plugin, including personal Obsidian vault sync, search index, and MCP tool guardrails.",
+  "description": "Configuration for the Big Boi plugin, including public site identity/domains and personal Obsidian vault sync, search index, and MCP tool guardrails.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "site": {
+      "type": "object",
+      "title": "Site & Domain Settings",
+      "description": "Public site branding, domain routing, and Studio/Fleet URL overrides.",
+      "additionalProperties": false,
+      "properties": {
+        "ownerName": {
+          "type": "string",
+          "title": "Owner Name",
+          "description": "Display name used in the public site header, titles, RSS feed, and legal pages (falls back to Portfolio Basic Name)."
+        },
+        "siteTitle": {
+          "type": "string",
+          "title": "Site Title",
+          "description": "Brand title shown in RSS feeds, PWA manifest, and navigation (falls back to Owner Name)."
+        },
+        "siteDescription": {
+          "type": "string",
+          "title": "Site Description",
+          "description": "Default meta and RSS feed description."
+        },
+        "publicOrigin": {
+          "type": "string",
+          "title": "Public Site Origin",
+          "description": "Public HTTPS origin for your published site (e.g. https://example.com)."
+        },
+        "enableSubdomainRouting": {
+          "type": "boolean",
+          "title": "Enable Subdomain Routing",
+          "description": "Route blogs.<host>, docs.<host>, and reference.<host> subdomains to their dedicated sections.",
+          "default": false
+        },
+        "changelogRepo": {
+          "type": "string",
+          "title": "Changelog Repository",
+          "description": "Optional GitHub owner/repo slug (e.g. alice/my-site) linked from /changelogs and legal pages."
+        },
+        "studioUrl": {
+          "type": "string",
+          "title": "Studio URL Override",
+          "description": "Optional explicit mesh URL for Big Boi Studio (auto-detected from Fleet tls_domain when empty)."
+        },
+        "fleetUrl": {
+          "type": "string",
+          "title": "Fleet UI URL Override",
+          "description": "Optional explicit URL for the Fleet Web UI (auto-detected from Fleet tls_domain when empty)."
+        },
+        "allowedOrigins": {
+          "type": "array",
+          "title": "Allowed CORS & Embed Origins",
+          "description": "Optional additional HTTPS origins allowed to ping the mesh endpoint or embed Studio.",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "vault": {
       "type": "object",
       "title": "Personal Vault",
