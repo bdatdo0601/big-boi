@@ -37,7 +37,7 @@ Pass `--local` to `migrate` when targeting a standalone `~/.local/share/big-boi/
 
 ## 4. Install Pocket ID, Litestream & Fleet Plugin on Lighthouse
 
-1. Configure Pocket ID behind `fleet edge` at `https://auth.fleet.datbdo.com` (see [fleet-plugin/pocket-id/README.md](../fleet-plugin/pocket-id/README.md)).
+1. Configure Pocket ID behind `fleet edge` at `https://auth.<your-fleet-domain>` (see [fleet-plugin/pocket-id/README.md](../fleet-plugin/pocket-id/README.md)).
 2. Provision the `FleetAgent/plugin-big-boi` 1Password item and scoped IAM publisher user:
    ```bash
    ./fleet-plugin/onboard.sh --create-iam-user
@@ -52,7 +52,7 @@ Pass `--local` to `migrate` when targeting a standalone `~/.local/share/big-boi/
    ./fleet-plugin/bin/run-with-op.sh ./bin/big-boi doctor
    ```
 
-## 5. Production Cutover (`datbdo.com`)
+## 5. Production Cutover (`<your-domain>`)
 
 1. Deploy the production stack without custom domains first, then build and sync the static site:
    ```bash
@@ -61,10 +61,10 @@ Pass `--local` to `migrate` when targeting a standalone `~/.local/share/big-boi/
    ```
    Running `./bin/big-boi serve` with AWS credentials enabled automatically performs incremental S3 diff sync + CloudFront invalidation.
 2. Verify on the CloudFront `*.cloudfront.net` URL (`/`, `/resume`, `/resume.pdf`, `/blogs`, `/docs`, `/changelogs`, `/reference`, `/events`, `/hall-of-media`, `/interest`, `/rss.xml`).
-3. Remove conflicting legacy Route 53 records ONLY for `datbdo.com`, `www.datbdo.com`, `reference.datbdo.com`, `docs.datbdo.com`, and `blogs.datbdo.com` (never touch `fleet.datbdo.com`, `inbox.fleet.datbdo.com`, `lighthouse.fleet.datbdo.com`, `wheels.datbdo.com`, `chiron.datbdo.com`, `me.datbdo.com`, `subscribe.datbdo.com`, `api.datbdo.com`).
+3. Remove conflicting legacy Route 53 records ONLY for `<your-domain>`, `www.<your-domain>`, `reference.<your-domain>`, `docs.<your-domain>`, and `blogs.<your-domain>` (never touch `fleet.*` or unrelated subdomains).
 4. Attach custom domains & ACM certificate via CDK:
    ```bash
-   ./scripts/cutover.sh prod-attach
+   BIGBOI_CDK_DOMAIN=<your-domain> BIGBOI_CDK_HOSTED_ZONE_ID=<zone-id> ./scripts/cutover.sh prod-attach
    ```
 
 ## 6. Retire Legacy v1 Stacks (After Cutover Verification)

@@ -10,25 +10,66 @@ import {
 const SCROLL_THRESHOLD_PX = 40;
 let headerWired = false;
 
-function getSubdomainRootPath(hostname: string): string | null {
-  if (hostname === "blogs.datbdo.com") {
-    return "/blogs";
+const SUBDOMAIN_PREFIX_MAP: ReadonlyArray<readonly [string, string]> = [
+  ["blogs.", "/blogs"],
+  ["docs.", "/docs"],
+  ["reference.", "/reference"],
+];
+
+export interface SiteRoutingConfig {
+  rootHost: string;
+  subdomainRouting: boolean;
+}
+
+export function readSiteRoutingConfig(): SiteRoutingConfig {
+  if (typeof document === "undefined") {
+    return { rootHost: "", subdomainRouting: false };
   }
 
-  if (hostname === "docs.datbdo.com") {
-    return "/docs";
+  const hostMeta = document.querySelector<HTMLMetaElement>('meta[name="bigboi-site-host"]');
+
+  const routingMeta = document.querySelector<HTMLMetaElement>(
+    'meta[name="bigboi-subdomain-routing"]',
+  );
+
+  const rootHost = (hostMeta?.content ?? "").trim().toLowerCase();
+  const rawRouting = (routingMeta?.content ?? "").trim().toLowerCase();
+  const subdomainRouting = rawRouting === "true";
+
+  return { rootHost, subdomainRouting };
+}
+
+function getSubdomainRootPath(
+  hostname: string,
+  rootHost?: string,
+  subdomainRouting?: boolean,
+): string | null {
+  const effectiveHost = (rootHost ?? readSiteRoutingConfig().rootHost).trim().toLowerCase();
+  const enabled = subdomainRouting ?? readSiteRoutingConfig().subdomainRouting;
+
+  if (!enabled || effectiveHost.length === 0) {
+    return null;
   }
 
-  if (hostname === "reference.datbdo.com") {
-    return "/reference";
+  for (const [prefix, path] of SUBDOMAIN_PREFIX_MAP) {
+    if (hostname === `${prefix}${effectiveHost}`) {
+      return path;
+    }
   }
 
   return null;
 }
 
-export function resolveEffectiveNavPath(hostname: string, pathname: string): string {
+export function resolveEffectiveNavPath(
+  hostname: string,
+  pathname: string,
+  rootHost?: string,
+  subdomainRouting?: boolean,
+): string {
   const normalizedHost = hostname.toLowerCase();
-  const subPrefix = getSubdomainRootPath(normalizedHost);
+  const effectiveHost = (rootHost ?? readSiteRoutingConfig().rootHost).trim().toLowerCase();
+  const enabled = subdomainRouting ?? (effectiveHost.length > 0 ? true : false);
+  const subPrefix = getSubdomainRootPath(normalizedHost, effectiveHost, enabled);
   const cleanPath = pathname.length === 0 ? "/" : pathname;
 
   if (subPrefix === null) {
@@ -40,7 +81,8 @@ export function resolveEffectiveNavPath(hostname: string, pathname: string): str
   }
 
   if (
-    normalizedHost === "reference.datbdo.com" &&
+    effectiveHost.length > 0 &&
+    normalizedHost === `reference.${effectiveHost}` &&
     (cleanPath === "/share-target" || cleanPath.startsWith("/share-target/"))
   ) {
     return cleanPath;
@@ -53,9 +95,17 @@ export function resolveEffectiveNavPath(hostname: string, pathname: string): str
   return `${subPrefix}${cleanPath.startsWith("/") ? "" : "/"}${cleanPath}`;
 }
 
-export function isNavTargetActive(hostname: string, pathname: string, target: string): boolean {
+export function isNavTargetActive(
+  hostname: string,
+  pathname: string,
+  target: string,
+  rootHost?: string,
+  subdomainRouting?: boolean,
+): boolean {
   const normalizedHost = hostname.toLowerCase();
-  const subPrefix = getSubdomainRootPath(normalizedHost);
+  const effectiveHost = (rootHost ?? readSiteRoutingConfig().rootHost).trim().toLowerCase();
+  const enabled = subdomainRouting ?? (effectiveHost.length > 0 ? true : false);
+  const subPrefix = getSubdomainRootPath(normalizedHost, effectiveHost, enabled);
   const isHomePage = (pathname === "/" || pathname === "/index.html") && subPrefix === null;
 
   if (target === "/") {
@@ -66,7 +116,7 @@ export function isNavTargetActive(hostname: string, pathname: string, target: st
     return false;
   }
 
-  const effective = resolveEffectiveNavPath(normalizedHost, pathname);
+  const effective = resolveEffectiveNavPath(normalizedHost, pathname, effectiveHost, enabled);
 
   return effective === target || effective.startsWith(`${target}/`);
 }
@@ -93,7 +143,8 @@ function updateToggleBadges(): void {
 export function syncHeaderForPath(): void {
   const currentPath = window.location.pathname;
   const hostname = window.location.hostname.toLowerCase();
-  const subPrefix = getSubdomainRootPath(hostname);
+  const routing = readSiteRoutingConfig();
+  const subPrefix = getSubdomainRootPath(hostname, routing.rootHost, routing.subdomainRouting);
   const isHomePage = (currentPath === "/" || currentPath === "/index.html") && subPrefix === null;
 
   const fullBar = queryHtml("#site-header-bar");
@@ -108,7 +159,14 @@ export function syncHeaderForPath(): void {
 
   for (const link of queryAllHtml("[data-nav-path]")) {
     const target = link.dataset["navPath"] ?? "";
-    const active = isNavTargetActive(hostname, currentPath, target);
+
+    const active = isNavTargetActive(
+      hostname,
+      currentPath,
+      target,
+      routing.rootHost,
+      routing.subdomainRouting,
+    );
 
     if (link.dataset["navVariant"] === "top") {
       link.className = active

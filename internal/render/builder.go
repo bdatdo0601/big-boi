@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -230,6 +231,8 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 		publicPortfolio = emptyPublicPortfolio(nowISO)
 	}
 
+	siteCfg := resolveEffectiveSiteConfig(opts.Config, publicPortfolio)
+
 	posts, err := b.repo.ListPosts(ctx, true)
 	if err != nil {
 		return BuildReport{}, err
@@ -413,7 +416,7 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 			ThumbnailURL:       thumbURL,
 			MediaURLs:          mediaURLs,
 			IGShortcode:        templates.ExtractInstagramShortcode(p.ExternalURL),
-			CanonicalURL:       "https://blogs.datbdo.com/" + p.Slug,
+			CanonicalURL:       canonicalBlogURL(siteCfg, p.Slug),
 		})
 	}
 
@@ -686,7 +689,6 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 		return BuildReport{}, err
 	}
 
-	siteCfg := opts.Config
 	siteCfg.InterestPublic = interestCfg.Visibility == "public"
 	if siteCfg.SiteCSSPath == "" {
 		siteCfg.SiteCSSPath = "/" + siteCSSRel
@@ -761,7 +763,7 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 
 	// RSS XML.
 	postsTime := latestPostTime(posts, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
-	rssBytes, err := buildRSSXML(posts, postsTime)
+	rssBytes, err := buildRSSXML(posts, postsTime, siteCfg)
 	if err != nil {
 		return report, err
 	}
@@ -772,9 +774,10 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 	// Optional public Interest Stream (only emitted when visibility == "public").
 	if interestCfg.Visibility == "public" {
 		fallbackTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		feedBase := strings.TrimRight(strings.TrimSpace(siteCfg.PublicOrigin), "/")
 		stream, sErr := interest.BuildMergedStream(ctx, b.repo, interest.BuildOptions{
 			ForcePublicOnly: true,
-			FeedBaseURL:     "https://datbdo.com",
+			FeedBaseURL:     feedBase,
 			Now:             fallbackTime,
 		})
 		if sErr != nil {
@@ -782,14 +785,20 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 		}
 		detTime := latestInterestStreamTime(stream, fallbackTime)
 		stream.GeneratedAt = detTime.UTC().Format(time.RFC3339)
-		interestRSS, rErr := interest.RenderRSSXML(stream, "https://datbdo.com/interest/rss.xml", 0)
+		interestRSSURL := "/interest/rss.xml"
+		interestJSONURL := "/interest/feed.json"
+		if feedBase != "" {
+			interestRSSURL = feedBase + interestRSSURL
+			interestJSONURL = feedBase + interestJSONURL
+		}
+		interestRSS, rErr := interest.RenderRSSXML(stream, interestRSSURL, 0)
 		if rErr != nil {
 			return report, rErr
 		}
 		if err := recordWrite("interest/rss.xml", interestRSS, string(interestRSS)); err != nil {
 			return report, err
 		}
-		interestJSON, jErr := interest.RenderJSONFeed(stream, "https://datbdo.com/interest/feed.json", 0)
+		interestJSON, jErr := interest.RenderJSONFeed(stream, interestJSONURL, 0)
 		if jErr != nil {
 			return report, jErr
 		}
@@ -804,6 +813,7 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 	// JSON data endpoints.
 	searchIndex := buildSearchIndex(posts, docs, publicRefs, publicMedia)
 	jsonFiles := map[string]any{
+		"manifest.json":           buildWebManifest(siteCfg),
 		"data/portfolio.json":     publicPortfolio,
 		"data/resume.json":        resumeDoc,
 		"data/posts.json":         toPublicPosts(posts),
@@ -1251,7 +1261,104 @@ func mustJSON(v any) string {
 	return string(b)
 }
 
-func buildRSSXML(posts []model.Post, now time.Time) ([]byte, error) {
+func resolveEffectiveSiteConfig(base templates.SiteConfig, pub model.PublicPortfolio) templates.SiteConfig {
+	out := base
+	if strings.TrimSpace(out.OwnerName) == "" {
+		if name := strings.TrimSpace(pub.Basic.Name); name != "" {
+			out.OwnerName = name
+		} else {
+			out.OwnerName = "Big Boi"
+		}
+	}
+	if strings.TrimSpace(out.SiteTitle) == "" {
+		out.SiteTitle = out.OwnerName
+	}
+	if strings.TrimSpace(out.SiteDescription) == "" {
+		out.SiteDescription = strings.TrimSpace(pub.Basic.Summary)
+	}
+	out.PublicOrigin = strings.TrimRight(strings.TrimSpace(out.PublicOrigin), "/")
+	if out.PublicOrigin == "" {
+		if site := strings.TrimRight(strings.TrimSpace(pub.Basic.Website), "/"); strings.HasPrefix(site, "http://") || strings.HasPrefix(site, "https://") {
+			out.PublicOrigin = site
+		}
+	}
+	return out
+}
+
+func siteHostFromOrigin(origin string) string {
+	trimmed := strings.TrimSpace(origin)
+	if trimmed == "" {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(u.Hostname()))
+}
+
+func canonicalBlogURL(cfg templates.SiteConfig, slug string) string {
+	if cfg.SubdomainRouting {
+		if host := siteHostFromOrigin(cfg.PublicOrigin); host != "" {
+			return "https://blogs." + host + "/" + slug
+		}
+	}
+	if origin := strings.TrimRight(strings.TrimSpace(cfg.PublicOrigin), "/"); origin != "" {
+		return origin + "/blogs/" + slug
+	}
+	return "/blogs/" + slug
+}
+
+func buildWebManifest(cfg templates.SiteConfig) map[string]any {
+	brand := templates.SiteBrandName(cfg)
+	return map[string]any{
+		"id":               "/",
+		"name":             brand,
+		"short_name":       brand,
+		"start_url":        "/",
+		"scope":            "/",
+		"display":          "standalone",
+		"background_color": "#0E161C",
+		"theme_color":      "#0E7C95",
+		"icons": []map[string]any{
+			{
+				"src":     "/images/icon-192.png",
+				"sizes":   "192x192",
+				"type":    "image/png",
+				"purpose": "any maskable",
+			},
+			{
+				"src":     "/images/icon-512.png",
+				"sizes":   "512x512",
+				"type":    "image/png",
+				"purpose": "any maskable",
+			},
+		},
+		"share_target": map[string]any{
+			"action": "/share-target",
+			"method": "GET",
+			"params": map[string]string{
+				"title": "title",
+				"text":  "text",
+				"url":   "url",
+			},
+		},
+	}
+}
+
+func buildRSSXML(posts []model.Post, now time.Time, cfg templates.SiteConfig) ([]byte, error) {
+	baseOrigin := strings.TrimRight(strings.TrimSpace(cfg.PublicOrigin), "/")
+	brand := templates.SiteBrandName(cfg)
+	owner := templates.SiteOwnerName(cfg)
+	feedDesc := strings.TrimSpace(cfg.SiteDescription)
+	if feedDesc == "" {
+		feedDesc = "Articles, thoughts, and engineering notes from " + owner + "."
+	}
+	feedLink := baseOrigin
+	if feedLink == "" {
+		feedLink = "/"
+	}
+
 	items := make([]rssItem, 0, len(posts))
 	for _, p := range posts {
 		pubStr := p.PublishedAt
@@ -1262,7 +1369,10 @@ func buildRSSXML(posts []model.Post, now time.Time) ([]byte, error) {
 		if err != nil {
 			t = now
 		}
-		link := "https://datbdo.com/blogs/" + p.Slug
+		link := "/blogs/" + p.Slug
+		if baseOrigin != "" {
+			link = baseOrigin + link
+		}
 		desc := p.Summary
 		if desc == "" {
 			desc = p.Title
@@ -1278,9 +1388,9 @@ func buildRSSXML(posts []model.Post, now time.Time) ([]byte, error) {
 	feed := rssFeed{
 		Version: "2.0",
 		Channel: rssChannel{
-			Title:         "Dat Do — Big Boi",
-			Link:          "https://datbdo.com",
-			Description:   "Articles, thoughts, and engineering notes from Dat Do.",
+			Title:         brand,
+			Link:          feedLink,
+			Description:   feedDesc,
 			LastBuildDate: now.UTC().Format(time.RFC1123Z),
 			Items:         items,
 		},

@@ -29,6 +29,7 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/publish"
 	"github.com/bdatdo0601/big-boi/internal/resume"
 	"github.com/bdatdo0601/big-boi/internal/store"
+	"github.com/bdatdo0601/big-boi/internal/vault"
 )
 
 func TestServerAuthCRUDTailorAndPingCORS(t *testing.T) {
@@ -52,6 +53,7 @@ func TestServerAuthCRUDTailorAndPingCORS(t *testing.T) {
 		},
 		ObsidianPostsDir: tmpDir + "/posts",
 		MediaDir:         tmpDir + "/media",
+		PublicSiteOrigin: "https://example.com",
 		TypstRunner:      resume.NewCLITypstRunner("typst"),
 		PublishConfig: publish.Config{
 			OutDir:   tmpDir + "/out",
@@ -64,11 +66,21 @@ func TestServerAuthCRUDTailorAndPingCORS(t *testing.T) {
 
 	// /healthz & /api/ping CORS.
 	reqPing := httptest.NewRequest(http.MethodGet, "/api/ping", nil)
-	reqPing.Header.Set("Origin", "https://datbdo.com")
+	reqPing.Header.Set("Origin", "https://example.com")
 	recPing := httptest.NewRecorder()
 	h.ServeHTTP(recPing, reqPing)
-	if recPing.Code != http.StatusOK || recPing.Header().Get("Access-Control-Allow-Private-Network") != "true" {
+	if recPing.Code != http.StatusOK ||
+		recPing.Header().Get("Access-Control-Allow-Private-Network") != "true" ||
+		recPing.Header().Get("Access-Control-Allow-Origin") != "https://example.com" {
 		t.Fatalf("unexpected ping response: code=%d headers=%+v", recPing.Code, recPing.Header())
+	}
+
+	reqPingBad := httptest.NewRequest(http.MethodGet, "/api/ping", nil)
+	reqPingBad.Header.Set("Origin", "https://evil.org")
+	recPingBad := httptest.NewRecorder()
+	h.ServeHTTP(recPingBad, reqPingBad)
+	if recPingBad.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("expected evil origin rejected from CORS, got %q", recPingBad.Header().Get("Access-Control-Allow-Origin"))
 	}
 
 	// Studio SPA served on /.
@@ -262,7 +274,7 @@ func TestServerAuthCRUDTailorAndPingCORS(t *testing.T) {
 
 	recLegacyFile := httptest.NewRecorder()
 	h.ServeHTTP(recLegacyFile, httptest.NewRequest(http.MethodGet, "/api/artifacts/legacy-gal-01/file", nil))
-	if recLegacyFile.Code != http.StatusFound || recLegacyFile.Header().Get("Location") != "https://datbdo.com/assets/legacy/PHOTO_UPLOAD/paintball.jpeg" {
+	if recLegacyFile.Code != http.StatusFound || recLegacyFile.Header().Get("Location") != "https://example.com/assets/legacy/PHOTO_UPLOAD/paintball.jpeg" {
 		t.Fatalf("expected 302 redirect for legacy photo, got code=%d loc=%q", recLegacyFile.Code, recLegacyFile.Header().Get("Location"))
 	}
 
@@ -1381,7 +1393,8 @@ func TestReferencesReworkCORSAndEnrich(t *testing.T) {
 			SessionSecret: "test-secret",
 			DevBypassAuth: true,
 		},
-		HTTPClient: pageSrv.Client(),
+		PublicSiteOrigin: "https://example.com",
+		HTTPClient:       pageSrv.Client(),
 		StudioFS: fstest.MapFS{
 			"index.html": &fstest.MapFile{Data: []byte("<html></html>")},
 		},
@@ -1389,7 +1402,7 @@ func TestReferencesReworkCORSAndEnrich(t *testing.T) {
 
 	// 1. OPTIONS /api/references returns CORS credentials + Private Network Access headers.
 	optReq := httptest.NewRequest(http.MethodOptions, "/api/references", nil)
-	optReq.Header.Set("Origin", "https://reference.datbdo.com")
+	optReq.Header.Set("Origin", "https://reference.example.com")
 	optRec := httptest.NewRecorder()
 	h.ServeHTTP(optRec, optReq)
 	if optRec.Code != http.StatusNoContent {
@@ -1398,14 +1411,14 @@ func TestReferencesReworkCORSAndEnrich(t *testing.T) {
 	if optRec.Header().Get("Access-Control-Allow-Credentials") != "true" {
 		t.Fatalf("expected Access-Control-Allow-Credentials=true, got %q", optRec.Header().Get("Access-Control-Allow-Credentials"))
 	}
-	if optRec.Header().Get("Access-Control-Allow-Origin") != "https://reference.datbdo.com" {
+	if optRec.Header().Get("Access-Control-Allow-Origin") != "https://reference.example.com" {
 		t.Fatalf("expected reflected origin, got %q", optRec.Header().Get("Access-Control-Allow-Origin"))
 	}
 
 	// 2. POST /api/references scrapes metadata, auto-tags, and deduplicates repeat URLs.
 	postBody1 := `{"url":"` + pageSrv.URL + `/guide?utm_source=test","source":"share-target"}`
 	postReq1 := httptest.NewRequest(http.MethodPost, "/api/references", strings.NewReader(postBody1))
-	postReq1.Header.Set("Origin", "https://datbdo.com")
+	postReq1.Header.Set("Origin", "https://example.com")
 	postRec1 := httptest.NewRecorder()
 	h.ServeHTTP(postRec1, postReq1)
 	if postRec1.Code != http.StatusCreated {
@@ -1975,4 +1988,88 @@ func TestArtifactUploadDoSXSSSharedHashResumePDFSSEAndPublishLock(t *testing.T) 
 		}()
 	}
 	wg.Wait()
+}
+
+func TestSiteConfigHotUpdatesPingAndCORS(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+
+	tmpDir := t.TempDir()
+	cfgStore := vault.NewLocalConfigStore(filepath.Join(tmpDir, "plugin-config.json"))
+	mgr, err := vault.NewManager(vault.ManagerOptions{
+		Store:   cfgStore,
+		DataDir: tmpDir,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = mgr.Close() }()
+
+	h := NewHandler(Config{
+		Repo: repo,
+		Auth: auth.Config{
+			SessionSecret: "test-secret",
+			DevBypassAuth: true,
+		},
+		VaultManager:        mgr,
+		DataDir:             tmpDir,
+		MediaDir:            filepath.Join(tmpDir, "media"),
+		DetectedFleetDomain: "fleet.alice.dev",
+		StudioURL:           "https://bigboi.fleet.alice.dev",
+		FleetUIURL:          "https://fleet.alice.dev",
+		StudioFS: fstest.MapFS{
+			"index.html": &fstest.MapFile{Data: []byte("<html><body>Studio</body></html>")},
+		},
+	})
+
+	// Initial GET /api/config/site reflects auto-detected Fleet domain and callbacks.
+	recGet := httptest.NewRecorder()
+	h.ServeHTTP(recGet, httptest.NewRequest(http.MethodGet, "/api/config/site", nil))
+	if recGet.Code != http.StatusOK {
+		t.Fatalf("GET /api/config/site failed: %d %s", recGet.Code, recGet.Body.String())
+	}
+	var getOut struct {
+		Effective struct {
+			StudioURL string `json:"studioUrl"`
+			FleetURL  string `json:"fleetUrl"`
+		} `json:"effective"`
+		DetectedFleetDomain string `json:"detectedFleetDomain"`
+		OAuthCallbacks      struct {
+			PocketIDRedirectURI string `json:"pocketIdRedirectUri"`
+		} `json:"oauthCallbacks"`
+	}
+	if err := json.Unmarshal(recGet.Body.Bytes(), &getOut); err != nil {
+		t.Fatal(err)
+	}
+	if getOut.DetectedFleetDomain != "fleet.alice.dev" ||
+		getOut.Effective.StudioURL != "https://bigboi.fleet.alice.dev" ||
+		getOut.OAuthCallbacks.PocketIDRedirectURI != "https://bigboi.fleet.alice.dev/auth/callback" {
+		t.Fatalf("unexpected initial GET /api/config/site: %+v", getOut)
+	}
+
+	// PUT /api/config/site updates publicOrigin and CORS without restart.
+	body := `{"ownerName":"Alice Example","siteTitle":"Alice Site","publicOrigin":"https://alice.example.com","enableSubdomainRouting":true}`
+	recPut := httptest.NewRecorder()
+	h.ServeHTTP(recPut, httptest.NewRequest(http.MethodPut, "/api/config/site", strings.NewReader(body)))
+	if recPut.Code != http.StatusOK {
+		t.Fatalf("PUT /api/config/site failed: %d %s", recPut.Code, recPut.Body.String())
+	}
+
+	// /api/ping now allows https://blogs.alice.example.com and returns updated publicOrigin.
+	reqPing := httptest.NewRequest(http.MethodGet, "/api/ping", nil)
+	reqPing.Header.Set("Origin", "https://blogs.alice.example.com")
+	recPing := httptest.NewRecorder()
+	h.ServeHTTP(recPing, reqPing)
+	if recPing.Code != http.StatusOK || recPing.Header().Get("Access-Control-Allow-Origin") != "https://blogs.alice.example.com" {
+		t.Fatalf("expected updated CORS origin, got code=%d acao=%q", recPing.Code, recPing.Header().Get("Access-Control-Allow-Origin"))
+	}
+	if !strings.Contains(recPing.Body.String(), `"publicOrigin":"https://alice.example.com"`) {
+		t.Fatalf("expected publicOrigin in /api/ping, got %s", recPing.Body.String())
+	}
+	_ = ctx
 }

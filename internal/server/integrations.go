@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/bdatdo0601/big-boi/internal/integrations"
-	"github.com/bdatdo0601/big-boi/internal/publish"
 )
 
 // IntegrationProviderSummary groups one Big Boi integration's MCP, skill, event, and account state for Studio.
@@ -43,24 +42,26 @@ type IntegrationProviderSummary struct {
 
 func registerIntegrationRoutes(
 	mux *http.ServeMux,
-	cfg Config,
-	fleetEmitter publish.FleetEventEmitter,
-	requireLocalOrAuth func(http.HandlerFunc) http.HandlerFunc,
-	requireJSONPost func(http.HandlerFunc) http.HandlerFunc,
-	requireAuth func(http.HandlerFunc) http.HandlerFunc,
+	d *serverDeps,
 ) map[string]http.Handler {
+	cfg := d.cfg
+	fleetEmitter := d.fleetEmitter
+	requireLocalOrAuth := d.requireLocalOrAuth
+	requireJSONPost := d.requireJSONPost
+	requireAuth := d.requireAuth
+	callbacks := d.resolveOAuthCallbacks()
 	store := cfg.IntegrationsStore
 	if store == nil {
 		store = integrations.NewStore(cfg.DataDir, cfg.Auth.SessionSecret, integrations.EnvDefaults{
 			GoogleClientID:       cmp.Or(strings.TrimSpace(cfg.GoogleClientID), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_CLIENT_ID"))),
 			GoogleClientSecret:   cmp.Or(strings.TrimSpace(cfg.GoogleClientSecret), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_CLIENT_SECRET"))),
-			GoogleRedirectURI:    cmp.Or(strings.TrimSpace(cfg.GoogleRedirectURI), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_REDIRECT_URI")), "https://bigboi.fleet.datbdo.com/api/integrations/gsuite/oauth/callback"),
+			GoogleRedirectURI:    cmp.Or(callbacks.GoogleRedirectURI, strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_REDIRECT_URI"))),
 			GoogleMapsAPIKey:     cmp.Or(strings.TrimSpace(cfg.GoogleMapsAPIKey), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_MAPS_API_KEY")), strings.TrimSpace(os.Getenv("GOOGLE_MAPS_API_KEY"))),
 			GoogleMapsMCPURL:     cmp.Or(strings.TrimSpace(cfg.GoogleMapsMCPURL), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_MAPS_MCP_URL"))),
 			GoogleFlightsMCPBin:  cmp.Or(strings.TrimSpace(cfg.GoogleFlightsMCPBin), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_FLIGHTS_MCP_BIN")), strings.TrimSpace(os.Getenv("FLI_MCP_BIN"))),
 			GitHubClientID:       cmp.Or(strings.TrimSpace(cfg.GitHubClientID), strings.TrimSpace(os.Getenv("BIGBOI_GITHUB_CLIENT_ID"))),
 			GitHubClientSecret:   cmp.Or(strings.TrimSpace(cfg.GitHubClientSecret), strings.TrimSpace(os.Getenv("BIGBOI_GITHUB_CLIENT_SECRET"))),
-			GitHubRedirectURI:    cmp.Or(strings.TrimSpace(cfg.GitHubRedirectURI), strings.TrimSpace(os.Getenv("BIGBOI_GITHUB_REDIRECT_URI")), "https://bigboi.fleet.datbdo.com/api/integrations/github/oauth/callback"),
+			GitHubRedirectURI:    cmp.Or(callbacks.GitHubRedirectURI, strings.TrimSpace(os.Getenv("BIGBOI_GITHUB_REDIRECT_URI"))),
 			GitHubToken:          cmp.Or(strings.TrimSpace(cfg.GitHubToken), strings.TrimSpace(os.Getenv("BIGBOI_GITHUB_TOKEN"))),
 			GitHubWebhookSecret:  cmp.Or(strings.TrimSpace(cfg.GitHubWebhookSecret), strings.TrimSpace(os.Getenv("BIGBOI_GITHUB_WEBHOOK_SECRET"))),
 			GitHubUsername:       cmp.Or(strings.TrimSpace(cfg.GitHubUsername), strings.TrimSpace(os.Getenv("BIGBOI_GITHUB_USERNAME"))),

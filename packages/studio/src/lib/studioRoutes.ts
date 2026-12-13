@@ -9,6 +9,7 @@ export const STUDIO_TABS = [
   "interest",
   "integrations",
   "mcp-skills",
+  "site",
   "vault",
 ] as const;
 

@@ -24,7 +24,7 @@ Big Boi v2 splits responsibilities strictly between a **Private Realm** (running
 │    - Incremental Go SSG (templ + goldmark + Chroma + Swup v4 +          │
 │      TypeScript islands in web-islands/ -> S3 diff sync)                │
 │  • Embedded React Studio SPA (packages/studio via //go:embed)           │
-│    at https://bigboi.fleet.datbdo.com                                   │
+│    at https://bigboi.<your-fleet-domain>                                │
 └───────────────────────────────▲───────────────────────────┬─────────────┘
                                 │ One-way push              │ Pull-only
                                 │ (S3 diff sync, CF inval,  │ social/feed
@@ -46,8 +46,8 @@ Big Boi v2 splits responsibilities strictly between a **Private Realm** (running
 │  AppSync Events (big-boi-events-<stage>):                               │
 │   └── /public/events & /public/references (IAM publish, API_KEY/IAM sub)│
 │                                                                         │
-│  Route 53 (Z0740047R4VY34Y3PM06):                                       │
-│   └── datbdo.com, www, reference, docs, blogs (fleet.* untouched)       │
+│  Route 53 (<HOSTED_ZONE_ID>):                                           │
+│   └── <domain>, www, reference, docs, blogs (fleet.* untouched)         │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -68,14 +68,14 @@ Big Boi v2 splits responsibilities strictly between a **Private Realm** (running
 ### 3. Real-Time Public Event Stream, References & Interest Stream
 
 - **AppSync Events**: Lighthouse pushes sanitized `PublicEvent` and `PublicReference` messages to the `/public` namespace (`IAM` SigV4 publish auth). Static clients load `/data/events/*.json` and `/data/references.json` from CloudFront and subscribe via AppSync Events WebSocket for live updates.
-- **References & Interest Stream (`internal/ingest`, `internal/interest`)**: Public references render at `reference.datbdo.com` (and `/share-target` jumps into Studio when on Nebula). Interest RSS/Atom feeds (`internal/interest`) are polled by Lighthouse for Studio curation; when Interest visibility is set to `public`, `internal/render` statically emits `/interest/`, `/interest/rss.xml`, and `/interest/feed.json` onto `big-public-site-<stage>` behind CloudFront with zero backend compute.
+- **References & Interest Stream (`internal/ingest`, `internal/interest`)**: Public references render at `reference.<domain>` (and `/share-target` jumps into Studio when on Nebula). Interest RSS/Atom feeds (`internal/interest`) are polled by Lighthouse for Studio curation; when Interest visibility is set to `public`, `internal/render` statically emits `/interest/`, `/interest/rss.xml`, and `/interest/feed.json` onto the public site bucket behind CloudFront with zero backend compute.
 
 ### 4. Fleet Plugin Perimeter, VPN Detection & Assistant Integration
 
 - **Fleet Kernel Boundary**: `big-boi` registers a standard Fleet plugin manifest (`fleet-plugin/manifest.json`) declaring its Go service command (`./runtime/big-boi serve`), collection schemas, 1Password secrets (`FleetAgent/plugin-big-boi`), edge subdomain (`bigboi`, `exposure: "mesh_only"`), Streamable HTTP `/mcp` endpoint (`personal` tag), `bigboi.*` Event Bus rules, and `fleet-plugin/skills/big-boi/SKILL.md`.
 - **Nebula VPN Detection & Assistant Iframe**:
-  - Public `datbdo.com` performs a non-blocking mesh probe toward `https://bigboi.fleet.datbdo.com/api/ping` (returning CORS + `Access-Control-Allow-Private-Network: true`). When on Nebula, the UI reveals direct Studio links.
-  - Inside Private Studio (`https://bigboi.fleet.datbdo.com`), a collapsible panel embeds `https://fleet.datbdo.com` so the user can interact with the Fleet Assistant alongside portfolio, drafts, and references.
+  - The public site performs a non-blocking mesh probe toward `https://bigboi.<your-fleet-domain>/api/ping` (returning CORS + `Access-Control-Allow-Private-Network: true`). When on Nebula, the UI reveals direct Studio links.
+  - Inside Private Studio (`https://bigboi.<your-fleet-domain>`), a collapsible panel embeds `https://<your-fleet-domain>` so the user can interact with the Fleet Assistant alongside portfolio, drafts, and references.
 - **Resilience When Lighthouse Is Down**:
   - The public site stays 100% available on S3 + CloudFront + AppSync Events.
   - Emergency static rebuilds and S3 publishes can run via `.github/workflows/publish-escape-hatch.yml`.

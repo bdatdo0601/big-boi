@@ -284,11 +284,11 @@ templ DocsWorkspaceShell(tree []DocTreeNode, graph model.DocGraph, activeSlug st
 
 templ DocsIndexPage(docs []model.Doc, tree []DocTreeNode, graph model.DocGraph, cfg SiteConfig) {
 	@Layout(PageMeta{
-		Title:       "Documentations — Dat Do",
+		Title:       pageTitle("Documentations", cfg),
 		Description: "Interlinked documentation and architecture notes.",
 		CurrentPath: "/docs",
 		Wide:        true,
-		EmbedJSON:   BuildEmbedJSON("docs", "Documentation & Architecture Garden", "/docs", "", "Digital garden docs and wikilink graph"),
+		EmbedJSON:   BuildEmbedJSONForOrigin(cfg.PublicOrigin, "docs", "Documentation & Architecture Garden", "/docs", "", "Digital garden docs and wikilink graph"),
 	}, cfg) {
 		{{ currentDocs, legacyDocs := SplitDocsBySeries(docs) }}
 		@DocsWorkspaceShell(tree, graph, "", "", false) {
@@ -352,7 +352,7 @@ templ DocDetailPage(rd RenderedDoc, tree []DocTreeNode, graph model.DocGraph, cf
 		Description: rd.Doc.Title,
 		CurrentPath: "/docs/" + rd.Doc.Slug,
 		Wide:        true,
-		EmbedJSON:   BuildEmbedJSON("doc", rd.Doc.Title, "/docs/"+rd.Doc.Slug, rd.Doc.ID, "Section: "+rd.Doc.Category),
+		EmbedJSON:   BuildEmbedJSONForOrigin(cfg.PublicOrigin, "doc", rd.Doc.Title, "/docs/"+rd.Doc.Slug, rd.Doc.ID, "Section: "+rd.Doc.Category),
 	}, cfg) {
 		@DocsWorkspaceShell(tree, graph, rd.Doc.Slug, rd.Doc.ID, true) {
 			<div data-docs-single-pane class="space-y-6">

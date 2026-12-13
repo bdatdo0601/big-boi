@@ -7,7 +7,7 @@ Personal website, digital garden, portfolio & US Letter resume engine, bookmark 
 - **Private Realm (Fleet Lighthouse plugin):** Single Go binary (`cmd/big-boi`) serving an embedded React Studio SPA (`packages/studio`), Streamable HTTP MCP server (`/mcp`), Obsidian markdown sync, Bluesky/X social pollers, and Typst single-page US Letter resume packer. Data is validated by JSON Schema Draft 2020-12 (`fleet-plugin/schemas/*.schema.json`) and persisted in Fleet's Plugin Store (`~/.fleet/plugin-data/big-boi/store.db`).
 - **Public Realm (AWS CDK, zero-DB):** Incremental Go SSG (`templ` + `goldmark` + Chroma + Swup v4 + TypeScript islands) published via S3 diff sync + CloudFront + Route 53 + ACM + **AppSync Events** (`/public/events`, `/public/references`) + ARM64 Lambda Function URL (`/api/interest/*` token-gated private Interest RSS/JSON feeds and `/api/ingest/health`).
 
-See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for architecture details.
+See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for architecture details and [docs/SELF_HOSTING.md](./docs/SELF_HOSTING.md) to install and self-host Big Boi on your own Fleet Lighthouse.
 
 ## Prerequisites
 

@@ -176,10 +176,11 @@ AWS_SECRET_ACCESS_KEY=op-optional://${OP_VAULT}/${OP_ITEM}/aws_secret_access_key
 POCKET_ID_CLIENT_ID=op-optional://${OP_VAULT}/${OP_ITEM}/pocket_id_client_id
 POCKET_ID_CLIENT_SECRET=op-optional://${OP_VAULT}/${OP_ITEM}/pocket_id_client_secret
 
+FLEET_DOMAIN_VALUE="${FLEET_DOMAIN:-fleet.example.com}"
 # Pocket ID Passkey OIDC & Optional Giscus overrides
-POCKET_ID_ISSUER=https://auth.fleet.datbdo.com
-POCKET_ID_REDIRECT_URI=https://bigboi.fleet.datbdo.com/auth/callback
-BIGBOI_X_REDIRECT_URI=https://bigboi.fleet.datbdo.com/api/events/x/oauth/callback
+POCKET_ID_ISSUER="${POCKET_ID_ISSUER:-https://auth.${FLEET_DOMAIN_VALUE}}"
+POCKET_ID_REDIRECT_URI="${POCKET_ID_REDIRECT_URI:-https://bigboi.${FLEET_DOMAIN_VALUE}/auth/callback}"
+BIGBOI_X_REDIRECT_URI="${BIGBOI_X_REDIRECT_URI:-https://bigboi.${FLEET_DOMAIN_VALUE}/api/events/x/oauth/callback}"
 BIGBOI_GISCUS_REPO=op-optional://${OP_VAULT}/${OP_ITEM}/giscus_repo
 BIGBOI_GISCUS_REPO_ID=op-optional://${OP_VAULT}/${OP_ITEM}/giscus_repo_id
 BIGBOI_GISCUS_CATEGORY=op-optional://${OP_VAULT}/${OP_ITEM}/giscus_category
@@ -187,7 +188,7 @@ BIGBOI_GISCUS_CATEGORY_ID=op-optional://${OP_VAULT}/${OP_ITEM}/giscus_category_i
 
 # Fleet Core Integration
 FLEET_API_URL=http://127.0.0.1:7443
-FLEET_UI_URL=https://fleet.datbdo.com
+FLEET_UI_URL="${FLEET_UI_URL:-https://${FLEET_DOMAIN_VALUE}}"
 EOF
     )
     echo "==> Wrote 1Password-backed config to ${ENV_FILE} (mode 0600, ref op://${OP_VAULT}/${OP_ITEM})"
@@ -210,14 +211,14 @@ BIGBOI_BACKUP_BUCKET=${BACKUP_BUCKET}
 BIGBOI_INTEREST_FEED_TOKENS_PARAM=/big-boi/prod/interest-feed-tokens
 
 # Pocket ID Passkey OIDC
-POCKET_ID_ISSUER=https://auth.fleet.datbdo.com
-POCKET_ID_CLIENT_ID=big-boi-studio
-POCKET_ID_REDIRECT_URI=https://bigboi.fleet.datbdo.com/auth/callback
-BIGBOI_X_REDIRECT_URI=https://bigboi.fleet.datbdo.com/api/events/x/oauth/callback
+POCKET_ID_ISSUER=${POCKET_ID_ISSUER:-https://auth.${FLEET_DOMAIN:-fleet.example.com}}
+POCKET_ID_CLIENT_ID=${POCKET_ID_CLIENT_ID:-big-boi-studio}
+POCKET_ID_REDIRECT_URI=${POCKET_ID_REDIRECT_URI:-https://bigboi.${FLEET_DOMAIN:-fleet.example.com}/auth/callback}
+BIGBOI_X_REDIRECT_URI=${BIGBOI_X_REDIRECT_URI:-https://bigboi.${FLEET_DOMAIN:-fleet.example.com}/api/events/x/oauth/callback}
 
 # Fleet Core Integration
 FLEET_API_URL=http://127.0.0.1:7443
-FLEET_UI_URL=https://fleet.datbdo.com
+FLEET_UI_URL=${FLEET_UI_URL:-https://${FLEET_DOMAIN:-fleet.example.com}}
 EOF
     )
     echo "==> Wrote default config to ${ENV_FILE} (mode 0600)"

@@ -1211,7 +1211,7 @@ func executeXGet(ctx context.Context, client *http.Client, endpoint, bearerToken
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "big-boi/2.0 (x-timeline-sync; https://datbdo.com)")
+	req.Header.Set("User-Agent", "big-boi/2.0 (x-timeline-sync; +https://github.com/bdatdo0601/big-boi)")
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(bearerToken))
 	return client.Do(req)
 }

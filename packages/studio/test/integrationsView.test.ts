@@ -72,7 +72,7 @@ describe("IntegrationsView", () => {
     const linuxHtml = renderToStaticMarkup(
       createElement(IntegrationsView, {
         providers: linuxProviders,
-        fleetUrl: "https://fleet.datbdo.com",
+        fleetUrl: "https://fleet.example.com",
         onRefresh: noopRefresh,
         onNavigateTab: noopNavigate,
         onToast: noopToast,
@@ -102,7 +102,7 @@ describe("IntegrationsView", () => {
         imessageStatus: {
           supported: true,
           os: "darwin",
-          dbPath: "/Users/datdo/Library/Messages/chat.db",
+          dbPath: "/Users/alex/Library/Messages/chat.db",
           dbExists: true,
           dbReadable: true,
           messagesAppFound: true,
@@ -138,7 +138,7 @@ describe("IntegrationsView", () => {
     const darwinHtml = renderToStaticMarkup(
       createElement(IntegrationsView, {
         providers: darwinProviders,
-        fleetUrl: "https://fleet.datbdo.com",
+        fleetUrl: "https://fleet.example.com",
         onRefresh: noopRefresh,
         onNavigateTab: noopNavigate,
         onToast: noopToast,

@@ -1,3 +1,4 @@
+import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as cdk from "aws-cdk-lib";
@@ -44,7 +45,10 @@ export class PublicSiteConstruct extends Construct {
     const { config } = props;
 
     this.siteBucket = new s3.Bucket(this, "SiteBucket", {
-      bucketName: `big-public-site-${config.stage}`,
+      bucketName:
+        config.bucketPrefix !== undefined
+          ? `${config.bucketPrefix}-public-site-${config.stage}`
+          : undefined,
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
       encryption: s3.BucketEncryption.S3_MANAGED,
       enforceSSL: true,
@@ -60,7 +64,10 @@ export class PublicSiteConstruct extends Construct {
     });
 
     this.mediaBucket = new s3.Bucket(this, "MediaBucket", {
-      bucketName: `big-media-${config.stage}`,
+      bucketName:
+        config.bucketPrefix !== undefined
+          ? `${config.bucketPrefix}-media-${config.stage}`
+          : undefined,
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
       encryption: s3.BucketEncryption.S3_MANAGED,
       enforceSSL: true,
@@ -87,12 +94,13 @@ export class PublicSiteConstruct extends Construct {
       ],
     });
 
+    const routerSource = fs.readFileSync(path.join(CURRENT_DIR, "../functions/router.js"), "utf8");
+    const renderedRouterCode = routerSource.replaceAll("__BIGBOI_ROOT_DOMAIN__", config.rootDomain);
+
     this.routerFunction = new cloudfront.Function(this, "SubdomainRouterFunction", {
       functionName: `big-boi-router-${config.stage}`,
       runtime: cloudfront.FunctionRuntime.JS_2_0,
-      code: cloudfront.FunctionCode.fromFile({
-        filePath: path.join(CURRENT_DIR, "../functions/router.js"),
-      }),
+      code: cloudfront.FunctionCode.fromInline(renderedRouterCode),
     });
 
     const securityHeadersPolicy = new cloudfront.ResponseHeadersPolicy(

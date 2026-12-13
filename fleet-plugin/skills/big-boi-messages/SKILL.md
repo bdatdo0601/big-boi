@@ -7,7 +7,7 @@ exposure: personal_devices
 
 # Big Boi Unified Messaging Integration
 
-Use `mcp__big-boi-messages__*` tools to inspect accounts, list or search conversations, read message history, send messages, and add reactions across personal messaging providers managed in Big Boi Studio (`https://bigboi.fleet.datbdo.com/integrations`).
+Use `mcp__big-boi-messages__*` tools to inspect accounts, list or search conversations, read message history, send messages, and add reactions across personal messaging providers managed in Big Boi Studio (`/integrations`).
 
 ## Unified Tools
 

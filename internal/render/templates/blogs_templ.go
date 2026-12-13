@@ -515,7 +515,7 @@ func BlogsPage(posts []RenderedPost, cfg SiteConfig) templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 40, "<div class=\"space-y-6\"><header class=\"space-y-2\"><h1 class=\"fn-heading text-3xl font-bold text-foreground sm:text-5xl\">Dat Do Blogs &amp; Thoughts</h1><p class=\"text-base text-muted-foreground sm:text-lg\">Aggregation of my thoughts from various sources</p></header><div data-blogs-stream class=\"space-y-5\"><div class=\"space-y-2.5\"><div class=\"flex flex-wrap items-center justify-between gap-2 border-b border-border/50 pb-2\"><div class=\"flex flex-wrap gap-4 sm:gap-6\"><button type=\"button\" data-blog-tab=\"all\" class=\"cursor-pointer border-b-2 border-primary pb-1.5 text-sm font-bold text-primary\">All (")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 40, "<div class=\"space-y-6\"><header class=\"space-y-2\"><h1 class=\"fn-heading text-3xl font-bold text-foreground sm:text-5xl\">Blogs &amp; Thoughts</h1><p class=\"text-base text-muted-foreground sm:text-lg\">Aggregation of my thoughts from various sources</p></header><div data-blogs-stream class=\"space-y-5\"><div class=\"space-y-2.5\"><div class=\"flex flex-wrap items-center justify-between gap-2 border-b border-border/50 pb-2\"><div class=\"flex flex-wrap gap-4 sm:gap-6\"><button type=\"button\" data-blog-tab=\"all\" class=\"cursor-pointer border-b-2 border-primary pb-1.5 text-sm font-bold text-primary\">All (")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1588,11 +1588,11 @@ func BlogsPage(posts []RenderedPost, cfg SiteConfig) templ.Component {
 			return nil
 		})
 		templ_7745c5c3_Err = Layout(PageMeta{
-			Title:       "Blogs & Thoughts — Dat Do",
+			Title:       pageTitle("Blogs & Thoughts", cfg),
 			Description: "Aggregation of articles and thoughts from Obsidian, GitHub, and Studio.",
 			CurrentPath: "/blogs",
 			Wide:        true,
-			EmbedJSON:   BuildEmbedJSON("blogs", "Blogs & Thoughts", "/blogs", "", "Articles and thoughts feed"),
+			EmbedJSON:   BuildEmbedJSONForOrigin(cfg.PublicOrigin, "blogs", "Blogs & Thoughts", "/blogs", "", "Articles and thoughts feed"),
 		}, cfg).Render(templ.WithChildren(ctx, templ_7745c5c3_Var28), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
@@ -2252,10 +2252,10 @@ func BlogPostPage(rp RenderedPost, cfg SiteConfig) templ.Component {
 			return nil
 		})
 		templ_7745c5c3_Err = Layout(PageMeta{
-			Title:       rp.Post.Title + " — Dat Do",
+			Title:       pageTitle(rp.Post.Title, cfg),
 			Description: rp.Post.Summary,
 			CurrentPath: "/blogs/" + rp.Post.Slug,
-			EmbedJSON:   BuildEmbedJSON("blog_post", rp.Post.Title, "/blogs/"+rp.Post.Slug, rp.Post.ID, rp.Post.Summary),
+			EmbedJSON:   BuildEmbedJSONForOrigin(cfg.PublicOrigin, "blog_post", rp.Post.Title, "/blogs/"+rp.Post.Slug, rp.Post.ID, rp.Post.Summary),
 		}, cfg).Render(templ.WithChildren(ctx, templ_7745c5c3_Var80), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err

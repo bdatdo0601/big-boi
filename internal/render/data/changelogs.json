@@ -1,21 +1,35 @@
 [
   {
+    "id": "v2-2026-12-13",
+    "repo": "bdatdo0601/big-boi",
+    "series": "v2",
+    "version": "v2 · 2026-12-13",
+    "title": "add file attachment support to gsuite_send_email (#185)",
+    "bodyMarkdown": "### Features\n\n* **gsuite,mcp:** add file attachment support to gsuite_send_email ([#185](https://github.com/bdatdo0601/big-boi/pull/185)) ([49da9d1](https://github.com/bdatdo0601/big-boi/commit/49da9d134bc7ad23ac024fc02f79e8168573d90c))",
+    "releaseUrl": "https://github.com/bdatdo0601/big-boi/commit/49da9d134bc7ad23ac024fc02f79e8168573d90c",
+    "publishedAt": "2026-12-13T04:49:48Z",
+    "categories": [
+      "feat"
+    ],
+    "commitCount": 1
+  },
+  {
     "id": "v2-2026-12-12",
     "repo": "bdatdo0601/big-boi",
     "series": "v2",
     "version": "v2 · 2026-12-12",
-    "title": "11 updates — 7 features, 1 fix, 1 perf, 2 improvements",
-    "bodyMarkdown": "### Features\n\n* **mcp:** compact tool responses and add concise list projections ([#184](https://github.com/bdatdo0601/big-boi/pull/184)) ([effbb29](https://github.com/bdatdo0601/big-boi/commit/effbb298b997957920e2469968b907e5d9c792d6))\n* **mcp,studio:** unify messages MCP/skill, add Fleet hooks view, and move nav to side drawer ([#183](https://github.com/bdatdo0601/big-boi/pull/183)) ([dfd0238](https://github.com/bdatdo0601/big-boi/commit/dfd02381b694f48e3bbbd6cd8592a7b76023626e))\n* **interest:** silence RSS store churn and emit batched Fleet sync events ([#181](https://github.com/bdatdo0601/big-boi/pull/181)) ([35c95b4](https://github.com/bdatdo0601/big-boi/commit/35c95b43420ae4beb18f630728bc62b73098a62a))\n* **events,studio:** show messaging SSE streams in outbound event catalog ([#180](https://github.com/bdatdo0601/big-boi/pull/180)) ([5c9481b](https://github.com/bdatdo0601/big-boi/commit/5c9481bce05adfc2da418cfc542eb2daa3a4cb3d))\n* **gmessages:** replace QR pairing with Google Account emoji pairing ([#179](https://github.com/bdatdo0601/big-boi/pull/179)) ([8df0830](https://github.com/bdatdo0601/big-boi/commit/8df08301dac2f9d5bddc672f36947d1776b4dd69))\n* **integrations,mcp,studio:** add iMessage, Signal, and Google Messages integrations ([#176](https://github.com/bdatdo0601/big-boi/pull/176)) ([7c46e03](https://github.com/bdatdo0601/big-boi/commit/7c46e03b5f3f0d2ca788e64f722c64e1c60191be))\n* **gsuite,mcp,studio:** self-contain Google Maps key and managed fli-mcp runtime ([#174](https://github.com/bdatdo0601/big-boi/pull/174)) ([b22ae55](https://github.com/bdatdo0601/big-boi/commit/b22ae55d10edfb814543cd04d6d36f1097093659))\n\n### Bug Fixes\n\n* **interest:** skip unchanged feed_sources upserts and track lastFetchedAt in memory ([#182](https://github.com/bdatdo0601/big-boi/pull/182)) ([a0ea590](https://github.com/bdatdo0601/big-boi/commit/a0ea590cd34d767f1c5a61b99f3b8ec6f283cc62))\n\n### Performance\n\n* **ci:** parallelize verify jobs and improve Go/Typst/asset caching ([#178](https://github.com/bdatdo0601/big-boi/pull/178)) ([2fd6aaf](https://github.com/bdatdo0601/big-boi/commit/2fd6aaf25e2d8c0e8ab3b9d37a764a36745846ad))\n\n### Improvements\n\n* **studio:** format IntegrationsView.tsx ([#177](https://github.com/bdatdo0601/big-boi/pull/177)) ([fc26561](https://github.com/bdatdo0601/big-boi/commit/fc26561b0c7a3be3566d3c00d7d5d5dbc72a4f85))\n* **server,tests,docs:** split server.go, expand test coverage, and update architecture docs ([#175](https://github.com/bdatdo0601/big-boi/pull/175)) ([ff5d1fe](https://github.com/bdatdo0601/big-boi/commit/ff5d1fe92016dbc520a43a14378344a2da360868))",
-    "releaseUrl": "https://github.com/bdatdo0601/big-boi/compare/d10f2e977a179c416806860c724678e2d084a8da...effbb298b997957920e2469968b907e5d9c792d6",
-    "compareUrl": "https://github.com/bdatdo0601/big-boi/compare/d10f2e977a179c416806860c724678e2d084a8da...effbb298b997957920e2469968b907e5d9c792d6",
-    "publishedAt": "2026-12-12T16:45:03Z",
+    "title": "12 updates — 8 features, 1 fix, 1 perf, 2 improvements",
+    "bodyMarkdown": "### Features\n\n* **render,infra:** add Privacy Policy and Terms of Service pages ([f42d540](https://github.com/bdatdo0601/big-boi/commit/f42d540f353b0f6336d8aa683881d5b536019f51))\n* **mcp:** compact tool responses and add concise list projections ([#184](https://github.com/bdatdo0601/big-boi/pull/184)) ([effbb29](https://github.com/bdatdo0601/big-boi/commit/effbb298b997957920e2469968b907e5d9c792d6))\n* **mcp,studio:** unify messages MCP/skill, add Fleet hooks view, and move nav to side drawer ([#183](https://github.com/bdatdo0601/big-boi/pull/183)) ([dfd0238](https://github.com/bdatdo0601/big-boi/commit/dfd02381b694f48e3bbbd6cd8592a7b76023626e))\n* **interest:** silence RSS store churn and emit batched Fleet sync events ([#181](https://github.com/bdatdo0601/big-boi/pull/181)) ([35c95b4](https://github.com/bdatdo0601/big-boi/commit/35c95b43420ae4beb18f630728bc62b73098a62a))\n* **events,studio:** show messaging SSE streams in outbound event catalog ([#180](https://github.com/bdatdo0601/big-boi/pull/180)) ([5c9481b](https://github.com/bdatdo0601/big-boi/commit/5c9481bce05adfc2da418cfc542eb2daa3a4cb3d))\n* **gmessages:** replace QR pairing with Google Account emoji pairing ([#179](https://github.com/bdatdo0601/big-boi/pull/179)) ([8df0830](https://github.com/bdatdo0601/big-boi/commit/8df08301dac2f9d5bddc672f36947d1776b4dd69))\n* **integrations,mcp,studio:** add iMessage, Signal, and Google Messages integrations ([#176](https://github.com/bdatdo0601/big-boi/pull/176)) ([7c46e03](https://github.com/bdatdo0601/big-boi/commit/7c46e03b5f3f0d2ca788e64f722c64e1c60191be))\n* **gsuite,mcp,studio:** self-contain Google Maps key and managed fli-mcp runtime ([#174](https://github.com/bdatdo0601/big-boi/pull/174)) ([b22ae55](https://github.com/bdatdo0601/big-boi/commit/b22ae55d10edfb814543cd04d6d36f1097093659))\n\n### Bug Fixes\n\n* **interest:** skip unchanged feed_sources upserts and track lastFetchedAt in memory ([#182](https://github.com/bdatdo0601/big-boi/pull/182)) ([a0ea590](https://github.com/bdatdo0601/big-boi/commit/a0ea590cd34d767f1c5a61b99f3b8ec6f283cc62))\n\n### Performance\n\n* **ci:** parallelize verify jobs and improve Go/Typst/asset caching ([#178](https://github.com/bdatdo0601/big-boi/pull/178)) ([2fd6aaf](https://github.com/bdatdo0601/big-boi/commit/2fd6aaf25e2d8c0e8ab3b9d37a764a36745846ad))\n\n### Improvements\n\n* **studio:** format IntegrationsView.tsx ([#177](https://github.com/bdatdo0601/big-boi/pull/177)) ([fc26561](https://github.com/bdatdo0601/big-boi/commit/fc26561b0c7a3be3566d3c00d7d5d5dbc72a4f85))\n* **server,tests,docs:** split server.go, expand test coverage, and update architecture docs ([#175](https://github.com/bdatdo0601/big-boi/pull/175)) ([ff5d1fe](https://github.com/bdatdo0601/big-boi/commit/ff5d1fe92016dbc520a43a14378344a2da360868))",
+    "releaseUrl": "https://github.com/bdatdo0601/big-boi/compare/d10f2e977a179c416806860c724678e2d084a8da...f42d540f353b0f6336d8aa683881d5b536019f51",
+    "compareUrl": "https://github.com/bdatdo0601/big-boi/compare/d10f2e977a179c416806860c724678e2d084a8da...f42d540f353b0f6336d8aa683881d5b536019f51",
+    "publishedAt": "2026-12-12T19:14:23Z",
     "categories": [
       "feat",
       "fix",
       "perf",
       "improve"
     ],
-    "commitCount": 11
+    "commitCount": 12
   },
   {
     "id": "v2-2026-12-11",

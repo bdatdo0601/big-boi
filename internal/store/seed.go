@@ -272,34 +272,6 @@ func SeedLocalStoreIfEmpty(ctx context.Context, repo *Repository) error {
 		return err
 	}
 
-	galleryArtifacts := []model.Artifact{
-		{
-			ID:         "gal-main",
-			AssetKey:   "asset://gal-main",
-			Kind:       "image",
-			Title:      "Portrait",
-			URL:        "/images/main_picture.jpg",
-			Visibility: "public",
-			Gallery:    true,
-			CreatedAt:  now,
-		},
-		{
-			ID:         "gal-cover",
-			AssetKey:   "asset://gal-cover",
-			Kind:       "image",
-			Title:      "Cover Memory",
-			URL:        "/images/cover.jpg",
-			Visibility: "public",
-			Gallery:    true,
-			CreatedAt:  now,
-		},
-	}
-	for _, art := range galleryArtifacts {
-		if _, err := repo.SaveArtifact(ctx, art); err != nil {
-			return err
-		}
-	}
-
 	prio85 := 85
 	prio75 := 75
 	rating9 := 9.2

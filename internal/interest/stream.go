@@ -270,10 +270,13 @@ func BuildMergedStream(ctx context.Context, repo *store.Repository, opts BuildOp
 		if pErr != nil {
 			return model.MergedFeedStream{}, pErr
 		}
-		baseOrigin := strings.TrimRight(firstNonEmpty(opts.FeedBaseURL, "https://datbdo.com"), "/")
+		baseOrigin := strings.TrimRight(strings.TrimSpace(opts.FeedBaseURL), "/")
 		for _, p := range posts {
 			pubAt := firstNonEmpty(p.PublishedAt, p.UpdatedAt, nowISO)
-			postURL := baseOrigin + "/blogs/" + p.Slug
+			postURL := "/blogs/" + p.Slug
+			if baseOrigin != "" {
+				postURL = baseOrigin + postURL
+			}
 			if p.ExternalURL != "" {
 				postURL = p.ExternalURL
 			}
@@ -510,7 +513,7 @@ func RenderRSSXML(stream model.MergedFeedStream, feedSelfURL string, limit int) 
 	}
 	ch := rss2Channel{
 		Title:         title,
-		Link:          "https://datbdo.com/interest/",
+		Link:          interestHomePageURL(feedSelfURL),
 		Description:   desc,
 		LastBuildDate: genTime.UTC().Format(time.RFC1123Z),
 		Items:         rssItems,
@@ -600,7 +603,7 @@ func RenderJSONFeed(stream model.MergedFeedStream, feedSelfURL string, limit int
 		Version:     "https://jsonfeed.org/version/1.1",
 		Title:       title,
 		Description: stream.Config.Description,
-		HomePageURL: "https://datbdo.com/interest/",
+		HomePageURL: interestHomePageURL(feedSelfURL),
 		FeedURL:     strings.TrimSpace(feedSelfURL),
 		GeneratedAt: stream.GeneratedAt,
 		Count:       len(outItems),
@@ -611,6 +614,17 @@ func RenderJSONFeed(stream model.MergedFeedStream, feedSelfURL string, limit int
 		return nil, err
 	}
 	return append(raw, '\n'), nil
+}
+
+func interestHomePageURL(feedSelfURL string) string {
+	trimmed := strings.TrimSpace(feedSelfURL)
+	if trimmed == "" {
+		return "/interest/"
+	}
+	if idx := strings.LastIndex(trimmed, "/"); idx > len("https://") {
+		return trimmed[:idx+1]
+	}
+	return trimmed
 }
 
 func applyItemLimit(items []model.MergedFeedItem, limit int) []model.MergedFeedItem {

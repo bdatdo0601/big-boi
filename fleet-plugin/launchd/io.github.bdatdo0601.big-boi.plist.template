@@ -27,15 +27,15 @@
     <key>BIGBOI_OBSIDIAN_DOCS_DIR</key>
     <string>__OBSIDIAN_DOCS_DIR__</string>
     <key>POCKET_ID_ISSUER</key>
-    <string>https://auth.fleet.datbdo.com</string>
+    <string>__POCKET_ID_ISSUER__</string>
     <key>POCKET_ID_CLIENT_ID</key>
     <string>big-boi-studio</string>
     <key>POCKET_ID_REDIRECT_URI</key>
-    <string>https://bigboi.fleet.datbdo.com/auth/callback</string>
+    <string>__STUDIO_URL__/auth/callback</string>
     <key>FLEET_API_URL</key>
     <string>http://127.0.0.1:7443</string>
     <key>FLEET_UI_URL</key>
-    <string>https://fleet.datbdo.com</string>
+    <string>__FLEET_UI_URL__</string>
   </dict>
   <key>RunAtLoad</key>
   <true/>

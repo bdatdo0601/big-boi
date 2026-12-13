@@ -122,15 +122,15 @@ templ MediaCarousel(rp RenderedPost, variant string) {
 
 templ BlogsPage(posts []RenderedPost, cfg SiteConfig) {
 	@Layout(PageMeta{
-		Title:       "Blogs & Thoughts — Dat Do",
+		Title:       pageTitle("Blogs & Thoughts", cfg),
 		Description: "Aggregation of articles and thoughts from Obsidian, GitHub, and Studio.",
 		CurrentPath: "/blogs",
 		Wide:        true,
-		EmbedJSON:   BuildEmbedJSON("blogs", "Blogs & Thoughts", "/blogs", "", "Articles and thoughts feed"),
+		EmbedJSON:   BuildEmbedJSONForOrigin(cfg.PublicOrigin, "blogs", "Blogs & Thoughts", "/blogs", "", "Articles and thoughts feed"),
 	}, cfg) {
 		<div class="space-y-6">
 			<header class="space-y-2">
-				<h1 class="fn-heading text-3xl font-bold text-foreground sm:text-5xl">Dat Do Blogs &amp; Thoughts</h1>
+				<h1 class="fn-heading text-3xl font-bold text-foreground sm:text-5xl">Blogs &amp; Thoughts</h1>
 				<p class="text-base text-muted-foreground sm:text-lg">Aggregation of my thoughts from various sources</p>
 			</header>
 			<div data-blogs-stream class="space-y-5">
@@ -381,10 +381,10 @@ templ BlogsPage(posts []RenderedPost, cfg SiteConfig) {
 
 templ BlogPostPage(rp RenderedPost, cfg SiteConfig) {
 	@Layout(PageMeta{
-		Title:       rp.Post.Title + " — Dat Do",
+		Title:       pageTitle(rp.Post.Title, cfg),
 		Description: rp.Post.Summary,
 		CurrentPath: "/blogs/" + rp.Post.Slug,
-		EmbedJSON:   BuildEmbedJSON("blog_post", rp.Post.Title, "/blogs/"+rp.Post.Slug, rp.Post.ID, rp.Post.Summary),
+		EmbedJSON:   BuildEmbedJSONForOrigin(cfg.PublicOrigin, "blog_post", rp.Post.Title, "/blogs/"+rp.Post.Slug, rp.Post.ID, rp.Post.Summary),
 	}, cfg) {
 		<article class="mx-auto min-w-0 max-w-[860px] space-y-6 px-0 sm:px-2">
 			<div class="flex flex-wrap items-center justify-between gap-3">

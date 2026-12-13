@@ -23,7 +23,7 @@ import (
 
 const (
 	maxSocialMediaBytes  = 10 << 20
-	socialMediaUserAgent = "big-boi/2.0 (social-media-sync; https://datbdo.com)"
+	socialMediaUserAgent = "big-boi/2.0 (social-media-sync; +https://github.com/bdatdo0601/big-boi)"
 )
 
 // SocialMediaEnricher fetches and mirrors attached photos for Bluesky and X posts.

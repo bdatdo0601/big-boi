@@ -26,12 +26,14 @@ import {
   ResumeDocumentSchema,
   ResumeRenderMetaSchema,
   ResumeVersionSchema,
+  SiteConfigResponseSchema,
   XDiagnosticsSchema,
   XPullResultSchema,
   type PostDocument,
 } from "../src/api/schema.js";
 import { SocialMediaSyncReportSchema } from "../src/api/client.js";
 import { RULE_PRESETS } from "../src/lib/eventRules.js";
+import { resolveStudioRoute } from "../src/lib/studioRoutes.js";
 
 function makePost(overrides: {
   readonly status: "draft" | "published" | "archived";
@@ -137,7 +139,7 @@ describe("Studio client helpers", () => {
       oauthConfigured: true,
       oauthConnected: true,
       tokenExpiresAt: "2026-12-11T16:00:00Z",
-      redirectUri: "https://bigboi.fleet.datbdo.com/api/events/x/oauth/callback",
+      redirectUri: "https://bigboi.fleet.example.com/api/events/x/oauth/callback",
       fleetAvailable: true,
       pullStatus: {
         name: "x",
@@ -152,7 +154,7 @@ describe("Studio client helpers", () => {
     expect(diag.oauthConfigured).toBe(true);
     expect(diag.oauthConnected).toBe(true);
     expect(diag.tokenExpiresAt).toBe("2026-12-11T16:00:00Z");
-    expect(diag.redirectUri).toBe("https://bigboi.fleet.datbdo.com/api/events/x/oauth/callback");
+    expect(diag.redirectUri).toBe("https://bigboi.fleet.example.com/api/events/x/oauth/callback");
     expect(diag.pullStatus?.interval_minutes).toBe(3);
 
     const pullRes = XPullResultSchema.parse({
@@ -255,7 +257,7 @@ describe("Studio client helpers", () => {
           id: 99,
           type: "github.push",
           source: "github",
-          actor: "bdatdo0601",
+          actor: "octocat",
           title: "Pushed commits",
           payload: null,
           created_at: "2026-12-10T12:00:00Z",
@@ -504,5 +506,38 @@ describe("fetchJson auth and error handling", () => {
     setAuthExpiredHandler(null);
     await expect(fetchJson(`${baseUrl}/unauthorized`, schema)).rejects.toThrow("(401)");
     expect(expiredCalls).toBe(1);
+  });
+
+  it("parses SiteConfigResponse with omitted optional fields and resolves /site route", () => {
+    const parsed = SiteConfigResponseSchema.parse({
+      config: {},
+      effective: {
+        ownerName: "Alex Rivera",
+        siteTitle: "alexrivera.dev",
+        publicOrigin: "https://alexrivera.dev",
+        enableSubdomainRouting: true,
+        studioUrl: "https://bigboi.fleet.example.com",
+        fleetUrl: "https://fleet.example.com",
+        pingUrl: "https://bigboi.fleet.example.com/api/ping",
+        allowedOrigins: ["https://alexrivera.dev"],
+      },
+      detectedFleetDomain: "fleet.example.com",
+      configSource: "file",
+      oauthCallbacks: {
+        pocketIdRedirectUri: "https://bigboi.fleet.example.com/auth/callback",
+      },
+    });
+
+    expect(parsed.config.ownerName).toBe("");
+    expect(parsed.config.allowedOrigins).toEqual([]);
+    expect(parsed.effective.siteTitle).toBe("alexrivera.dev");
+    expect(parsed.oauthCallbacks.pocketIdRedirectUri).toBe(
+      "https://bigboi.fleet.example.com/auth/callback",
+    );
+
+    const route = resolveStudioRoute("/site", "");
+    expect(route.tab).toBe("site");
+    expect(route.canonicalPath).toBe("/site");
+    expect(route.needsReplace).toBe(false);
   });
 });

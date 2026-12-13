@@ -166,14 +166,17 @@ func resolveXRedirectURI(cfg Config, r *http.Request) string {
 	if explicit := strings.TrimSpace(cfg.XRedirectURI); explicit != "" {
 		return explicit
 	}
-	if r == nil || strings.TrimSpace(r.Host) == "" {
-		return "https://bigboi.fleet.datbdo.com/api/events/x/oauth/callback"
+	if r != nil && strings.TrimSpace(r.Host) != "" {
+		scheme := "http"
+		if r.TLS != nil || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") {
+			scheme = "https"
+		}
+		return scheme + "://" + strings.TrimSpace(r.Host) + "/api/events/x/oauth/callback"
 	}
-	scheme := "http"
-	if r.TLS != nil || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") {
-		scheme = "https"
+	if studio := strings.TrimRight(strings.TrimSpace(cfg.StudioURL), "/"); studio != "" {
+		return studio + "/api/events/x/oauth/callback"
 	}
-	return scheme + "://" + strings.TrimSpace(r.Host) + "/api/events/x/oauth/callback"
+	return ""
 }
 
 func registerFleetEventStreamAndBlueskyRoutes(

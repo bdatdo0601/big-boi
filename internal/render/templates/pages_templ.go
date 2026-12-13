@@ -700,7 +700,7 @@ func ResumePage(doc model.ResumeDocument, hasPDF bool, cfg SiteConfig) templ.Com
 			Title:       "Resume — " + doc.Header.Name,
 			Description: "Single-page US Letter resume for " + doc.Header.Name,
 			CurrentPath: "/resume",
-			EmbedJSON:   BuildEmbedJSON("resume", "Resume — "+doc.Header.Name, "/resume", "", doc.Header.Label),
+			EmbedJSON:   BuildEmbedJSONForOrigin(cfg.PublicOrigin, "resume", "Resume — "+doc.Header.Name, "/resume", "", doc.Header.Label),
 		}, cfg).Render(templ.WithChildren(ctx, templ_7745c5c3_Var3), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
@@ -809,10 +809,10 @@ func FAQPage(groups []FaqGroup, cfg SiteConfig) templ.Component {
 			return nil
 		})
 		templ_7745c5c3_Err = Layout(PageMeta{
-			Title:       "FAQ — Dat Do",
+			Title:       pageTitle("FAQ", cfg),
 			Description: "Frequently asked questions.",
 			CurrentPath: "/faq",
-			EmbedJSON:   BuildEmbedJSON("faq", "Frequently Asked Questions", "/faq", "", "FAQ"),
+			EmbedJSON:   BuildEmbedJSONForOrigin(cfg.PublicOrigin, "faq", "Frequently Asked Questions", "/faq", "", "FAQ"),
 		}, cfg).Render(templ.WithChildren(ctx, templ_7745c5c3_Var30), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
@@ -905,20 +905,59 @@ func ShareTargetPage(cfg SiteConfig) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 94, "<span>Save Reference</span></button></form><div data-share-outbox class=\"hidden space-y-2 border-t border-border/50 pt-4\"><div class=\"flex items-center justify-between gap-2\"><h2 class=\"text-xs font-bold uppercase tracking-wider text-muted-foreground\">Pending Device Outbox</h2><button type=\"button\" data-share-sync-now class=\"btn btn-sm\">Sync now</button></div><div data-share-outbox-list class=\"divide-y divide-border-subtle/70\"></div></div><details class=\"border-t border-border/50 pt-4 text-xs text-muted-foreground\"><summary class=\"cursor-pointer font-semibold text-foreground hover:text-primary\">Capture everywhere (Android PWA, iOS Shortcuts &amp; Off-VPN Discord)</summary><div class=\"mt-3 space-y-2 leading-relaxed\"><p><strong class=\"text-foreground\">On Nebula VPN (Android / Desktop):</strong> Install <code>datbdo.com</code> as an app to share directly here from any app. Saves go straight to Lighthouse with zero tokens.</p><p><strong class=\"text-foreground\">Off-VPN (Local Outbox):</strong> Captures submitted off-VPN are stored on this device and auto-sync the next time you visit <code>datbdo.com</code> on Nebula.</p><p><strong class=\"text-foreground\">iOS &amp; Instant Off-VPN:</strong> Safari does not support PWA share targets. Share links straight to your Fleet Discord <code>#references</code> channel (append <code>#public</code> to publish), or create an Apple Shortcut with &ldquo;Show in Share Sheet&rdquo; that POSTs <code>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 94, "<span>Save Reference</span></button></form><div data-share-outbox class=\"hidden space-y-2 border-t border-border/50 pt-4\"><div class=\"flex items-center justify-between gap-2\"><h2 class=\"text-xs font-bold uppercase tracking-wider text-muted-foreground\">Pending Device Outbox</h2><button type=\"button\" data-share-sync-now class=\"btn btn-sm\">Sync now</button></div><div data-share-outbox-list class=\"divide-y divide-border-subtle/70\"></div></div><details class=\"border-t border-border/50 pt-4 text-xs text-muted-foreground\"><summary class=\"cursor-pointer font-semibold text-foreground hover:text-primary\">Capture everywhere (Android PWA, iOS Shortcuts &amp; Off-VPN Discord)</summary><div class=\"mt-3 space-y-2 leading-relaxed\"><p><strong class=\"text-foreground\">On Nebula VPN (Android / Desktop):</strong> Install <code>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var39 string
-			templ_7745c5c3_Var39, templ_7745c5c3_Err = templ.JoinStringErrs(`{"url": "..."}`)
+			templ_7745c5c3_Var39, templ_7745c5c3_Err = templ.JoinStringErrs(shareHostLabel(cfg))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/pages.templ`, Line: 296, Col: 338}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/pages.templ`, Line: 294, Col: 119}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var39))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 95, "</code> to your Discord webhook or <code>https://bigboi.fleet.datbdo.com/api/references</code>.</p></div></details></div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 95, "</code> as an app to share directly here from any app. Saves go straight to Lighthouse with zero tokens.</p><p><strong class=\"text-foreground\">Off-VPN (Local Outbox):</strong> Captures submitted off-VPN are stored on this device and auto-sync the next time you visit <code>")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var40 string
+			templ_7745c5c3_Var40, templ_7745c5c3_Err = templ.JoinStringErrs(shareHostLabel(cfg))
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/pages.templ`, Line: 295, Col: 191}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var40))
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 96, "</code> on Nebula.</p><p><strong class=\"text-foreground\">iOS &amp; Instant Off-VPN:</strong> Safari does not support PWA share targets. Share links straight to your Fleet Discord <code>#references</code> channel (append <code>#public</code> to publish), or create an Apple Shortcut with &ldquo;Show in Share Sheet&rdquo; that POSTs <code>")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var41 string
+			templ_7745c5c3_Var41, templ_7745c5c3_Err = templ.JoinStringErrs(`{"url": "..."}`)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/pages.templ`, Line: 296, Col: 338}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var41))
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 97, "</code> to your Discord webhook or <code>")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var42 string
+			templ_7745c5c3_Var42, templ_7745c5c3_Err = templ.JoinStringErrs(shareAPIEndpointExample(cfg))
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/pages.templ`, Line: 296, Col: 410}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var42))
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 98, "</code>.</p></div></details></div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -928,7 +967,7 @@ func ShareTargetPage(cfg SiteConfig) templ.Component {
 			Title:       "Share to Big Boi",
 			Description: "Quickly capture links and notes from mobile or desktop.",
 			CurrentPath: "/share-target",
-			EmbedJSON:   BuildEmbedJSON("share_target", "Share to Big Boi", "/share-target", "", "Mobile share capture"),
+			EmbedJSON:   BuildEmbedJSONForOrigin(cfg.PublicOrigin, "share_target", "Share to Big Boi", "/share-target", "", "Mobile share capture"),
 		}, cfg).Render(templ.WithChildren(ctx, templ_7745c5c3_Var35), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
@@ -954,7 +993,7 @@ func NotFoundPage(cfg SiteConfig) templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Var41 := templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
+		templ_7745c5c3_Var44 := templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 			templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 			templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
 			if !templ_7745c5c3_IsBuffer {
@@ -966,7 +1005,7 @@ func NotFoundPage(cfg SiteConfig) templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 96, "<div class=\"mx-auto max-w-xl py-20 text-center space-y-4\"><h1 class=\"fn-heading text-5xl font-bold text-foreground\">404</h1><p class=\"text-base text-muted-foreground\">This route does not exist on Big Boi.</p><a href=\"/\" class=\"btn btn-primary\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 99, "<div class=\"mx-auto max-w-xl py-20 text-center space-y-4\"><h1 class=\"fn-heading text-5xl font-bold text-foreground\">404</h1><p class=\"text-base text-muted-foreground\">This route does not exist on Big Boi.</p><a href=\"/\" class=\"btn btn-primary\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -974,7 +1013,7 @@ func NotFoundPage(cfg SiteConfig) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 97, "<span>Return Home</span></a></div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 100, "<span>Return Home</span></a></div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -984,7 +1023,7 @@ func NotFoundPage(cfg SiteConfig) templ.Component {
 			Title:       "404 — Not Found",
 			Description: "Page not found",
 			CurrentPath: "/404",
-		}, cfg).Render(templ.WithChildren(ctx, templ_7745c5c3_Var41), templ_7745c5c3_Buffer)
+		}, cfg).Render(templ.WithChildren(ctx, templ_7745c5c3_Var44), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

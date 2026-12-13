@@ -46,9 +46,23 @@ type VaultConfig struct {
 	ObsidianSync   ObsidianSyncConfig `json:"obsidianSync"`
 }
 
+// SiteSettings configures public site branding, public origin, and Studio/Fleet URL overrides.
+type SiteSettings struct {
+	OwnerName              string   `json:"ownerName,omitempty"`
+	SiteTitle              string   `json:"siteTitle,omitempty"`
+	SiteDescription        string   `json:"siteDescription,omitempty"`
+	PublicOrigin           string   `json:"publicOrigin,omitempty"`
+	EnableSubdomainRouting bool     `json:"enableSubdomainRouting,omitempty"`
+	ChangelogRepo          string   `json:"changelogRepo,omitempty"`
+	StudioURL              string   `json:"studioUrl,omitempty"`
+	FleetURL               string   `json:"fleetUrl,omitempty"`
+	AllowedOrigins         []string `json:"allowedOrigins,omitempty"`
+}
+
 // PluginConfig is the root configuration document stored by Fleet / LocalConfigStore.
 type PluginConfig struct {
-	Vault VaultConfig `json:"vault"`
+	Site  SiteSettings `json:"site,omitempty"`
+	Vault VaultConfig  `json:"vault"`
 }
 
 // EffectiveVaultConfig holds resolved absolute paths and effective policies at runtime.
@@ -275,12 +289,77 @@ func compiledConfigSchema() (*jsonschema.Schema, error) {
 
 // ValidatePluginConfig validates cfg against embedded fleet-plugin/schemas/config.schema.json.
 func ValidatePluginConfig(cfg PluginConfig) error {
-	normalized := normalizePluginConfigForWire(cfg)
+	normalized, err := validateAndNormalizeSiteSettings(normalizePluginConfigForWire(cfg))
+	if err != nil {
+		return err
+	}
 	raw, err := json.Marshal(normalized)
 	if err != nil {
 		return err
 	}
 	return validateRawConfigJSON(raw)
+}
+
+func normalizeOriginURL(raw, field string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	if strings.ContainsAny(trimmed, " \t\r\n") {
+		return "", fmt.Errorf("invalid %s %q: contains whitespace", field, raw)
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("invalid %s %q: %w", field, raw, err)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if (scheme != "http" && scheme != "https") || u.Host == "" || u.User != nil {
+		return "", fmt.Errorf("invalid %s %q: expected clean http(s)://host origin", field, raw)
+	}
+	cleanPath := strings.TrimRight(u.Path, "/")
+	if cleanPath != "" || u.RawQuery != "" || u.Fragment != "" {
+		return "", fmt.Errorf("invalid %s %q: origin must not include path, query, or fragment", field, raw)
+	}
+	return scheme + "://" + strings.ToLower(u.Host), nil
+}
+
+func validateAndNormalizeSiteSettings(cfg PluginConfig) (PluginConfig, error) {
+	var err error
+	if cfg.Site.PublicOrigin, err = normalizeOriginURL(cfg.Site.PublicOrigin, "site.publicOrigin"); err != nil {
+		return cfg, err
+	}
+	if cfg.Site.StudioURL, err = normalizeOriginURL(cfg.Site.StudioURL, "site.studioUrl"); err != nil {
+		return cfg, err
+	}
+	if cfg.Site.FleetURL, err = normalizeOriginURL(cfg.Site.FleetURL, "site.fleetUrl"); err != nil {
+		return cfg, err
+	}
+	if cfg.Site.ChangelogRepo != "" {
+		parts := strings.Split(cfg.Site.ChangelogRepo, "/")
+		if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" || strings.ContainsAny(cfg.Site.ChangelogRepo, " \t\r\n") {
+			return cfg, fmt.Errorf("invalid site.changelogRepo %q: expected owner/repo", cfg.Site.ChangelogRepo)
+		}
+	}
+	if len(cfg.Site.AllowedOrigins) > 0 {
+		seen := make(map[string]struct{}, len(cfg.Site.AllowedOrigins))
+		cleaned := make([]string, 0, len(cfg.Site.AllowedOrigins))
+		for _, rawOrigin := range cfg.Site.AllowedOrigins {
+			norm, oErr := normalizeOriginURL(rawOrigin, "site.allowedOrigins")
+			if oErr != nil {
+				return cfg, oErr
+			}
+			if norm == "" {
+				continue
+			}
+			if _, ok := seen[norm]; ok {
+				continue
+			}
+			seen[norm] = struct{}{}
+			cleaned = append(cleaned, norm)
+		}
+		cfg.Site.AllowedOrigins = cleaned
+	}
+	return cfg, nil
 }
 
 func validateRawConfigJSON(raw []byte) error {
@@ -300,6 +379,22 @@ func validateRawConfigJSON(raw []byte) error {
 
 func normalizePluginConfigForWire(cfg PluginConfig) PluginConfig {
 	out := cfg
+	out.Site.OwnerName = strings.TrimSpace(cfg.Site.OwnerName)
+	out.Site.SiteTitle = strings.TrimSpace(cfg.Site.SiteTitle)
+	out.Site.SiteDescription = strings.TrimSpace(cfg.Site.SiteDescription)
+	out.Site.PublicOrigin = strings.TrimRight(strings.TrimSpace(cfg.Site.PublicOrigin), "/")
+	out.Site.ChangelogRepo = strings.TrimSpace(cfg.Site.ChangelogRepo)
+	out.Site.StudioURL = strings.TrimRight(strings.TrimSpace(cfg.Site.StudioURL), "/")
+	out.Site.FleetURL = strings.TrimRight(strings.TrimSpace(cfg.Site.FleetURL), "/")
+	if len(cfg.Site.AllowedOrigins) > 0 {
+		cleaned := make([]string, 0, len(cfg.Site.AllowedOrigins))
+		for _, raw := range cfg.Site.AllowedOrigins {
+			if norm := strings.TrimRight(strings.TrimSpace(raw), "/"); norm != "" {
+				cleaned = append(cleaned, norm)
+			}
+		}
+		out.Site.AllowedOrigins = cleaned
+	}
 	out.Vault.Path = strings.TrimSpace(cfg.Vault.Path)
 	out.Vault.DraftsSubpath = strings.TrimSpace(cfg.Vault.DraftsSubpath)
 	out.Vault.ArchiveSubpath = strings.TrimSpace(cfg.Vault.ArchiveSubpath)
@@ -438,7 +533,10 @@ func decodeConfigEnvelope(body []byte) (PluginConfig, error) {
 }
 
 func (s *FleetConfigStore) Save(ctx context.Context, cfg PluginConfig) error {
-	normalized := normalizePluginConfigForWire(cfg)
+	normalized, err := validateAndNormalizeSiteSettings(normalizePluginConfigForWire(cfg))
+	if err != nil {
+		return err
+	}
 	if err := ValidatePluginConfig(normalized); err != nil {
 		return err
 	}
@@ -501,7 +599,10 @@ func (s *LocalConfigStore) Load(_ context.Context) (PluginConfig, error) {
 }
 
 func (s *LocalConfigStore) Save(_ context.Context, cfg PluginConfig) error {
-	normalized := normalizePluginConfigForWire(cfg)
+	normalized, err := validateAndNormalizeSiteSettings(normalizePluginConfigForWire(cfg))
+	if err != nil {
+		return err
+	}
 	if err := ValidatePluginConfig(normalized); err != nil {
 		return err
 	}

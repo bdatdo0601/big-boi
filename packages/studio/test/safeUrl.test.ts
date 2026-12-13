@@ -4,8 +4,8 @@ import { resolveAllowedParentOrigin, safeHttpUrl } from "../src/lib/safeUrl.js";
 
 describe("safeUrl helpers", () => {
   it("accepts only http: and https: URLs and rejects unsafe or malformed values", () => {
-    expect(safeHttpUrl("https://fleet.datbdo.com/channel/general")).toBe(
-      "https://fleet.datbdo.com/channel/general",
+    expect(safeHttpUrl("https://fleet.example.com/channel/general")).toBe(
+      "https://fleet.example.com/channel/general",
     );
     expect(safeHttpUrl("  http://localhost:8080/assistant  ")).toBe(
       "http://localhost:8080/assistant",
@@ -22,10 +22,10 @@ describe("safeUrl helpers", () => {
 
   it("resolves only allowed parent origins from document.referrer", () => {
     const isAllowed = (origin: string): boolean =>
-      origin === "https://datbdo.com" || origin === "http://localhost:4321";
+      origin === "https://example.com" || origin === "http://localhost:4321";
 
-    expect(resolveAllowedParentOrigin("https://datbdo.com/posts/hello", isAllowed)).toBe(
-      "https://datbdo.com",
+    expect(resolveAllowedParentOrigin("https://example.com/posts/hello", isAllowed)).toBe(
+      "https://example.com",
     );
     expect(resolveAllowedParentOrigin("http://localhost:4321/preview", isAllowed)).toBe(
       "http://localhost:4321",

@@ -117,7 +117,7 @@ func resolveGitHubRepoMetadata(ctx context.Context, parsed *url.URL, client *htt
 	if err != nil {
 		return URLMetadata{}, false
 	}
-	req.Header.Set("User-Agent", "BigBoiBot/2.0 (+https://datbdo.com)")
+	req.Header.Set("User-Agent", "BigBoiBot/2.0 (+https://github.com/bdatdo0601/big-boi)")
 	req.Header.Set("Accept", "application/vnd.github+json")
 	resp, err := client.Do(req)
 	if err != nil {
@@ -187,7 +187,7 @@ func resolveYouTubeMetadata(ctx context.Context, rawURL string, client *http.Cli
 	if err != nil {
 		return URLMetadata{}, false
 	}
-	req.Header.Set("User-Agent", "BigBoiBot/2.0 (+https://datbdo.com)")
+	req.Header.Set("User-Agent", "BigBoiBot/2.0 (+https://github.com/bdatdo0601/big-boi)")
 	resp, err := client.Do(req)
 	if err != nil {
 		return URLMetadata{}, false
@@ -245,7 +245,7 @@ func fetchHTMLMetadata(ctx context.Context, rawURL string, client *http.Client) 
 	if err != nil {
 		return URLMetadata{}
 	}
-	req.Header.Set("User-Agent", "BigBoiBot/2.0 (+https://datbdo.com)")
+	req.Header.Set("User-Agent", "BigBoiBot/2.0 (+https://github.com/bdatdo0601/big-boi)")
 	req.Header.Set("Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8")
 	resp, err := client.Do(req)
 	if err != nil {

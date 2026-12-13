@@ -355,7 +355,7 @@ describe("Studio UI components", () => {
     const integrationsHtml = renderToStaticMarkup(
       <IntegrationsView
         providers={providers}
-        fleetUrl="https://fleet.datbdo.com"
+        fleetUrl="https://fleet.example.com"
         onRefresh={noopRefresh}
         onNavigateTab={noopNavigateTab}
         onToast={noopToast}

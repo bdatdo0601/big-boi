@@ -11,6 +11,8 @@ templ Layout(meta PageMeta, cfg SiteConfig) {
 			if meta.EmbedJSON != "" {
 				<meta name="bigboi-embed-context" content={ meta.EmbedJSON }/>
 			}
+			<meta name="bigboi-site-host" content={ sitePublicHost(cfg) }/>
+			<meta name="bigboi-subdomain-routing" content={ siteSubdomainRoutingAttr(cfg) }/>
 			<link rel="preconnect" href="https://fonts.googleapis.com"/>
 			<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
 			<link
@@ -20,7 +22,7 @@ templ Layout(meta PageMeta, cfg SiteConfig) {
 			<meta name="theme-color" content="#F5F1EA" media="(prefers-color-scheme: light)"/>
 			<meta name="theme-color" content="#0E161C" media="(prefers-color-scheme: dark)"/>
 			<link rel="manifest" href="/manifest.json"/>
-			<link rel="alternate" type="application/rss+xml" title="Big Boi RSS" href="/rss.xml"/>
+			<link rel="alternate" type="application/rss+xml" title={ siteRSSLinkTitle(cfg) } href="/rss.xml"/>
 			if meta.CurrentPath == "/interest" {
 				<link rel="alternate" type="application/rss+xml" title="Interest Stream RSS" href="/interest/rss.xml"/>
 				<link rel="alternate" type="application/feed+json" title="Interest Stream JSON Feed" href="/interest/feed.json"/>
@@ -90,7 +92,7 @@ templ SiteHeader(currentPath string, cfg SiteConfig) {
 					</svg>
 				</button>
 				<a href="/" class="fn-brand flex items-baseline text-lg font-bold text-foreground hover:opacity-90">
-					<span>Dat Do</span>
+					<span>{ SiteBrandName(cfg) }</span>
 				</a>
 			</div>
 			<div class="ml-auto flex items-center gap-6">
@@ -152,7 +154,7 @@ templ SiteHeader(currentPath string, cfg SiteConfig) {
 		<aside class="flex h-full w-[300px] flex-col justify-between overflow-y-auto border-r border-border bg-popover px-4 pb-5 pt-4 text-foreground shadow-2xl">
 			<div class="space-y-4">
 				<div class="flex items-center justify-between border-b border-border/60 pb-3">
-					<a href="/" class="fn-brand text-2xl font-bold text-foreground">Dat Do</a>
+					<a href="/" class="fn-brand text-2xl font-bold text-foreground">{ SiteBrandName(cfg) }</a>
 					<button
 						type="button"
 						data-close-drawer
@@ -249,27 +251,29 @@ templ SiteHeader(currentPath string, cfg SiteConfig) {
 }
 
 templ FleetMeshPill(cfg SiteConfig) {
-	<div
-		data-fleet-mesh-banner
-		data-ping-url={ meshPingURL(cfg) }
-		data-studio-url={ meshStudioURL(cfg) }
-		data-fleet-url={ meshFleetURL(cfg) }
-		class="no-print hidden items-center gap-2 rounded-full border border-border bg-popover px-3 py-1 text-xs text-popover-foreground shadow-sm"
-	>
-		<span class="h-2 w-2 rounded-full bg-success"></span>
-		<span class="hidden sm:inline">Nebula Connected</span>
-		<a data-mesh-studio-link href={ templ.SafeURL(meshStudioURL(cfg)) } class="font-semibold text-primary underline hover:opacity-80">
-			Studio
-		</a>
-		<span>·</span>
-		<button
-			type="button"
-			data-open-fleet-assistant
-			class="inline-flex cursor-pointer items-center gap-1 font-semibold text-primary underline hover:opacity-80"
+	if meshPingURL(cfg) != "" {
+		<div
+			data-fleet-mesh-banner
+			data-ping-url={ meshPingURL(cfg) }
+			data-studio-url={ meshStudioURL(cfg) }
+			data-fleet-url={ meshFleetURL(cfg) }
+			class="no-print hidden items-center gap-2 rounded-full border border-border bg-popover px-3 py-1 text-xs text-popover-foreground shadow-sm"
 		>
-			Assistant
-		</button>
-	</div>
+			<span class="h-2 w-2 rounded-full bg-success"></span>
+			<span class="hidden sm:inline">Nebula Connected</span>
+			<a data-mesh-studio-link href={ templ.SafeURL(meshStudioURL(cfg)) } class="font-semibold text-primary underline hover:opacity-80">
+				Studio
+			</a>
+			<span>·</span>
+			<button
+				type="button"
+				data-open-fleet-assistant
+				class="inline-flex cursor-pointer items-center gap-1 font-semibold text-primary underline hover:opacity-80"
+			>
+				Assistant
+			</button>
+		</div>
+	}
 }
 
 templ FleetAssistantDrawer(cfg SiteConfig) {
@@ -326,22 +330,13 @@ templ SiteFooter() {
 }
 
 func meshPingURL(cfg SiteConfig) string {
-	if cfg.PingURL != "" {
-		return cfg.PingURL
-	}
-	return "https://bigboi.fleet.datbdo.com/api/ping"
+	return cfg.PingURL
 }
 
 func meshStudioURL(cfg SiteConfig) string {
-	if cfg.StudioURL != "" {
-		return cfg.StudioURL
-	}
-	return "https://bigboi.fleet.datbdo.com"
+	return cfg.StudioURL
 }
 
 func meshFleetURL(cfg SiteConfig) string {
-	if cfg.FleetURL != "" {
-		return cfg.FleetURL
-	}
-	return "https://fleet.datbdo.com"
+	return cfg.FleetURL
 }

@@ -34,6 +34,7 @@ import {
   InterestStateResponseSchema,
   OutboundUpdateResponseSchema,
   SignalLinkSessionSchema,
+  SiteConfigResponseSchema,
   VaultConfigResponseSchema,
   VaultStatusSchema,
   XDiagnosticsSchema,
@@ -69,6 +70,8 @@ import {
   type OutboundEventSpec,
   type PosterSearchResponse,
   type SignalLinkSession,
+  type SiteConfig,
+  type SiteConfigResponse,
   type GMessagesPairSession,
   type VaultConfig,
   type VaultConfigResponse,
@@ -93,7 +96,7 @@ import {
 
 const AuthMeSchema = z.object({
   authenticated: z.boolean(),
-  fleetUrl: z.string().default("https://fleet.datbdo.com"),
+  fleetUrl: z.string().default(""),
   user: z
     .object({
       sub: z.string(),
@@ -1155,6 +1158,18 @@ export async function getVaultConfig(): Promise<VaultConfigResponse> {
 
 export async function updateVaultConfig(config: VaultConfig): Promise<VaultConfigResponse> {
   return fetchJson("/api/config/vault", VaultConfigResponseSchema, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(config),
+  });
+}
+
+export async function getSiteConfig(): Promise<SiteConfigResponse> {
+  return fetchJson("/api/config/site", SiteConfigResponseSchema);
+}
+
+export async function updateSiteConfig(config: SiteConfig): Promise<SiteConfigResponse> {
+  return fetchJson("/api/config/site", SiteConfigResponseSchema, {
     method: "PUT",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(config),

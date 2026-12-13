@@ -39,7 +39,7 @@ jobs:
       - name: Synthesize AWS CDK stacks
         run: |
           pnpm --filter @big-boi/infra exec cdk synth --quiet
-          pnpm --filter @big-boi/infra exec cdk synth --quiet -c stage=prod -c attachCustomDomains=true
+          pnpm --filter @big-boi/infra exec cdk synth --quiet -c stage=prod -c attachCustomDomains=true -c domain=example.com -c hostedZoneId=ZEXAMPLE123456 -c account=111111111111
 
   verify-go-lint:
     runs-on: ubuntu-latest
@@ -111,7 +111,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ runner.temp }}/big-boi-typst-cache
-          key: typst-bundle-${{ runner.os }}-0.15.1-darwin-arm64
+          key: typst-bundle-${{ runner.os }}-0.15.1-all
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -126,7 +126,7 @@ jobs:
         env:
           TYPST_CACHE_DIR: ${{ runner.temp }}/big-boi-typst-cache
         run: |
-          node scripts/package-plugin-release.mjs --skip-generate --version "ci-${GITHUB_SHA::7}"
+          node scripts/package-plugin-release.mjs --skip-generate --goos linux --goarch amd64 --version "ci-${GITHUB_SHA::7}"
           CGO_ENABLED=0 go build -o /tmp/big-boi-ci ./cmd/big-boi
           /tmp/big-boi-ci doctor
 
@@ -149,7 +149,7 @@ jobs:
 
   deploy-infra:
     needs: [verify-ts, verify-go-lint, verify-go]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && vars.BIGBOI_CDK_DOMAIN != ''
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -181,6 +181,11 @@ jobs:
           pnpm --filter @big-boi/infra build
 
       - name: Deploy CDK production stack
+        env:
+          BIGBOI_CDK_ACCOUNT: ${{ vars.BIGBOI_CDK_ACCOUNT }}
+          BIGBOI_CDK_DOMAIN: ${{ vars.BIGBOI_CDK_DOMAIN }}
+          BIGBOI_CDK_HOSTED_ZONE_ID: ${{ vars.BIGBOI_CDK_HOSTED_ZONE_ID }}
+          BIGBOI_CDK_BUCKET_PREFIX: ${{ vars.BIGBOI_CDK_BUCKET_PREFIX }}
         run: |
           pnpm --filter @big-boi/infra exec cdk deploy BigBoiPublicStack-prod \
             -c stage=prod \
@@ -189,7 +194,7 @@ jobs:
 
   release-plugin:
     needs: [verify-ts, verify-go-lint, verify-go, deploy-infra]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/develop' && needs.verify-ts.result == 'success' && needs.verify-go-lint.result == 'success' && needs.verify-go.result == 'success' && (needs.deploy-infra.result == 'success' || needs.deploy-infra.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -223,7 +228,7 @@ jobs:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ runner.temp }}/big-boi-typst-cache
-          key: typst-bundle-${{ runner.os }}-0.15.1-darwin-arm64
+          key: typst-bundle-${{ runner.os }}-0.15.1-all
 
       - name: Download generated assets
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -231,7 +236,7 @@ jobs:
           name: generated-assets
           path: ${{ runner.temp }}
 
-      - name: Package plugin release tarball
+      - name: Package plugin release tarballs
         env:
           TYPST_CACHE_DIR: ${{ runner.temp }}/big-boi-typst-cache
         run: |
@@ -239,7 +244,7 @@ jobs:
           tar -xzf "${{ runner.temp }}/generated-assets.tar.gz"
           TAG="develop-$(date -u +%Y%m%d%H%M%S)-${GITHUB_SHA::7}"
           echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
-          node scripts/package-plugin-release.mjs --skip-generate --version "${TAG}"
+          node scripts/package-plugin-release.mjs --skip-generate --all-targets --version "${TAG}"
 
       - name: Publish GitHub Release and prune older releases
         env:
@@ -254,7 +259,10 @@ jobs:
             --version "${RELEASE_TAG}" \
             --out /tmp/release-notes.md
           gh release create "${RELEASE_TAG}" \
-            "dist-release/big-boi-plugin-${RELEASE_TAG}.tar.gz" \
+            "dist-release/big-boi-plugin-${RELEASE_TAG}-darwin-arm64.tar.gz" \
+            "dist-release/big-boi-plugin-${RELEASE_TAG}-darwin-amd64.tar.gz" \
+            "dist-release/big-boi-plugin-${RELEASE_TAG}-linux-arm64.tar.gz" \
+            "dist-release/big-boi-plugin-${RELEASE_TAG}-linux-amd64.tar.gz" \
             "dist-release/SHA256SUMS" \
             --repo "${GITHUB_REPOSITORY}" \
             --target "${GITHUB_SHA}" \

@@ -827,11 +827,11 @@ func DocsIndexPage(docs []model.Doc, tree []DocTreeNode, graph model.DocGraph, c
 			return nil
 		})
 		templ_7745c5c3_Err = Layout(PageMeta{
-			Title:       "Documentations — Dat Do",
+			Title:       pageTitle("Documentations", cfg),
 			Description: "Interlinked documentation and architecture notes.",
 			CurrentPath: "/docs",
 			Wide:        true,
-			EmbedJSON:   BuildEmbedJSON("docs", "Documentation & Architecture Garden", "/docs", "", "Digital garden docs and wikilink graph"),
+			EmbedJSON:   BuildEmbedJSONForOrigin(cfg.PublicOrigin, "docs", "Documentation & Architecture Garden", "/docs", "", "Digital garden docs and wikilink graph"),
 		}, cfg).Render(templ.WithChildren(ctx, templ_7745c5c3_Var31), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
@@ -1275,7 +1275,7 @@ func DocDetailPage(rd RenderedDoc, tree []DocTreeNode, graph model.DocGraph, cfg
 			Description: rd.Doc.Title,
 			CurrentPath: "/docs/" + rd.Doc.Slug,
 			Wide:        true,
-			EmbedJSON:   BuildEmbedJSON("doc", rd.Doc.Title, "/docs/"+rd.Doc.Slug, rd.Doc.ID, "Section: "+rd.Doc.Category),
+			EmbedJSON:   BuildEmbedJSONForOrigin(cfg.PublicOrigin, "doc", rd.Doc.Title, "/docs/"+rd.Doc.Slug, rd.Doc.ID, "Section: "+rd.Doc.Category),
 		}, cfg).Render(templ.WithChildren(ctx, templ_7745c5c3_Var42), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err

@@ -9,10 +9,10 @@ import (
 
 templ ChangelogsPage(entries []RenderedChangelog, cfg SiteConfig) {
 	@Layout(PageMeta{
-		Title:       "Changelogs — Dat Do",
+		Title:       pageTitle("Changelogs", cfg),
 		Description: "Release history and engineering updates for Big Boi.",
 		CurrentPath: "/changelogs",
-		EmbedJSON:   BuildEmbedJSON("changelogs", "Changelogs", "/changelogs", "", "Release history"),
+		EmbedJSON:   BuildEmbedJSONForOrigin(cfg.PublicOrigin, "changelogs", "Changelogs", "/changelogs", "", "Release history"),
 	}, cfg) {
 		{{ v2Entries, v1Entries := SplitChangelogsBySeries(entries) }}
 		{{ v2Categories := UniqueChangelogCategories(v2Entries) }}
@@ -179,11 +179,11 @@ templ ChangelogsPage(entries []RenderedChangelog, cfg SiteConfig) {
 
 templ ReferencesPage(refs []model.PublicReference, cfg SiteConfig) {
 	@Layout(PageMeta{
-		Title:       "References — Dat Do",
+		Title:       pageTitle("References", cfg),
 		Description: "Public bookmarks, articles, and tools.",
 		CurrentPath: "/reference",
 		Wide:        true,
-		EmbedJSON:   BuildEmbedJSON("reference", "Curated References", "/reference", "", "Public reference bookmarks"),
+		EmbedJSON:   BuildEmbedJSONForOrigin(cfg.PublicOrigin, "reference", "Curated References", "/reference", "", "Public reference bookmarks"),
 	}, cfg) {
 		{{ tagCount := len(UniqueRefTags(refs)) }}
 		<div class="space-y-4">
@@ -290,10 +290,10 @@ templ ReferencesPage(refs []model.PublicReference, cfg SiteConfig) {
 
 templ InterestPage(stream model.MergedFeedStream, cfg SiteConfig) {
 	@Layout(PageMeta{
-		Title:       stream.Config.Title + " — Dat Do",
+		Title:       pageTitle(stream.Config.Title, cfg),
 		Description: stream.Config.Description,
 		CurrentPath: "/interest",
-		EmbedJSON:   BuildEmbedJSON("interest", stream.Config.Title, "/interest", "", stream.Config.Description),
+		EmbedJSON:   BuildEmbedJSONForOrigin(cfg.PublicOrigin, "interest", stream.Config.Title, "/interest", "", stream.Config.Description),
 	}, cfg) {
 		{{ sources := UniqueInterestSources(stream.Items) }}
 		<div class="space-y-4">

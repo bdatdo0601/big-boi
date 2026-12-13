@@ -284,3 +284,76 @@ func TestSyncSupervisorLifecycleWithMockScript(t *testing.T) {
 		t.Fatalf("expected supervisor stopped after disable, got %+v", stAfter)
 	}
 }
+
+func TestSiteSettingsValidationAndNonDestructiveUpdates(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	local := NewLocalConfigStore(filepath.Join(tmp, "plugin-config.json"))
+	mgr, err := NewManager(ManagerOptions{
+		Store:   local,
+		DataDir: tmp,
+	})
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+	defer func() { _ = mgr.Close() }()
+
+	if err := mgr.UpdateVaultConfig(context.Background(), VaultConfig{
+		Enabled:       false,
+		DraftsSubpath: "MyDrafts",
+		AutoWriteDirs: []string{"Notes"},
+	}); err != nil {
+		t.Fatalf("UpdateVaultConfig failed: %v", err)
+	}
+
+	if err := mgr.UpdateSiteConfig(context.Background(), SiteSettings{
+		OwnerName:              "Alice Example",
+		SiteTitle:              "Alice Garden",
+		SiteDescription:        "Notes from Alice",
+		PublicOrigin:           "https://Alice.Example.COM/",
+		EnableSubdomainRouting: true,
+		ChangelogRepo:          "alice/garden",
+		StudioURL:              "https://bigboi.fleet.alice.dev/",
+		FleetURL:               "https://fleet.alice.dev/",
+		AllowedOrigins:         []string{"https://Preview.Alice.Example.com/", "https://preview.alice.example.com"},
+	}); err != nil {
+		t.Fatalf("UpdateSiteConfig failed: %v", err)
+	}
+
+	// Vault config must survive Site update intact.
+	got := mgr.PluginConfig()
+	if got.Vault.DraftsSubpath != "MyDrafts" || len(got.Vault.AutoWriteDirs) != 1 || got.Vault.AutoWriteDirs[0] != "Notes" {
+		t.Fatalf("expected Vault config preserved after UpdateSiteConfig, got %+v", got.Vault)
+	}
+	if got.Site.PublicOrigin != "https://alice.example.com" || got.Site.StudioURL != "https://bigboi.fleet.alice.dev" {
+		t.Fatalf("expected normalized origins, got %+v", got.Site)
+	}
+	if len(got.Site.AllowedOrigins) != 1 || got.Site.AllowedOrigins[0] != "https://preview.alice.example.com" {
+		t.Fatalf("expected deduplicated lowercase allowedOrigins, got %+v", got.Site.AllowedOrigins)
+	}
+
+	// Site config must survive subsequent Vault update intact.
+	if err := mgr.UpdateVaultConfig(context.Background(), VaultConfig{
+		Enabled:       false,
+		DraftsSubpath: "DraftsV2",
+		AutoWriteDirs: []string{"Inbox"},
+	}); err != nil {
+		t.Fatalf("second UpdateVaultConfig failed: %v", err)
+	}
+	got2 := mgr.PluginConfig()
+	if got2.Site.OwnerName != "Alice Example" || !got2.Site.EnableSubdomainRouting {
+		t.Fatalf("expected Site config preserved after UpdateVaultConfig, got %+v", got2.Site)
+	}
+
+	// Reject invalid origins and invalid changelogRepo.
+	for _, bad := range []SiteSettings{
+		{PublicOrigin: "ftp://example.com"},
+		{PublicOrigin: "https://example.com/subpath"},
+		{AllowedOrigins: []string{"https://example.com?q=1"}},
+		{ChangelogRepo: "not-a-slug"},
+	} {
+		if err := mgr.UpdateSiteConfig(context.Background(), bad); err == nil {
+			t.Fatalf("expected validation error for %+v", bad)
+		}
+	}
+}

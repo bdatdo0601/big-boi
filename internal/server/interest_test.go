@@ -60,15 +60,15 @@ func TestInterestEndpoints(t *testing.T) {
 		MediaDir:         dataDir,
 		FleetEmitter:     emitter,
 		InterestPoller:   &interest.Poller{Repo: repo, AllowPrivateHosts: true},
-		PublicSiteOrigin: "https://datbdo.com",
+		PublicSiteOrigin: "https://example.com",
 		StudioFS: fstest.MapFS{
 			"index.html": {Data: []byte("<html>studio</html>")},
 		},
 	})
 
 	sessionCookie, err := auth.SignSessionCookie(auth.SessionUser{
-		Sub:   "dat",
-		Email: "dat@datbdo.com",
+		Sub:   "alice",
+		Email: "alice@example.com",
 		Exp:   time.Now().Add(time.Hour).Unix(),
 	}, "test-secret")
 	if err != nil {
@@ -116,7 +116,7 @@ func TestInterestEndpoints(t *testing.T) {
 	if addOut.Poll.Upserted != 2 || len(addOut.State.MergedItems) != 4 {
 		t.Fatalf("expected 2 upserted RSS + 1 private event + 1 seeded event = 4 merged items, got %+v", addOut)
 	}
-	if addOut.State.FeedURLs.PublicRSS != "https://datbdo.com/interest/rss.xml" {
+	if addOut.State.FeedURLs.PublicRSS != "https://example.com/interest/rss.xml" {
 		t.Fatalf("expected public RSS URL, got %+v", addOut.State.FeedURLs)
 	}
 	if types := emitter.types(); len(types) != 1 || types[0] != interest.EventTypeInterestSynced {
