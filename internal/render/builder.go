@@ -335,6 +335,7 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 
 	artifactURLByKey := buildArtifactURLMap(artifacts)
 	rewritePortfolioHEICArtifacts(&publicPortfolio, artifactURLByKey, convertedArtifactIDs)
+	mergePortfolioRegistryAssets(&publicPortfolio, artifacts, artifactURLByKey)
 
 	galleryPhotos := make([]model.GalleryPhoto, 0)
 	publicAssetURLs := make(map[string]string, len(artifacts)*4)
@@ -1167,6 +1168,98 @@ func rewritePortfolioHEICArtifacts(pub *model.PublicPortfolio, urlByKey map[stri
 	}
 	for i := range pub.Awards {
 		rewriteArtifactSliceForWeb(pub.Awards[i].Artifacts, urlByKey, convertedIDs)
+	}
+}
+
+func mergePortfolioRegistryAssets(pub *model.PublicPortfolio, registry []model.Artifact, urlByKey map[string]string) {
+	if pub == nil {
+		return
+	}
+	byKey := make(map[string]model.Artifact, len(registry)*2)
+	for _, art := range registry {
+		if key := strings.TrimSpace(art.AssetKey); key != "" {
+			byKey[key] = art
+			byKey[strings.TrimPrefix(key, "asset://")] = art
+		}
+		if id := strings.TrimSpace(art.ID); id != "" {
+			byKey[id] = art
+			byKey["asset://"+id] = art
+		}
+	}
+	existingIdx := make(map[string]int, len(pub.Artifacts)*2)
+	for i, art := range pub.Artifacts {
+		if key := strings.TrimSpace(art.AssetKey); key != "" {
+			existingIdx[key] = i
+			existingIdx[strings.TrimPrefix(key, "asset://")] = i
+		}
+		if id := strings.TrimSpace(art.ID); id != "" {
+			existingIdx[id] = i
+			existingIdx["asset://"+id] = i
+		}
+	}
+
+	resolveAndAttach := func(rawKey string) {
+		trimmed := strings.TrimSpace(rawKey)
+		if trimmed == "" {
+			return
+		}
+		noPrefix := strings.TrimPrefix(trimmed, "asset://")
+		resolvedURL := urlByKey[trimmed]
+		if resolvedURL == "" {
+			resolvedURL = urlByKey[noPrefix]
+		}
+		if idx, ok := existingIdx[trimmed]; ok {
+			if pub.Artifacts[idx].URL == "" && resolvedURL != "" {
+				pub.Artifacts[idx].URL = resolvedURL
+			}
+			return
+		}
+		if idx, ok := existingIdx[noPrefix]; ok {
+			if pub.Artifacts[idx].URL == "" && resolvedURL != "" {
+				pub.Artifacts[idx].URL = resolvedURL
+			}
+			return
+		}
+		art, ok := byKey[trimmed]
+		if !ok {
+			art, ok = byKey[noPrefix]
+		}
+		if !ok {
+			if resolvedURL == "" {
+				return
+			}
+			art = model.Artifact{
+				ID:         noPrefix,
+				AssetKey:   trimmed,
+				Kind:       "image",
+				Visibility: "public",
+			}
+		}
+		if resolvedURL != "" {
+			art.URL = resolvedURL
+		}
+		art.FilePath = ""
+		if art.URL == "" {
+			return
+		}
+		idx := len(pub.Artifacts)
+		pub.Artifacts = append(pub.Artifacts, art)
+		if key := strings.TrimSpace(art.AssetKey); key != "" {
+			existingIdx[key] = idx
+			existingIdx[strings.TrimPrefix(key, "asset://")] = idx
+		}
+		if id := strings.TrimSpace(art.ID); id != "" {
+			existingIdx[id] = idx
+			existingIdx["asset://"+id] = idx
+		}
+	}
+
+	resolveAndAttach(pub.Basic.PictureAssetKey)
+	if strings.HasPrefix(strings.TrimSpace(pub.Basic.Picture), "asset://") {
+		resolveAndAttach(pub.Basic.Picture)
+	}
+	for _, w := range pub.Work {
+		resolveAndAttach(w.IconAssetKey)
 	}
 }
 

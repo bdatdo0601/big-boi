@@ -1162,3 +1162,109 @@ func TestBuilderEmitsPrivacyAndTermsPages(t *testing.T) {
 		t.Fatalf("index.html missing footer links to /privacy and /terms")
 	}
 }
+
+func TestBuilderResolvesPortfolioAvatarAndIconsFromGlobalRegistry(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	if err := store.SeedLocalStoreIfEmpty(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := repo.SaveArtifact(ctx, model.Artifact{
+		ID:         "avatar-1",
+		AssetKey:   "asset://avatar-1",
+		Kind:       "image",
+		Title:      "Avatar",
+		URL:        "/media/uploads/avatar-1.jpg",
+		Visibility: "public",
+		CreatedAt:  "2026-12-13T00:00:00Z",
+	}); err != nil {
+		t.Fatalf("SaveArtifact avatar: %v", err)
+	}
+	if _, err := repo.SaveArtifact(ctx, model.Artifact{
+		ID:         "work-icon-1",
+		AssetKey:   "asset://work-icon-1",
+		Kind:       "image",
+		Title:      "Company Logo",
+		URL:        "/media/uploads/work-icon-1.png",
+		Visibility: "public",
+		CreatedAt:  "2026-12-13T00:00:00Z",
+	}); err != nil {
+		t.Fatalf("SaveArtifact work icon: %v", err)
+	}
+
+	master, _, err := repo.GetPortfolio(ctx)
+	if err != nil || master == nil {
+		t.Fatalf("GetPortfolio: %v", err)
+	}
+	master.Basic.Picture = "https://stale.example.invalid/old.jpg"
+	master.Basic.PictureAssetKey = "asset://avatar-1"
+	master.Artifacts = nil
+	master.Work = []model.WorkEntry{
+		{
+			ID:           "work-1",
+			Company:      "Acme Lab",
+			IconAssetKey: "asset://work-icon-1",
+			Position:     "Engineer",
+			StartDate:    "2024-01",
+			EndDate:      "Present",
+			Highlights:   []string{},
+			Visibility:   "public",
+		},
+	}
+	if _, err := repo.SavePortfolio(ctx, *master); err != nil {
+		t.Fatalf("SavePortfolio: %v", err)
+	}
+
+	outDir1 := filepath.Join(t.TempDir(), "site-1")
+	if _, err := NewBuilder(repo).Build(ctx, BuildOptions{
+		OutDir:   outDir1,
+		CacheDir: filepath.Join(t.TempDir(), "cache-1"),
+		Now:      time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("Build 1: %v", err)
+	}
+
+	home1Bytes, err := os.ReadFile(filepath.Join(outDir1, "index.html"))
+	if err != nil {
+		t.Fatalf("read site-1 index.html: %v", err)
+	}
+	home1 := string(home1Bytes)
+	if !strings.Contains(home1, `src="/media/uploads/avatar-1.jpg"`) {
+		t.Fatalf("expected global registry PictureAssetKey in hero img, got:\n%s", home1)
+	}
+	if strings.Contains(home1, "stale.example.invalid") {
+		t.Fatalf("expected PictureAssetKey to override stale Picture URL")
+	}
+	if !strings.Contains(home1, `src="/media/uploads/work-icon-1.png"`) {
+		t.Fatalf("expected global registry work IconAssetKey in index.html")
+	}
+
+	master.Basic.PictureAssetKey = ""
+	master.Basic.Picture = "asset://avatar-1"
+	if _, err := repo.SavePortfolio(ctx, *master); err != nil {
+		t.Fatalf("SavePortfolio picture asset:// fallback: %v", err)
+	}
+
+	outDir2 := filepath.Join(t.TempDir(), "site-2")
+	if _, err := NewBuilder(repo).Build(ctx, BuildOptions{
+		OutDir:   outDir2,
+		CacheDir: filepath.Join(t.TempDir(), "cache-2"),
+		Now:      time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("Build 2: %v", err)
+	}
+
+	home2Bytes, err := os.ReadFile(filepath.Join(outDir2, "index.html"))
+	if err != nil {
+		t.Fatalf("read site-2 index.html: %v", err)
+	}
+	if !strings.Contains(string(home2Bytes), `src="/media/uploads/avatar-1.jpg"`) {
+		t.Fatalf("expected asset:// in Basic.Picture to resolve from global registry")
+	}
+}
