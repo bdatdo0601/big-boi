@@ -68,6 +68,8 @@ func newMCPHTTPHandler(
 	)
 }
 
+const maxMCPRequestBodyBytes = 32 << 20
+
 func newDynamicMCPHTTPHandler(
 	serverName string,
 	listFn func(ctx context.Context) []mcpToolDefinition,
@@ -94,7 +96,7 @@ func newDynamicMCPHTTPHandler(
 			return
 		}
 		var req mcpRPCRequest
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&req); err != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxMCPRequestBodyBytes)).Decode(&req); err != nil {
 			writeMCPJSON(w, http.StatusBadRequest, mcpRPCResponse{
 				JSONRPC: "2.0",
 				Error:   &mcpRPCError{Code: -32700, Message: "invalid JSON"},

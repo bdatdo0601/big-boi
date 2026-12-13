@@ -12,8 +12,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
+	"mime/multipart"
+	"mime/quotedprintable"
 	"net/http"
+	"net/textproto"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,6 +34,9 @@ const (
 	defaultGoogleUserInfoURL = "https://www.googleapis.com/oauth2/v2/userinfo"
 	defaultGmailBaseURL      = "https://gmail.googleapis.com/gmail/v1"
 	defaultCalendarBaseURL   = "https://www.googleapis.com/calendar/v3"
+
+	maxEmailAttachmentBytes      = 20 << 20
+	gmailMultipartThresholdBytes = 4 << 20
 
 	// GoogleOAuthScopes requests OpenID email/profile, Gmail modify, and Calendar access.
 	GoogleOAuthScopes = "openid email profile https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/calendar"
@@ -350,43 +359,7 @@ func tokenNeedsRefresh(expiryStr string) bool {
 }
 
 func (c *GSuiteClient) doGoogleJSON(ctx context.Context, acct Account, method, fullURL string, reqBody any) ([]byte, error) {
-	fresh, err := c.EnsureFreshToken(ctx, acct)
-	if err != nil {
-		return nil, err
-	}
-	var bodyReader io.Reader
-	if reqBody != nil {
-		b, mErr := json.Marshal(reqBody)
-		if mErr != nil {
-			return nil, mErr
-		}
-		bodyReader = bytes.NewReader(b)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, fullURL, bodyReader)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+fresh.AccessToken)
-	if reqBody != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := defaultHTTPClient(c.HTTPClient).Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg := strings.TrimSpace(string(raw))
-		if len(msg) > 400 {
-			msg = msg[:400] + "..."
-		}
-		return nil, fmt.Errorf("google API %s returned HTTP %d: %s", method, resp.StatusCode, msg)
-	}
-	return raw, nil
+	return c.doGoogleJSONWithTimeout(ctx, acct, method, fullURL, reqBody, 15*time.Second)
 }
 
 // TestAccount verifies connectivity to the Google Profile / Gmail profile endpoint.
@@ -486,39 +459,452 @@ func (c *GSuiteClient) GetMessage(ctx context.Context, accountID, messageID stri
 	return msg, nil
 }
 
-// SendEmail sends an RFC 2822 email through Gmail API.
-func (c *GSuiteClient) SendEmail(ctx context.Context, accountID, to, subject, body, threadID string) (map[string]any, error) {
+// EmailAttachment describes a file attached to an outgoing Gmail message.
+type EmailAttachment struct {
+	Path          string `json:"path,omitempty"`
+	Filename      string `json:"filename,omitempty"`
+	ContentBase64 string `json:"content_base64,omitempty"`
+	MimeType      string `json:"mimeType,omitempty"`
+}
+
+type resolvedAttachment struct {
+	filename string
+	mimeType string
+	data     []byte
+}
+
+var commonAttachmentMIMETypes = map[string]string{
+	".csv":      "text/csv",
+	".docx":     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+	".gif":      "image/gif",
+	".htm":      "text/html",
+	".html":     "text/html",
+	".ics":      "text/calendar",
+	".jpeg":     "image/jpeg",
+	".jpg":      "image/jpeg",
+	".json":     "application/json",
+	".markdown": "text/markdown",
+	".md":       "text/markdown",
+	".pdf":      "application/pdf",
+	".png":      "image/png",
+	".pptx":     "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+	".svg":      "image/svg+xml",
+	".txt":      "text/plain",
+	".webp":     "image/webp",
+	".xlsx":     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+	".zip":      "application/zip",
+}
+
+// SendEmail sends an RFC 2822 email (with optional MIME attachments) through Gmail API.
+func (c *GSuiteClient) SendEmail(ctx context.Context, accountID, to, subject, body, threadID string, attachments []EmailAttachment) (map[string]any, error) {
 	if strings.TrimSpace(to) == "" {
 		return nil, errors.New("to is required")
 	}
 	if strings.TrimSpace(subject) == "" {
 		return nil, errors.New("subject is required")
 	}
+	resolved, err := resolveEmailAttachments(attachments)
+	if err != nil {
+		return nil, err
+	}
 	acct, err := c.Store.Resolve(ProviderGSuite, accountID)
 	if err != nil {
 		return nil, err
 	}
-	var msgBuf strings.Builder
-	msgBuf.WriteString("To: " + strings.ReplaceAll(strings.TrimSpace(to), "\r\n", " ") + "\r\n")
-	msgBuf.WriteString("Subject: " + strings.ReplaceAll(strings.TrimSpace(subject), "\r\n", " ") + "\r\n")
-	msgBuf.WriteString("MIME-Version: 1.0\r\n")
-	msgBuf.WriteString("Content-Type: text/plain; charset=\"UTF-8\"\r\n\r\n")
-	msgBuf.WriteString(body)
+	rawMIME, err := buildRawEmailMessage(to, subject, body, resolved)
+	if err != nil {
+		return nil, err
+	}
 
-	payload := map[string]any{
-		"raw": base64.RawURLEncoding.EncodeToString([]byte(msgBuf.String())),
-	}
-	if strings.TrimSpace(threadID) != "" {
-		payload["threadId"] = strings.TrimSpace(threadID)
-	}
 	gmailBase := strings.TrimRight(cmp.Or(strings.TrimSpace(c.GmailBaseURL), defaultGmailBaseURL), "/")
-	raw, err := c.doGoogleJSON(ctx, acct, http.MethodPost, gmailBase+"/users/me/messages/send", payload)
+	var raw []byte
+	if len(rawMIME) > gmailMultipartThresholdBytes {
+		raw, err = c.sendGmailMultipart(ctx, acct, gmailBase, threadID, rawMIME)
+	} else {
+		payload := map[string]any{
+			"raw": base64.RawURLEncoding.EncodeToString(rawMIME),
+		}
+		if strings.TrimSpace(threadID) != "" {
+			payload["threadId"] = strings.TrimSpace(threadID)
+		}
+		raw, err = c.doGoogleJSONWithTimeout(ctx, acct, http.MethodPost, gmailBase+"/users/me/messages/send", payload, 60*time.Second)
+	}
 	if err != nil {
 		return nil, err
 	}
 	var out map[string]any
 	_ = json.Unmarshal(raw, &out)
 	return out, nil
+}
+
+func (c *GSuiteClient) doGoogleJSONWithTimeout(ctx context.Context, acct Account, method, fullURL string, reqBody any, defaultTimeout time.Duration) ([]byte, error) {
+	fresh, err := c.EnsureFreshToken(ctx, acct)
+	if err != nil {
+		return nil, err
+	}
+	var bodyReader io.Reader
+	if reqBody != nil {
+		b, mErr := json.Marshal(reqBody)
+		if mErr != nil {
+			return nil, mErr
+		}
+		bodyReader = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, fullURL, bodyReader)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+fresh.AccessToken)
+	if reqBody != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return c.executeGoogleRequest(req, method, defaultTimeout)
+}
+
+func (c *GSuiteClient) sendGmailMultipart(ctx context.Context, acct Account, gmailBase, threadID string, rawMIME []byte) ([]byte, error) {
+	fresh, err := c.EnsureFreshToken(ctx, acct)
+	if err != nil {
+		return nil, err
+	}
+	var bodyBuf bytes.Buffer
+	mw := multipart.NewWriter(&bodyBuf)
+
+	metaPart, err := mw.CreatePart(textproto.MIMEHeader{
+		"Content-Type": {"application/json; charset=UTF-8"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	meta := map[string]any{}
+	if strings.TrimSpace(threadID) != "" {
+		meta["threadId"] = strings.TrimSpace(threadID)
+	}
+	if err := json.NewEncoder(metaPart).Encode(meta); err != nil {
+		return nil, err
+	}
+
+	msgPart, err := mw.CreatePart(textproto.MIMEHeader{
+		"Content-Type": {"message/rfc822"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := msgPart.Write(rawMIME); err != nil {
+		return nil, err
+	}
+	if err := mw.Close(); err != nil {
+		return nil, err
+	}
+
+	uploadBase := gmailUploadBaseURL(gmailBase)
+	fullURL := uploadBase + "/users/me/messages/send?uploadType=multipart"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fullURL, &bodyBuf)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+fresh.AccessToken)
+	req.Header.Set("Content-Type", "multipart/related; boundary="+mw.Boundary())
+	return c.executeGoogleRequest(req, http.MethodPost, 60*time.Second)
+}
+
+func (c *GSuiteClient) executeGoogleRequest(req *http.Request, method string, defaultTimeout time.Duration) ([]byte, error) {
+	client := c.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: defaultTimeout}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		msg := strings.TrimSpace(string(raw))
+		if len(msg) > 400 {
+			msg = msg[:400] + "..."
+		}
+		return nil, fmt.Errorf("google API %s returned HTTP %d: %s", method, resp.StatusCode, msg)
+	}
+	return raw, nil
+}
+
+func gmailUploadBaseURL(gmailBase string) string {
+	trimmed := strings.TrimRight(gmailBase, "/")
+	if strings.Contains(trimmed, "/upload/gmail/v1") {
+		return trimmed
+	}
+	if strings.Contains(trimmed, "/gmail/v1") {
+		return strings.Replace(trimmed, "/gmail/v1", "/upload/gmail/v1", 1)
+	}
+	return trimmed + "/upload"
+}
+
+func resolveEmailAttachments(attachments []EmailAttachment) ([]resolvedAttachment, error) {
+	if len(attachments) == 0 {
+		return nil, nil
+	}
+	out := make([]resolvedAttachment, 0, len(attachments))
+	var totalBytes int64
+	for i, att := range attachments {
+		hasPath := strings.TrimSpace(att.Path) != ""
+		hasB64 := strings.TrimSpace(att.ContentBase64) != ""
+		if hasPath && hasB64 {
+			return nil, fmt.Errorf("attachment %d must specify either path or content_base64, not both", i)
+		}
+		if !hasPath && !hasB64 {
+			return nil, fmt.Errorf("attachment %d must specify path or content_base64", i)
+		}
+
+		var (
+			data         []byte
+			filename     string
+			inferredMime string
+			err          error
+		)
+		remaining := int64(maxEmailAttachmentBytes) - totalBytes
+		if hasPath {
+			data, filename, err = readAttachmentFile(att.Path, att.Filename, remaining)
+			if err != nil {
+				return nil, fmt.Errorf("attachment %d: %w", i, err)
+			}
+		} else {
+			data, inferredMime, err = decodeAttachmentBase64(att.ContentBase64, remaining)
+			if err != nil {
+				return nil, fmt.Errorf("attachment %d: %w", i, err)
+			}
+			filename = strings.TrimSpace(att.Filename)
+			if filename == "" {
+				return nil, fmt.Errorf("attachment %d: filename is required when using content_base64", i)
+			}
+		}
+
+		totalBytes += int64(len(data))
+		cleanName := sanitizeAttachmentFilename(filename)
+		mimeType, err := resolveAttachmentMimeType(cmp.Or(strings.TrimSpace(att.MimeType), inferredMime), cleanName, data)
+		if err != nil {
+			return nil, fmt.Errorf("attachment %d: %w", i, err)
+		}
+		out = append(out, resolvedAttachment{
+			filename: cleanName,
+			mimeType: mimeType,
+			data:     data,
+		})
+	}
+	return out, nil
+}
+
+func readAttachmentFile(rawPath, overrideFilename string, remainingBytes int64) ([]byte, string, error) {
+	cleanPath := filepath.Clean(strings.TrimSpace(rawPath))
+	if !filepath.IsAbs(cleanPath) {
+		return nil, "", fmt.Errorf("path %q must be an absolute path", rawPath)
+	}
+	f, err := os.Open(cleanPath)
+	if err != nil {
+		return nil, "", fmt.Errorf("open %q: %w", cleanPath, err)
+	}
+	defer func() { _ = f.Close() }()
+
+	info, err := f.Stat()
+	if err != nil {
+		return nil, "", fmt.Errorf("stat %q: %w", cleanPath, err)
+	}
+	if info.IsDir() {
+		return nil, "", fmt.Errorf("path %q is a directory", cleanPath)
+	}
+	if info.Size() > remainingBytes {
+		return nil, "", fmt.Errorf("total attachments exceed %d MB limit", maxEmailAttachmentBytes>>20)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, remainingBytes+1))
+	if err != nil {
+		return nil, "", fmt.Errorf("read %q: %w", cleanPath, err)
+	}
+	if int64(len(data)) > remainingBytes {
+		return nil, "", fmt.Errorf("total attachments exceed %d MB limit", maxEmailAttachmentBytes>>20)
+	}
+
+	name := strings.TrimSpace(overrideFilename)
+	if name == "" {
+		name = filepath.Base(cleanPath)
+	}
+	return data, name, nil
+}
+
+func decodeAttachmentBase64(raw string, remainingBytes int64) ([]byte, string, error) {
+	s := strings.TrimSpace(raw)
+	var dataURIMime string
+	if strings.HasPrefix(strings.ToLower(s), "data:") {
+		if idx := strings.Index(s, ","); idx > 0 {
+			meta := s[len("data:"):idx]
+			if semi := strings.Index(meta, ";"); semi >= 0 {
+				dataURIMime = strings.TrimSpace(meta[:semi])
+			} else {
+				dataURIMime = strings.TrimSpace(meta)
+			}
+			s = s[idx+1:]
+		}
+	}
+	s = strings.Map(func(r rune) rune {
+		switch r {
+		case ' ', '\t', '\r', '\n':
+			return -1
+		default:
+			return r
+		}
+	}, s)
+	if s == "" {
+		return nil, "", errors.New("content_base64 is empty")
+	}
+
+	s = strings.TrimRight(s, "=")
+	enc := base64.RawStdEncoding
+	if strings.ContainsAny(s, "-_") {
+		enc = base64.RawURLEncoding
+	}
+	if int64(enc.DecodedLen(len(s))) > remainingBytes+2 {
+		return nil, "", fmt.Errorf("total attachments exceed %d MB limit", maxEmailAttachmentBytes>>20)
+	}
+	data, err := enc.DecodeString(s)
+	if err != nil {
+		return nil, "", fmt.Errorf("invalid content_base64: %w", err)
+	}
+	if int64(len(data)) > remainingBytes {
+		return nil, "", fmt.Errorf("total attachments exceed %d MB limit", maxEmailAttachmentBytes>>20)
+	}
+	return data, dataURIMime, nil
+}
+
+func sanitizeAttachmentFilename(raw string) string {
+	base := filepath.Base(strings.TrimSpace(raw))
+	clean := strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || r == '"' || r == '\\' || r == '/' {
+			return -1
+		}
+		return r
+	}, base)
+	clean = strings.TrimSpace(clean)
+	if clean == "" || clean == "." || clean == ".." {
+		return "attachment"
+	}
+	return clean
+}
+
+func resolveAttachmentMimeType(explicit, filename string, data []byte) (string, error) {
+	if strings.TrimSpace(explicit) != "" {
+		if strings.ContainsAny(explicit, "\r\n") {
+			return "", errors.New("invalid mimeType")
+		}
+		mt, _, err := mime.ParseMediaType(strings.TrimSpace(explicit))
+		if err != nil || mt == "" {
+			return "", fmt.Errorf("invalid mimeType %q", explicit)
+		}
+		return mt, nil
+	}
+	ext := strings.ToLower(filepath.Ext(filename))
+	if mt, ok := commonAttachmentMIMETypes[ext]; ok {
+		return mt, nil
+	}
+	if ext != "" {
+		if byExt := mime.TypeByExtension(ext); byExt != "" {
+			if mt, _, err := mime.ParseMediaType(byExt); err == nil && mt != "" {
+				return mt, nil
+			}
+		}
+	}
+	if len(data) > 0 {
+		if detected := http.DetectContentType(data); detected != "" {
+			if mt, _, err := mime.ParseMediaType(detected); err == nil && mt != "" {
+				return mt, nil
+			}
+		}
+	}
+	return "application/octet-stream", nil
+}
+
+func buildRawEmailMessage(to, subject, body string, attachments []resolvedAttachment) ([]byte, error) {
+	cleanTo := sanitizeEmailHeader(to)
+	cleanSubject := mime.QEncoding.Encode("utf-8", sanitizeEmailHeader(subject))
+
+	var msgBuf bytes.Buffer
+	msgBuf.WriteString("To: " + cleanTo + "\r\n")
+	msgBuf.WriteString("Subject: " + cleanSubject + "\r\n")
+	msgBuf.WriteString("MIME-Version: 1.0\r\n")
+
+	if len(attachments) == 0 {
+		msgBuf.WriteString("Content-Type: text/plain; charset=\"UTF-8\"\r\n\r\n")
+		msgBuf.WriteString(body)
+		return msgBuf.Bytes(), nil
+	}
+
+	mw := multipart.NewWriter(&msgBuf)
+	msgBuf.WriteString("Content-Type: multipart/mixed; boundary=\"" + mw.Boundary() + "\"\r\n\r\n")
+
+	textPart, err := mw.CreatePart(textproto.MIMEHeader{
+		"Content-Type":              {"text/plain; charset=\"UTF-8\""},
+		"Content-Transfer-Encoding": {"quoted-printable"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	qp := quotedprintable.NewWriter(textPart)
+	if _, err := qp.Write([]byte(body)); err != nil {
+		return nil, err
+	}
+	if err := qp.Close(); err != nil {
+		return nil, err
+	}
+
+	for _, att := range attachments {
+		contentType := mime.FormatMediaType(att.mimeType, map[string]string{"name": att.filename})
+		if contentType == "" {
+			contentType = att.mimeType
+		}
+		disposition := mime.FormatMediaType("attachment", map[string]string{"filename": att.filename})
+		if disposition == "" {
+			disposition = "attachment"
+		}
+		part, err := mw.CreatePart(textproto.MIMEHeader{
+			"Content-Type":              {contentType},
+			"Content-Disposition":       {disposition},
+			"Content-Transfer-Encoding": {"base64"},
+		})
+		if err != nil {
+			return nil, err
+		}
+		if err := writeWrappedBase64(part, att.data); err != nil {
+			return nil, err
+		}
+	}
+	if err := mw.Close(); err != nil {
+		return nil, err
+	}
+	return msgBuf.Bytes(), nil
+}
+
+func sanitizeEmailHeader(raw string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' {
+			return ' '
+		}
+		return r
+	}, strings.TrimSpace(raw))
+}
+
+func writeWrappedBase64(w io.Writer, data []byte) error {
+	if len(data) == 0 {
+		return nil
+	}
+	encoded := base64.StdEncoding.EncodeToString(data)
+	const lineLen = 76
+	for i := 0; i < len(encoded); i += lineLen {
+		end := min(i+lineLen, len(encoded))
+		if _, err := io.WriteString(w, encoded[i:end]+"\r\n"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ListEvents lists Google Calendar events inside timeMin..timeMax.
@@ -770,7 +1156,7 @@ func gsuiteToolCatalog() []mcpToolDefinition {
 		},
 		{
 			Name:        "gsuite_send_email",
-			Description: "Send an email from a connected GSuite Gmail account.",
+			Description: "Send an email (optionally with file attachments) from a connected GSuite Gmail account.",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"to", "subject", "body"},
@@ -780,6 +1166,19 @@ func gsuiteToolCatalog() []mcpToolDefinition {
 					"subject":  map[string]any{"type": "string"},
 					"body":     map[string]any{"type": "string"},
 					"threadId": map[string]any{"type": "string"},
+					"attachments": map[string]any{
+						"type":        "array",
+						"description": "Optional file attachments (max 20 MB total decoded size). Each item requires either an absolute 'path' readable by big-boi or inline 'content_base64' with 'filename'.",
+						"items": map[string]any{
+							"type": "object",
+							"properties": map[string]any{
+								"path":           map[string]any{"type": "string", "description": "Absolute local file path readable by the big-boi process"},
+								"filename":       map[string]any{"type": "string", "description": "Attachment filename (defaults to basename of path; required with content_base64)"},
+								"content_base64": map[string]any{"type": "string", "description": "Base64-encoded file bytes (standard, URL-safe, or data URI)"},
+								"mimeType":       map[string]any{"type": "string", "description": "Optional MIME type (inferred from filename or bytes when omitted)"},
+							},
+						},
+					},
 				},
 			},
 		},
@@ -894,16 +1293,17 @@ func (c *GSuiteClient) callMCPTool(ctx context.Context, name string, rawArgs jso
 		return marshalMCPText(msg)
 	case "gsuite_send_email":
 		var a struct {
-			Account  string `json:"account"`
-			To       string `json:"to"`
-			Subject  string `json:"subject"`
-			Body     string `json:"body"`
-			ThreadID string `json:"threadId"`
+			Account     string            `json:"account"`
+			To          string            `json:"to"`
+			Subject     string            `json:"subject"`
+			Body        string            `json:"body"`
+			ThreadID    string            `json:"threadId"`
+			Attachments []EmailAttachment `json:"attachments"`
 		}
 		if err := json.Unmarshal(nonEmptyArgs(rawArgs), &a); err != nil {
 			return err.Error(), true
 		}
-		res, err := c.SendEmail(ctx, a.Account, a.To, a.Subject, a.Body, a.ThreadID)
+		res, err := c.SendEmail(ctx, a.Account, a.To, a.Subject, a.Body, a.ThreadID, a.Attachments)
 		if err != nil {
 			return err.Error(), true
 		}

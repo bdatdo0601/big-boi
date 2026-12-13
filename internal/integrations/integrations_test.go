@@ -5,11 +5,17 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"io"
+	"mime"
+	"mime/multipart"
+	"mime/quotedprintable"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/mail"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -673,5 +679,325 @@ done
 	}
 	if err := json.Unmarshal(degRec.Body.Bytes(), &degParsed); err != nil || len(degParsed.Result.Tools) != 9 {
 		t.Fatalf("expected 9 core tools in degraded mode, got %d err=%v body=%s", len(degParsed.Result.Tools), err, degRec.Body.String())
+	}
+}
+
+func TestGSuiteSendEmailAttachmentsAndValidation(t *testing.T) {
+	dir := t.TempDir()
+	st := NewStore(dir, "test-secret", EnvDefaults{
+		GoogleFlightsMCPBin: "none",
+	})
+	if _, err := st.Upsert(Account{
+		ID:          "user-example",
+		Provider:    ProviderGSuite,
+		Label:       "Sample User",
+		Email:       "user@example.com",
+		Enabled:     true,
+		Default:     true,
+		AccessToken: "acc-send",
+	}); err != nil {
+		t.Fatalf("upsert gsuite: %v", err)
+	}
+
+	type capturedSend struct {
+		path        string
+		contentType string
+		rawJSON     map[string]any
+		multipart   []byte
+	}
+	var sends []capturedSend
+
+	mockSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/gmail/v1/users/me/messages/send":
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			sends = append(sends, capturedSend{
+				path:        r.URL.Path,
+				contentType: r.Header.Get("Content-Type"),
+				rawJSON:     body,
+			})
+			writeMCPJSON(w, http.StatusOK, map[string]any{
+				"id":       "msg-sent-json",
+				"threadId": body["threadId"],
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/upload/gmail/v1/users/me/messages/send":
+			rawBytes, err := io.ReadAll(r.Body)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			sends = append(sends, capturedSend{
+				path:        r.URL.RequestURI(),
+				contentType: r.Header.Get("Content-Type"),
+				multipart:   rawBytes,
+			})
+			writeMCPJSON(w, http.StatusOK, map[string]any{
+				"id":       "msg-sent-multipart",
+				"threadId": "thr-big",
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer mockSrv.Close()
+
+	gs := NewGSuiteClient(st, "test-secret", mockSrv.Client())
+	gs.GmailBaseURL = mockSrv.URL + "/gmail/v1"
+	gs.DisableDefaultFlightsLookup = true
+	h := gs.MCPHandler()
+
+	// 1. tools/list advertises attachments schema on gsuite_send_email.
+	listReq := httptest.NewRequest(http.MethodPost, "/mcp/gsuite", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	listReq.Header.Set("Content-Type", "application/json")
+	listRec := httptest.NewRecorder()
+	h.ServeHTTP(listRec, listReq)
+	if listRec.Code != http.StatusOK || !strings.Contains(listRec.Body.String(), `"attachments"`) || !strings.Contains(listRec.Body.String(), `"content_base64"`) {
+		t.Fatalf("expected attachments schema in tools/list, got %d %s", listRec.Code, listRec.Body.String())
+	}
+
+	// 2. Plain text email without attachments preserves simple text/plain payload.
+	plainPayload, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      2,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "gsuite_send_email",
+			"arguments": map[string]any{
+				"to":       "recipient@example.com",
+				"subject":  "Plain Hello",
+				"body":     "Hello world",
+				"threadId": "thr-plain",
+			},
+		},
+	})
+	plainReq := httptest.NewRequest(http.MethodPost, "/mcp/gsuite", bytes.NewReader(plainPayload))
+	plainReq.Header.Set("Content-Type", "application/json")
+	plainRec := httptest.NewRecorder()
+	h.ServeHTTP(plainRec, plainReq)
+	if plainRec.Code != http.StatusOK || !strings.Contains(plainRec.Body.String(), "msg-sent-json") {
+		t.Fatalf("plain send failed: %d %s", plainRec.Code, plainRec.Body.String())
+	}
+	if len(sends) != 1 || sends[0].rawJSON["threadId"] != "thr-plain" {
+		t.Fatalf("unexpected plain send capture: %+v", sends)
+	}
+	plainRaw, err := base64.RawURLEncoding.DecodeString(sends[0].rawJSON["raw"].(string))
+	if err != nil {
+		t.Fatalf("decode plain raw: %v", err)
+	}
+	if !strings.Contains(string(plainRaw), `Content-Type: text/plain; charset="UTF-8"`) {
+		t.Fatalf("expected text/plain message, got:\n%s", string(plainRaw))
+	}
+
+	// 3. Multipart email with both {path} and {filename, content_base64} (standard + data URI).
+	pngBytes := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0x00, 0x01, 0x02, 0x03}
+	pngPath := filepath.Join(dir, "chart.png")
+	if err := os.WriteFile(pngPath, pngBytes, 0o600); err != nil {
+		t.Fatalf("write png: %v", err)
+	}
+	pdfBytes := []byte("%PDF-1.4\nsample pdf content\n%%EOF")
+	icsBytes := []byte("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n")
+
+	attPayload, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      3,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "gsuite_send_email",
+			"arguments": map[string]any{
+				"to":      "recipient@example.com",
+				"subject": "Quarterly Report",
+				"body":    "See attached files.",
+				"attachments": []map[string]any{
+					{"path": pngPath},
+					{"filename": "report.pdf", "content_base64": base64.StdEncoding.EncodeToString(pdfBytes)},
+					{"filename": "invite.ics", "content_base64": "data:text/calendar;base64," + base64.RawURLEncoding.EncodeToString(icsBytes)},
+				},
+			},
+		},
+	})
+	attReq := httptest.NewRequest(http.MethodPost, "/mcp/gsuite", bytes.NewReader(attPayload))
+	attReq.Header.Set("Content-Type", "application/json")
+	attRec := httptest.NewRecorder()
+	h.ServeHTTP(attRec, attReq)
+	if attRec.Code != http.StatusOK || !strings.Contains(attRec.Body.String(), "msg-sent-json") || len(sends) != 2 {
+		t.Fatalf("attachment send failed: code=%d body=%s sends=%d", attRec.Code, attRec.Body.String(), len(sends))
+	}
+
+	attRaw, err := base64.RawURLEncoding.DecodeString(sends[1].rawJSON["raw"].(string))
+	if err != nil {
+		t.Fatalf("decode attachment raw: %v", err)
+	}
+	mailMsg, err := mail.ReadMessage(bytes.NewReader(attRaw))
+	if err != nil {
+		t.Fatalf("parse RFC 2822 message: %v\n%s", err, string(attRaw))
+	}
+	mt, params, err := mime.ParseMediaType(mailMsg.Header.Get("Content-Type"))
+	if err != nil || mt != "multipart/mixed" || params["boundary"] == "" {
+		t.Fatalf("expected multipart/mixed header, got %q err=%v", mailMsg.Header.Get("Content-Type"), err)
+	}
+
+	mr := multipart.NewReader(mailMsg.Body, params["boundary"])
+	partIdx := 0
+	for {
+		p, pErr := mr.NextPart()
+		if pErr == io.EOF {
+			break
+		}
+		if pErr != nil {
+			t.Fatalf("next multipart part %d: %v", partIdx, pErr)
+		}
+		rawPart, _ := io.ReadAll(p)
+		switch partIdx {
+		case 0:
+			qpBytes, _ := io.ReadAll(quotedprintable.NewReader(bytes.NewReader(rawPart)))
+			if string(qpBytes) != "See attached files." {
+				t.Fatalf("unexpected body part: %q", string(qpBytes))
+			}
+		case 1:
+			decoded, _ := base64.StdEncoding.DecodeString(strings.ReplaceAll(string(rawPart), "\r\n", ""))
+			if !bytes.Equal(decoded, pngBytes) {
+				t.Fatalf("png attachment bytes mismatch: %x vs %x", decoded, pngBytes)
+			}
+			if !strings.Contains(p.Header.Get("Content-Type"), "image/png") || p.FileName() != "chart.png" {
+				t.Fatalf("unexpected png headers: ct=%q fn=%q", p.Header.Get("Content-Type"), p.FileName())
+			}
+		case 2:
+			decoded, _ := base64.StdEncoding.DecodeString(strings.ReplaceAll(string(rawPart), "\r\n", ""))
+			if !bytes.Equal(decoded, pdfBytes) {
+				t.Fatalf("pdf attachment bytes mismatch")
+			}
+			if !strings.Contains(p.Header.Get("Content-Type"), "application/pdf") || p.FileName() != "report.pdf" {
+				t.Fatalf("unexpected pdf headers: ct=%q fn=%q", p.Header.Get("Content-Type"), p.FileName())
+			}
+		case 3:
+			decoded, _ := base64.StdEncoding.DecodeString(strings.ReplaceAll(string(rawPart), "\r\n", ""))
+			if !bytes.Equal(decoded, icsBytes) {
+				t.Fatalf("ics attachment bytes mismatch")
+			}
+			if !strings.Contains(p.Header.Get("Content-Type"), "text/calendar") || p.FileName() != "invite.ics" {
+				t.Fatalf("unexpected ics headers: ct=%q fn=%q", p.Header.Get("Content-Type"), p.FileName())
+			}
+		default:
+			t.Fatalf("unexpected extra part %d", partIdx)
+		}
+		partIdx++
+	}
+	if partIdx != 4 {
+		t.Fatalf("expected 4 MIME parts (1 text + 3 attachments), got %d", partIdx)
+	}
+
+	// 4. Large inline attachment (> 4 MB) passes MCP body limit and uses multipart upload endpoint.
+	largeBytes := bytes.Repeat([]byte("A"), (4<<20)+1024)
+	largePayload, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      4,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "gsuite_send_email",
+			"arguments": map[string]any{
+				"to":       "recipient@example.com",
+				"subject":  "Large Attachment",
+				"body":     "Large payload",
+				"threadId": "thr-big",
+				"attachments": []map[string]any{
+					{"filename": "big.txt", "content_base64": base64.StdEncoding.EncodeToString(largeBytes)},
+				},
+			},
+		},
+	})
+	largeReq := httptest.NewRequest(http.MethodPost, "/mcp/gsuite", bytes.NewReader(largePayload))
+	largeReq.Header.Set("Content-Type", "application/json")
+	largeRec := httptest.NewRecorder()
+	h.ServeHTTP(largeRec, largeReq)
+	if largeRec.Code != http.StatusOK || !strings.Contains(largeRec.Body.String(), "msg-sent-multipart") || len(sends) != 3 {
+		t.Fatalf("large attachment send failed: code=%d body=%s sends=%d", largeRec.Code, largeRec.Body.String(), len(sends))
+	}
+	if sends[2].path != "/upload/gmail/v1/users/me/messages/send?uploadType=multipart" {
+		t.Fatalf("expected multipart upload URI, got %q", sends[2].path)
+	}
+	upMT, upParams, err := mime.ParseMediaType(sends[2].contentType)
+	if err != nil || upMT != "multipart/related" || upParams["boundary"] == "" {
+		t.Fatalf("expected multipart/related upload content-type, got %q err=%v", sends[2].contentType, err)
+	}
+	upReader := multipart.NewReader(bytes.NewReader(sends[2].multipart), upParams["boundary"])
+	metaPart, err := upReader.NextPart()
+	if err != nil {
+		t.Fatalf("read upload meta part: %v", err)
+	}
+	metaRaw, _ := io.ReadAll(metaPart)
+	if !strings.Contains(string(metaRaw), `"threadId":"thr-big"`) {
+		t.Fatalf("expected threadId in upload metadata part, got %s", string(metaRaw))
+	}
+	rfcPart, err := upReader.NextPart()
+	if err != nil {
+		t.Fatalf("read upload rfc822 part: %v", err)
+	}
+	rfcRaw, _ := io.ReadAll(rfcPart)
+	if !strings.Contains(string(rfcRaw), `filename=big.txt`) {
+		t.Fatalf("expected big.txt attachment inside uploaded rfc822 message")
+	}
+
+	// 5. Common extension MIME type inference.
+	expectedMIMEs := map[string]string{
+		"a.pdf":  "application/pdf",
+		"b.png":  "image/png",
+		"c.jpg":  "image/jpeg",
+		"d.jpeg": "image/jpeg",
+		"e.gif":  "image/gif",
+		"f.csv":  "text/csv",
+		"g.txt":  "text/plain",
+		"h.md":   "text/markdown",
+		"i.zip":  "application/zip",
+		"j.docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+		"k.xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+		"l.pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+		"m.ics":  "text/calendar",
+	}
+	for name, want := range expectedMIMEs {
+		got, err := resolveAttachmentMimeType("", name, []byte("hello"))
+		if err != nil || got != want {
+			t.Fatalf("resolveAttachmentMimeType(%q) = %q, %v; want %q", name, got, err, want)
+		}
+	}
+
+	// 6. Validation and size cap rejections.
+	if _, err := resolveEmailAttachments([]EmailAttachment{{Path: "relative/file.txt"}}); err == nil {
+		t.Fatalf("expected relative path to fail")
+	}
+	if _, err := resolveEmailAttachments([]EmailAttachment{{Path: dir}}); err == nil {
+		t.Fatalf("expected directory path to fail")
+	}
+	if _, err := resolveEmailAttachments([]EmailAttachment{{Path: pngPath, ContentBase64: "YQ=="}}); err == nil {
+		t.Fatalf("expected specifying both path and content_base64 to fail")
+	}
+	if _, err := resolveEmailAttachments([]EmailAttachment{{}}); err == nil {
+		t.Fatalf("expected empty attachment to fail")
+	}
+	if _, err := resolveEmailAttachments([]EmailAttachment{{ContentBase64: "YQ=="}}); err == nil {
+		t.Fatalf("expected missing filename for content_base64 to fail")
+	}
+	if _, err := resolveEmailAttachments([]EmailAttachment{{Filename: "bad.txt", ContentBase64: "!!!not-base64!!!"}}); err == nil {
+		t.Fatalf("expected invalid base64 to fail")
+	}
+	if _, err := resolveEmailAttachments([]EmailAttachment{{Filename: "a.txt", ContentBase64: "YQ==", MimeType: "bad\r\nheader"}}); err == nil {
+		t.Fatalf("expected header injection mimeType to fail")
+	}
+	tooBigPath := filepath.Join(dir, "too-big.bin")
+	if err := os.WriteFile(tooBigPath, make([]byte, maxEmailAttachmentBytes+1), 0o600); err != nil {
+		t.Fatalf("write oversized file: %v", err)
+	}
+	if _, err := resolveEmailAttachments([]EmailAttachment{{Path: tooBigPath}}); err == nil {
+		t.Fatalf("expected >20MB file attachment to fail")
+	}
+	half := base64.StdEncoding.EncodeToString(make([]byte, (11 << 20)))
+	if _, err := resolveEmailAttachments([]EmailAttachment{
+		{Filename: "p1.bin", ContentBase64: half},
+		{Filename: "p2.bin", ContentBase64: half},
+	}); err == nil {
+		t.Fatalf("expected cumulative >20MB attachments to fail")
 	}
 }

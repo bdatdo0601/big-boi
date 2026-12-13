@@ -14,6 +14,12 @@ Use `mcp__big-boi-gsuite__*` tools to search/read/send email, manage calendar ev
 1. Call `mcp__big-boi-gsuite__gsuite_list_accounts` first whenever multiple Google accounts exist or when the target account is unclear. It also reports `extras` availability for Google Maps and Google Flights.
 2. Pass `account: "<id>"` on subsequent Gmail/Calendar tool calls to target a specific account, or omit it to use the default enabled account.
 
+## Email Attachments
+
+- `gsuite_send_email` accepts an optional `attachments` array (up to 20 MB total decoded size).
+- Pass `{ "filename": "<name>", "content_base64": "<base64>" }` for inline bytes (recommended from isolated sandboxes), or `{ "path": "<absolute-host-path>" }` for files readable by `big-boi`.
+- `mimeType` is optional and inferred from the filename extension (`pdf`, `png`, `jpg`, `jpeg`, `gif`, `csv`, `txt`, `md`, `zip`, `docx`, `xlsx`, `pptx`, `ics`, etc.) or file content when omitted.
+
 ## Calendar `fromGmail` Guard
 
 - Auto-imported reservation events (`eventType: "fromGmail"`) reject adding external attendees via `gsuite_update_event`.
