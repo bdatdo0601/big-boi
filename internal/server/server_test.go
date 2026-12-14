@@ -3,6 +3,9 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"image"
 	"image/color"
@@ -1210,15 +1213,6 @@ func TestObsidianAttachmentSyncDraftEditAndPublishPromotion(t *testing.T) {
 	}
 }
 
-type stubTokenVerifier struct {
-	user auth.SessionUser
-	err  error
-}
-
-func (s stubTokenVerifier) VerifyIDToken(_ context.Context, _ string) (auth.SessionUser, error) {
-	return s.user, s.err
-}
-
 func TestStudioTabPathsServeSPAFallback(t *testing.T) {
 	st, err := store.OpenLocalStore(":memory:")
 	if err != nil {
@@ -1312,32 +1306,22 @@ func TestAuthLoginPreservesSafeNextPath(t *testing.T) {
 		}
 	}
 
-	oidcSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/oidc/token" || r.Method != http.MethodPost {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
+	jwksPub, jwksPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jwksSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id_token":"mock-id-token"}`))
+		raw, _ := auth.BuildJWKSJSON(jwksPub)
+		_, _ = w.Write(raw)
 	}))
-	defer oidcSrv.Close()
+	defer jwksSrv.Close()
 
-	oidcHandler := NewHandler(Config{
+	edgeHandler := NewHandler(Config{
 		Repo: repo,
 		Auth: auth.Config{
-			IssuerURL:     oidcSrv.URL,
-			ClientID:      "client-123",
-			RedirectURI:   "https://bigboi.fleet.datbdo.com/auth/callback",
-			SessionSecret: "test-secret",
-			HTTPClient:    oidcSrv.Client(),
-		},
-		TokenVerifier: stubTokenVerifier{
-			user: auth.SessionUser{
-				Sub:   "user-1",
-				Email: "user@example.com",
-				Name:  "Sample User",
-				Exp:   time.Now().Add(time.Hour).Unix(),
-			},
+			JWKSURL:    jwksSrv.URL,
+			HTTPClient: jwksSrv.Client(),
 		},
 		StudioFS: fstest.MapFS{
 			"index.html": &fstest.MapFile{Data: []byte("<html></html>")},
@@ -1345,31 +1329,21 @@ func TestAuthLoginPreservesSafeNextPath(t *testing.T) {
 	})
 
 	recLogin := httptest.NewRecorder()
-	oidcHandler.ServeHTTP(recLogin, httptest.NewRequest(http.MethodGet, "/auth/login?next="+url.QueryEscape("/resumes"), nil))
-	if recLogin.Code != http.StatusFound {
-		t.Fatalf("expected OIDC login 302, got %d", recLogin.Code)
-	}
-	loc, err := url.Parse(recLogin.Header().Get("Location"))
-	if err != nil {
-		t.Fatalf("parse authorize redirect: %v", err)
-	}
-	state := loc.Query().Get("state")
-	if state == "" {
-		t.Fatal("missing OIDC state in authorize URL")
-	}
-	cookies := recLogin.Result().Cookies()
-	if len(cookies) == 0 {
-		t.Fatalf("expected %s cookie from /auth/login", auth.PKCECookieName)
+	edgeHandler.ServeHTTP(recLogin, httptest.NewRequest(http.MethodGet, "/auth/login?next="+url.QueryEscape("/resumes"), nil))
+	if recLogin.Code != http.StatusFound || recLogin.Header().Get("Location") != "/_fleet/auth/login?return_to=%2Fresumes" {
+		t.Fatalf("expected /auth/login redirect to /_fleet/auth/login?return_to=%%2Fresumes, got %d %q", recLogin.Code, recLogin.Header().Get("Location"))
 	}
 
-	cbReq := httptest.NewRequest(http.MethodGet, "/auth/callback?code=code-1&state="+url.QueryEscape(state), nil)
-	for _, c := range cookies {
-		cbReq.AddCookie(c)
+	validJWT, err := auth.SignTestIdentityJWT(jwksPriv, auth.IdentityIssuer, "human", "user-1", "user@example.com", []string{"big_boi_admin"}, 0)
+	if err != nil {
+		t.Fatal(err)
 	}
-	recCB := httptest.NewRecorder()
-	oidcHandler.ServeHTTP(recCB, cbReq)
-	if recCB.Code != http.StatusFound || recCB.Header().Get("Location") != "/resumes" {
-		t.Fatalf("expected OIDC callback 302 to /resumes, got %d %q", recCB.Code, recCB.Header().Get("Location"))
+	meReq := httptest.NewRequest(http.MethodGet, "/auth/me", nil)
+	meReq.Header.Set(auth.HeaderIdentity, validJWT)
+	recMe := httptest.NewRecorder()
+	edgeHandler.ServeHTTP(recMe, meReq)
+	if recMe.Code != http.StatusOK || !strings.Contains(recMe.Body.String(), "user@example.com") {
+		t.Fatalf("expected /auth/me 200 with verified JWT, got %d %q", recMe.Code, recMe.Body.String())
 	}
 }
 
@@ -1493,22 +1467,6 @@ func TestReferencesReworkCORSAndEnrich(t *testing.T) {
 	}
 }
 
-type nonceCheckingVerifier struct {
-	user          auth.SessionUser
-	expectedNonce string
-}
-
-func (v nonceCheckingVerifier) VerifyIDToken(_ context.Context, _ string) (auth.SessionUser, error) {
-	return v.user, nil
-}
-
-func (v nonceCheckingVerifier) VerifyIDTokenWithNonce(_ context.Context, _ string, expectedNonce string) (auth.SessionUser, error) {
-	if v.expectedNonce != expectedNonce {
-		return auth.SessionUser{}, os.ErrPermission
-	}
-	return v.user, nil
-}
-
 func TestRequireLocalOrAuthCSRFAndContentType(t *testing.T) {
 	st, err := store.OpenLocalStore(":memory:")
 	if err != nil {
@@ -1517,13 +1475,16 @@ func TestRequireLocalOrAuthCSRFAndContentType(t *testing.T) {
 	defer func() { _ = st.Close() }()
 	repo := store.NewRepository(st)
 
-	const secret = "session-secret-0123456789"
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
 	const webhookSecret = "hook-secret-abcdef"
 	h := NewHandler(Config{
 		Repo: repo,
 		Auth: auth.Config{
-			SessionSecret: secret,
-			DevBypassAuth: false,
+			IdentityPubKey: base64.RawURLEncoding.EncodeToString(pub),
+			DevBypassAuth:  false,
 		},
 		IngestWebhookSecret: webhookSecret,
 		StudioFS: fstest.MapFS{
@@ -1600,22 +1561,18 @@ func TestRequireLocalOrAuthCSRFAndContentType(t *testing.T) {
 		t.Fatalf("POST /internal/fleet-events with bearer expected 200, got %d %s", recBearer.Code, recBearer.Body.String())
 	}
 
-	signed, err := auth.SignSessionCookie(auth.SessionUser{
-		Sub:   "user-1",
-		Email: "user@example.com",
-		Exp:   time.Now().Add(time.Hour).Unix(),
-	}, secret)
+	jwtTok, err := auth.SignTestIdentityJWT(priv, auth.IdentityIssuer, "human", "user-1", "user@example.com", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	reqCookie := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"ping"}`))
-	reqCookie.RemoteAddr = "203.0.113.5:5555"
-	reqCookie.Header.Set("Content-Type", "application/json")
-	reqCookie.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: signed})
-	recCookie := httptest.NewRecorder()
-	h.ServeHTTP(recCookie, reqCookie)
-	if recCookie.Code != http.StatusOK {
-		t.Fatalf("POST /mcp with session cookie expected 200, got %d %s", recCookie.Code, recCookie.Body.String())
+	reqJWT := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"ping"}`))
+	reqJWT.RemoteAddr = "203.0.113.5:5555"
+	reqJWT.Header.Set("Content-Type", "application/json")
+	reqJWT.Header.Set(auth.HeaderIdentity, jwtTok)
+	recJWT := httptest.NewRecorder()
+	h.ServeHTTP(recJWT, reqJWT)
+	if recJWT.Code != http.StatusOK {
+		t.Fatalf("POST /mcp with verified identity JWT expected 200, got %d %s", recJWT.Code, recJWT.Body.String())
 	}
 
 	// 3. CSRF checks reject cross-origin Origin on /mcp, /internal/fleet-events, /auth/logout, and /api/*.
@@ -1636,7 +1593,7 @@ func TestRequireLocalOrAuthCSRFAndContentType(t *testing.T) {
 		reqEvil.Host = "bigboi.fleet.datbdo.com"
 		reqEvil.Header.Set("Origin", "https://evil.com")
 		reqEvil.Header.Set("Content-Type", "application/json")
-		reqEvil.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: signed})
+		reqEvil.Header.Set(auth.HeaderIdentity, jwtTok)
 		recEvil := httptest.NewRecorder()
 		h.ServeHTTP(recEvil, reqEvil)
 		if recEvil.Code != http.StatusForbidden {
@@ -1667,7 +1624,7 @@ func TestRequireLocalOrAuthCSRFAndContentType(t *testing.T) {
 	}
 }
 
-func TestCookieSecurePKCECleanupNonceAllowlistAndMeshCORS(t *testing.T) {
+func TestIdentityAllowlistAndMeshCORS(t *testing.T) {
 	st, err := store.OpenLocalStore(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -1675,111 +1632,36 @@ func TestCookieSecurePKCECleanupNonceAllowlistAndMeshCORS(t *testing.T) {
 	defer func() { _ = st.Close() }()
 	repo := store.NewRepository(st)
 
-	oidcSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id_token":"mock-id-token"}`))
-	}))
-	defer oidcSrv.Close()
-
-	// 1. Prod handler sets Secure=true on cookies, verifies nonce, enforces allowlist, and clears PKCE cookie on error.
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
 	prodHandler := NewHandler(Config{
 		Repo: repo,
 		Auth: auth.Config{
-			IssuerURL:     oidcSrv.URL,
-			ClientID:      "client-123",
-			RedirectURI:   "https://bigboi.fleet.datbdo.com/auth/callback",
-			SessionSecret: "prod-secret",
-			AllowedEmails: []string{"allowed@example.com"},
-			HTTPClient:    oidcSrv.Client(),
+			IdentityPubKey: base64.RawURLEncoding.EncodeToString(pub),
+			AllowedEmails:  []string{"allowed@example.com"},
 		},
-		TokenVerifier: nonceCheckingVerifier{
-			expectedNonce: "wrong-nonce-never-matches",
-			user: auth.SessionUser{
-				Sub:   "u1",
-				Email: "allowed@example.com",
-				Exp:   time.Now().Add(time.Hour).Unix(),
-			},
-		},
+		StudioURL: "https://bigboi.fleet.datbdo.com",
 	})
 
-	recLogin := httptest.NewRecorder()
-	prodHandler.ServeHTTP(recLogin, httptest.NewRequest(http.MethodGet, "/auth/login?next=/vault", nil))
-	if recLogin.Code != http.StatusFound {
-		t.Fatalf("login expected 302, got %d", recLogin.Code)
-	}
-	loc, _ := url.Parse(recLogin.Header().Get("Location"))
-	state := loc.Query().Get("state")
-	nonce := loc.Query().Get("nonce")
-	if state == "" || nonce == "" {
-		t.Fatalf("expected both state and nonce in authorize URL: %s", loc.String())
-	}
-	var pkceCookie *http.Cookie
-	for _, c := range recLogin.Result().Cookies() {
-		if c.Name == auth.PKCECookieName {
-			pkceCookie = c
-		}
-	}
-	if pkceCookie == nil || !pkceCookie.Secure {
-		t.Fatalf("expected Secure=true on PKCE cookie in prod, got %+v", pkceCookie)
+	// Allowlisted user succeeds, disallowed user is rejected with 401.
+	allowedTok, _ := auth.SignTestIdentityJWT(priv, auth.IdentityIssuer, "human", "u1", "allowed@example.com", nil, 0)
+	reqAllowed := httptest.NewRequest(http.MethodGet, "/auth/me", nil)
+	reqAllowed.Header.Set(auth.HeaderIdentity, allowedTok)
+	recAllowed := httptest.NewRecorder()
+	prodHandler.ServeHTTP(recAllowed, reqAllowed)
+	if recAllowed.Code != http.StatusOK {
+		t.Fatalf("expected 200 for allowed user email, got %d", recAllowed.Code)
 	}
 
-	// Nonce mismatch returns 401 and clears PKCE cookie.
-	cbBadNonce := httptest.NewRequest(http.MethodGet, "/auth/callback?code=c1&state="+url.QueryEscape(state), nil)
-	cbBadNonce.AddCookie(pkceCookie)
-	recBadNonce := httptest.NewRecorder()
-	prodHandler.ServeHTTP(recBadNonce, cbBadNonce)
-	if recBadNonce.Code != http.StatusUnauthorized {
-		t.Fatalf("expected 401 on nonce mismatch, got %d", recBadNonce.Code)
-	}
-	var clearedPKCE bool
-	for _, c := range recBadNonce.Result().Cookies() {
-		if c.Name == auth.PKCECookieName && c.MaxAge < 0 {
-			clearedPKCE = true
-		}
-	}
-	if !clearedPKCE {
-		t.Fatal("expected PKCE cookie cleared on callback error")
-	}
-
-	// Allowlist rejects disallowed user with 403 even when nonce matches.
-	disallowedHandler := NewHandler(Config{
-		Repo: repo,
-		Auth: auth.Config{
-			IssuerURL:     oidcSrv.URL,
-			ClientID:      "client-123",
-			RedirectURI:   "https://bigboi.fleet.datbdo.com/auth/callback",
-			SessionSecret: "prod-secret",
-			AllowedEmails: []string{"allowed@example.com"},
-			HTTPClient:    oidcSrv.Client(),
-		},
-		TokenVerifier: nonceCheckingVerifier{
-			expectedNonce: nonce,
-			user: auth.SessionUser{
-				Sub:   "u2",
-				Email: "intruder@example.com",
-				Exp:   time.Now().Add(time.Hour).Unix(),
-			},
-		},
-	})
-	cbDisallowed := httptest.NewRequest(http.MethodGet, "/auth/callback?code=c1&state="+url.QueryEscape(state), nil)
-	cbDisallowed.AddCookie(pkceCookie)
+	disallowedTok, _ := auth.SignTestIdentityJWT(priv, auth.IdentityIssuer, "human", "u2", "intruder@example.com", nil, 0)
+	reqDisallowed := httptest.NewRequest(http.MethodGet, "/auth/me", nil)
+	reqDisallowed.Header.Set(auth.HeaderIdentity, disallowedTok)
 	recDisallowed := httptest.NewRecorder()
-	disallowedHandler.ServeHTTP(recDisallowed, cbDisallowed)
-	if recDisallowed.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for disallowed user email, got %d", recDisallowed.Code)
-	}
-
-	// Logout cookie in prod has Secure=true.
-	recLogout := httptest.NewRecorder()
-	prodHandler.ServeHTTP(recLogout, httptest.NewRequest(http.MethodPost, "/auth/logout", nil))
-	var logoutCookie *http.Cookie
-	for _, c := range recLogout.Result().Cookies() {
-		if c.Name == auth.SessionCookieName {
-			logoutCookie = c
-		}
-	}
-	if logoutCookie == nil || !logoutCookie.Secure {
-		t.Fatalf("expected Secure=true on logout cookie in prod, got %+v", logoutCookie)
+	prodHandler.ServeHTTP(recDisallowed, reqDisallowed)
+	if recDisallowed.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for disallowed user email, got %d", recDisallowed.Code)
 	}
 
 	// 2. Mesh CORS checks in prod vs dev.
@@ -2048,7 +1930,7 @@ func TestSiteConfigHotUpdatesPingAndCORS(t *testing.T) {
 	}
 	if getOut.DetectedFleetDomain != "fleet.alice.dev" ||
 		getOut.Effective.StudioURL != "https://bigboi.fleet.alice.dev" ||
-		getOut.OAuthCallbacks.PocketIDRedirectURI != "https://bigboi.fleet.alice.dev/auth/callback" {
+		getOut.OAuthCallbacks.PocketIDRedirectURI != "https://fleet.alice.dev/_fleet/auth/callback" {
 		t.Fatalf("unexpected initial GET /api/config/site: %+v", getOut)
 	}
 

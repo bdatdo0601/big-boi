@@ -549,13 +549,10 @@ func runServe(args []string) error {
 	if xRedirectURI == "" && studioBase != "" {
 		xRedirectURI = studioBase + "/api/events/x/oauth/callback"
 	}
-	pocketIssuer := cleanEnvURL("POCKET_ID_ISSUER")
-	if pocketIssuer == "" && fleetDomain != "" {
-		pocketIssuer = "https://auth." + fleetDomain
-	}
-	pocketRedirectURI := cleanEnvURL("POCKET_ID_REDIRECT_URI")
-	if pocketRedirectURI == "" && studioBase != "" {
-		pocketRedirectURI = studioBase + "/auth/callback"
+	// Fleet Core Edge identity JWTs (verified offline via FLEET_IDENTITY_PUBKEY or via Fleet daemon JWKS).
+	jwksURL := cleanEnvURL("FLEET_AUTH_JWKS_URL")
+	if jwksURL == "" && fleetAPIURL != "" {
+		jwksURL = strings.TrimRight(fleetAPIURL, "/") + "/v1/auth/jwks"
 	}
 	githubToken := os.Getenv("BIGBOI_GITHUB_TOKEN")
 	githubWebhookSecret := os.Getenv("BIGBOI_GITHUB_WEBHOOK_SECRET")
@@ -625,14 +622,13 @@ func runServe(args []string) error {
 	handler := server.NewHandler(server.Config{
 		Repo: repo,
 		Auth: auth.Config{
-			IssuerURL:     pocketIssuer,
-			ClientID:      envOrDefault("POCKET_ID_CLIENT_ID", "big-boi-studio"),
-			ClientSecret:  os.Getenv("POCKET_ID_CLIENT_SECRET"),
-			RedirectURI:   pocketRedirectURI,
-			SessionSecret: sessionSecret,
-			DevBypassAuth: devBypass,
-			AllowedEmails: splitCSVEnv("BIGBOI_ALLOWED_EMAILS"),
-			AllowedSubs:   splitCSVEnv("BIGBOI_ALLOWED_SUBS"),
+			JWKSURL:        jwksURL,
+			IdentityPubKey: os.Getenv("FLEET_IDENTITY_PUBKEY"),
+			ExpectedIssuer: envOrDefault("FLEET_AUTH_ISSUER", auth.IdentityIssuer),
+			SessionSecret:  sessionSecret,
+			DevBypassAuth:  devBypass,
+			AllowedEmails:  splitCSVEnv("BIGBOI_ALLOWED_EMAILS"),
+			AllowedSubs:    splitCSVEnv("BIGBOI_ALLOWED_SUBS"),
 		},
 		IngestWebhookSecret: strings.TrimSpace(os.Getenv("BIGBOI_INGEST_WEBHOOK_SECRET")),
 		ObsidianVaultDir:   effVault.VaultDir,
@@ -1031,10 +1027,10 @@ func runDoctor(_ []string) error {
 	defer docCancel()
 
 	fleetURL := envOrDefault("FLEET_API_URL", "http://127.0.0.1:7443")
-	fleetDomain := detectFleetDomain(docCtx, fleetURL)
-	pocketIssuer := cleanEnvURL("POCKET_ID_ISSUER")
-	if pocketIssuer == "" && fleetDomain != "" {
-		pocketIssuer = "https://auth." + fleetDomain
+	_ = detectFleetDomain(docCtx, fleetURL)
+	jwksURL := cleanEnvURL("FLEET_AUTH_JWKS_URL")
+	if jwksURL == "" && fleetURL != "" {
+		jwksURL = strings.TrimRight(fleetURL, "/") + "/v1/auth/jwks"
 	}
 	port := envOrDefault("BIGBOI_PORT", "7810")
 	siteBucket := firstNonEmptyEnv("BIGBOI_SITE_BUCKET", "BIGBOI_PUBLIC_BUCKET")
@@ -1045,9 +1041,9 @@ func runDoctor(_ []string) error {
 	distID := envOrDefault("BIGBOI_DISTRIBUTION_ID", "UNCONFIGURED")
 
 	fleetStatus := checkHTTP(strings.TrimRight(fleetURL, "/") + "/v1/plugins/big-boi/store/collections")
-	oidcStatus := "unconfigured"
-	if pocketIssuer != "" {
-		oidcStatus = checkHTTP(strings.TrimRight(pocketIssuer, "/") + "/.well-known/openid-configuration")
+	jwksStatus := "unconfigured"
+	if jwksURL != "" {
+		jwksStatus = checkHTTP(jwksURL)
 	}
 	localStatus := checkHTTP("http://127.0.0.1:" + port + "/healthz")
 
@@ -1061,7 +1057,7 @@ func runDoctor(_ []string) error {
 	fmt.Printf("[%s] heic converter: %s\n", okWarn(heicKind != ""), heicStatus)
 	fmt.Printf("[%s] public stack: bucket=%s media=%s distribution=%s\n", okWarn(siteBucket != "UNCONFIGURED" && distID != "UNCONFIGURED"), siteBucket, mediaBucket, distID)
 	fmt.Printf("[%s] fleet plugin store (%s): %s\n", okWarn(fleetStatus == "HTTP 200" || fleetStatus == "HTTP 401"), fleetURL, fleetStatus)
-	fmt.Printf("[%s] pocket-id oidc (%s): %s\n", okWarn(oidcStatus == "HTTP 200"), cmpOr(pocketIssuer, "UNCONFIGURED"), oidcStatus)
+	fmt.Printf("[%s] fleet auth jwks (%s): %s\n", okWarn(jwksStatus == "HTTP 200"), cmpOr(jwksURL, "UNCONFIGURED"), jwksStatus)
 	fmt.Printf("[%s] local daemon (127.0.0.1:%s): %s\n", okWarn(localStatus == "HTTP 200"), port, localStatus)
 
 	cfgStore := newVaultConfigStore(strings.TrimSpace(os.Getenv("FLEET_API_URL")) == "" && strings.TrimSpace(os.Getenv("FLEET_PLUGIN_CONFIG_PATH")) == "", defaultDataDir())

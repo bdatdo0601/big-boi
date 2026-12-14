@@ -1,9 +1,6 @@
 package server
 
 import (
-	"crypto/subtle"
-	"encoding/json"
-	"errors"
 	"net"
 	"net/http"
 	"net/netip"
@@ -16,21 +13,14 @@ import (
 
 func registerAuthRoutes(mux *http.ServeMux, d *serverDeps) {
 	mux.HandleFunc("GET /auth/login", handleLogin(d.cfg))
-	mux.HandleFunc("GET /auth/callback", handleCallback(d.cfg, d.verifier))
-	mux.HandleFunc("POST /auth/logout", func(w http.ResponseWriter, r *http.Request) {
-		http.SetCookie(w, &http.Cookie{
-			Name:     auth.SessionCookieName,
-			Value:    "",
-			Path:     "/",
-			HttpOnly: true,
-			Secure:   isSecureRequest(r, d.cfg),
-			SameSite: http.SameSiteLaxMode,
-			MaxAge:   -1,
+	mux.HandleFunc("POST /auth/logout", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":         true,
+			"logout_url": "/_fleet/auth/logout",
 		})
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	})
 	mux.HandleFunc("GET /auth/me", func(w http.ResponseWriter, r *http.Request) {
-		user, ok := auth.ResolveSessionUser(r, d.cfg.Auth)
+		user, ok := auth.ResolveSessionUser(r.Context(), r, d.cfg.Auth, d.verifier)
 		if !ok {
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"authenticated": false, "user": nil})
 			return
@@ -73,128 +63,7 @@ func handleLogin(cfg Config) http.HandlerFunc {
 			http.Redirect(w, r, nextPath, http.StatusFound)
 			return
 		}
-		state, err := auth.RandomState()
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-		nonce, err := auth.RandomState()
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-		pkce, err := auth.CreatePKCEPair()
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-		pkceJSON, _ := json.Marshal(map[string]string{
-			"state":    state,
-			"nonce":    nonce,
-			"verifier": pkce.Verifier,
-			"next":     nextPath,
-		})
-		http.SetCookie(w, &http.Cookie{
-			Name:     auth.PKCECookieName,
-			Value:    url.QueryEscape(string(pkceJSON)),
-			Path:     "/",
-			HttpOnly: true,
-			Secure:   isSecureRequest(r, cfg),
-			SameSite: http.SameSiteLaxMode,
-			MaxAge:   300,
-		})
-		target, err := auth.BuildAuthorizeURLWithNonce(cfg.Auth, state, pkce.Challenge, nonce)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-		http.Redirect(w, r, target, http.StatusFound)
-	}
-}
-
-func clearPKCECookie(w http.ResponseWriter, r *http.Request, cfg Config) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     auth.PKCECookieName,
-		Value:    "",
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   isSecureRequest(r, cfg),
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   -1,
-	})
-}
-
-func handleCallback(cfg Config, verifier auth.TokenVerifier) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		code := r.URL.Query().Get("code")
-		state := r.URL.Query().Get("state")
-		pkceCookie, err := r.Cookie(auth.PKCECookieName)
-		if code == "" || state == "" || err != nil {
-			clearPKCECookie(w, r, cfg)
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Missing OIDC callback parameters"})
-			return
-		}
-		unescaped, _ := url.QueryUnescape(pkceCookie.Value)
-		var pkceData struct {
-			State    string `json:"state"`
-			Nonce    string `json:"nonce"`
-			Verifier string `json:"verifier"`
-			Next     string `json:"next"`
-		}
-		if err := json.Unmarshal([]byte(unescaped), &pkceData); err != nil || pkceData.State == "" ||
-			len(pkceData.State) != len(state) || subtle.ConstantTimeCompare([]byte(pkceData.State), []byte(state)) != 1 {
-			clearPKCECookie(w, r, cfg)
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid OIDC state"})
-			return
-		}
-		idToken, err := auth.ExchangeAuthorizationCode(r.Context(), cfg.Auth, code, pkceData.Verifier)
-		if err != nil {
-			clearPKCECookie(w, r, cfg)
-			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
-			return
-		}
-		if verifier == nil {
-			clearPKCECookie(w, r, cfg)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "OIDC verifier not configured"})
-			return
-		}
-		var user auth.SessionUser
-		if nv, ok := verifier.(auth.NonceTokenVerifier); ok {
-			user, err = nv.VerifyIDTokenWithNonce(r.Context(), idToken, pkceData.Nonce)
-		} else {
-			user, err = verifier.VerifyIDToken(r.Context(), idToken)
-			if err == nil && pkceData.Nonce != "" && user.Nonce != "" &&
-				(len(user.Nonce) != len(pkceData.Nonce) || subtle.ConstantTimeCompare([]byte(user.Nonce), []byte(pkceData.Nonce)) != 1) {
-				err = errors.New("id_token nonce mismatch")
-			}
-		}
-		if err != nil {
-			clearPKCECookie(w, r, cfg)
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
-			return
-		}
-		if !auth.IsUserAllowed(user, cfg.Auth) {
-			clearPKCECookie(w, r, cfg)
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "User not allowed"})
-			return
-		}
-		signed, err := auth.SignSessionCookie(user, cfg.Auth.SessionSecret)
-		if err != nil {
-			clearPKCECookie(w, r, cfg)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-		clearPKCECookie(w, r, cfg)
-		http.SetCookie(w, &http.Cookie{
-			Name:     auth.SessionCookieName,
-			Value:    signed,
-			Path:     "/",
-			HttpOnly: true,
-			Secure:   isSecureRequest(r, cfg),
-			SameSite: http.SameSiteLaxMode,
-			MaxAge:   86400 * 7,
-		})
-		http.Redirect(w, r, sanitizeStudioNextPath(pkceData.Next), http.StatusFound)
+		http.Redirect(w, r, "/_fleet/auth/login?return_to="+url.QueryEscape(nextPath), http.StatusFound)
 	}
 }
 
@@ -223,16 +92,6 @@ func isLoopbackRequest(r *http.Request) bool {
 	}
 	addr, err := netip.ParseAddr(host)
 	return err == nil && addr.IsLoopback()
-}
-
-func isSecureRequest(r *http.Request, cfg Config) bool {
-	if !cfg.Auth.DevBypassAuth {
-		return true
-	}
-	if r.TLS != nil {
-		return true
-	}
-	return strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
 }
 
 func isLocalDevOrigin(origin string) bool {
@@ -271,8 +130,8 @@ func isSameOriginStudio(r *http.Request, origin string, cfg Config) bool {
 		}
 		return true
 	}
-	if redir := strings.TrimSpace(cfg.Auth.RedirectURI); redir != "" {
-		if ru, rErr := url.Parse(redir); rErr == nil && strings.EqualFold(ru.Scheme, scheme) && strings.EqualFold(ru.Host, originHost) {
+	if studio := strings.TrimSpace(cfg.StudioURL); studio != "" {
+		if su, sErr := url.Parse(studio); sErr == nil && strings.EqualFold(su.Scheme, scheme) && strings.EqualFold(su.Host, originHost) {
 			return true
 		}
 	}

@@ -110,12 +110,12 @@ describe("studioRoutes", () => {
     expect(isAssistantEmbedPath("/")).toBe(false);
   });
 
-  it("builds Pocket ID login URLs preserving the canonical tab path and query string", () => {
-    expect(buildStudioLoginHref("/vault", "")).toBe("/auth/login?next=%2Fvault");
+  it("builds Fleet SSO login URLs preserving the canonical tab path and query string", () => {
+    expect(buildStudioLoginHref("/vault", "")).toBe("/_fleet/auth/login?return_to=%2Fvault");
     expect(buildStudioLoginHref("/events", "?x_oauth=connected")).toBe(
-      "/auth/login?next=%2Fevents%3Fx_oauth%3Dconnected",
+      "/_fleet/auth/login?return_to=%2Fevents%3Fx_oauth%3Dconnected",
     );
-    expect(buildStudioLoginHref("/", "")).toBe("/auth/login?next=%2Fposts");
-    expect(buildStudioLoginHref("/unknown", "")).toBe("/auth/login?next=%2Fposts");
+    expect(buildStudioLoginHref("/", "")).toBe("/_fleet/auth/login?return_to=%2Fposts");
+    expect(buildStudioLoginHref("/unknown", "")).toBe("/_fleet/auth/login?return_to=%2Fposts");
   });
 });

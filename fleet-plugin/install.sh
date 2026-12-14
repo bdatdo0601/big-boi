@@ -173,13 +173,9 @@ BIGBOI_INTEREST_FEED_TOKENS=op-optional://${OP_VAULT}/${OP_ITEM}/interest_feed_t
 BIGBOI_OPENROUTER_API_KEY=op-optional://${OP_VAULT}/${OP_ITEM}/openrouter_api_key
 AWS_ACCESS_KEY_ID=op-optional://${OP_VAULT}/${OP_ITEM}/aws_access_key_id
 AWS_SECRET_ACCESS_KEY=op-optional://${OP_VAULT}/${OP_ITEM}/aws_secret_access_key
-POCKET_ID_CLIENT_ID=op-optional://${OP_VAULT}/${OP_ITEM}/pocket_id_client_id
-POCKET_ID_CLIENT_SECRET=op-optional://${OP_VAULT}/${OP_ITEM}/pocket_id_client_secret
 
 FLEET_DOMAIN_VALUE="${FLEET_DOMAIN:-fleet.example.com}"
-# Pocket ID Passkey OIDC & Optional Giscus overrides
-POCKET_ID_ISSUER="${POCKET_ID_ISSUER:-https://auth.${FLEET_DOMAIN_VALUE}}"
-POCKET_ID_REDIRECT_URI="${POCKET_ID_REDIRECT_URI:-https://bigboi.${FLEET_DOMAIN_VALUE}/auth/callback}"
+# Optional Giscus overrides & OAuth callbacks
 BIGBOI_X_REDIRECT_URI="${BIGBOI_X_REDIRECT_URI:-https://bigboi.${FLEET_DOMAIN_VALUE}/api/events/x/oauth/callback}"
 BIGBOI_GISCUS_REPO=op-optional://${OP_VAULT}/${OP_ITEM}/giscus_repo
 BIGBOI_GISCUS_REPO_ID=op-optional://${OP_VAULT}/${OP_ITEM}/giscus_repo_id
@@ -210,14 +206,12 @@ BIGBOI_MEDIA_BUCKET=big-media-prod
 BIGBOI_BACKUP_BUCKET=${BACKUP_BUCKET}
 BIGBOI_INTEREST_FEED_TOKENS_PARAM=/big-boi/prod/interest-feed-tokens
 
-# Pocket ID Passkey OIDC
-POCKET_ID_ISSUER=${POCKET_ID_ISSUER:-https://auth.${FLEET_DOMAIN:-fleet.example.com}}
-POCKET_ID_CLIENT_ID=${POCKET_ID_CLIENT_ID:-big-boi-studio}
-POCKET_ID_REDIRECT_URI=${POCKET_ID_REDIRECT_URI:-https://bigboi.${FLEET_DOMAIN:-fleet.example.com}/auth/callback}
+# X OAuth Callback
 BIGBOI_X_REDIRECT_URI=${BIGBOI_X_REDIRECT_URI:-https://bigboi.${FLEET_DOMAIN:-fleet.example.com}/api/events/x/oauth/callback}
 
 # Fleet Core Integration
 FLEET_API_URL=http://127.0.0.1:7443
+FLEET_AUTH_JWKS_URL=http://127.0.0.1:7443/v1/auth/jwks
 FLEET_UI_URL=${FLEET_UI_URL:-https://${FLEET_DOMAIN:-fleet.example.com}}
 EOF
     )
