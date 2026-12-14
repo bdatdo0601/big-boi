@@ -136,6 +136,112 @@
               "description": "Optional explicit path to the `ob` binary. When empty, searches PATH and common install locations."
             }
           }
+        },
+        "inbox": {
+          "type": "object",
+          "title": "Inbox Triage Pipeline",
+          "description": "Debounced Jev + fast LLM inbox triage, structured auto-filing, and Fleet Assistant escalation.",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "title": "Enable Inbox Triage",
+              "default": false
+            },
+            "inboxSubpath": {
+              "type": "string",
+              "title": "Inbox Subpath",
+              "default": "Inbox"
+            },
+            "debounceSeconds": {
+              "type": "integer",
+              "title": "Quiet Debounce (seconds)",
+              "minimum": 2,
+              "maximum": 600,
+              "default": 20
+            },
+            "audioGraceSeconds": {
+              "type": "integer",
+              "title": "Audio Transcription Grace (seconds)",
+              "minimum": 5,
+              "maximum": 600,
+              "default": 45
+            },
+            "defaultMode": {
+              "type": "string",
+              "title": "Default Triage Mode",
+              "enum": ["suggest", "auto"],
+              "default": "suggest"
+            },
+            "assistantChannel": {
+              "type": "string",
+              "title": "Fleet Assistant Channel",
+              "default": "inbox"
+            },
+            "jevModel": {
+              "type": "string",
+              "title": "Jev Router Model"
+            },
+            "extractModel": {
+              "type": "string",
+              "title": "Extractor LLM Model"
+            },
+            "confidenceThreshold": {
+              "type": "number",
+              "title": "Auto-File Confidence Threshold",
+              "minimum": 0.1,
+              "maximum": 0.99,
+              "default": 0.75
+            },
+            "reviewThreshold": {
+              "type": "number",
+              "title": "Assistant Escalation Threshold",
+              "minimum": 0.05,
+              "maximum": 0.95,
+              "default": 0.45
+            },
+            "customInstructions": {
+              "type": "string",
+              "title": "Global LLM Enrichment Instructions"
+            },
+            "routes": {
+              "type": "object",
+              "title": "Inbox Route Rules",
+              "additionalProperties": false,
+              "properties": {
+                "media": { "$ref": "#/$defs/inboxRoute" },
+                "budget": { "$ref": "#/$defs/inboxRoute" },
+                "todo": { "$ref": "#/$defs/inboxRoute" },
+                "grocery": { "$ref": "#/$defs/inboxRoute" },
+                "blogDraft": { "$ref": "#/$defs/inboxRoute" },
+                "reference": { "$ref": "#/$defs/inboxRoute" },
+                "note": { "$ref": "#/$defs/inboxRoute" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "inboxRoute": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["", "suggest", "auto", "assistant"],
+          "default": ""
+        },
+        "target": {
+          "type": "string"
+        },
+        "promptHint": {
+          "type": "string"
         }
       }
     }

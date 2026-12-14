@@ -38,6 +38,7 @@ type ManagerOptions struct {
 	Debounce           time.Duration
 	FallbackInterval   time.Duration
 	OnContentSync      func(ctx context.Context, eff EffectiveVaultConfig, changes content.VaultChangeSet)
+	OnInboxFiles       func(ctx context.Context, eff EffectiveVaultConfig, relPaths []string)
 	OnStatusChange     func(Status)
 	OnSiteConfigChange func(SiteSettings)
 	Logf               func(format string, args ...any)
@@ -185,6 +186,7 @@ func (m *Manager) applyConfig(ctx context.Context, cfg PluginConfig, loadErr err
 	defer m.applyMu.Unlock()
 
 	eff := ResolveEffective(cfg, m.opts.EnvLookup)
+	cfg.Vault.Inbox = eff.Inbox
 
 	m.mu.Lock()
 	prevEff := m.eff
@@ -242,6 +244,7 @@ func (m *Manager) startWatcher(parentCtx context.Context, eff EffectiveVaultConf
 		DraftsDir:        eff.DraftsDir,
 		MediaDir:         eff.MediaDir,
 		DocsDir:          eff.DocsDir,
+		InboxDir:         eff.InboxDir,
 		VaultRootDir:     eff.VaultDir,
 		Debounce:         m.opts.Debounce,
 		FallbackInterval: m.opts.FallbackInterval,
@@ -256,6 +259,9 @@ func (m *Manager) startWatcher(parentCtx context.Context, eff EffectiveVaultConf
 						m.emitStatus()
 					}
 				}
+			}
+			if len(changes.InboxPaths) > 0 && m.opts.OnInboxFiles != nil {
+				m.opts.OnInboxFiles(syncCtx, curEff, changes.InboxPaths)
 			}
 			if (changes.Drafts || changes.Media || changes.Docs || changes.Attachments || changes.Full) && m.opts.OnContentSync != nil {
 				m.opts.OnContentSync(syncCtx, curEff, changes)
@@ -476,6 +482,28 @@ func (m *Manager) DeleteFile(ctx context.Context, rel string) (string, error) {
 		m.logf("vault index remove %s warning: %v", norm, iErr)
 	}
 	return norm, nil
+}
+
+// MoveFile moves or renames a file in the personal vault and updates the FTS index.
+func (m *Manager) MoveFile(ctx context.Context, srcRel, dstRel string, overwrite bool) (string, string, error) {
+	eff := m.EffectiveConfig()
+	if !eff.Enabled || eff.VaultDir == "" {
+		return "", "", ErrVaultNotConfigured
+	}
+	if eff.ReadOnly {
+		return "", "", ErrVaultReadOnly
+	}
+	normSrc, normDst, err := MoveFile(eff.VaultDir, srcRel, dstRel, overwrite)
+	if err != nil {
+		return "", "", err
+	}
+	if iErr := m.index.RemoveOneFile(ctx, normSrc); iErr != nil {
+		m.logf("vault index remove moved %s warning: %v", normSrc, iErr)
+	}
+	if iErr := m.index.IndexOneFile(ctx, eff.VaultDir, normDst); iErr != nil {
+		m.logf("vault index add moved %s warning: %v", normDst, iErr)
+	}
+	return normSrc, normDst, nil
 }
 
 func (m *Manager) setLastError(msg string) {

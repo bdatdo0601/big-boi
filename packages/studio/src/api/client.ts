@@ -28,6 +28,9 @@ import {
   GSuiteFlightsInstallResultSchema,
   GSuiteMapsKeyResultSchema,
   GSuiteMapsTestResultSchema,
+  InboxTriageListResponseSchema,
+  InboxTriageRunSchema,
+  InboxTriageScanResponseSchema,
   IntegrationAccountSchema,
   IntegrationsResponseSchema,
   IntegrationTestResultSchema,
@@ -60,6 +63,9 @@ import {
   type GSuiteFlightsInstallResult,
   type GSuiteMapsKeyResult,
   type GSuiteMapsTestResult,
+  type InboxTriageListResponse,
+  type InboxTriageRun,
+  type InboxTriageScanResponse,
   type IntegrationAccount,
   type IntegrationProvider,
   type IntegrationTestResult,
@@ -1186,6 +1192,54 @@ export async function resyncVault(): Promise<VaultStatus> {
 
 export async function restartVaultSync(): Promise<VaultStatus> {
   return fetchJson("/api/vault/sync/restart", VaultStatusSchema, { method: "POST" });
+}
+
+export async function listInboxTriage(status = ""): Promise<InboxTriageListResponse> {
+  const qs = status.length > 0 && status !== "all" ? `?status=${encodeURIComponent(status)}` : "";
+
+  return fetchJson(`/api/vault/inbox/triage${qs}`, InboxTriageListResponseSchema);
+}
+
+export async function scanVaultInbox(): Promise<InboxTriageScanResponse> {
+  return fetchJson("/api/vault/inbox/scan", InboxTriageScanResponseSchema, { method: "POST" });
+}
+
+export async function applyInboxTriage(id: string): Promise<InboxTriageRun> {
+  return fetchJson(
+    `/api/vault/inbox/triage/${encodeURIComponent(id)}/apply`,
+    InboxTriageRunSchema,
+    {
+      method: "POST",
+    },
+  );
+}
+
+export async function undoInboxTriage(id: string): Promise<InboxTriageRun> {
+  return fetchJson(`/api/vault/inbox/triage/${encodeURIComponent(id)}/undo`, InboxTriageRunSchema, {
+    method: "POST",
+  });
+}
+
+export async function escalateInboxTriage(id: string, reason = ""): Promise<InboxTriageRun> {
+  return fetchJson(
+    `/api/vault/inbox/triage/${encodeURIComponent(id)}/escalate`,
+    InboxTriageRunSchema,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ reason }),
+    },
+  );
+}
+
+export async function dismissInboxTriage(id: string): Promise<InboxTriageRun> {
+  return fetchJson(
+    `/api/vault/inbox/triage/${encodeURIComponent(id)}/dismiss`,
+    InboxTriageRunSchema,
+    {
+      method: "POST",
+    },
+  );
 }
 
 export interface UpsertIntegrationAccountInput {

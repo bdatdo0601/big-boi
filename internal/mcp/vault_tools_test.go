@@ -108,6 +108,9 @@ func TestVaultMCPToolsReadSearchListAndAutoWrite(t *testing.T) {
 		"bigboi_vault_write",
 		"bigboi_vault_append",
 		"bigboi_vault_delete",
+		"bigboi_vault_move",
+		"bigboi_inbox_list_triage",
+		"bigboi_inbox_resolve",
 	} {
 		if !seen[want] {
 			t.Fatalf("missing tool %s in tools/list", want)
@@ -281,5 +284,129 @@ func TestVaultMCPElicitationWorkflowAndSecurity(t *testing.T) {
 	})
 	if isErr, _ := roRetry["result"].(map[string]any)["isError"].(bool); !isErr {
 		t.Fatalf("expected readOnly to block approved retry: %+v", roRetry)
+	}
+}
+
+func TestVaultMCPMoveAndInboxTriageTools(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	vaultDir := filepath.Join(tmp, "vault")
+	if err := os.MkdirAll(filepath.Join(vaultDir, "Inbox"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(vaultDir, "Inbox", "article.md"), []byte("https://example.com/post"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(vaultDir, "Inbox", "moved.md"), []byte("# Move Me\nContent"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfgStore := vault.NewLocalConfigStore(filepath.Join(tmp, "plugin-config.json"))
+	mgr, err := vault.NewManager(vault.ManagerOptions{
+		Store:            cfgStore,
+		DataDir:          filepath.Join(tmp, "data"),
+		Debounce:         20 * time.Millisecond,
+		FallbackInterval: -1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mgr.Close() })
+	if err := mgr.UpdateVaultConfig(context.Background(), vault.VaultConfig{
+		Enabled:       true,
+		Path:          vaultDir,
+		AutoWriteDirs: []string{"Inbox", "Personal/Notes"},
+		Inbox: vault.InboxTriageConfig{
+			Enabled:     true,
+			DefaultMode: "suggest",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	triageStore, err := vault.OpenTriageStore(filepath.Join(tmp, "data", "triage.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = triageStore.Close() })
+	triager := vault.NewInboxTriager(vault.TriageOptions{
+		Manager: mgr,
+		Store:   triageStore,
+		SaveReference: func(_ context.Context, rawURL, _, _ string, _ []string) (string, error) {
+			return "ref-1:" + rawURL, nil
+		},
+	})
+	if _, err := triager.ScanInboxNow(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	h := Handler(Deps{
+		VaultManager:      mgr,
+		InboxTriager:      triager,
+		ElicitationSecret: []byte("0123456789abcdef0123456789abcdef"),
+	})
+
+	// 1. Move within autoWriteDirs succeeds directly.
+	mvResp := callMCPRPC(t, h, "tools/call", map[string]any{
+		"name": "bigboi_vault_move",
+		"arguments": map[string]any{
+			"source_path":      "Inbox/moved.md",
+			"destination_path": "Personal/Notes/moved.md",
+		},
+	})
+	if isErr, _ := mvResp["result"].(map[string]any)["isError"].(bool); isErr {
+		t.Fatalf("expected auto-writable move to succeed: %+v", mvResp)
+	}
+
+	// 2. Move outside autoWriteDirs requires elicitation.
+	chalResp := callMCPRPC(t, h, "tools/call", map[string]any{
+		"name": "bigboi_vault_move",
+		"arguments": map[string]any{
+			"source_path":      "Personal/Notes/moved.md",
+			"destination_path": "Protected/moved.md",
+		},
+	})
+	if chalResp["result"].(map[string]any)["resultType"] != "input_required" {
+		t.Fatalf("expected input_required for move outside autoWriteDirs, got %+v", chalResp)
+	}
+
+	// 3. List triage runs and resolve (apply then undo).
+	listResp := callMCPRPC(t, h, "tools/call", map[string]any{
+		"name":      "bigboi_inbox_list_triage",
+		"arguments": map[string]any{"status": "pending_review", "detail": "full"},
+	})
+	listText := listResp["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	var listPayload struct {
+		Runs []vault.TriageRun `json:"runs"`
+	}
+	if err := json.Unmarshal([]byte(listText), &listPayload); err != nil {
+		t.Fatalf("decode list_triage: %v (%s)", err, listText)
+	}
+	var articleRunID string
+	for _, r := range listPayload.Runs {
+		if r.SourcePath == "Inbox/article.md" {
+			articleRunID = r.ID
+		}
+	}
+	if articleRunID == "" {
+		t.Fatalf("expected pending_review run for Inbox/article.md, got %+v", listPayload.Runs)
+	}
+
+	applyResp := callMCPRPC(t, h, "tools/call", map[string]any{
+		"name":      "bigboi_inbox_resolve",
+		"arguments": map[string]any{"id": articleRunID, "action": "apply"},
+	})
+	if isErr, _ := applyResp["result"].(map[string]any)["isError"].(bool); isErr {
+		t.Fatalf("bigboi_inbox_resolve apply failed: %+v", applyResp)
+	}
+
+	undoResp := callMCPRPC(t, h, "tools/call", map[string]any{
+		"name":      "bigboi_inbox_resolve",
+		"arguments": map[string]any{"id": articleRunID, "action": "undo"},
+	})
+	if isErr, _ := undoResp["result"].(map[string]any)["isError"].(bool); isErr {
+		t.Fatalf("bigboi_inbox_resolve undo failed: %+v", undoResp)
+	}
+	if _, err := os.Stat(filepath.Join(vaultDir, "Inbox", "article.md")); err != nil {
+		t.Fatalf("expected Inbox/article.md restored after MCP undo: %v", err)
 	}
 }

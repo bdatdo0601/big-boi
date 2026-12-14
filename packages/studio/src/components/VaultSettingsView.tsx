@@ -2,11 +2,18 @@ import { FolderKey, RefreshCw, RotateCw, Save } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { restartVaultSync, resyncVault, updateVaultConfig } from "../api/client.js";
-import type { VaultConfig, VaultConfigResponse, VaultStatus } from "../api/schema.js";
+import type {
+  InboxTriageConfig,
+  VaultConfig,
+  VaultConfigResponse,
+  VaultStatus,
+} from "../api/schema.js";
 import { AlertBanner, Badge } from "./ui.js";
+import { VaultInboxTriagePanel, buildDefaultInboxConfig } from "./VaultInboxTriagePanel.js";
 
 export interface VaultSettingsViewProps {
   readonly state: VaultConfigResponse | null;
+  readonly triageNonce?: number | undefined;
   readonly onStateChange: (next: VaultConfigResponse) => void;
   readonly onRefresh: () => Promise<void>;
   readonly onToast: (message: string) => void;
@@ -41,7 +48,12 @@ export function VaultSettingsView(props: VaultSettingsViewProps) {
       return;
     }
 
-    setDraft(props.state.config);
+    setDraft({
+      ...props.state.config,
+      inbox:
+        props.state.config.inbox ??
+        buildDefaultInboxConfig(props.state.config.draftsSubpath, props.state.config.mediaSubpath),
+    });
     setAutoWriteText(props.state.config.autoWriteDirs.join("\n"));
   }, [props.state]);
 
@@ -54,6 +66,9 @@ export function VaultSettingsView(props: VaultSettingsViewProps) {
     setLocalError("");
 
     try {
+      const inboxPayload: InboxTriageConfig =
+        draft.inbox ?? buildDefaultInboxConfig(draft.draftsSubpath, draft.mediaSubpath);
+
       const payload: VaultConfig = {
         ...draft,
         path: draft.path.trim(),
@@ -66,6 +81,7 @@ export function VaultSettingsView(props: VaultSettingsViewProps) {
           enabled: draft.obsidianSync.enabled,
           obBin: (draft.obsidianSync.obBin ?? "").trim() || undefined,
         },
+        inbox: inboxPayload,
       };
 
       const next = await updateVaultConfig(payload);
@@ -392,6 +408,18 @@ export function VaultSettingsView(props: VaultSettingsViewProps) {
           )}
         </section>
       </div>
+
+      {draft !== null && (
+        <VaultInboxTriagePanel
+          vaultEnabled={status?.enabled ?? false}
+          inbox={draft.inbox ?? buildDefaultInboxConfig(draft.draftsSubpath, draft.mediaSubpath)}
+          saving={busyAction === "save"}
+          triageNonce={props.triageNonce ?? 0}
+          onChange={(nextInbox) => setDraft({ ...draft, inbox: nextInbox })}
+          onSave={handleSave}
+          onToast={props.onToast}
+        />
+      )}
     </div>
   );
 }

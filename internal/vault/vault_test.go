@@ -357,3 +357,83 @@ func TestSiteSettingsValidationAndNonDestructiveUpdates(t *testing.T) {
 		}
 	}
 }
+
+func TestMoveArchiveRestoreAndInboxConfigValidation(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	vaultDir := filepath.Join(tmp, "vault")
+	if err := os.MkdirAll(filepath.Join(vaultDir, "Inbox"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := WriteFile(vaultDir, "Inbox/sample.md", "# Sample\nhello"); err != nil {
+		t.Fatal(err)
+	}
+	src, dst, err := MoveFile(vaultDir, "Inbox/sample.md", "Personal/Notes/sample.md", false)
+	if err != nil || src != "Inbox/sample.md" || dst != "Personal/Notes/sample.md" {
+		t.Fatalf("MoveFile failed: src=%q dst=%q err=%v", src, dst, err)
+	}
+	if _, _, _, err := ReadFile(vaultDir, "Inbox/sample.md", 1024); err == nil {
+		t.Fatal("expected source file removed after MoveFile")
+	}
+	if _, _, _, err := ReadFile(vaultDir, "Personal/Notes/sample.md", 1024); err != nil {
+		t.Fatalf("expected destination file readable after MoveFile: %v", err)
+	}
+
+	archRel, err := ArchiveInboxFile(vaultDir, "Personal/Notes/sample.md", "run-123", time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("ArchiveInboxFile failed: %v", err)
+	}
+	if !strings.HasPrefix(archRel, ".bigboi-inbox-archive/2026-12/run-123-sample.md") {
+		t.Fatalf("unexpected archive path: %q", archRel)
+	}
+	if _, err := RestoreArchivedFile(vaultDir, archRel, "Inbox/sample.md"); err != nil {
+		t.Fatalf("RestoreArchivedFile failed: %v", err)
+	}
+	if _, body, _, err := ReadFile(vaultDir, "Inbox/sample.md", 1024); err != nil || body != "# Sample\nhello" {
+		t.Fatalf("restored body mismatch: body=%q err=%v", body, err)
+	}
+
+	// Inbox config validation + preserving explicit false on a route.
+	falseVal := false
+	cfg := PluginConfig{
+		Vault: VaultConfig{
+			Enabled:       true,
+			Path:          vaultDir,
+			DraftsSubpath: "Blog Post",
+			MediaSubpath:  "Hall of Media",
+			AutoWriteDirs: []string{"Inbox"},
+			Inbox: InboxTriageConfig{
+				Enabled:            true,
+				DefaultMode:        "auto",
+				DebounceSeconds:    15,
+				AudioGraceSeconds:  40,
+				CustomInstructions: "Prefer concise bullet points.",
+				Routes: InboxRoutesConfig{
+					Grocery: InboxRouteConfig{
+						Enabled:    &falseVal,
+						Mode:       "suggest",
+						Target:     "Lists/Groceries.md",
+						PromptHint: "Group produce together.",
+					},
+				},
+			},
+		},
+	}
+	if err := ValidatePluginConfig(cfg); err != nil {
+		t.Fatalf("ValidatePluginConfig failed with inbox config: %v", err)
+	}
+	eff := ResolveEffective(cfg, func(string) string { return "" })
+	if eff.InboxDir != filepath.Join(vaultDir, "Inbox") {
+		t.Fatalf("unexpected InboxDir: %q", eff.InboxDir)
+	}
+	if eff.Inbox.Routes.Grocery.IsEnabled() {
+		t.Fatal("expected explicit grocery.enabled=false to be preserved")
+	}
+	if !eff.Inbox.Routes.Media.IsEnabled() || eff.Inbox.Routes.Media.Target != "Hall of Media/items" {
+		t.Fatalf("unexpected default media route: %+v", eff.Inbox.Routes.Media)
+	}
+	if eff.Inbox.Routes.BlogDraft.Target != "Blog Post" {
+		t.Fatalf("expected blogDraft target to inherit draftsSubpath, got %+v", eff.Inbox.Routes.BlogDraft)
+	}
+}

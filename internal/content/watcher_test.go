@@ -306,3 +306,70 @@ func TestVaultWatcherAttachmentsAndTopLevelVaultRoot(t *testing.T) {
 		t.Fatalf("Run returned error: %v", err)
 	}
 }
+
+func TestVaultWatcherEmitsInboxPaths(t *testing.T) {
+	tmpDir := t.TempDir()
+	vaultDir := filepath.Join(tmpDir, "vault")
+	inboxDir := filepath.Join(vaultDir, "Inbox")
+	if err := os.MkdirAll(inboxDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	gotBatchCh := make(chan VaultChangeSet, 10)
+	w, err := NewVaultWatcher(VaultWatcherConfig{
+		InboxDir:         inboxDir,
+		VaultRootDir:     vaultDir,
+		Debounce:         40 * time.Millisecond,
+		FallbackInterval: -1,
+		OnSync: func(_ context.Context, changes VaultChangeSet) {
+			gotBatchCh <- changes
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewVaultWatcher: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- w.Run(ctx)
+	}()
+
+	// Sync-conflict file must be ignored for InboxPaths.
+	if err := os.WriteFile(filepath.Join(inboxDir, "note.sync-conflict-20261214.md"), []byte("conflict"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(inboxDir, "voice-memo.m4a"), []byte("fakeaudio"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(inboxDir, "quick.md"), []byte("buy oat milk"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var seenAudio, seenNote bool
+	deadline := time.After(2 * time.Second)
+	for !seenAudio || !seenNote {
+		select {
+		case b := <-gotBatchCh:
+			for _, p := range b.InboxPaths {
+				if p == "Inbox/voice-memo.m4a" {
+					seenAudio = true
+				}
+				if p == "Inbox/quick.md" {
+					seenNote = true
+				}
+				if filepath.Base(p) == "note.sync-conflict-20261214.md" {
+					t.Fatalf("unexpected sync-conflict in InboxPaths: %+v", b.InboxPaths)
+				}
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for InboxPaths (seenAudio=%v seenNote=%v)", seenAudio, seenNote)
+		}
+	}
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+}

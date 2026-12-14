@@ -104,6 +104,133 @@ func registerVaultRoutes(mux *http.ServeMux, d *serverDeps) {
 		writeJSON(w, http.StatusOK, st)
 	}))
 
+	mux.HandleFunc("GET /internal/stream/vault-inbox", d.requireLocalOrAuth(func(w http.ResponseWriter, r *http.Request) {
+		if d.cfg.InboxTriager == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "inbox triager not initialized"})
+			return
+		}
+		d.cfg.InboxTriager.StreamHandler().ServeHTTP(w, r)
+	}))
+
+	mux.HandleFunc("GET /api/vault/inbox/triage", d.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if d.cfg.InboxTriager == nil {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"runs":        []vault.TriageRun{},
+				"queuedCount": 0,
+				"enabled":     false,
+				"defaultMode": "suggest",
+			})
+			return
+		}
+		statusFilter := strings.TrimSpace(r.URL.Query().Get("status"))
+		runs, queuedCount, err := d.cfg.InboxTriager.ListRuns(r.Context(), statusFilter, 100)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		enabled := false
+		defaultMode := "suggest"
+		if d.cfg.VaultManager != nil {
+			eff := d.cfg.VaultManager.EffectiveConfig()
+			enabled = eff.Enabled && eff.Inbox.Enabled
+			defaultMode = eff.Inbox.DefaultMode
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"runs":        runs,
+			"queuedCount": queuedCount,
+			"enabled":     enabled,
+			"defaultMode": defaultMode,
+		})
+	}))
+
+	mux.HandleFunc("POST /api/vault/inbox/scan", d.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if d.cfg.InboxTriager == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "inbox triager not initialized"})
+			return
+		}
+		scanned, err := d.cfg.InboxTriager.ScanInboxNow(r.Context())
+		if err != nil {
+			statusCode := http.StatusInternalServerError
+			if errors.Is(err, vault.ErrVaultNotConfigured) {
+				statusCode = http.StatusBadRequest
+			}
+			writeJSON(w, statusCode, map[string]string{"error": err.Error()})
+			return
+		}
+		runs, queuedCount, _ := d.cfg.InboxTriager.ListRuns(r.Context(), "", 100)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"scanned":     scanned,
+			"queuedCount": queuedCount,
+			"runs":        runs,
+		})
+	}))
+
+	mux.HandleFunc("POST /api/vault/inbox/triage/{id}/apply", d.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if d.cfg.InboxTriager == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "inbox triager not initialized"})
+			return
+		}
+		run, err := d.cfg.InboxTriager.ApplyRun(r.Context(), r.PathValue("id"))
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		b, _ := json.Marshal(run)
+		d.broker.Publish("vault.triage.updated", string(b))
+		writeJSON(w, http.StatusOK, run)
+	}))
+
+	mux.HandleFunc("POST /api/vault/inbox/triage/{id}/undo", d.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if d.cfg.InboxTriager == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "inbox triager not initialized"})
+			return
+		}
+		run, err := d.cfg.InboxTriager.UndoRun(r.Context(), r.PathValue("id"))
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		b, _ := json.Marshal(run)
+		d.broker.Publish("vault.triage.updated", string(b))
+		writeJSON(w, http.StatusOK, run)
+	}))
+
+	mux.HandleFunc("POST /api/vault/inbox/triage/{id}/escalate", d.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if d.cfg.InboxTriager == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "inbox triager not initialized"})
+			return
+		}
+		var req struct {
+			Reason string `json:"reason"`
+		}
+		if r.Body != nil {
+			_ = json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req)
+		}
+		run, err := d.cfg.InboxTriager.EscalateRun(r.Context(), r.PathValue("id"), req.Reason)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		b, _ := json.Marshal(run)
+		d.broker.Publish("vault.triage.updated", string(b))
+		writeJSON(w, http.StatusOK, run)
+	}))
+
+	mux.HandleFunc("POST /api/vault/inbox/triage/{id}/dismiss", d.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if d.cfg.InboxTriager == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "inbox triager not initialized"})
+			return
+		}
+		run, err := d.cfg.InboxTriager.DismissRun(r.Context(), r.PathValue("id"))
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		b, _ := json.Marshal(run)
+		d.broker.Publish("vault.triage.updated", string(b))
+		writeJSON(w, http.StatusOK, run)
+	}))
+
 	mux.HandleFunc("POST /api/obsidian/sync", d.requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			RetryMissingPosters bool `json:"retryMissingPosters"`

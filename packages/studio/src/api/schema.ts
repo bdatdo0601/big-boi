@@ -1159,6 +1159,136 @@ export const ObsidianSyncConfigSchema = z.object({
 
 export type ObsidianSyncConfig = z.infer<typeof ObsidianSyncConfigSchema>;
 
+export const InboxRouteModeSchema = z.enum(["", "suggest", "auto", "assistant"]);
+
+export type InboxRouteMode = z.infer<typeof InboxRouteModeSchema>;
+
+export const InboxRouteConfigSchema = z.object({
+  enabled: z.boolean().optional().default(true),
+  mode: InboxRouteModeSchema.optional().default(""),
+  target: z.string().optional().default(""),
+  promptHint: z.string().optional().default(""),
+});
+
+export type InboxRouteConfig = z.infer<typeof InboxRouteConfigSchema>;
+
+export const InboxRoutesConfigSchema = z.object({
+  media: InboxRouteConfigSchema.optional().default({
+    enabled: true,
+    mode: "",
+    target: "Hall of Media/items",
+    promptHint: "",
+  }),
+  budget: InboxRouteConfigSchema.optional().default({
+    enabled: true,
+    mode: "",
+    target: "Budgeting/items",
+    promptHint: "",
+  }),
+  todo: InboxRouteConfigSchema.optional().default({
+    enabled: true,
+    mode: "",
+    target: "Lists/Todos.md",
+    promptHint: "",
+  }),
+  grocery: InboxRouteConfigSchema.optional().default({
+    enabled: true,
+    mode: "",
+    target: "Lists/Groceries.md",
+    promptHint: "",
+  }),
+  blogDraft: InboxRouteConfigSchema.optional().default({
+    enabled: true,
+    mode: "",
+    target: "Drafts",
+    promptHint: "",
+  }),
+  reference: InboxRouteConfigSchema.optional().default({
+    enabled: true,
+    mode: "",
+    target: "",
+    promptHint: "",
+  }),
+  note: InboxRouteConfigSchema.optional().default({
+    enabled: true,
+    mode: "",
+    target: "Personal/Notes",
+    promptHint: "",
+  }),
+});
+
+export type InboxRoutesConfig = z.infer<typeof InboxRoutesConfigSchema>;
+
+export const InboxTriageConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  inboxSubpath: z.string().optional().default("Inbox"),
+  debounceSeconds: z.number().int().min(2).max(600).optional().default(20),
+  audioGraceSeconds: z.number().int().min(5).max(600).optional().default(45),
+  defaultMode: z.enum(["suggest", "auto"]).optional().default("suggest"),
+  assistantChannel: z.string().optional().default("inbox"),
+  jevModel: z.string().optional().default(""),
+  extractModel: z.string().optional().default(""),
+  confidenceThreshold: z.number().min(0.1).max(0.99).optional().default(0.75),
+  reviewThreshold: z.number().min(0.05).max(0.95).optional().default(0.45),
+  customInstructions: z.string().optional().default(""),
+  routes: InboxRoutesConfigSchema.optional().default({
+    media: { enabled: true, mode: "", target: "Hall of Media/items", promptHint: "" },
+    budget: { enabled: true, mode: "", target: "Budgeting/items", promptHint: "" },
+    todo: { enabled: true, mode: "", target: "Lists/Todos.md", promptHint: "" },
+    grocery: { enabled: true, mode: "", target: "Lists/Groceries.md", promptHint: "" },
+    blogDraft: { enabled: true, mode: "", target: "Drafts", promptHint: "" },
+    reference: { enabled: true, mode: "", target: "", promptHint: "" },
+    note: { enabled: true, mode: "", target: "Personal/Notes", promptHint: "" },
+  }),
+});
+
+export type InboxTriageConfig = z.infer<typeof InboxTriageConfigSchema>;
+
+export const InboxTriageRunSchema = z.object({
+  id: z.string(),
+  sourcePath: z.string(),
+  sourceSha256: z.string(),
+  status: z.string(),
+  route: z.string().optional().default(""),
+  actionMode: z.string().optional().default(""),
+  confidence: z.number().optional().default(0),
+  reason: z.string().optional().default(""),
+  jevJson: z.string().optional().default(""),
+  extractedJson: z.string().optional().default(""),
+  targetPath: z.string().optional().default(""),
+  targetMode: z.string().optional().default(""),
+  previewContent: z.string().optional().default(""),
+  archivePath: z.string().optional().default(""),
+  errorText: z.string().optional().default(""),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export type InboxTriageRun = z.infer<typeof InboxTriageRunSchema>;
+
+export const InboxTriageListResponseSchema = z.object({
+  runs: z
+    .array(InboxTriageRunSchema)
+    .nullish()
+    .transform((val) => val ?? []),
+  queuedCount: z.number().int().min(0).default(0),
+  enabled: z.boolean().default(false),
+  defaultMode: z.string().optional().default("suggest"),
+});
+
+export type InboxTriageListResponse = z.infer<typeof InboxTriageListResponseSchema>;
+
+export const InboxTriageScanResponseSchema = z.object({
+  scanned: z.number().int().min(0),
+  queuedCount: z.number().int().min(0).default(0),
+  runs: z
+    .array(InboxTriageRunSchema)
+    .nullish()
+    .transform((val) => val ?? []),
+});
+
+export type InboxTriageScanResponse = z.infer<typeof InboxTriageScanResponseSchema>;
+
 export const VaultConfigSchema = z.object({
   enabled: z.boolean().default(false),
   path: z.string().default(""),
@@ -1172,6 +1302,7 @@ export const VaultConfigSchema = z.object({
     .nullish()
     .transform((val) => val ?? []),
   obsidianSync: ObsidianSyncConfigSchema.optional().default({ enabled: false }),
+  inbox: InboxTriageConfigSchema.optional(),
 });
 
 export type VaultConfig = z.infer<typeof VaultConfigSchema>;
@@ -1184,12 +1315,14 @@ export const EffectiveVaultConfigSchema = z.object({
   archiveDir: z.string().default(""),
   mediaDir: z.string().default(""),
   docsDir: z.string().default(""),
+  inboxDir: z.string().default(""),
   readOnly: z.boolean(),
   autoWriteDirs: z
     .array(z.string())
     .nullish()
     .transform((val) => val ?? []),
   obsidianSync: ObsidianSyncConfigSchema.optional().default({ enabled: false }),
+  inbox: InboxTriageConfigSchema.optional(),
 });
 
 export type EffectiveVaultConfig = z.infer<typeof EffectiveVaultConfigSchema>;

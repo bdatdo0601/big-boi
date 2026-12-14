@@ -21,16 +21,66 @@ import (
 )
 
 const (
-	defaultDraftsSubpath  = "Drafts"
-	defaultArchiveSubpath = "Archive"
-	defaultMediaSubpath   = "Media"
-	defaultDocsSubpath    = "Docs"
+	defaultDraftsSubpath      = "Drafts"
+	defaultArchiveSubpath     = "Archive"
+	defaultMediaSubpath       = "Media"
+	defaultDocsSubpath        = "Docs"
+	defaultInboxSubpath       = "Inbox"
+	defaultInboxDebounceSec   = 20
+	defaultAudioGraceSec      = 45
+	defaultInboxChannel       = "inbox"
+	defaultConfidenceThresh   = 0.75
+	defaultReviewThresh       = 0.45
+	defaultBudgetTarget       = "Budgeting/items"
+	defaultTodoTarget         = "Lists/Todos.md"
+	defaultGroceryTarget      = "Lists/Groceries.md"
+	defaultPersonalNoteTarget = "Personal/Notes"
 )
 
 // ObsidianSyncConfig configures supervised `ob sync --continuous` execution.
 type ObsidianSyncConfig struct {
 	Enabled bool   `json:"enabled"`
 	OBBin   string `json:"obBin,omitempty"`
+}
+
+// InboxRouteConfig configures behavior, destination, and LLM enrichment hints for one inbox route.
+type InboxRouteConfig struct {
+	Enabled    *bool  `json:"enabled,omitempty"`
+	Mode       string `json:"mode,omitempty"`
+	Target     string `json:"target,omitempty"`
+	PromptHint string `json:"promptHint,omitempty"`
+}
+
+// IsEnabled reports whether this route is enabled (nil defaults to true).
+func (r InboxRouteConfig) IsEnabled() bool {
+	return r.Enabled == nil || *r.Enabled
+}
+
+// InboxRoutesConfig groups per-category route configurations for inbox triage.
+type InboxRoutesConfig struct {
+	Media     InboxRouteConfig `json:"media"`
+	Budget    InboxRouteConfig `json:"budget"`
+	Todo      InboxRouteConfig `json:"todo"`
+	Grocery   InboxRouteConfig `json:"grocery"`
+	BlogDraft InboxRouteConfig `json:"blogDraft"`
+	Reference InboxRouteConfig `json:"reference"`
+	Note      InboxRouteConfig `json:"note"`
+}
+
+// InboxTriageConfig configures the debounced Jev + LLM inbox triage pipeline.
+type InboxTriageConfig struct {
+	Enabled             bool              `json:"enabled"`
+	InboxSubpath        string            `json:"inboxSubpath,omitempty"`
+	DebounceSeconds     int               `json:"debounceSeconds,omitempty"`
+	AudioGraceSeconds   int               `json:"audioGraceSeconds,omitempty"`
+	DefaultMode         string            `json:"defaultMode,omitempty"`
+	AssistantChannel    string            `json:"assistantChannel,omitempty"`
+	JevModel            string            `json:"jevModel,omitempty"`
+	ExtractModel        string            `json:"extractModel,omitempty"`
+	ConfidenceThreshold float64           `json:"confidenceThreshold,omitempty"`
+	ReviewThreshold     float64           `json:"reviewThreshold,omitempty"`
+	CustomInstructions  string            `json:"customInstructions,omitempty"`
+	Routes              InboxRoutesConfig `json:"routes"`
 }
 
 // VaultConfig configures the personal Obsidian vault owned by Big Boi.
@@ -44,6 +94,7 @@ type VaultConfig struct {
 	ReadOnly       bool               `json:"readOnly"`
 	AutoWriteDirs  []string           `json:"autoWriteDirs"`
 	ObsidianSync   ObsidianSyncConfig `json:"obsidianSync"`
+	Inbox          InboxTriageConfig  `json:"inbox"`
 }
 
 // SiteSettings configures public site branding, public origin, and Studio/Fleet URL overrides.
@@ -74,9 +125,137 @@ type EffectiveVaultConfig struct {
 	ArchiveDir    string             `json:"archiveDir"`
 	MediaDir      string             `json:"mediaDir"`
 	DocsDir       string             `json:"docsDir"`
+	InboxDir      string             `json:"inboxDir"`
 	ReadOnly      bool               `json:"readOnly"`
 	AutoWriteDirs []string           `json:"autoWriteDirs"`
 	ObsidianSync  ObsidianSyncConfig `json:"obsidianSync"`
+	Inbox         InboxTriageConfig  `json:"inbox"`
+}
+
+func boolPtr(v bool) *bool {
+	b := v
+	return &b
+}
+
+func defaultMediaTarget(mediaSubpath string) string {
+	clean := strings.Trim(strings.ReplaceAll(strings.TrimSpace(mediaSubpath), `\`, "/"), "/")
+	if clean == "" {
+		return "Hall of Media/items"
+	}
+	if strings.HasSuffix(strings.ToLower(clean), "/items") || strings.EqualFold(clean, "items") {
+		return clean
+	}
+	return clean + "/items"
+}
+
+// DefaultInboxTriageConfig returns default InboxTriageConfig values.
+func DefaultInboxTriageConfig() InboxTriageConfig {
+	return InboxTriageConfig{
+		Enabled:             false,
+		InboxSubpath:        defaultInboxSubpath,
+		DebounceSeconds:     defaultInboxDebounceSec,
+		AudioGraceSeconds:   defaultAudioGraceSec,
+		DefaultMode:         "suggest",
+		AssistantChannel:    defaultInboxChannel,
+		ConfidenceThreshold: defaultConfidenceThresh,
+		ReviewThreshold:     defaultReviewThresh,
+		Routes: InboxRoutesConfig{
+			Media:     InboxRouteConfig{Enabled: boolPtr(true), Target: "Hall of Media/items"},
+			Budget:    InboxRouteConfig{Enabled: boolPtr(true), Target: defaultBudgetTarget},
+			Todo:      InboxRouteConfig{Enabled: boolPtr(true), Target: defaultTodoTarget},
+			Grocery:   InboxRouteConfig{Enabled: boolPtr(true), Target: defaultGroceryTarget},
+			BlogDraft: InboxRouteConfig{Enabled: boolPtr(true), Target: defaultDraftsSubpath},
+			Reference: InboxRouteConfig{Enabled: boolPtr(true), Target: ""},
+			Note:      InboxRouteConfig{Enabled: boolPtr(true), Target: defaultPersonalNoteTarget},
+		},
+	}
+}
+
+func normalizeInboxRoute(r InboxRouteConfig, defTarget string, allowEmptyTarget bool) InboxRouteConfig {
+	out := InboxRouteConfig{
+		Enabled:    boolPtr(r.IsEnabled()),
+		Mode:       strings.ToLower(strings.TrimSpace(r.Mode)),
+		Target:     strings.Trim(strings.ReplaceAll(strings.TrimSpace(r.Target), `\`, "/"), "/"),
+		PromptHint: strings.TrimSpace(r.PromptHint),
+	}
+	switch out.Mode {
+	case "", "suggest", "auto", "assistant":
+	default:
+		out.Mode = ""
+	}
+	if out.Target == "" && !allowEmptyTarget {
+		out.Target = defTarget
+	}
+	return out
+}
+
+// NormalizeInboxTriageConfig fills defaults and clamps bounds for InboxTriageConfig.
+func NormalizeInboxTriageConfig(cfg InboxTriageConfig, draftsSubpath, mediaSubpath string) InboxTriageConfig {
+	out := cfg
+	out.InboxSubpath = strings.Trim(strings.ReplaceAll(strings.TrimSpace(out.InboxSubpath), `\`, "/"), "/")
+	if out.InboxSubpath == "" {
+		out.InboxSubpath = defaultInboxSubpath
+	}
+	if out.DebounceSeconds <= 0 {
+		out.DebounceSeconds = defaultInboxDebounceSec
+	} else if out.DebounceSeconds < 2 {
+		out.DebounceSeconds = 2
+	} else if out.DebounceSeconds > 600 {
+		out.DebounceSeconds = 600
+	}
+	if out.AudioGraceSeconds <= 0 {
+		out.AudioGraceSeconds = defaultAudioGraceSec
+	} else if out.AudioGraceSeconds < 5 {
+		out.AudioGraceSeconds = 5
+	} else if out.AudioGraceSeconds > 600 {
+		out.AudioGraceSeconds = 600
+	}
+	out.DefaultMode = strings.ToLower(strings.TrimSpace(out.DefaultMode))
+	if out.DefaultMode != "auto" {
+		out.DefaultMode = "suggest"
+	}
+	out.AssistantChannel = strings.TrimSpace(out.AssistantChannel)
+	if out.AssistantChannel == "" {
+		out.AssistantChannel = defaultInboxChannel
+	}
+	out.JevModel = strings.TrimSpace(out.JevModel)
+	out.ExtractModel = strings.TrimSpace(out.ExtractModel)
+	out.CustomInstructions = strings.TrimSpace(out.CustomInstructions)
+
+	if out.ConfidenceThreshold <= 0 {
+		out.ConfidenceThreshold = defaultConfidenceThresh
+	} else if out.ConfidenceThreshold < 0.1 {
+		out.ConfidenceThreshold = 0.1
+	} else if out.ConfidenceThreshold > 0.99 {
+		out.ConfidenceThreshold = 0.99
+	}
+	if out.ReviewThreshold <= 0 {
+		out.ReviewThreshold = defaultReviewThresh
+	} else if out.ReviewThreshold < 0.05 {
+		out.ReviewThreshold = 0.05
+	} else if out.ReviewThreshold > 0.95 {
+		out.ReviewThreshold = 0.95
+	}
+	if out.ReviewThreshold > out.ConfidenceThreshold {
+		out.ReviewThreshold = out.ConfidenceThreshold
+	}
+
+	draftsTarget := strings.Trim(strings.ReplaceAll(strings.TrimSpace(draftsSubpath), `\`, "/"), "/")
+	if draftsTarget == "" {
+		draftsTarget = defaultDraftsSubpath
+	}
+	mediaTarget := defaultMediaTarget(mediaSubpath)
+
+	out.Routes = InboxRoutesConfig{
+		Media:     normalizeInboxRoute(cfg.Routes.Media, mediaTarget, false),
+		Budget:    normalizeInboxRoute(cfg.Routes.Budget, defaultBudgetTarget, false),
+		Todo:      normalizeInboxRoute(cfg.Routes.Todo, defaultTodoTarget, false),
+		Grocery:   normalizeInboxRoute(cfg.Routes.Grocery, defaultGroceryTarget, false),
+		BlogDraft: normalizeInboxRoute(cfg.Routes.BlogDraft, draftsTarget, false),
+		Reference: normalizeInboxRoute(cfg.Routes.Reference, "", true),
+		Note:      normalizeInboxRoute(cfg.Routes.Note, defaultPersonalNoteTarget, false),
+	}
+	return out
 }
 
 // DefaultPluginConfig returns default Big Boi plugin settings.
@@ -89,6 +268,7 @@ func DefaultPluginConfig() PluginConfig {
 			MediaSubpath:   defaultMediaSubpath,
 			DocsSubpath:    defaultDocsSubpath,
 			AutoWriteDirs:  []string{"Inbox"},
+			Inbox:          DefaultInboxTriageConfig(),
 		},
 	}
 }
@@ -178,6 +358,7 @@ func ResolveEffective(cfg PluginConfig, envLookup func(string) string) Effective
 		Enabled: cfg.Vault.ObsidianSync.Enabled,
 		OBBin:   ExpandHome(cfg.Vault.ObsidianSync.OBBin),
 	}
+	inboxCfg := NormalizeInboxTriageConfig(cfg.Vault.Inbox, cfg.Vault.DraftsSubpath, cfg.Vault.MediaSubpath)
 
 	rawPath := strings.TrimSpace(cfg.Vault.Path)
 	if cfg.Vault.Enabled && rawPath != "" {
@@ -195,6 +376,7 @@ func ResolveEffective(cfg PluginConfig, envLookup func(string) string) Effective
 			docsSub = defaultDocsSubpath
 		}
 		archiveSub := strings.TrimSpace(cfg.Vault.ArchiveSubpath)
+		inboxCfg = NormalizeInboxTriageConfig(cfg.Vault.Inbox, draftsSub, mediaSub)
 		return EffectiveVaultConfig{
 			Enabled:       true,
 			Source:        "config",
@@ -203,9 +385,11 @@ func ResolveEffective(cfg PluginConfig, envLookup func(string) string) Effective
 			ArchiveDir:    resolveSubpath(vaultDir, archiveSub),
 			MediaDir:      resolveSubpath(vaultDir, mediaSub),
 			DocsDir:       resolveSubpath(vaultDir, docsSub),
+			InboxDir:      resolveSubpath(vaultDir, inboxCfg.InboxSubpath),
 			ReadOnly:      cfg.Vault.ReadOnly,
 			AutoWriteDirs: autoDirs,
 			ObsidianSync:  syncCfg,
+			Inbox:         inboxCfg,
 		}
 	}
 
@@ -237,9 +421,11 @@ func ResolveEffective(cfg PluginConfig, envLookup func(string) string) Effective
 				ArchiveDir:    resolveEnvSub(envArchive, ""),
 				MediaDir:      resolveEnvSub(envMedia, defaultMediaSubpath),
 				DocsDir:       resolveEnvSub(envDocs, defaultDocsSubpath),
+				InboxDir:      resolveSubpath(envVault, inboxCfg.InboxSubpath),
 				ReadOnly:      cfg.Vault.ReadOnly,
 				AutoWriteDirs: autoDirs,
 				ObsidianSync:  syncCfg,
+				Inbox:         inboxCfg,
 			}
 		}
 	}
@@ -250,6 +436,7 @@ func ResolveEffective(cfg PluginConfig, envLookup func(string) string) Effective
 		ReadOnly:      cfg.Vault.ReadOnly,
 		AutoWriteDirs: autoDirs,
 		ObsidianSync:  syncCfg,
+		Inbox:         inboxCfg,
 	}
 }
 
@@ -402,6 +589,7 @@ func normalizePluginConfigForWire(cfg PluginConfig) PluginConfig {
 	out.Vault.DocsSubpath = strings.TrimSpace(cfg.Vault.DocsSubpath)
 	out.Vault.ObsidianSync.OBBin = strings.TrimSpace(cfg.Vault.ObsidianSync.OBBin)
 	out.Vault.AutoWriteDirs = NormalizeAutoWriteDirs(cfg.Vault.AutoWriteDirs)
+	out.Vault.Inbox = NormalizeInboxTriageConfig(cfg.Vault.Inbox, out.Vault.DraftsSubpath, out.Vault.MediaSubpath)
 	return out
 }
 

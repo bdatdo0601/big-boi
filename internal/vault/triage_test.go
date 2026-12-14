@@ -1,0 +1,365 @@
+package vault
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func setupTestInboxTriager(
+	t *testing.T,
+	openRouterURL string,
+	defaultMode string,
+	customInstructions string,
+	routes InboxRoutesConfig,
+) (*Manager, *TriageStore, *InboxTriager, string, *[]TriageRun) {
+	t.Helper()
+	tmp := t.TempDir()
+	vaultDir := filepath.Join(tmp, "vault")
+	if err := os.MkdirAll(filepath.Join(vaultDir, "Inbox"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cfgStore := NewLocalConfigStore(filepath.Join(tmp, "plugin-config.json"))
+	mgr, err := NewManager(ManagerOptions{
+		Store:            cfgStore,
+		DataDir:          filepath.Join(tmp, "data"),
+		Debounce:         20 * time.Millisecond,
+		FallbackInterval: -1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mgr.Close() })
+
+	triageStore, err := OpenTriageStore(filepath.Join(tmp, "data", "vault-triage.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = triageStore.Close() })
+
+	var updates []TriageRun
+	var mu sync.Mutex
+	triager := NewInboxTriager(TriageOptions{
+		Manager:           mgr,
+		Store:             triageStore,
+		OpenRouterAPIKey:  "test-or-key",
+		OpenRouterBaseURL: openRouterURL,
+		SaveReference: func(_ context.Context, rawURL, title, _ string, _ []string) (string, error) {
+			return "ref-" + rawURL + "-" + title, nil
+		},
+		OnTriageUpdate: func(run TriageRun) {
+			mu.Lock()
+			updates = append(updates, run)
+			mu.Unlock()
+		},
+	})
+
+	if err := mgr.UpdateVaultConfig(context.Background(), VaultConfig{
+		Enabled:       true,
+		Path:          vaultDir,
+		DraftsSubpath: "Blog Post",
+		MediaSubpath:  "Hall of Media",
+		AutoWriteDirs: []string{"Inbox"},
+		Inbox: InboxTriageConfig{
+			Enabled:             true,
+			InboxSubpath:        "Inbox",
+			DebounceSeconds:     2,
+			AudioGraceSeconds:   5,
+			DefaultMode:         defaultMode,
+			ConfidenceThreshold: 0.75,
+			ReviewThreshold:     0.45,
+			CustomInstructions:  customInstructions,
+			Routes:              routes,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return mgr, triageStore, triager, vaultDir, &updates
+}
+
+func TestInboxTriageJevAutoFileAndUndo(t *testing.T) {
+	t.Parallel()
+	var (
+		mu              sync.Mutex
+		sawGlobalPrompt bool
+		sawRoutePrompt  bool
+		sawZDR          bool
+	)
+	mockOR := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/api/alpha/decisions"):
+			var req struct {
+				State struct {
+					Filename string `json:"filename"`
+					Excerpt  string `json:"excerpt"`
+				} `json:"state"`
+			}
+			_ = json.Unmarshal(body, &req)
+			lower := strings.ToLower(req.State.Excerpt)
+			switch {
+			case strings.Contains(lower, "dune"):
+				_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"media_item","confidence":0.92},"action_mode":{"choice":"auto_file","confidence":0.9},"media_kind":{"choice":"Movies","confidence":0.95},"has_schedule":{"choice":"no","confidence":0.95}}}`))
+			case strings.Contains(lower, "sushi"):
+				_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"budget_expense","confidence":0.89},"action_mode":{"choice":"auto_file","confidence":0.88},"media_kind":{"choice":"none","confidence":0.95},"has_schedule":{"choice":"no","confidence":0.95}}}`))
+			case strings.Contains(lower, "oat milk"):
+				_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"grocery","confidence":0.94},"action_mode":{"choice":"auto_file","confidence":0.94},"media_kind":{"choice":"none","confidence":0.98},"has_schedule":{"choice":"no","confidence":0.98}}}`))
+			case strings.Contains(lower, "dentist"):
+				_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"todo_reminder","confidence":0.91},"action_mode":{"choice":"needs_assistant","confidence":0.85},"media_kind":{"choice":"none","confidence":0.95},"has_schedule":{"choice":"yes","confidence":0.93}}}`))
+			default:
+				_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"unclear","confidence":0.30},"action_mode":{"choice":"needs_assistant","confidence":0.90},"media_kind":{"choice":"none","confidence":0.9},"has_schedule":{"choice":"no","confidence":0.9}}}`))
+			}
+		case strings.HasSuffix(r.URL.Path, "/chat/completions"):
+			rawStr := string(body)
+			mu.Lock()
+			if strings.Contains(rawStr, "Keep bullet notes crisp") {
+				sawGlobalPrompt = true
+			}
+			if strings.Contains(rawStr, "Normalize film genres") {
+				sawRoutePrompt = true
+			}
+			mu.Unlock()
+			var req struct {
+				Provider map[string]any      `json:"provider"`
+				Messages []map[string]string `json:"messages"`
+			}
+			_ = json.Unmarshal(body, &req)
+			if len(req.Provider) > 0 {
+				mu.Lock()
+				sawZDR = true
+				mu.Unlock()
+			}
+			userMsg := req.Messages[len(req.Messages)-1]["content"]
+			switch {
+			case strings.Contains(userMsg, "Route: media"):
+				_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"title\":\"Sample Sci-Fi Film\",\"mediaType\":\"Movies\",\"genres\":[\"Sci-Fi\",\"Adventure\"],\"started\":true,\"consumed\":true,\"ended\":true,\"rating\":88,\"body\":\"Great cinematography from Dune note.\"}"}}]}`))
+			case strings.Contains(userMsg, "Route: budget"):
+				_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"itemName\":\"Sushi Spot Dinner\",\"cost\":42.50,\"effectiveDurationDays\":1,\"budgetCategory\":\"Essentials\",\"isOneTime\":true,\"date\":\"2026-12-14\",\"body\":\"Dinner with friend.\"}"}}]}`))
+			case strings.Contains(userMsg, "Route: grocery"):
+				_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"items\":[\"Oat milk\",\"Eggs\",\"Sourdough\"]}"}}]}`))
+			default:
+				_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{}"}}]}`))
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockOR.Close()
+	_ = sawZDR
+
+	routes := InboxRoutesConfig{
+		Media: InboxRouteConfig{
+			Enabled:    boolPtr(true),
+			Target:     "Hall of Media/items",
+			PromptHint: "Normalize film genres",
+		},
+	}
+	mgr, _, triager, vaultDir, _ := setupTestInboxTriager(t, mockOR.URL+"/api/v1", "auto", "Keep bullet notes crisp", routes)
+	_ = mgr
+
+	// Pre-populate Lists/Groceries.md with an existing unchecked item to verify dedupe.
+	if err := os.MkdirAll(filepath.Join(vaultDir, "Lists"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(vaultDir, "Lists", "Groceries.md"), []byte("# Groceries\n- [ ] oat milk\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Write inbox notes: media, budget, grocery, scheduled reminder, hold note, and sync-conflict.
+	writeInbox := func(name, content string) {
+		if err := os.WriteFile(filepath.Join(vaultDir, "Inbox", name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeInbox("dune.md", "Watched dune last night 88/100")
+	writeInbox("dinner.md", "Spent $42.50 at Sushi Spot tonight")
+	writeInbox("groceries.md", "Need oat milk, eggs, and sourdough")
+	writeInbox("dentist.md", "Call dentist tomorrow at 3pm")
+	writeInbox("hold.md", "---\ntriage: hold\n---\nStill drafting this thought")
+	writeInbox("note.sync-conflict-123.md", "conflict copy")
+
+	count, err := triager.ScanInboxNow(context.Background())
+	if err != nil {
+		t.Fatalf("ScanInboxNow failed: %v", err)
+	}
+	if count != 4 {
+		t.Fatalf("expected 4 eligible inbox items scanned (excluding hold & sync-conflict), got %d", count)
+	}
+
+	mu.Lock()
+	gotGlobal := sawGlobalPrompt
+	gotRoute := sawRoutePrompt
+	mu.Unlock()
+	if !gotGlobal || !gotRoute {
+		t.Fatalf("expected custom global & route prompt hints in LLM request, global=%v route=%v", gotGlobal, gotRoute)
+	}
+
+	// 1. Verify Media item created with Library.base-compatible frontmatter.
+	mediaBytes, err := os.ReadFile(filepath.Join(vaultDir, "Hall of Media", "items", "Sample Sci-Fi Film.md"))
+	if err != nil {
+		t.Fatalf("expected auto-filed media file: %v", err)
+	}
+	mediaText := string(mediaBytes)
+	if !strings.Contains(mediaText, "- Movies\n  - Media") || !strings.Contains(mediaText, "Ratings: 88") || !strings.Contains(mediaText, "Consumed: true") {
+		t.Fatalf("unexpected media frontmatter:\n%s", mediaText)
+	}
+
+	// 2. Verify Budget item includes One-time tag & Budget Roll-ups link.
+	budgetBytes, err := os.ReadFile(filepath.Join(vaultDir, "Budgeting", "items", "Sushi Spot Dinner.md"))
+	if err != nil {
+		t.Fatalf("expected auto-filed budget file: %v", err)
+	}
+	budgetText := string(budgetBytes)
+	if !strings.Contains(budgetText, "Effective Duration Days: 1") || !strings.Contains(budgetText, "- One-time") || !strings.Contains(budgetText, "Aggregated to [[Budget Roll-ups]]") {
+		t.Fatalf("unexpected budget frontmatter/body:\n%s", budgetText)
+	}
+
+	// 3. Verify Grocery dedupe preserved existing "- [ ] oat milk" and appended only Eggs + Sourdough.
+	grocBytes, err := os.ReadFile(filepath.Join(vaultDir, "Lists", "Groceries.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	grocText := string(grocBytes)
+	if strings.Count(strings.ToLower(grocText), "oat milk") != 1 || !strings.Contains(grocText, "- [ ] Eggs") || !strings.Contains(grocText, "- [ ] Sourdough") {
+		t.Fatalf("unexpected grocery content:\n%s", grocText)
+	}
+
+	// 4. Verify Scheduled reminder escalated and stayed in Inbox untouched.
+	if _, err := os.Stat(filepath.Join(vaultDir, "Inbox", "dentist.md")); err != nil {
+		t.Fatalf("expected escalated dentist.md to remain in Inbox: %v", err)
+	}
+	runs, _, err := triager.ListRuns(context.Background(), "", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mediaRunID, groceryRunID string
+	var sawDentistEscalated bool
+	for _, r := range runs {
+		switch r.SourcePath {
+		case "Inbox/dune.md":
+			mediaRunID = r.ID
+		case "Inbox/groceries.md":
+			groceryRunID = r.ID
+		case "Inbox/dentist.md":
+			if r.Status == TriageStatusEscalated && r.Reason == "scheduled_reminder" {
+				sawDentistEscalated = true
+			}
+		}
+	}
+	if !sawDentistEscalated {
+		t.Fatalf("expected dentist.md escalated with scheduled_reminder, runs=%+v", runs)
+	}
+
+	// 5. Verify SSE stream has events and supports replay from cursor=0.
+	rec := httptest.NewRecorder()
+	streamCtx, cancelStream := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	defer cancelStream()
+	req := httptest.NewRequest(http.MethodGet, "/internal/stream/vault-inbox", nil).WithContext(streamCtx)
+	triager.StreamHandler().ServeHTTP(rec, req)
+	if !strings.Contains(rec.Body.String(), "bigboi.vault.inbox.needs_review") {
+		t.Fatalf("expected SSE stream to emit bigboi.vault.inbox.needs_review, got:\n%s", rec.Body.String())
+	}
+
+	// 6. Verify Undo restores Inbox/dune.md and removes target, and reverts grocery append.
+	if mediaRunID == "" || groceryRunID == "" {
+		t.Fatalf("missing run IDs: media=%q grocery=%q", mediaRunID, groceryRunID)
+	}
+	if _, err := triager.UndoRun(context.Background(), mediaRunID); err != nil {
+		t.Fatalf("UndoRun media failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(vaultDir, "Inbox", "dune.md")); err != nil {
+		t.Fatalf("expected Inbox/dune.md restored after Undo: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(vaultDir, "Hall of Media", "items", "Sample Sci-Fi Film.md")); !os.IsNotExist(err) {
+		t.Fatalf("expected created media file removed after Undo")
+	}
+
+	if _, err := triager.UndoRun(context.Background(), groceryRunID); err != nil {
+		t.Fatalf("UndoRun grocery failed: %v", err)
+	}
+	grocAfterUndo, err := os.ReadFile(filepath.Join(vaultDir, "Lists", "Groceries.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(grocAfterUndo) != "# Groceries\n- [ ] oat milk\n" {
+		t.Fatalf("expected Groceries.md reverted cleanly after Undo, got:\n%q", string(grocAfterUndo))
+	}
+}
+
+func TestInboxTriageSuggestModeDebounceAudioGraceAndMissingCost(t *testing.T) {
+	t.Parallel()
+	mockOR := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/api/alpha/decisions") {
+			_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"budget_expense","confidence":0.9},"action_mode":{"choice":"auto_file","confidence":0.9},"media_kind":{"choice":"none","confidence":0.9},"has_schedule":{"choice":"no","confidence":0.9}}}`))
+			return
+		}
+		// Budget item missing cost -> must escalate instead of creating invalid $0 item.
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"itemName\":\"Coffee\",\"cost\":null,\"effectiveDurationDays\":1,\"budgetCategory\":\"Essentials\"}"}}]}`))
+	}))
+	defer mockOR.Close()
+
+	_, store, triager, vaultDir, _ := setupTestInboxTriager(t, mockOR.URL+"/api/v1", "suggest", "", InboxRoutesConfig{})
+
+	// 1. Explicit frontmatter blog draft in suggest mode creates pending_review without mutating vault.
+	if err := os.WriteFile(filepath.Join(vaultDir, "Inbox", "essay.md"), []byte("---\nroute: blog_draft\ntitle: Edge Caching Notes\n---\nSome thoughts on CDN invalidation."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 2. Bare URL note routes to reference pending_review.
+	if err := os.WriteFile(filepath.Join(vaultDir, "Inbox", "link.md"), []byte("https://example.com/article"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 3. Budget note with missing cost escalates.
+	if err := os.WriteFile(filepath.Join(vaultDir, "Inbox", "coffee.md"), []byte("Bought coffee earlier"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 4. Bare audio file with no sibling md escalates after grace.
+	if err := os.WriteFile(filepath.Join(vaultDir, "Inbox", "memo.m4a"), []byte("audio-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := triager.ScanInboxNow(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	runs, _, err := triager.ListRuns(context.Background(), "", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bySource := map[string]TriageRun{}
+	for _, r := range runs {
+		bySource[r.SourcePath] = r
+	}
+	if bySource["Inbox/essay.md"].Status != TriageStatusPendingReview || bySource["Inbox/essay.md"].Route != RouteBlogDraft {
+		t.Fatalf("expected essay.md pending_review blog_draft, got %+v", bySource["Inbox/essay.md"])
+	}
+	if bySource["Inbox/link.md"].Status != TriageStatusPendingReview || bySource["Inbox/link.md"].Route != RouteReference {
+		t.Fatalf("expected link.md pending_review reference, got %+v", bySource["Inbox/link.md"])
+	}
+	if bySource["Inbox/coffee.md"].Status != TriageStatusEscalated || bySource["Inbox/coffee.md"].Reason != "missing_budget_cost" {
+		t.Fatalf("expected coffee.md escalated missing_budget_cost, got %+v", bySource["Inbox/coffee.md"])
+	}
+	if bySource["Inbox/memo.m4a"].Status != TriageStatusEscalated || bySource["Inbox/memo.m4a"].Reason != "untranscribed_audio" {
+		t.Fatalf("expected memo.m4a escalated untranscribed_audio, got %+v", bySource["Inbox/memo.m4a"])
+	}
+
+	// Applying the pending reference run executes SaveReference and archives source.
+	appliedRef, err := triager.ApplyRun(context.Background(), bySource["Inbox/link.md"].ID)
+	if err != nil || appliedRef.Status != TriageStatusApplied {
+		t.Fatalf("ApplyRun reference failed: run=%+v err=%v", appliedRef, err)
+	}
+	if _, err := os.Stat(filepath.Join(vaultDir, "Inbox", "link.md")); !os.IsNotExist(err) {
+		t.Fatal("expected Inbox/link.md archived after ApplyRun")
+	}
+	_ = store
+}

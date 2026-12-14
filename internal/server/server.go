@@ -88,6 +88,7 @@ type Config struct {
 	Auth                 auth.Config
 	TokenVerifier        auth.TokenVerifier
 	VaultManager         *vault.Manager
+	InboxTriager         *vault.InboxTriager
 	ObsidianVaultDir     string
 	ObsidianPostsDir     string
 	ObsidianDraftsDir    string
@@ -372,6 +373,7 @@ func NewHandler(cfg Config) http.Handler {
 	mcpHandler := mcp.Handler(mcp.Deps{
 		Repo:              cfg.Repo,
 		VaultManager:      cfg.VaultManager,
+		InboxTriager:      cfg.InboxTriager,
 		ObsidianVaultDir:  cfg.ObsidianVaultDir,
 		ObsidianPostsDir:  draftsDir,
 		MediaDir:          cfg.MediaDir,

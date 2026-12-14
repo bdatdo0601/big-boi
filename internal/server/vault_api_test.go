@@ -148,3 +148,112 @@ func TestVaultConfigAndReloadEndpoints(t *testing.T) {
 		t.Fatalf("expected 200 on POST /api/vault/resync, got %d: %s", resyncRec.Code, resyncRec.Body.String())
 	}
 }
+
+func TestVaultInboxTriageHTTPAPI(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	vaultDir := filepath.Join(tmp, "vault")
+	if err := os.MkdirAll(filepath.Join(vaultDir, "Inbox"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(vaultDir, "Inbox", "note.md"), []byte("---\nroute: note\ntitle: HTTP Triage Note\n---\nHello Inbox"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfgStore := vault.NewLocalConfigStore(filepath.Join(tmp, "plugin-config.json"))
+	mgr, err := vault.NewManager(vault.ManagerOptions{
+		Store:            cfgStore,
+		DataDir:          filepath.Join(tmp, "data"),
+		Debounce:         20 * time.Millisecond,
+		FallbackInterval: -1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mgr.Close() })
+	if err := mgr.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.UpdateVaultConfig(context.Background(), vault.VaultConfig{
+		Enabled:       true,
+		Path:          vaultDir,
+		AutoWriteDirs: []string{"Inbox"},
+		Inbox: vault.InboxTriageConfig{
+			Enabled:     true,
+			DefaultMode: "suggest",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	triageStore, err := vault.OpenTriageStore(filepath.Join(tmp, "data", "vault-triage.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = triageStore.Close() })
+	triager := vault.NewInboxTriager(vault.TriageOptions{
+		Manager: mgr,
+		Store:   triageStore,
+	})
+
+	h := NewHandler(Config{
+		Auth:         auth.Config{DevBypassAuth: true},
+		DataDir:      filepath.Join(tmp, "data"),
+		MediaDir:     filepath.Join(tmp, "media"),
+		VaultManager: mgr,
+		InboxTriager: triager,
+	})
+
+	// 1. Scan inbox.
+	scanRec := httptest.NewRecorder()
+	h.ServeHTTP(scanRec, httptest.NewRequest(http.MethodPost, "/api/vault/inbox/scan", nil))
+	if scanRec.Code != http.StatusOK {
+		t.Fatalf("POST /api/vault/inbox/scan failed: %d %s", scanRec.Code, scanRec.Body.String())
+	}
+
+	// 2. List runs.
+	listRec := httptest.NewRecorder()
+	h.ServeHTTP(listRec, httptest.NewRequest(http.MethodGet, "/api/vault/inbox/triage", nil))
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/vault/inbox/triage failed: %d", listRec.Code)
+	}
+	var listResp struct {
+		Runs    []vault.TriageRun `json:"runs"`
+		Enabled bool              `json:"enabled"`
+	}
+	if err := json.Unmarshal(listRec.Body.Bytes(), &listResp); err != nil {
+		t.Fatal(err)
+	}
+	if !listResp.Enabled || len(listResp.Runs) != 1 || listResp.Runs[0].Status != vault.TriageStatusPendingReview {
+		t.Fatalf("unexpected triage list response: %+v", listResp)
+	}
+	runID := listResp.Runs[0].ID
+
+	// 3. Apply -> Undo -> Escalate -> Dismiss lifecycle.
+	applyRec := httptest.NewRecorder()
+	h.ServeHTTP(applyRec, httptest.NewRequest(http.MethodPost, "/api/vault/inbox/triage/"+runID+"/apply", nil))
+	if applyRec.Code != http.StatusOK {
+		t.Fatalf("apply failed: %d %s", applyRec.Code, applyRec.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(vaultDir, "Personal", "Notes", "HTTP Triage Note.md")); err != nil {
+		t.Fatalf("expected target note created on apply: %v", err)
+	}
+
+	undoRec := httptest.NewRecorder()
+	h.ServeHTTP(undoRec, httptest.NewRequest(http.MethodPost, "/api/vault/inbox/triage/"+runID+"/undo", nil))
+	if undoRec.Code != http.StatusOK {
+		t.Fatalf("undo failed: %d %s", undoRec.Code, undoRec.Body.String())
+	}
+
+	escRec := httptest.NewRecorder()
+	h.ServeHTTP(escRec, httptest.NewRequest(http.MethodPost, "/api/vault/inbox/triage/"+runID+"/escalate", strings.NewReader(`{"reason":"check manually"}`)))
+	if escRec.Code != http.StatusOK {
+		t.Fatalf("escalate failed: %d %s", escRec.Code, escRec.Body.String())
+	}
+
+	disRec := httptest.NewRecorder()
+	h.ServeHTTP(disRec, httptest.NewRequest(http.MethodPost, "/api/vault/inbox/triage/"+runID+"/dismiss", nil))
+	if disRec.Code != http.StatusOK {
+		t.Fatalf("dismiss failed: %d %s", disRec.Code, disRec.Body.String())
+	}
+}

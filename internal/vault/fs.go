@@ -344,3 +344,184 @@ func DeleteFile(root, rel string) (normRel string, err error) {
 	}
 	return normRel, nil
 }
+
+// MoveFile atomically moves/renames a jailed file within root.
+func MoveFile(root, srcRel, dstRel string, overwrite bool) (normSrc, normDst string, err error) {
+	absSrc, normSrc, err := ResolveJailedPath(root, srcRel)
+	if err != nil {
+		return "", "", err
+	}
+	info, err := os.Lstat(absSrc)
+	if err != nil {
+		return "", "", err
+	}
+	if info.IsDir() {
+		return "", "", fmt.Errorf("cannot move directory %q", normSrc)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return "", "", fmt.Errorf("cannot move symlink %q", normSrc)
+	}
+	absDst, normDst, err := ResolveJailedPath(root, dstRel)
+	if err != nil {
+		return "", "", err
+	}
+	if normSrc == normDst {
+		return normSrc, normDst, nil
+	}
+	if !overwrite {
+		if _, statErr := os.Lstat(absDst); statErr == nil {
+			return "", "", fmt.Errorf("destination %q already exists", normDst)
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			return "", "", statErr
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(absDst), 0o755); err != nil {
+		return "", "", err
+	}
+	if absDst, normDst, err = ResolveJailedPath(root, normDst); err != nil {
+		return "", "", err
+	}
+	if err := renameOrCopyFile(absSrc, absDst); err != nil {
+		return "", "", err
+	}
+	return normSrc, normDst, nil
+}
+
+const inboxArchiveDirName = ".bigboi-inbox-archive"
+
+func resolveInternalArchivePath(root, archiveRel string) (string, string, error) {
+	if strings.TrimSpace(root) == "" {
+		return "", "", errors.New("vault root directory is not configured")
+	}
+	cleaned := strings.TrimSpace(strings.ReplaceAll(archiveRel, `\`, "/"))
+	norm := path.Clean(cleaned)
+	if !strings.HasPrefix(norm, inboxArchiveDirName+"/") {
+		return "", "", fmt.Errorf("invalid internal archive path %q", archiveRel)
+	}
+	for _, seg := range strings.Split(strings.TrimPrefix(norm, inboxArchiveDirName+"/"), "/") {
+		if seg == "" || seg == "." || seg == ".." || strings.HasPrefix(seg, ".") {
+			return "", "", fmt.Errorf("invalid archive path segment %q", seg)
+		}
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", "", err
+	}
+	realRoot := absRoot
+	if evalRoot, rErr := filepath.EvalSymlinks(absRoot); rErr == nil {
+		realRoot = evalRoot
+	} else if !errors.Is(rErr, os.ErrNotExist) {
+		return "", "", rErr
+	}
+	target := filepath.Join(realRoot, filepath.FromSlash(norm))
+	if err := ensureWithinRoot(realRoot, target); err != nil {
+		return "", "", err
+	}
+	return target, norm, nil
+}
+
+// ArchiveInboxFile moves a processed Inbox file into the hidden lossless archive folder.
+func ArchiveInboxFile(root, srcRel, runID string, now time.Time) (archiveRel string, err error) {
+	absSrc, normSrc, err := ResolveJailedPath(root, srcRel)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Lstat(absSrc)
+	if err != nil {
+		return "", err
+	}
+	if info.IsDir() {
+		return "", fmt.Errorf("cannot archive directory %q", normSrc)
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	monthDir := now.UTC().Format("2006-01")
+	base := filepath.Base(normSrc)
+	safeRunID := strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			return r
+		}
+		return '-'
+	}, strings.TrimSpace(runID))
+	if safeRunID == "" {
+		safeRunID = fmt.Sprintf("%d", now.UTC().UnixNano())
+	}
+	relArchive := path.Join(inboxArchiveDirName, monthDir, safeRunID+"-"+base)
+	absDst, normDst, err := resolveInternalArchivePath(root, relArchive)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(filepath.Dir(absDst), 0o755); err != nil {
+		return "", err
+	}
+	if absDst, normDst, err = resolveInternalArchivePath(root, normDst); err != nil {
+		return "", err
+	}
+	if err := renameOrCopyFile(absSrc, absDst); err != nil {
+		return "", err
+	}
+	return normDst, nil
+}
+
+// RestoreArchivedFile restores an archived Inbox file back to its original vault-relative path.
+func RestoreArchivedFile(root, archiveRel, dstRel string) (normDst string, err error) {
+	absSrc, _, err := resolveInternalArchivePath(root, archiveRel)
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Lstat(absSrc); err != nil {
+		return "", err
+	}
+	absDst, normDst, err := ResolveJailedPath(root, dstRel)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(filepath.Dir(absDst), 0o755); err != nil {
+		return "", err
+	}
+	if absDst, normDst, err = ResolveJailedPath(root, normDst); err != nil {
+		return "", err
+	}
+	if err := renameOrCopyFile(absSrc, absDst); err != nil {
+		return "", err
+	}
+	return normDst, nil
+}
+
+func renameOrCopyFile(absSrc, absDst string) error {
+	if err := os.Rename(absSrc, absDst); err == nil {
+		return nil
+	}
+	data, err := os.ReadFile(absSrc)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(absDst), ".bigboi-move-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, absDst); err != nil {
+		return err
+	}
+	cleanup = false
+	return os.Remove(absSrc)
+}

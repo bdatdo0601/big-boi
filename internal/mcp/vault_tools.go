@@ -81,6 +81,35 @@ func vaultToolDefinitions() []toolDefinition {
 			}, "path"),
 			Annotations: &toolAnnotations{DestructiveHint: true},
 		},
+		{
+			Name:        "bigboi_vault_move",
+			Description: "Atomically move or rename a note inside the personal Obsidian vault and update its search index. Moves touching paths outside autoWriteDirs require interactive user approval.",
+			InputSchema: objSchema(map[string]any{
+				"source_path":      map[string]any{"type": "string", "description": "Current vault-relative path (e.g. Inbox/note.md)"},
+				"destination_path": map[string]any{"type": "string", "description": "Target vault-relative path (e.g. Personal/Notes/note.md)"},
+				"overwrite":        map[string]any{"type": "boolean", "description": "Optional overwrite if destination exists (default false)"},
+			}, "source_path", "destination_path"),
+			Annotations: &toolAnnotations{DestructiveHint: true},
+		},
+		{
+			Name:        "bigboi_inbox_list_triage",
+			Description: "List pending, escalated, and recent Inbox triage runs along with Jev routing intent, confidence, reason, and proposed targets.",
+			InputSchema: objSchema(map[string]any{
+				"status": map[string]any{"type": "string", "enum": []string{"all", "pending_review", "escalated", "applied", "undone", "dismissed", "error"}},
+				"limit":  map[string]any{"type": "integer", "minimum": 1, "maximum": 200},
+				"detail": map[string]any{"type": "string", "enum": []string{"concise", "full"}, "description": "Response detail: concise (default) or full."},
+			}),
+			Annotations: &toolAnnotations{ReadOnlyHint: true},
+		},
+		{
+			Name:        "bigboi_inbox_resolve",
+			Description: "Apply a pending Inbox triage proposal, undo an applied auto-file, or dismiss an Inbox triage item.",
+			InputSchema: objSchema(map[string]any{
+				"id":     map[string]any{"type": "string", "description": "Triage run ID"},
+				"action": map[string]any{"type": "string", "enum": []string{"apply", "undo", "dismiss"}},
+			}, "id", "action"),
+			Annotations: &toolAnnotations{DestructiveHint: true},
+		},
 	}
 }
 
@@ -98,7 +127,10 @@ func callVaultTool(
 		"bigboi_vault_list",
 		"bigboi_vault_write",
 		"bigboi_vault_append",
-		"bigboi_vault_delete":
+		"bigboi_vault_delete",
+		"bigboi_vault_move",
+		"bigboi_inbox_list_triage",
+		"bigboi_inbox_resolve":
 	default:
 		return nil, toolOutput{}, false
 	}
@@ -245,6 +277,126 @@ func callVaultTool(
 			"path":   deletedPath,
 			"status": "deleted",
 		}), true
+
+	case "bigboi_vault_move":
+		var in struct {
+			SourcePath      string `json:"source_path"`
+			DestinationPath string `json:"destination_path"`
+			Overwrite       bool   `json:"overwrite"`
+		}
+		if err := json.Unmarshal(rawArgs, &in); err != nil || strings.TrimSpace(in.SourcePath) == "" || strings.TrimSpace(in.DestinationPath) == "" {
+			return nil, errTextOut(`{"error":"source_path and destination_path are required"}`), true
+		}
+		eff := deps.VaultManager.EffectiveConfig()
+		if !eff.Enabled || eff.VaultDir == "" {
+			return nil, errOut(vault.ErrVaultNotConfigured), true
+		}
+		normSrc, err := vault.NormalizeRelPath(in.SourcePath)
+		if err != nil {
+			return nil, errOut(err), true
+		}
+		normDst, err := vault.NormalizeRelPath(in.DestinationPath)
+		if err != nil {
+			return nil, errOut(err), true
+		}
+		if eff.ReadOnly {
+			return nil, errOut(vault.ErrVaultReadOnly), true
+		}
+		if !vault.IsAutoWritable(normSrc, eff.AutoWriteDirs) || !vault.IsAutoWritable(normDst, eff.AutoWriteDirs) {
+			moveTarget := normSrc + " -> " + normDst
+			challenge, verr := checkOrIssueVaultElicitation(deps.ElicitationSecret, name, moveTarget, fmt.Sprintf("overwrite=%t", in.Overwrite), requestState, inputResponses)
+			if verr != nil {
+				return nil, errOut(verr), true
+			}
+			if challenge != nil {
+				return challenge, toolOutput{}, true
+			}
+		}
+		movedSrc, movedDst, err := deps.VaultManager.MoveFile(ctx, normSrc, normDst, in.Overwrite)
+		if err != nil {
+			return nil, errOut(err), true
+		}
+		return nil, jsonOut(map[string]string{
+			"sourcePath":      movedSrc,
+			"destinationPath": movedDst,
+			"status":          "moved",
+		}), true
+
+	case "bigboi_inbox_list_triage":
+		if deps.InboxTriager == nil {
+			return nil, errTextOut(`{"error":"inbox triager is not configured"}`), true
+		}
+		var in struct {
+			Status string `json:"status"`
+			Limit  int    `json:"limit"`
+			Detail string `json:"detail"`
+		}
+		if err := json.Unmarshal(rawArgs, &in); err != nil {
+			return nil, errOut(err), true
+		}
+		runs, queuedCount, err := deps.InboxTriager.ListRuns(ctx, in.Status, in.Limit)
+		if err != nil {
+			return nil, errOut(err), true
+		}
+		text, structured := formatInboxTriageResult(runs, queuedCount, in.Detail)
+		return nil, toolOutput{Text: text, Structured: structured}, true
+
+	case "bigboi_inbox_resolve":
+		if deps.InboxTriager == nil {
+			return nil, errTextOut(`{"error":"inbox triager is not configured"}`), true
+		}
+		var in struct {
+			ID     string `json:"id"`
+			Action string `json:"action"`
+		}
+		if err := json.Unmarshal(rawArgs, &in); err != nil || strings.TrimSpace(in.ID) == "" || strings.TrimSpace(in.Action) == "" {
+			return nil, errTextOut(`{"error":"id and action are required"}`), true
+		}
+		action := strings.ToLower(strings.TrimSpace(in.Action))
+		eff := deps.VaultManager.EffectiveConfig()
+		switch action {
+		case "apply":
+			if eff.ReadOnly {
+				return nil, errOut(vault.ErrVaultReadOnly), true
+			}
+			run, gErr := deps.InboxTriager.GetRun(ctx, in.ID)
+			if gErr != nil {
+				return nil, errOut(gErr), true
+			}
+			if (run.TargetMode == vault.TargetModeCreateFile || run.TargetMode == vault.TargetModeAppendLines) &&
+				run.TargetPath != "" &&
+				!vault.IsAutoWritable(run.TargetPath, eff.AutoWriteDirs) {
+				challenge, verr := checkOrIssueVaultElicitation(deps.ElicitationSecret, name, run.TargetPath, run.ID, requestState, inputResponses)
+				if verr != nil {
+					return nil, errOut(verr), true
+				}
+				if challenge != nil {
+					return challenge, toolOutput{}, true
+				}
+			}
+			updated, err := deps.InboxTriager.ApplyRun(ctx, in.ID)
+			if err != nil {
+				return nil, errOut(err), true
+			}
+			return nil, jsonOut(updated), true
+		case "undo":
+			if eff.ReadOnly {
+				return nil, errOut(vault.ErrVaultReadOnly), true
+			}
+			updated, err := deps.InboxTriager.UndoRun(ctx, in.ID)
+			if err != nil {
+				return nil, errOut(err), true
+			}
+			return nil, jsonOut(updated), true
+		case "dismiss":
+			updated, err := deps.InboxTriager.DismissRun(ctx, in.ID)
+			if err != nil {
+				return nil, errOut(err), true
+			}
+			return nil, jsonOut(updated), true
+		default:
+			return nil, errTextOut(`{"error":"action must be apply, undo, or dismiss"}`), true
+		}
 	}
 
 	return nil, toolOutput{}, false

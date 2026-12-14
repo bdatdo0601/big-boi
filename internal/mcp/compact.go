@@ -439,3 +439,23 @@ func formatVaultListResult(entries []vault.FileEntry, detail string) (string, an
 	}
 	return strings.Join(lines, "\n"), payload
 }
+
+func formatInboxTriageResult(runs []vault.TriageRun, queuedCount int, detail string) (string, any) {
+	payload := map[string]any{"runs": runs, "queuedCount": queuedCount}
+	if isFullDetail(detail) {
+		return compactJSON(payload), nil
+	}
+	lines := make([]string, 0, len(runs)+1)
+	lines = append(lines, fmt.Sprintf("runs=%d queued=%d", len(runs), queuedCount))
+	for _, r := range runs {
+		line := fmt.Sprintf("%s | [%s] %s -> %s", r.ID, r.Status, r.SourcePath, cmp.Or(r.TargetPath, "(unresolved)"))
+		if r.Route != "" {
+			line += fmt.Sprintf(" route=%s(%.0f%%)", r.Route, r.Confidence*100)
+		}
+		if r.Reason != "" {
+			line += " reason=" + r.Reason
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n"), payload
+}

@@ -582,6 +582,11 @@
         "name": "gmessages",
         "url": "http://127.0.0.1:7810/internal/stream/gmessages",
         "default_channel": "general"
+      },
+      {
+        "name": "vault-inbox",
+        "url": "http://127.0.0.1:7810/internal/stream/vault-inbox",
+        "default_channel": "inbox"
       }
     ]
   },

@@ -381,6 +381,7 @@ func runServe(args []string) error {
 	var (
 		initialSyncDone atomic.Bool
 		autoPub         *publish.AutoPublisher
+		inboxTriager    *vault.InboxTriager
 	)
 	vaultCfgStore := newVaultConfigStore(*local, dataDir)
 	vaultManager, err := vault.NewManager(vault.ManagerOptions{
@@ -390,6 +391,11 @@ func runServe(args []string) error {
 		Debounce:         watchDebounce,
 		FallbackInterval: fallbackSyncInterval,
 		Logf:             log.Printf,
+		OnInboxFiles: func(syncCtx context.Context, eff vault.EffectiveVaultConfig, relPaths []string) {
+			if inboxTriager != nil {
+				inboxTriager.NotifyInboxChanges(syncCtx, eff, relPaths)
+			}
+		},
 		OnContentSync: func(syncCtx context.Context, eff vault.EffectiveVaultConfig, changes content.VaultChangeSet) {
 			retryNotFound := initialSyncDone.CompareAndSwap(false, true)
 			runObsidianSyncPass(
@@ -530,6 +536,50 @@ func runServe(args []string) error {
 		ZDR:               true,
 	})
 
+	triageStore, tsErr := vault.OpenTriageStore(filepath.Join(dataDir, "vault-triage.db"))
+	if tsErr != nil {
+		return fmt.Errorf("init vault triage store: %w", tsErr)
+	}
+	defer func() { _ = triageStore.Close() }()
+
+	inboxTriager = vault.NewInboxTriager(vault.TriageOptions{
+		Manager:             vaultManager,
+		Store:               triageStore,
+		OpenRouterAPIKey:    os.Getenv("BIGBOI_OPENROUTER_API_KEY"),
+		OpenRouterBaseURL:   os.Getenv("BIGBOI_OPENROUTER_BASE_URL"),
+		DefaultJevModel:     os.Getenv("BIGBOI_JEV_MODEL"),
+		DefaultExtractModel: os.Getenv("BIGBOI_ENRICH_LLM_MODEL"),
+		SaveReference: func(refCtx context.Context, rawURL, title, notes string, tags []string) (string, error) {
+			saved, _, sErr := ingest.SaveAndEnrichReference(refCtx, ingest.ReferenceServiceDeps{
+				Repo:     repo,
+				Enricher: referenceEnricher,
+			}, ingest.SaveReferenceInput{
+				URL:        rawURL,
+				Title:      title,
+				Note:       notes,
+				Tags:       tags,
+				Visibility: "private",
+				Source:     "obsidian",
+			})
+			if sErr != nil {
+				return "", sErr
+			}
+			b, _ := json.Marshal(saved)
+			sseBroker.Publish("reference.updated", string(b))
+			return saved.ID, nil
+		},
+		OnTriageUpdate: func(run vault.TriageRun) {
+			b, _ := json.Marshal(run)
+			sseBroker.Publish("vault.triage.updated", string(b))
+		},
+		Logf: log.Printf,
+	})
+	go func() {
+		if tErr := inboxTriager.Run(ctx); tErr != nil {
+			log.Printf("inbox triager exited: %v", tErr)
+		}
+	}()
+
 	googleClientID := os.Getenv("BIGBOI_GOOGLE_CLIENT_ID")
 	googleClientSecret := os.Getenv("BIGBOI_GOOGLE_CLIENT_SECRET")
 	googleRedirectURI := cleanEnvURL("BIGBOI_GOOGLE_REDIRECT_URI")
@@ -637,6 +687,7 @@ func runServe(args []string) error {
 		ObsidianMediaDir:   effVault.MediaDir,
 		ObsidianDocsDir:    effVault.DocsDir,
 		VaultManager:       vaultManager,
+		InboxTriager:       inboxTriager,
 		DataDir:            dataDir,
 		MediaDir:           mediaDir,
 		MediaStore:          mediaStore,

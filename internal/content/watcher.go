@@ -25,11 +25,12 @@ type VaultChangeSet struct {
 	Attachments bool
 	VaultFiles  bool
 	Full        bool
+	InboxPaths  []string
 }
 
 // IsEmpty reports whether no vault section flags are set.
 func (c VaultChangeSet) IsEmpty() bool {
-	return !c.Drafts && !c.Media && !c.Docs && !c.Attachments && !c.VaultFiles && !c.Full
+	return !c.Drafts && !c.Media && !c.Docs && !c.Attachments && !c.VaultFiles && !c.Full && len(c.InboxPaths) == 0
 }
 
 // Merge combines another VaultChangeSet into c.
@@ -40,6 +41,23 @@ func (c *VaultChangeSet) Merge(other VaultChangeSet) {
 	c.Attachments = c.Attachments || other.Attachments
 	c.VaultFiles = c.VaultFiles || other.VaultFiles
 	c.Full = c.Full || other.Full
+	if len(other.InboxPaths) > 0 {
+		seen := make(map[string]struct{}, len(c.InboxPaths)+len(other.InboxPaths))
+		merged := make([]string, 0, len(c.InboxPaths)+len(other.InboxPaths))
+		for _, p := range c.InboxPaths {
+			if _, ok := seen[p]; !ok {
+				seen[p] = struct{}{}
+				merged = append(merged, p)
+			}
+		}
+		for _, p := range other.InboxPaths {
+			if _, ok := seen[p]; !ok {
+				seen[p] = struct{}{}
+				merged = append(merged, p)
+			}
+		}
+		c.InboxPaths = merged
+	}
 }
 
 // VaultWatcherConfig configures the event-driven Obsidian vault watcher.
@@ -48,6 +66,7 @@ type VaultWatcherConfig struct {
 	MediaDir         string
 	DocsDir          string
 	AttachmentsDir   string
+	InboxDir         string
 	VaultRootDir     string
 	Debounce         time.Duration
 	FallbackInterval time.Duration
@@ -62,6 +81,7 @@ type VaultWatcher struct {
 	mediaDir       string
 	docsDir        string
 	attachmentsDir string
+	inboxDir       string
 	vaultRootDir   string
 	watcher        *fsnotify.Watcher
 	watched        map[string]bool
@@ -90,6 +110,7 @@ func NewVaultWatcher(cfg VaultWatcherConfig) (*VaultWatcher, error) {
 		mediaDir:       cleanOptionalDir(cfg.MediaDir),
 		docsDir:        cleanOptionalDir(cfg.DocsDir),
 		attachmentsDir: cleanOptionalDir(cfg.AttachmentsDir),
+		inboxDir:       cleanOptionalDir(cfg.InboxDir),
 		vaultRootDir:   cleanOptionalDir(cfg.VaultRootDir),
 		watcher:        fw,
 		watched:        make(map[string]bool),
@@ -285,6 +306,18 @@ func (w *VaultWatcher) handleEvent(ev fsnotify.Event) (VaultChangeSet, bool) {
 			}
 		}
 	}
+	if w.inboxDir != "" && !isDir && IsPathWithin(evPath, w.inboxDir) {
+		if !isIgnoredVaultRelPath(w.inboxDir, evPath) && !isSyncConflictFile(evPath) && isInboxTriageEntry(evPath, ev.Op) {
+			baseRoot := w.vaultRootDir
+			if baseRoot == "" {
+				baseRoot = filepath.Dir(w.inboxDir)
+			}
+			if rel, rErr := filepath.Rel(baseRoot, evPath); rErr == nil {
+				changes.InboxPaths = append(changes.InboxPaths, filepath.ToSlash(rel))
+				matchedAny = true
+			}
+		}
+	}
 	return changes, matchedAny
 }
 
@@ -357,7 +390,7 @@ func (w *VaultWatcher) addWatch(dir string) {
 
 func (w *VaultWatcher) configuredRoots() []string {
 	var roots []string
-	for _, r := range []string{w.draftsDir, w.mediaDir, w.docsDir, w.attachmentsDir} {
+	for _, r := range []string{w.draftsDir, w.mediaDir, w.docsDir, w.attachmentsDir, w.inboxDir} {
 		if r != "" {
 			roots = append(roots, r)
 		}
@@ -462,5 +495,22 @@ func isRelevantVaultEntry(path string, op fsnotify.Op) bool {
 		return op&(fsnotify.Remove|fsnotify.Rename) != 0
 	default:
 		return isAttachmentExt(ext)
+	}
+}
+
+func isSyncConflictFile(target string) bool {
+	return strings.Contains(strings.ToLower(filepath.Base(target)), "sync-conflict")
+}
+
+func isInboxTriageEntry(path string, op fsnotify.Op) bool {
+	if op&(fsnotify.Remove|fsnotify.Rename) != 0 && op&(fsnotify.Create|fsnotify.Write) == 0 {
+		return false
+	}
+	ext := strings.ToLower(filepath.Ext(path))
+	switch ext {
+	case ".md", ".mdx", ".m4a", ".mp3", ".wav", ".ogg", ".webm", ".png", ".jpg", ".jpeg", ".webp", ".heic":
+		return true
+	default:
+		return false
 	}
 }

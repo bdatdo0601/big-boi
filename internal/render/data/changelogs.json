@@ -4,17 +4,17 @@
     "repo": "bdatdo0601/big-boi",
     "series": "v2",
     "version": "v2 · 2026-12-14",
-    "title": "4 updates — 1 feature, 1 fix, 2 maintenance updates",
-    "bodyMarkdown": "### Features\n\n* **auth:** delegate Studio SSO to Fleet Core Edge X-Fleet-Identity ([#189](https://github.com/bdatdo0601/big-boi/pull/189)) ([1a0a508](https://github.com/bdatdo0601/big-boi/commit/1a0a5084e54256f7f3b0ac1ee20a1caf9cb02cf3))\n\n### Bug Fixes\n\n* **events,studio:** preserve manual hide, reconcile replay, and streamline event-to-public stream UX ([4e60d7b](https://github.com/bdatdo0601/big-boi/commit/4e60d7b8ce3351aae6c9f629858f6f5236dc86ee))\n\n### Maintenance\n\n* remove legacy obsidian plist check and legacy gallery endpoint ([#191](https://github.com/bdatdo0601/big-boi/pull/191)) ([bda13e6](https://github.com/bdatdo0601/big-boi/commit/bda13e630e8d8e653c4f069ec00c33e65894ec2b))\n* remove legacy installer scripts and update self-hosting docs ([#190](https://github.com/bdatdo0601/big-boi/pull/190)) ([5564be6](https://github.com/bdatdo0601/big-boi/commit/5564be6e1c8076adb30e832cecebec1971989e9d))",
-    "releaseUrl": "https://github.com/bdatdo0601/big-boi/compare/b2bfb67ffc0833972a47b806a78d072dd37fe222...4e60d7b8ce3351aae6c9f629858f6f5236dc86ee",
-    "compareUrl": "https://github.com/bdatdo0601/big-boi/compare/b2bfb67ffc0833972a47b806a78d072dd37fe222...4e60d7b8ce3351aae6c9f629858f6f5236dc86ee",
-    "publishedAt": "2026-12-14T04:11:08Z",
+    "title": "5 updates — 1 feature, 2 fixes, 2 maintenance updates",
+    "bodyMarkdown": "### Features\n\n* **auth:** delegate Studio SSO to Fleet Core Edge X-Fleet-Identity ([#189](https://github.com/bdatdo0601/big-boi/pull/189)) ([1a0a508](https://github.com/bdatdo0601/big-boi/commit/1a0a5084e54256f7f3b0ac1ee20a1caf9cb02cf3))\n\n### Bug Fixes\n\n* **events,studio:** unify GitHub events onto bigboi.github.* and allow forwarded webhook delivery ([91f1a6a](https://github.com/bdatdo0601/big-boi/commit/91f1a6aa555422434ddd52042b639cfb79f23696))\n* **events,studio:** preserve manual hide, reconcile replay, and streamline event-to-public stream UX ([4e60d7b](https://github.com/bdatdo0601/big-boi/commit/4e60d7b8ce3351aae6c9f629858f6f5236dc86ee))\n\n### Maintenance\n\n* remove legacy obsidian plist check and legacy gallery endpoint ([#191](https://github.com/bdatdo0601/big-boi/pull/191)) ([bda13e6](https://github.com/bdatdo0601/big-boi/commit/bda13e630e8d8e653c4f069ec00c33e65894ec2b))\n* remove legacy installer scripts and update self-hosting docs ([#190](https://github.com/bdatdo0601/big-boi/pull/190)) ([5564be6](https://github.com/bdatdo0601/big-boi/commit/5564be6e1c8076adb30e832cecebec1971989e9d))",
+    "releaseUrl": "https://github.com/bdatdo0601/big-boi/compare/b2bfb67ffc0833972a47b806a78d072dd37fe222...91f1a6aa555422434ddd52042b639cfb79f23696",
+    "compareUrl": "https://github.com/bdatdo0601/big-boi/compare/b2bfb67ffc0833972a47b806a78d072dd37fe222...91f1a6aa555422434ddd52042b639cfb79f23696",
+    "publishedAt": "2026-12-14T12:55:01Z",
     "categories": [
       "feat",
       "fix",
       "chore"
     ],
-    "commitCount": 4
+    "commitCount": 5
   },
   {
     "id": "v2-2026-12-13",

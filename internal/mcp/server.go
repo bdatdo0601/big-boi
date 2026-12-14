@@ -31,6 +31,7 @@ import (
 type Deps struct {
 	Repo              *store.Repository
 	VaultManager      *vault.Manager
+	InboxTriager      *vault.InboxTriager
 	ElicitationSecret []byte
 	ObsidianVaultDir  string
 	ObsidianPostsDir  string
