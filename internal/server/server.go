@@ -195,7 +195,7 @@ func (d *serverDeps) isLocalOrAuthAllowed(r *http.Request) bool {
 	if isLoopbackRequest(r) {
 		return true
 	}
-	if _, ok := auth.ResolveCookieSessionUser(r, d.cfg.Auth); ok {
+	if _, ok := auth.ResolveIdentitySessionUser(r.Context(), r, d.cfg.Auth, d.verifier); ok {
 		return true
 	}
 	if d.webhookSecret != "" {
@@ -239,7 +239,7 @@ func (d *serverDeps) requireJSONPost(next http.HandlerFunc) http.HandlerFunc {
 
 func (d *serverDeps) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := auth.ResolveSessionUser(r, d.cfg.Auth); !ok {
+		if _, ok := auth.ResolveSessionUser(r.Context(), r, d.cfg.Auth, d.verifier); !ok {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Unauthorized"})
 			return
 		}
@@ -280,7 +280,7 @@ func NewHandler(cfg Config) http.Handler {
 	}
 	verifier := cfg.TokenVerifier
 	if verifier == nil && !cfg.Auth.DevBypassAuth {
-		verifier = auth.NewOIDCTokenVerifier(cfg.Auth.IssuerURL, cfg.Auth.ClientID, cfg.Auth.HTTPClient)
+		verifier = auth.NewJWKSIdentityVerifier(cfg.Auth)
 	}
 	studioFS := cfg.StudioFS
 	if studioFS == nil {

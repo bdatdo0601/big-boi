@@ -4,15 +4,16 @@
     "repo": "bdatdo0601/big-boi",
     "series": "v2",
     "version": "v2 · 2026-12-13",
-    "title": "2 updates — 2 features",
-    "bodyMarkdown": "### Features\n\n* make big-boi a portable self-hostable Fleet plugin ([#186](https://github.com/bdatdo0601/big-boi/pull/186)) ([2c2b960](https://github.com/bdatdo0601/big-boi/commit/2c2b9600a61dec890486947911f6f000e0610fcf))\n* **gsuite,mcp:** add file attachment support to gsuite_send_email ([#185](https://github.com/bdatdo0601/big-boi/pull/185)) ([49da9d1](https://github.com/bdatdo0601/big-boi/commit/49da9d134bc7ad23ac024fc02f79e8168573d90c))",
-    "releaseUrl": "https://github.com/bdatdo0601/big-boi/compare/f42d540f353b0f6336d8aa683881d5b536019f51...2c2b9600a61dec890486947911f6f000e0610fcf",
-    "compareUrl": "https://github.com/bdatdo0601/big-boi/compare/f42d540f353b0f6336d8aa683881d5b536019f51...2c2b9600a61dec890486947911f6f000e0610fcf",
-    "publishedAt": "2026-12-13T22:11:51Z",
+    "title": "3 updates — 2 features, 1 fix",
+    "bodyMarkdown": "### Features\n\n* make big-boi a portable self-hostable Fleet plugin ([#186](https://github.com/bdatdo0601/big-boi/pull/186)) ([2c2b960](https://github.com/bdatdo0601/big-boi/commit/2c2b9600a61dec890486947911f6f000e0610fcf))\n* **gsuite,mcp:** add file attachment support to gsuite_send_email ([#185](https://github.com/bdatdo0601/big-boi/pull/185)) ([49da9d1](https://github.com/bdatdo0601/big-boi/commit/49da9d134bc7ad23ac024fc02f79e8168573d90c))\n\n### Bug Fixes\n\n* **render:** resolve portfolio avatar and work icon keys from global artifact registry ([#188](https://github.com/bdatdo0601/big-boi/pull/188)) ([b2bfb67](https://github.com/bdatdo0601/big-boi/commit/b2bfb67ffc0833972a47b806a78d072dd37fe222))",
+    "releaseUrl": "https://github.com/bdatdo0601/big-boi/compare/f42d540f353b0f6336d8aa683881d5b536019f51...b2bfb67ffc0833972a47b806a78d072dd37fe222",
+    "compareUrl": "https://github.com/bdatdo0601/big-boi/compare/f42d540f353b0f6336d8aa683881d5b536019f51...b2bfb67ffc0833972a47b806a78d072dd37fe222",
+    "publishedAt": "2026-12-13T22:50:03Z",
     "categories": [
-      "feat"
+      "feat",
+      "fix"
     ],
-    "commitCount": 2
+    "commitCount": 3
   },
   {
     "id": "v2-2026-12-12",

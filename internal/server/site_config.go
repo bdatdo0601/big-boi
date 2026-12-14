@@ -162,12 +162,21 @@ func (d *serverDeps) resolveOAuthCallbacks() siteOAuthCallbacks {
 	if xRedirect == "" && studioBase != "" {
 		xRedirect = studioBase + "/api/events/x/oauth/callback"
 	}
-	pocketRedirect := strings.TrimSpace(d.cfg.Auth.RedirectURI)
-	if pocketRedirect == "" && studioBase != "" {
-		pocketRedirect = studioBase + "/auth/callback"
+	fleetDomain := strings.TrimSpace(d.cfg.DetectedFleetDomain)
+	fleetBase := strings.TrimRight(eff.FleetURL, "/")
+	if fleetBase == "" && fleetDomain != "" {
+		fleetBase = "https://" + fleetDomain
+	}
+	pocketIssuer := ""
+	if fleetDomain != "" {
+		pocketIssuer = "https://auth." + fleetDomain
+	}
+	pocketRedirect := ""
+	if fleetBase != "" {
+		pocketRedirect = fleetBase + "/_fleet/auth/callback"
 	}
 	return siteOAuthCallbacks{
-		PocketIDIssuer:      strings.TrimSpace(d.cfg.Auth.IssuerURL),
+		PocketIDIssuer:      pocketIssuer,
 		PocketIDRedirectURI: pocketRedirect,
 		GoogleRedirectURI:   googleRedirect,
 		GitHubRedirectURI:   githubRedirect,

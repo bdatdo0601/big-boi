@@ -1013,12 +1013,12 @@ export function App() {
           </p>
           <div className="flex flex-wrap items-center justify-center gap-2">
             <a
-              href="/auth/login"
+              href="/_fleet/auth/login"
               target="_blank"
               rel="noreferrer"
               className="btn btn-sm btn-primary"
             >
-              Sign in with Pocket ID
+              Sign in via Fleet SSO
             </a>
           </div>
         </main>
@@ -1030,13 +1030,13 @@ export function App() {
         <Lock className="h-8 w-8 text-primary" />
         <h1 className="fn-heading text-xl font-bold text-foreground">Big Boi Private Studio</h1>
         <p className="text-sm text-muted-foreground">
-          Authenticate with your Passkey via Pocket ID on the Fleet mesh.
+          Authenticate with your Passkey via Fleet Core Edge SSO.
         </p>
         <a
           href={buildStudioLoginHref(window.location.pathname, window.location.search)}
           className="btn btn-primary"
         >
-          Sign in with Pocket ID
+          Sign in via Fleet SSO
         </a>
       </main>
     );

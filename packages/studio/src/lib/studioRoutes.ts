@@ -80,5 +80,5 @@ export function buildStudioLoginHref(pathname: string, search: string): string {
   const { canonicalPath } = resolveStudioRoute(pathname, search);
   const target = `${canonicalPath}${search}`;
 
-  return `/auth/login?next=${encodeURIComponent(target)}`;
+  return `/_fleet/auth/login?return_to=${encodeURIComponent(target)}`;
 }

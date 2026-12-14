@@ -3,6 +3,9 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -48,13 +51,19 @@ func TestInterestEndpoints(t *testing.T) {
 	}))
 	defer rssSrv.Close()
 
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	dataDir := t.TempDir()
 	emitter := &spyFleetEmitter{}
 	h := NewHandler(Config{
 		Repo: repo,
 		Auth: auth.Config{
-			SessionSecret: "test-secret",
-			DevBypassAuth: false,
+			IdentityPubKey: base64.RawURLEncoding.EncodeToString(pub),
+			SessionSecret:  "test-secret",
+			DevBypassAuth:  false,
 		},
 		DataDir:          dataDir,
 		MediaDir:         dataDir,
@@ -66,13 +75,9 @@ func TestInterestEndpoints(t *testing.T) {
 		},
 	})
 
-	sessionCookie, err := auth.SignSessionCookie(auth.SessionUser{
-		Sub:   "alice",
-		Email: "alice@example.com",
-		Exp:   time.Now().Add(time.Hour).Unix(),
-	}, "test-secret")
+	identityJWT, err := auth.SignTestIdentityJWT(priv, auth.IdentityIssuer, "human", "alice", "alice@example.com", []string{"big_boi_admin"}, 0)
 	if err != nil {
-		t.Fatalf("sign session cookie: %v", err)
+		t.Fatalf("sign identity jwt: %v", err)
 	}
 	doStudio := func(method, target string, body any) *httptest.ResponseRecorder {
 		var buf bytes.Buffer
@@ -81,7 +86,7 @@ func TestInterestEndpoints(t *testing.T) {
 		}
 		req := httptest.NewRequest(method, target, &buf)
 		req.Header.Set("Content-Type", "application/json")
-		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: sessionCookie})
+		req.Header.Set(auth.HeaderIdentity, identityJWT)
 		rr := httptest.NewRecorder()
 		h.ServeHTTP(rr, req)
 		return rr

@@ -3,12 +3,14 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -174,23 +176,21 @@ func TestServerPortfolioHealthSearchDocsAndSSE(t *testing.T) {
 	}
 }
 
-func TestServerAuthMeLogoutLoginCallbackAndUnauthorized(t *testing.T) {
+func TestServerAuthMeLogoutLoginAndUnauthorized(t *testing.T) {
 	repo, cleanup := openSeededServerTestRepo(t, false)
 	defer cleanup()
 
-	// Production-mode handler without DevBypassAuth
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Production-mode handler verifying X-Fleet-Identity without DevBypassAuth
 	h := NewHandler(Config{
 		Repo: repo,
 		Auth: auth.Config{
-			SessionSecret: "test-secret",
-			AllowedEmails: []string{"user@example.com"},
-		},
-		TokenVerifier: stubTokenVerifier{
-			user: auth.SessionUser{
-				Sub:   "sub-1",
-				Email: "user@example.com",
-				Name:  "Sample User",
-			},
+			IdentityPubKey: base64.RawURLEncoding.EncodeToString(pub),
+			AllowedEmails:  []string{"user@example.com"},
 		},
 		StudioFS: fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<html></html>")}},
 	})
@@ -209,60 +209,31 @@ func TestServerAuthMeLogoutLoginCallbackAndUnauthorized(t *testing.T) {
 		t.Fatalf("expected 401 from /api/portfolio, got %d", recPortUnauth.Code)
 	}
 
-	// Authenticated GET /auth/me with signed session cookie
-	cookieVal, err := auth.SignSessionCookie(auth.SessionUser{
-		Sub:   "sub-1",
-		Email: "user@example.com",
-		Name:  "Sample User",
-		Exp:   time.Now().Add(time.Hour).Unix(),
-	}, "test-secret")
+	// Authenticated GET /auth/me with verified X-Fleet-Identity human JWT
+	jwtTok, err := auth.SignTestIdentityJWT(priv, auth.IdentityIssuer, "human", "sub-1", "user@example.com", []string{"big_boi_admin"}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	reqMeAuth := httptest.NewRequest(http.MethodGet, "/auth/me", nil)
-	reqMeAuth.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: cookieVal})
+	reqMeAuth.Header.Set(auth.HeaderIdentity, jwtTok)
 	recMeAuth := httptest.NewRecorder()
 	h.ServeHTTP(recMeAuth, reqMeAuth)
 	if recMeAuth.Code != http.StatusOK || !strings.Contains(recMeAuth.Body.String(), "user@example.com") {
 		t.Fatalf("expected 200 from authenticated /auth/me, got %d %s", recMeAuth.Code, recMeAuth.Body.String())
 	}
 
-	// POST /auth/logout clears session cookie
+	// POST /auth/logout returns Edge SSO logout URL
 	recLogout := httptest.NewRecorder()
 	h.ServeHTTP(recLogout, httptest.NewRequest(http.MethodPost, "/auth/logout", nil))
-	if recLogout.Code != http.StatusOK {
-		t.Fatalf("POST /auth/logout failed: %d", recLogout.Code)
-	}
-	var foundCleared bool
-	for _, c := range recLogout.Result().Cookies() {
-		if c.Name == auth.SessionCookieName && c.MaxAge < 0 {
-			foundCleared = true
-		}
-	}
-	if !foundCleared {
-		t.Fatalf("expected cleared session cookie on logout")
+	if recLogout.Code != http.StatusOK || !strings.Contains(recLogout.Body.String(), `/_fleet/auth/logout`) {
+		t.Fatalf("POST /auth/logout failed: %d %s", recLogout.Code, recLogout.Body.String())
 	}
 
-	// GET /auth/login issues PKCE cookie and redirects to OIDC authorize endpoint
+	// GET /auth/login redirects to Fleet Core Edge /_fleet/auth/login
 	recLogin := httptest.NewRecorder()
 	h.ServeHTTP(recLogin, httptest.NewRequest(http.MethodGet, "/auth/login", nil))
-	if recLogin.Code != http.StatusFound {
-		t.Fatalf("expected 302 for OIDC login, got %d (%s)", recLogin.Code, recLogin.Body.String())
-	}
-
-	// GET /auth/callback error cases: missing params & invalid state
-	recCbMissing := httptest.NewRecorder()
-	h.ServeHTTP(recCbMissing, httptest.NewRequest(http.MethodGet, "/auth/callback", nil))
-	if recCbMissing.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 for missing callback params, got %d", recCbMissing.Code)
-	}
-
-	reqCbBadState := httptest.NewRequest(http.MethodGet, "/auth/callback?code=abc&state=wrong", nil)
-	reqCbBadState.AddCookie(&http.Cookie{Name: auth.PKCECookieName, Value: url.QueryEscape(`{"state":"expected","verifier":"v"}`)})
-	recCbBadState := httptest.NewRecorder()
-	h.ServeHTTP(recCbBadState, reqCbBadState)
-	if recCbBadState.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 for invalid OIDC state, got %d", recCbBadState.Code)
+	if recLogin.Code != http.StatusFound || recLogin.Header().Get("Location") != "/_fleet/auth/login?return_to=%2F" {
+		t.Fatalf("expected 302 to /_fleet/auth/login, got %d (%s)", recLogin.Code, recLogin.Header().Get("Location"))
 	}
 
 	// Dev mode allows http://localhost:5173 origin via isLocalDevOrigin

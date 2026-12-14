@@ -14,12 +14,11 @@
       "BIGBOI_PORT": "7810",
       "BIGBOI_DATA_DIR": "${DATA_DIR}",
       "AWS_REGION": "us-east-1",
-      "POCKET_ID_ISSUER": "https://auth.${FLEET_DOMAIN}",
-      "POCKET_ID_REDIRECT_URI": "${PLUGIN_URL}/auth/callback",
       "BIGBOI_GOOGLE_REDIRECT_URI": "${PLUGIN_URL}/api/integrations/gsuite/oauth/callback",
       "BIGBOI_GITHUB_REDIRECT_URI": "${PLUGIN_URL}/api/integrations/github/oauth/callback",
       "BIGBOI_X_REDIRECT_URI": "${PLUGIN_URL}/api/events/x/oauth/callback",
       "FLEET_API_URL": "http://127.0.0.1:7443",
+      "FLEET_AUTH_JWKS_URL": "http://127.0.0.1:7443/v1/auth/jwks",
       "FLEET_UI_URL": "${FLEET_UI_URL}",
       "TYPST_BIN": "${PLUGIN_DIR}/runtime/typst"
     }
@@ -166,18 +165,6 @@
         "env": "BIGBOI_APPSYNC_API_KEY",
         "field": "appsync_api_key",
         "provider": "aws_cfn:AppSyncEventsApiKey"
-      },
-      {
-        "env": "POCKET_ID_CLIENT_ID",
-        "field": "pocket_id_client_id",
-        "required": false,
-        "concealed": false,
-        "description": "Pocket ID OIDC Client ID (UUID from Pocket ID admin UI)"
-      },
-      {
-        "env": "POCKET_ID_CLIENT_SECRET",
-        "field": "pocket_id_client_secret",
-        "required": false
       },
       {
         "env": "BIGBOI_GISCUS_REPO",
@@ -389,7 +376,13 @@
   "edge": {
     "subdomain": "bigboi",
     "exposure": "mesh_only",
-    "allow_parent_domain_framing": true
+    "allow_parent_domain_framing": true,
+    "auth": {
+      "mode": "sso",
+      "cookie_scope": "parent",
+      "groups": ["big_boi_admin"],
+      "machine_paths": ["/healthz", "/api/ping", "/mcp", "/internal/fleet-events"]
+    }
   },
   "mcp": {
     "url": "http://127.0.0.1:7810/mcp",
