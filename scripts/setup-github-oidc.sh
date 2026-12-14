@@ -2,9 +2,22 @@
 set -euo pipefail
 
 # Provisions AWS IAM GitHub Actions OIDC provider + BigBoiGitHubActionsRole
-# and sets the required GitHub Actions secrets on bdatdo0601/big-boi.
+# and sets the required GitHub Actions secrets on the target GitHub repository.
 
-REPO="${GITHUB_REPOSITORY:-bdatdo0601/big-boi}"
+REPO="${GITHUB_REPOSITORY:-}"
+if [[ -z "${REPO}" ]] && command -v gh >/dev/null 2>&1; then
+  REPO="$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null || true)"
+fi
+if [[ -z "${REPO}" ]] && command -v git >/dev/null 2>&1; then
+  ORIGIN_URL="$(git remote get-url origin 2>/dev/null || true)"
+  if [[ "${ORIGIN_URL}" =~ github\.com[:/]([^/]+/[^/.]+)(\.git)?$ ]]; then
+    REPO="${BASH_REMATCH[1]}"
+  fi
+fi
+if [[ -z "${REPO}" ]]; then
+  echo "Error: could not detect GitHub repository. Set GITHUB_REPOSITORY=owner/repo and re-run." >&2
+  exit 1
+fi
 REGION="${AWS_REGION:-us-east-1}"
 ROLE_NAME="BigBoiGitHubActionsRole"
 STACK_NAME="BigBoiPublicStack-prod"

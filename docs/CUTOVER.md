@@ -35,21 +35,17 @@ make build
 
 Pass `--local` to `migrate` when targeting a standalone `~/.local/share/big-boi/local-store.db` instead of Fleet Plugin Store (`~/.fleet/plugin-data/big-boi/store.db`).
 
-## 4. Install Pocket ID, Litestream & Fleet Plugin on Lighthouse
+## 4. Install Fleet Plugin on Lighthouse
 
-1. Configure Pocket ID behind `fleet edge` at `https://auth.<your-fleet-domain>` (see [fleet-plugin/pocket-id/README.md](../fleet-plugin/pocket-id/README.md)).
-2. Provision the `FleetAgent/plugin-big-boi` 1Password item and scoped IAM publisher user:
+1. Enable Fleet Core Edge SSO at `https://<your-fleet-domain>/_fleet/auth/callback` (see [fleet-plugin/pocket-id/README.md](../fleet-plugin/pocket-id/README.md)).
+2. Install the plugin and wire AWS + 1Password secrets via Fleet:
    ```bash
-   ./fleet-plugin/onboard.sh --create-iam-user
+   fleet plugin install --setup github:bdatdo0601/big-boi
+   fleet plugin setup --setup-aws big-boi
    ```
-3. Install the Go plugin and LaunchAgents (or install via `fleet plugin install`):
+3. Verify prerequisites and connectivity:
    ```bash
-   ./fleet-plugin/install.sh --bootstrap --with-1password
-   ```
-   Litestream replicates `~/.fleet/plugin-data/big-boi/store.db` to S3 using `fleet-plugin/litestream.yml.template`.
-4. Verify prerequisites and connectivity:
-   ```bash
-   ./fleet-plugin/bin/run-with-op.sh ./bin/big-boi doctor
+   fleet plugin doctor big-boi
    ```
 
 ## 5. Production Cutover (`<your-domain>`)
@@ -57,7 +53,7 @@ Pass `--local` to `migrate` when targeting a standalone `~/.local/share/big-boi/
 1. Deploy the production stack without custom domains first, then build and sync the static site:
    ```bash
    ./scripts/cutover.sh prod-no-dns
-   ./fleet-plugin/bin/run-with-op.sh ./bin/big-boi build --local=false --out /tmp/public-dist
+   ./bin/big-boi build --local=false --out /tmp/public-dist
    ```
    Running `./bin/big-boi serve` with AWS credentials enabled automatically performs incremental S3 diff sync + CloudFront invalidation.
 2. Verify on the CloudFront `*.cloudfront.net` URL (`/`, `/resume`, `/resume.pdf`, `/blogs`, `/docs`, `/changelogs`, `/reference`, `/events`, `/hall-of-media`, `/interest`, `/rss.xml`).
