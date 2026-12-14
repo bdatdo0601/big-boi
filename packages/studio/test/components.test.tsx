@@ -4,6 +4,9 @@ import { describe, expect, it } from "vitest";
 import type {
   Artifact,
   CuratedEvent,
+  FleetStreamConfig,
+  FleetStreamItem,
+  FleetStreamRule,
   IntegrationProvider,
   InterestStateResponse,
   MediaReview,
@@ -13,7 +16,8 @@ import type {
   VaultConfigResponse,
 } from "../src/api/schema.js";
 import { BlogEditorView } from "../src/components/BlogEditorView.js";
-import { EventCuratorView } from "../src/components/EventCuratorView.js";
+import { classifyEventDisposition, EventCuratorView } from "../src/components/EventCuratorView.js";
+import { computePublicStreamDiff, describeRuleScope } from "../src/components/FleetStreamPanel.js";
 import { GalleryView } from "../src/components/GalleryView.js";
 import { IntegrationsView } from "../src/components/IntegrationsView.js";
 import { InterestStreamView } from "../src/components/InterestStreamView.js";
@@ -442,5 +446,187 @@ describe("Studio UI components", () => {
     );
 
     expect(eventsHtml).toContain("Sample Release Pushed");
+    expect(eventsHtml).toContain("Public Stream (1)");
+    expect(eventsHtml).toContain("Event Stream (1)");
+  });
+
+  it("computes public stream diff and event dispositions accurately", () => {
+    const currentPublic: PublicEvent[] = [
+      {
+        id: "evt-keep",
+        type: "portfolio.updated",
+        source: "plugin:big-boi",
+        title: "Updated master portfolio",
+        bullets: [],
+        tags: [],
+        timestamp: "2026-12-13T10:00:00Z",
+      },
+      {
+        id: "evt-remove",
+        type: "github.pr.merged",
+        source: "github",
+        title: "Old PR merge",
+        bullets: [],
+        tags: [],
+        timestamp: "2026-12-12T10:00:00Z",
+      },
+      {
+        id: "evt-manual",
+        type: "github.pr.merged",
+        source: "github",
+        title: "Manual highlight",
+        bullets: [],
+        tags: [],
+        timestamp: "2026-12-12T11:00:00Z",
+      },
+    ];
+
+    const curated: CuratedEvent[] = [
+      {
+        id: "evt-manual",
+        kind: "github.pr.merged",
+        source: "github",
+        repoPrivate: false,
+        title: "Manual highlight",
+        bullets: [],
+        tags: [],
+        public: true,
+        ruleAction: "manual_public",
+        timestamp: "2026-12-12T11:00:00Z",
+      },
+      {
+        id: "evt-dismissed",
+        kind: "bluesky.post",
+        source: "bluesky",
+        repoPrivate: false,
+        title: "Hidden post",
+        bullets: [],
+        tags: [],
+        public: false,
+        ruleAction: "dismissed",
+        timestamp: "2026-12-13T09:00:00Z",
+      },
+    ];
+
+    const previewItems: FleetStreamItem[] = [
+      {
+        id: "evt-keep",
+        kind: "portfolio.updated",
+        rawType: "bigboi.portfolio.updated",
+        source: "plugin:big-boi",
+        title: "Updated master portfolio",
+        bullets: undefined,
+        timestamp: "2026-12-13T10:00:00Z",
+      },
+      {
+        id: "evt-dismissed",
+        kind: "thought.posted",
+        rawType: "bluesky.post",
+        source: "bluesky",
+        title: "Hidden post",
+        bullets: undefined,
+        timestamp: "2026-12-13T09:00:00Z",
+      },
+      {
+        id: "evt-new",
+        kind: "blog.published",
+        rawType: "bigboi.post.published",
+        source: "plugin:big-boi",
+        title: "New Blog Post",
+        bullets: undefined,
+        timestamp: "2026-12-13T12:00:00Z",
+      },
+    ];
+
+    const diff = computePublicStreamDiff(currentPublic, curated, previewItems);
+
+    expect(diff.added.map((item) => item.id)).toEqual(["evt-new"]);
+    expect(diff.removed.map((item) => item.id)).toEqual(["evt-remove"]);
+
+    const firstRule: FleetStreamRule = {
+      id: "r1",
+      name: "Portfolio",
+      enabled: true,
+      priority: 90,
+      action: "allow",
+      expr: "type == 'bigboi.portfolio.updated'",
+      allow_private: false,
+      aggregate: false,
+      tags: undefined,
+    };
+
+    const cfg: FleetStreamConfig = {
+      exclude_private: true,
+      sources: undefined,
+      rules: [firstRule],
+      mutes: [
+        {
+          id: "m1",
+          expr: "type == 'github.push'",
+        },
+      ],
+    };
+
+    expect(describeRuleScope(firstRule, true)).toBe("Public only");
+
+    expect(
+      classifyEventDisposition(
+        {
+          isPublic: true,
+          isPrivate: false,
+          eventType: "bigboi.portfolio.updated",
+          storedEvent: undefined,
+        },
+        cfg,
+      ),
+    ).toBe("public");
+
+    expect(
+      classifyEventDisposition(
+        {
+          isPublic: false,
+          isPrivate: false,
+          eventType: "bluesky.post",
+          storedEvent: curated[1],
+        },
+        cfg,
+      ),
+    ).toBe("hidden_manual");
+
+    expect(
+      classifyEventDisposition(
+        {
+          isPublic: false,
+          isPrivate: false,
+          eventType: "github.push",
+          storedEvent: undefined,
+        },
+        cfg,
+      ),
+    ).toBe("muted");
+
+    expect(
+      classifyEventDisposition(
+        {
+          isPublic: false,
+          isPrivate: true,
+          eventType: "github.pr.merged",
+          storedEvent: undefined,
+        },
+        cfg,
+      ),
+    ).toBe("private_excluded");
+
+    expect(
+      classifyEventDisposition(
+        {
+          isPublic: false,
+          isPrivate: false,
+          eventType: "bigboi.portfolio.updated",
+          storedEvent: undefined,
+        },
+        cfg,
+      ),
+    ).toBe("not_allowed");
   });
 });

@@ -158,9 +158,9 @@ func registerEventRoutes(mux *http.ServeMux, d *serverDeps) {
 		if patch.Public != nil {
 			existing.Public = *patch.Public
 			if *patch.Public && patch.RuleAction == nil {
-				existing.RuleAction = model.EventRuleActionAutoPublic
+				existing.RuleAction = model.EventRuleActionManualPublic
 			} else if !*patch.Public && patch.RuleAction == nil {
-				existing.RuleAction = model.EventRuleActionPrivateReview
+				existing.RuleAction = model.EventRuleActionDismissed
 			}
 		}
 		if patch.Title != nil {
@@ -888,6 +888,7 @@ type fleetStreamWebhookItem struct {
 	Tags          []string `json:"tags"`
 	RuleID        string   `json:"ruleId"`
 	FleetEventID  int64    `json:"fleetEventId"`
+	EventIDs      []int64  `json:"eventIds,omitempty"`
 	Count         int      `json:"count"`
 	Timestamp     string   `json:"timestamp"`
 }
@@ -942,13 +943,40 @@ func handleStreamWebhookEnvelope(
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "stream_item with id is required for stream upsert"})
 		return
 	}
-	si := env.StreamItem
+	saved, promotedPostID, livePublished, skippedDismissed, err := applyStreamWebhookUpsert(r.Context(), cfg, broker, env.StreamItem)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if !skippedDismissed {
+		scheduleLiveEventsSync()
+		if saved.RawType != "bigboi.public.published" {
+			schedulePublish("event.stream_upserted")
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"projected":      saved.Public,
+		"public":         saved.Public,
+		"action":         saved.RuleAction,
+		"ruleId":         saved.RuleID,
+		"id":             saved.ID,
+		"promotedPostId": promotedPostID,
+		"livePublished":  livePublished,
+	})
+}
+
+func applyStreamWebhookUpsert(
+	ctx context.Context,
+	cfg Config,
+	broker *SSEBroker,
+	si *fleetStreamWebhookItem,
+) (saved model.Event, promotedPostID string, livePublished bool, skippedDismissed bool, err error) {
 	itemID := strings.TrimSpace(si.ID)
-	existing, _ := cfg.Repo.GetEvent(r.Context(), itemID)
-	promotedPostID := ""
+	existing, _ := cfg.Repo.GetEvent(ctx, itemID)
 	if existing != nil {
 		promotedPostID = existing.PromotedPostID
 	}
+	isDismissed := existing != nil && !existing.Public && existing.RuleAction == model.EventRuleActionDismissed
 
 	kind := cmp.Or(strings.TrimSpace(si.Kind), "external.event")
 	rawType := cmp.Or(strings.TrimSpace(si.RawType), kind)
@@ -971,6 +999,10 @@ func handleStreamWebhookEnvelope(
 		}
 	}
 
+	ruleAction := model.EventRuleActionAutoPublic
+	if isDismissed {
+		ruleAction = model.EventRuleActionDismissed
+	}
 	evt := model.Event{
 		ID:             itemID,
 		Kind:           kind,
@@ -988,16 +1020,16 @@ func handleStreamWebhookEnvelope(
 		Count:          si.Count,
 		URL:            strings.TrimSpace(si.URL),
 		Tags:           cleanTags,
-		Public:         true,
-		RuleAction:     model.EventRuleActionAutoPublic,
+		Public:         !isDismissed,
+		RuleAction:     ruleAction,
 		RuleID:         strings.TrimSpace(si.RuleID),
 		FleetEventID:   si.FleetEventID,
 		PromotedPostID: promotedPostID,
 		Timestamp:      ts,
 	}
 
-	if !shouldPromoteThought {
-		if rules, rErr := cfg.Repo.ListEventRules(r.Context()); rErr == nil && len(rules) > 0 {
+	if !isDismissed && !shouldPromoteThought {
+		if rules, rErr := cfg.Repo.ListEventRules(ctx); rErr == nil && len(rules) > 0 {
 			repoPrivate := evt.RepoPrivate
 			eval := publish.EvaluateFleetEvent(publish.RawFleetBusEvent{
 				ID:          si.FleetEventID,
@@ -1017,13 +1049,12 @@ func handleStreamWebhookEnvelope(
 		}
 	}
 
-	saved, err := cfg.Repo.UpsertEvent(r.Context(), evt)
+	saved, err = cfg.Repo.UpsertEvent(ctx, evt)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
+		return model.Event{}, promotedPostID, false, isDismissed, err
 	}
-	if shouldPromoteThought && saved.PromotedPostID == "" {
-		if promotedPost, updatedEvt, pErr := promoteEventToThought(r.Context(), cfg.Repo, broker, cfg.SocialMediaEnricher, saved); pErr == nil {
+	if !isDismissed && shouldPromoteThought && saved.PromotedPostID == "" {
+		if promotedPost, updatedEvt, pErr := promoteEventToThought(ctx, cfg.Repo, broker, cfg.SocialMediaEnricher, saved); pErr == nil {
 			saved = updatedEvt
 			promotedPostID = promotedPost.ID
 		} else {
@@ -1031,20 +1062,12 @@ func handleStreamWebhookEnvelope(
 		}
 	}
 
-	b, _ := json.Marshal(saved)
-	broker.Publish("event.projected", string(b))
-	livePublished := publishLivePublicEvent(r.Context(), cfg.PublishConfig.AppSync, saved)
-	scheduleLiveEventsSync()
-	if rawType != "bigboi.public.published" {
-		schedulePublish("event.stream_upserted")
+	if broker != nil {
+		b, _ := json.Marshal(saved)
+		broker.Publish("event.projected", string(b))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"projected":      true,
-		"public":         true,
-		"action":         model.EventRuleActionAutoPublic,
-		"ruleId":         saved.RuleID,
-		"id":             saved.ID,
-		"promotedPostId": promotedPostID,
-		"livePublished":  livePublished,
-	})
+	if !isDismissed {
+		livePublished = publishLivePublicEvent(ctx, cfg.PublishConfig.AppSync, saved)
+	}
+	return saved, promotedPostID, livePublished, isDismissed, nil
 }

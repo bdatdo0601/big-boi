@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
 	"mime"
 	"net/http"
 	"os"
@@ -769,6 +770,20 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 			hash, err := deps.Repo.SavePortfolio(ctx, mp)
 			if err != nil {
 				return errOut(err)
+			}
+			if deps.FleetEmitter != nil {
+				if emitErr := deps.FleetEmitter.Emit(ctx, publish.FleetEventEnvelope{
+					Type:      "bigboi.portfolio.updated",
+					Source:    "plugin:big-boi",
+					Subject:   "portfolio/master",
+					Severity:  "info",
+					Title:     "Updated master portfolio",
+					Summary:   "Master portfolio updated via MCP",
+					DedupeKey: fmt.Sprintf("portfolio:%s:%s", hash, nowISO),
+					Payload:   map[string]any{"visibility": "public", "contentHash": hash},
+				}); emitErr != nil {
+					log.Printf("emit portfolio.updated (mcp) warning: %v", emitErr)
+				}
 			}
 			emitStudio(deps, "portfolio.updated", map[string]string{"contentHash": hash})
 			scheduleAutoPublish(deps, "mcp.portfolio_updated")

@@ -877,6 +877,8 @@ export const FleetBusEventSchema = z.object({
     .object({
       url: z.string().optional().catch(undefined),
       html_url: z.string().optional().catch(undefined),
+      repo_private: z.boolean().optional().catch(undefined),
+      visibility: z.string().optional().catch(undefined),
     })
     .catchall(z.unknown())
     .nullish()

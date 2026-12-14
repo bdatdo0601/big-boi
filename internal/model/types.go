@@ -502,6 +502,8 @@ const (
 	EventRuleActionAutoPublic    = "auto_public"
 	EventRuleActionPrivateReview = "private_review"
 	EventRuleActionIgnore        = "ignore"
+	EventRuleActionManualPublic  = "manual_public"
+	EventRuleActionDismissed     = "dismissed"
 )
 
 // EventRuleMatchMode constants control glob vs regex matching in EventRule filters.

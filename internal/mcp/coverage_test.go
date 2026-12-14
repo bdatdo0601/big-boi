@@ -370,3 +370,49 @@ func TestMCPAllRemainingToolsAndErrorPaths(t *testing.T) {
 		t.Fatalf("expected studio events to be emitted")
 	}
 }
+
+type spyMCPFleetEmitter struct {
+	events []publish.FleetEventEnvelope
+}
+
+func (s *spyMCPFleetEmitter) Emit(_ context.Context, evt publish.FleetEventEnvelope) error {
+	s.events = append(s.events, evt)
+	return nil
+}
+
+func TestMCPUpsertPortfolioEmitsFleetEvent(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	if err := store.SeedLocalStoreIfEmpty(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+	mp, _, err := repo.GetPortfolio(ctx)
+	if err != nil || mp == nil {
+		t.Fatalf("GetPortfolio: %v", err)
+	}
+	mp.Basic.Name = "Sample User"
+	mp.Basic.Email = "user@example.com"
+	portBytes, err := json.Marshal(mp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emitter := &spyMCPFleetEmitter{}
+
+	h := Handler(Deps{
+		Repo:         repo,
+		FleetEmitter: emitter,
+	})
+
+	txt, isErr := callMCPTool(t, h, 1, "bigboi_upsert_portfolio", map[string]any{"portfolioJson": string(portBytes)})
+	if isErr || !strings.Contains(txt, `"updated":true`) {
+		t.Fatalf("bigboi_upsert_portfolio failed: isErr=%v %s", isErr, txt)
+	}
+	if len(emitter.events) != 1 || emitter.events[0].Type != "bigboi.portfolio.updated" || !strings.HasPrefix(emitter.events[0].DedupeKey, "portfolio:") {
+		t.Fatalf("expected bigboi.portfolio.updated emission from MCP upsert, got %+v", emitter.events)
+	}
+}

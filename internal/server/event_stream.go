@@ -16,6 +16,7 @@ import (
 
 	"github.com/bdatdo0601/big-boi/internal/auth"
 	"github.com/bdatdo0601/big-boi/internal/ingest"
+	"github.com/bdatdo0601/big-boi/internal/model"
 )
 
 const xOAuthPKCECookieName = "bigboi_x_pkce"
@@ -100,7 +101,7 @@ func registerEventStreamRoutes(mux *http.ServeMux, d *serverDeps) {
 	mux.HandleFunc("GET /internal/pull/x", d.requireLocalOrAuth(handlePullX))
 	mux.HandleFunc("POST /internal/pull/x", d.requireLocalOrAuth(handlePullX))
 
-	registerFleetEventStreamAndBlueskyRoutes(mux, d.cfg, d.emitStore, d.xUserCache, d.xTokenStore, d.requireAuth)
+	registerFleetEventStreamAndBlueskyRoutes(mux, d)
 }
 
 func resolveBlueskyHandle(ctx context.Context, cfg Config, explicit string) (string, string) {
@@ -179,15 +180,14 @@ func resolveXRedirectURI(cfg Config, r *http.Request) string {
 	return ""
 }
 
-func registerFleetEventStreamAndBlueskyRoutes(
-	mux *http.ServeMux,
-	cfg Config,
-	emitStore *EventEmitStore,
-	xUserCache *ingest.XUserCache,
-	xTokenStore *ingest.XOAuth2TokenStore,
-	requireAuth func(http.HandlerFunc) http.HandlerFunc,
-) {
-	proxyStream := func(w http.ResponseWriter, r *http.Request, method, upstreamPath string, offlineFallback bool) {
+func registerFleetEventStreamAndBlueskyRoutes(mux *http.ServeMux, d *serverDeps) {
+	cfg := d.cfg
+	emitStore := d.emitStore
+	xUserCache := d.xUserCache
+	xTokenStore := d.xTokenStore
+	requireAuth := d.requireAuth
+
+	proxyStream := func(w http.ResponseWriter, r *http.Request, method, upstreamPath string, offlineFallback, reconcileReplay bool) {
 		if cfg.FleetAssistant == nil {
 			if offlineFallback {
 				writeJSON(w, http.StatusOK, map[string]any{
@@ -223,6 +223,13 @@ func registerFleetEventStreamAndBlueskyRoutes(
 		if status >= 200 && status < 300 {
 			var obj map[string]any
 			if json.Unmarshal(respBytes, &obj) == nil && obj != nil {
+				if reconcileReplay {
+					if rawItems, hasItems := extractReplayedStreamItems(obj); hasItems {
+						if rErr := reconcileReplayedStreamEvents(r.Context(), d, rawItems, obj["config"]); rErr != nil {
+							log.Printf("reconcile replayed stream events warning: %v", rErr)
+						}
+					}
+				}
 				obj["available"] = true
 				writeJSON(w, status, obj)
 				return
@@ -242,27 +249,29 @@ func registerFleetEventStreamAndBlueskyRoutes(
 	}
 
 	mux.HandleFunc("GET /api/event-stream", requireAuth(func(w http.ResponseWriter, r *http.Request) {
-		proxyStream(w, r, http.MethodGet, "/v1/plugins/big-boi/event-stream", true)
+		proxyStream(w, r, http.MethodGet, "/v1/plugins/big-boi/event-stream", true, false)
 	}))
 	mux.HandleFunc("PUT /api/event-stream", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		path := "/v1/plugins/big-boi/event-stream"
-		if r.URL.Query().Get("replay") == "true" {
+		replay := r.URL.Query().Get("replay") == "true"
+		if replay {
 			path += "?replay=true"
 		}
-		proxyStream(w, r, http.MethodPut, path, false)
+		proxyStream(w, r, http.MethodPut, path, false, replay)
 	}))
 	mux.HandleFunc("DELETE /api/event-stream", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		path := "/v1/plugins/big-boi/event-stream"
-		if r.URL.Query().Get("replay") == "true" {
+		replay := r.URL.Query().Get("replay") == "true"
+		if replay {
 			path += "?replay=true"
 		}
-		proxyStream(w, r, http.MethodDelete, path, false)
+		proxyStream(w, r, http.MethodDelete, path, false, replay)
 	}))
 	mux.HandleFunc("POST /api/event-stream/preview", requireAuth(func(w http.ResponseWriter, r *http.Request) {
-		proxyStream(w, r, http.MethodPost, "/v1/plugins/big-boi/event-stream/preview", false)
+		proxyStream(w, r, http.MethodPost, "/v1/plugins/big-boi/event-stream/preview", false, false)
 	}))
 	mux.HandleFunc("POST /api/event-stream/replay", requireAuth(func(w http.ResponseWriter, r *http.Request) {
-		proxyStream(w, r, http.MethodPost, "/v1/plugins/big-boi/event-stream/replay", false)
+		proxyStream(w, r, http.MethodPost, "/v1/plugins/big-boi/event-stream/replay", false, true)
 	}))
 	mux.HandleFunc("POST /api/event-stream/validate", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -333,7 +342,7 @@ func registerFleetEventStreamAndBlueskyRoutes(
 		if source := strings.TrimSpace(r.URL.Query().Get("source")); source != "" {
 			q.Set("source", source)
 		}
-		proxyStream(w, r, http.MethodGet, "/v1/events?"+q.Encode(), true)
+		proxyStream(w, r, http.MethodGet, "/v1/events?"+q.Encode(), true, false)
 	}))
 
 	mux.HandleFunc("GET /api/events/bluesky/status", requireAuth(func(w http.ResponseWriter, r *http.Request) {
@@ -640,4 +649,130 @@ func extractCompactFleetError(status int, body []byte) string {
 		return fmt.Sprintf("Fleet HTTP %d", status)
 	}
 	return fmt.Sprintf("Fleet HTTP %d: %s", status, msg)
+}
+
+func extractReplayedStreamItems(obj map[string]any) (any, bool) {
+	if obj == nil {
+		return nil, false
+	}
+	if raw, ok := obj["items"]; ok && raw != nil {
+		return raw, true
+	}
+	if replayMap, ok := obj["replay"].(map[string]any); ok {
+		if raw, ok := replayMap["items"]; ok && raw != nil {
+			return raw, true
+		}
+	}
+	return nil, false
+}
+
+func reconcileReplayedStreamEvents(ctx context.Context, d *serverDeps, rawItems, rawConfig any) error {
+	if d == nil || d.cfg.Repo == nil {
+		return nil
+	}
+	itemsBytes, err := json.Marshal(rawItems)
+	if err != nil {
+		return err
+	}
+	var items []fleetStreamWebhookItem
+	if err := json.Unmarshal(itemsBytes, &items); err != nil {
+		return err
+	}
+	var compiledCfg *CompiledLocalStream
+	if rawConfig != nil {
+		compiledCfg, _ = CompileLocalStreamConfig(rawConfig)
+	}
+
+	projectedIDs := make(map[string]bool, len(items))
+	var minProjectedFleetEventID int64
+	changed := false
+
+	for i := range items {
+		si := &items[i]
+		id := strings.TrimSpace(si.ID)
+		if id == "" {
+			continue
+		}
+		projectedIDs[id] = true
+		if si.FleetEventID > 0 && (minProjectedFleetEventID == 0 || si.FleetEventID < minProjectedFleetEventID) {
+			minProjectedFleetEventID = si.FleetEventID
+		}
+
+		existing, _ := d.cfg.Repo.GetEvent(ctx, id)
+		if !streamEventNeedsSync(existing, *si) {
+			continue
+		}
+		_, _, _, skippedDismissed, upErr := applyStreamWebhookUpsert(ctx, d.cfg, d.broker, si)
+		if upErr != nil {
+			return upErr
+		}
+		if !skippedDismissed {
+			changed = true
+		}
+	}
+
+	publicEvts, err := d.cfg.Repo.ListEvents(ctx, true)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	for _, ev := range publicEvts {
+		if projectedIDs[ev.ID] {
+			continue
+		}
+		if ev.RuleAction == model.EventRuleActionManualPublic {
+			continue
+		}
+		inReplayedWindow := ev.FleetEventID > 0 && (len(projectedIDs) == 0 || minProjectedFleetEventID == 0 || ev.FleetEventID >= minProjectedFleetEventID)
+		disallowedByConfig := compiledCfg != nil && (ev.FleetEventID > 0 || ev.RuleAction == model.EventRuleActionAutoPublic) && !compiledCfg.MatchesEvent(ev, now)
+		if !inReplayedWindow && !disallowedByConfig {
+			continue
+		}
+
+		if ev.PromotedPostID != "" {
+			ev.Public = false
+			ev.RuleAction = model.EventRuleActionPrivateReview
+			if _, upErr := d.cfg.Repo.UpsertEvent(ctx, ev); upErr != nil {
+				return upErr
+			}
+			if d.broker != nil {
+				b, _ := json.Marshal(ev)
+				d.broker.Publish("event.projected", string(b))
+			}
+		} else {
+			if delErr := d.cfg.Repo.DeleteEvent(ctx, ev.ID); delErr != nil {
+				return delErr
+			}
+			if d.broker != nil {
+				d.broker.Publish("event.deleted", ev.ID)
+			}
+		}
+		publishLivePublicEventRemoved(ctx, d.cfg.PublishConfig.AppSync, ev.ID)
+		changed = true
+	}
+
+	if changed {
+		d.scheduleLiveEventsSync()
+		d.schedulePublish("event.stream_reconciled")
+	}
+	return nil
+}
+
+func streamEventNeedsSync(existing *model.Event, si fleetStreamWebhookItem) bool {
+	if existing == nil {
+		return true
+	}
+	if !existing.Public && existing.RuleAction == model.EventRuleActionDismissed {
+		return false
+	}
+	if !existing.Public {
+		return true
+	}
+	kind := cmp.Or(strings.TrimSpace(si.Kind), "external.event")
+	title := cmp.Or(strings.TrimSpace(si.Title), kind)
+	return existing.Title != title ||
+		existing.Summary != strings.TrimSpace(si.Summary) ||
+		existing.Kind != kind ||
+		existing.RuleID != strings.TrimSpace(si.RuleID) ||
+		existing.Count != si.Count
 }

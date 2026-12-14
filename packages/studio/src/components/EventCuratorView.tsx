@@ -27,15 +27,22 @@ import type {
   BlueskyDiagnostics,
   CuratedEvent,
   FleetBusEvent,
+  FleetStreamConfig,
+  FleetStreamRule,
   PublicEvent,
   XDiagnostics,
 } from "../api/schema.js";
-import { FleetStreamPanel, type PendingTypeAction } from "./FleetStreamPanel.js";
+import {
+  FleetStreamPanel,
+  findMatchingMuteForType,
+  type PendingTypeAction,
+} from "./FleetStreamPanel.js";
 
 export interface EventCuratorViewProps {
   readonly events: readonly CuratedEvent[];
   readonly publicEvents: readonly PublicEvent[];
   readonly publicSiteLabel?: string | undefined;
+  readonly refreshNonce?: number | undefined;
   readonly onEventsChange: (events: CuratedEvent[]) => void;
   readonly onRefreshEvents: () => Promise<void>;
   readonly onPostPromoted?: (() => Promise<void>) | undefined;
@@ -45,11 +52,19 @@ export interface EventCuratorViewProps {
 
 type FeedTab = "preview" | "all";
 
+export type EventDisposition =
+  | "public"
+  | "hidden_manual"
+  | "muted"
+  | "private_excluded"
+  | "not_allowed";
+
 interface UnifiedTimelineItem {
   readonly key: string;
   readonly origin: "stored" | "fleet";
   readonly eventType: string;
   readonly isPublic: boolean;
+  readonly isPrivate: boolean;
   readonly title: string;
   readonly summary: string | undefined;
   readonly source: string;
@@ -76,6 +91,14 @@ function extractFleetEventUrl(fe: FleetBusEvent): string | undefined {
   return rawUrl !== undefined && rawUrl.length > 0 ? rawUrl : undefined;
 }
 
+function isFleetEventPrivate(fe: FleetBusEvent): boolean {
+  if (fe.payload?.repo_private === true) {
+    return true;
+  }
+
+  return (fe.payload?.visibility ?? "").trim().toLowerCase() === "private";
+}
+
 function formatXAuthModeLabel(authMode: string): string {
   switch (authMode) {
     case "oauth2":
@@ -89,10 +112,62 @@ function formatXAuthModeLabel(authMode: string): string {
   }
 }
 
+export function classifyEventDisposition(
+  item: {
+    readonly isPublic: boolean;
+    readonly isPrivate: boolean;
+    readonly eventType: string;
+    readonly storedEvent: CuratedEvent | undefined;
+  },
+  streamConfig: FleetStreamConfig | null,
+): EventDisposition {
+  if (item.isPublic) {
+    return "public";
+  }
+
+  if (item.storedEvent?.ruleAction === "dismissed") {
+    return "hidden_manual";
+  }
+
+  if (
+    streamConfig !== null &&
+    findMatchingMuteForType(streamConfig.mutes, streamConfig.rules, item.eventType)
+  ) {
+    return "muted";
+  }
+
+  if ((streamConfig?.exclude_private ?? true) && item.isPrivate) {
+    return "private_excluded";
+  }
+
+  return "not_allowed";
+}
+
+interface DispositionBadgeMeta {
+  readonly label: string;
+  readonly className: string;
+}
+
+function dispositionBadgeMeta(disposition: EventDisposition): DispositionBadgeMeta {
+  switch (disposition) {
+    case "public":
+      return { label: "Public", className: "badge-ok" };
+    case "hidden_manual":
+      return { label: "Hidden (Manual)", className: "badge-neutral" };
+    case "muted":
+      return { label: "Muted", className: "badge-danger" };
+    case "private_excluded":
+      return { label: "Private (Excluded)", className: "badge-neutral" };
+    case "not_allowed":
+      return { label: "Not in allowlist", className: "badge-warn" };
+  }
+}
+
 export function EventCuratorView(props: EventCuratorViewProps): React.ReactElement {
   const {
     events,
     publicEvents,
+    refreshNonce,
     onEventsChange,
     onRefreshEvents,
     onPostPromoted,
@@ -113,7 +188,9 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
   const [pendingTypeAction, setPendingTypeAction] = useState<PendingTypeAction | null>(null);
   const actionNonceRef = useRef(0);
 
+  const [streamConfig, setStreamConfig] = useState<FleetStreamConfig | null>(null);
   const [fleetEvents, setFleetEvents] = useState<FleetBusEvent[]>([]);
+  const [typedFleetEvents, setTypedFleetEvents] = useState<FleetBusEvent[]>([]);
   const [fleetBusAvailable, setFleetBusAvailable] = useState(false);
   const [fleetBusReason, setFleetBusReason] = useState<string | null>(null);
 
@@ -126,6 +203,34 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
 
     return byId;
   }, [events]);
+
+  const ruleById = useMemo(() => {
+    const byId = new Map<string, FleetStreamRule>();
+
+    for (const rule of streamConfig?.rules ?? []) {
+      byId.set(rule.id, rule);
+    }
+
+    return byId;
+  }, [streamConfig?.rules]);
+
+  const mergedFleetEvents = useMemo((): readonly FleetBusEvent[] => {
+    if (typedFleetEvents.length === 0) {
+      return fleetEvents;
+    }
+
+    const byId = new Map<number, FleetBusEvent>();
+
+    for (const fe of fleetEvents) {
+      byId.set(fe.id, fe);
+    }
+
+    for (const fe of typedFleetEvents) {
+      byId.set(fe.id, fe);
+    }
+
+    return Array.from(byId.values());
+  }, [fleetEvents, typedFleetEvents]);
 
   const allTimelineItems = useMemo((): readonly UnifiedTimelineItem[] => {
     const seenFleetIds = new Set<number>();
@@ -141,6 +246,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
         origin: "stored",
         eventType: ev.rawType || ev.kind,
         isPublic: ev.public,
+        isPrivate: ev.repoPrivate === true,
         title: ev.title,
         summary: ev.summary,
         source: ev.displaySource ?? ev.source,
@@ -151,7 +257,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
       });
     }
 
-    for (const fe of fleetEvents) {
+    for (const fe of mergedFleetEvents) {
       if (seenFleetIds.has(fe.id)) {
         continue;
       }
@@ -161,6 +267,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
         origin: "fleet",
         eventType: fe.type,
         isPublic: false,
+        isPrivate: isFleetEventPrivate(fe),
         title: fe.title && fe.title.length > 0 ? fe.title : fe.type,
         summary: fe.summary,
         source: fe.source,
@@ -174,7 +281,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
     combined.sort((a, b) => compareTimestampDesc(a.timestamp, b.timestamp));
 
     return combined;
-  }, [events, fleetEvents]);
+  }, [events, mergedFleetEvents]);
 
   const filteredPublicEvents = useMemo((): readonly PublicEvent[] => {
     if (selectedEventType === null) {
@@ -214,8 +321,8 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
     try {
       const diag = await getBlueskyStatus();
       setBlueskyStatus(diag);
-    } catch {
-      // Ignore transient diagnostic fetch errors.
+    } catch (err: unknown) {
+      console.debug("Ignored Bluesky status fetch error", err);
     }
   }, []);
 
@@ -223,18 +330,19 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
     try {
       const diag = await getXStatus();
       setXStatus(diag);
-    } catch {
-      // Ignore transient diagnostic fetch errors.
+    } catch (err: unknown) {
+      console.debug("Ignored X status fetch error", err);
     }
   }, []);
 
   const loadFleetBus = useCallback(async () => {
     try {
-      const res = await getFleetBusEvents({ limit: 100 });
+      const res = await getFleetBusEvents({ limit: 200 });
       setFleetBusAvailable(res.available);
       setFleetBusReason(res.reason ?? null);
       setFleetEvents(res.events);
-    } catch {
+    } catch (err: unknown) {
+      console.debug("Failed loading Fleet bus events", err);
       setFleetBusAvailable(false);
     }
   }, []);
@@ -244,6 +352,38 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
     void loadXDiagnostics();
     void loadFleetBus();
   }, [loadBlueskyDiagnostics, loadXDiagnostics, loadFleetBus]);
+
+  useEffect(() => {
+    if (refreshNonce === undefined || refreshNonce <= 0) {
+      return;
+    }
+
+    void loadFleetBus();
+  }, [refreshNonce, loadFleetBus]);
+
+  useEffect(() => {
+    if (selectedEventType === null) {
+      setTypedFleetEvents([]);
+
+      return;
+    }
+
+    let cancelled = false;
+
+    void getFleetBusEvents({ type: selectedEventType, limit: 100 })
+      .then((res) => {
+        if (!cancelled && res.available) {
+          setTypedFleetEvents(res.events);
+        }
+      })
+      .catch((err) => {
+        console.debug("Failed loading typed Fleet bus events", err);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedEventType, refreshNonce]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -407,7 +547,11 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
       }
 
       onEventsChange(nextEvents);
-      onToast(nextPublic ? "Published event to public feed." : "Hid event from the public stream.");
+      onToast(
+        nextPublic
+          ? "Restored event to Public Stream."
+          : "Hidden from Public Stream (stays hidden across syncs until restored).",
+      );
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Failed to update event visibility.");
     } finally {
@@ -450,12 +594,12 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
     return count;
   }, [allTimelineItems]);
 
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-4 py-2.5 text-xs shadow-sm">
+  const sourcesDiagnosticsPanel = (
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-background/50 px-3 py-2.5 text-xs">
         <div className="min-w-0 flex-1 space-y-0.5">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-bold text-primary">Bluesky Pull Diagnostics</span>
+            <span className="font-bold text-primary">Bluesky Pull</span>
             {blueskyStatus !== null && (
               <span className="rounded border border-border bg-popover px-1.5 py-0.5 font-mono text-[10px] text-foreground">
                 {blueskyStatus.handle ? `@${blueskyStatus.handle}` : "No handle configured"}
@@ -484,17 +628,17 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
           type="button"
           disabled={pullingBluesky}
           onClick={() => void handleTestPullBluesky()}
-          className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-popover px-2.5 py-1 text-xs font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
+          className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-popover px-2.5 py-1 text-[11px] font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
         >
           <RefreshCw className={`h-3 w-3 ${pullingBluesky ? "animate-spin" : ""}`} />
           {pullingBluesky ? "Pulling..." : "Test & Pull Bluesky"}
         </button>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-4 py-2.5 text-xs shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-background/50 px-3 py-2.5 text-xs">
         <div className="min-w-0 flex-1 space-y-0.5">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-bold text-primary">X Pull Diagnostics</span>
+            <span className="font-bold text-primary">X Pull</span>
             {xStatus !== null && (
               <span className="rounded border border-border bg-popover px-1.5 py-0.5 font-mono text-[10px] text-foreground">
                 {xStatus.handle
@@ -537,7 +681,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
           {xStatus?.oauthConfigured && !xStatus.oauthConnected && (
             <a
               href="/api/events/x/oauth/start"
-              className="inline-flex items-center gap-1 rounded bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground hover:opacity-90"
+              className="inline-flex items-center gap-1 rounded bg-primary px-2.5 py-1 text-[11px] font-semibold text-primary-foreground hover:opacity-90"
             >
               Connect X
             </a>
@@ -546,7 +690,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
             <>
               <a
                 href="/api/events/x/oauth/start"
-                className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2.5 py-1 text-xs font-semibold text-popover-foreground hover:border-primary"
+                className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2.5 py-1 text-[11px] font-semibold text-popover-foreground hover:border-primary"
               >
                 Reconnect X
               </a>
@@ -554,7 +698,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
                 type="button"
                 disabled={disconnectingX}
                 onClick={() => void handleDisconnectX()}
-                className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2.5 py-1 text-xs font-semibold text-destructive hover:border-destructive disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2.5 py-1 text-[11px] font-semibold text-destructive hover:border-destructive disabled:opacity-50"
               >
                 {disconnectingX ? "Disconnecting..." : "Disconnect"}
               </button>
@@ -564,14 +708,18 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
             type="button"
             disabled={pullingX}
             onClick={() => void handleTestPullX()}
-            className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-popover px-2.5 py-1 text-xs font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
+            className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-popover px-2.5 py-1 text-[11px] font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
           >
             <RefreshCw className={`h-3 w-3 ${pullingX ? "animate-spin" : ""}`} />
             {pullingX ? "Pulling..." : "Test & Pull X"}
           </button>
         </div>
       </div>
+    </div>
+  );
 
+  return (
+    <div className="space-y-4">
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <FleetStreamPanel
           className="lg:col-span-7"
@@ -582,7 +730,11 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
           selectedEventType={selectedEventType}
           onSelectEventType={setSelectedEventType}
           pendingTypeAction={pendingTypeAction}
-          fleetEvents={fleetEvents}
+          fleetEvents={mergedFleetEvents}
+          currentPublicEvents={publicEvents}
+          curatedEvents={events}
+          onStreamConfigChange={setStreamConfig}
+          sourcesPanel={sourcesDiagnosticsPanel}
         />
 
         <section className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-border bg-card p-4 shadow-md lg:col-span-5">
@@ -590,7 +742,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
             <div className="flex items-center gap-2">
               <Radio className="h-4 w-4 shrink-0 text-primary" />
               <h2 className="text-sm font-bold text-primary">
-                {rightTab === "preview" ? "Live Public Feed" : "All Events Stream"}
+                {rightTab === "preview" ? "Public Stream" : "Event Stream"}
               </h2>
             </div>
 
@@ -605,7 +757,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
                       : "text-muted-foreground hover:text-accent-text"
                   }`}
                 >
-                  Public Feed ({String(filteredPublicEvents.length)})
+                  Public Stream ({String(filteredPublicEvents.length)})
                 </button>
                 <button
                   type="button"
@@ -616,7 +768,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
                       : "text-muted-foreground hover:text-accent-text"
                   }`}
                 >
-                  All Events ({String(filteredAllTimelineItems.length)})
+                  Event Stream ({String(filteredAllTimelineItems.length)})
                 </button>
               </div>
 
@@ -634,9 +786,9 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
 
           <p className="text-xs text-muted-foreground">
             {rightTab === "preview"
-              ? `Live stream as visitors and AppSync subscribers see it on ${props.publicSiteLabel ?? "your public site"}.`
+              ? `Filtered public output on ${props.publicSiteLabel ?? "your public site"} (matched by your Public Allowlist or manually restored).`
               : fleetBusAvailable
-                ? `Showing ${String(publicEvents.length)} public · ${String(events.length)} stored · ${String(unprojectedFleetCount)} Fleet bus filtered events.`
+                ? `All Fleet & Big Boi events: ${String(publicEvents.length)} public · ${String(events.length)} stored · ${String(unprojectedFleetCount)} Fleet bus events.`
                 : `Showing ${String(events.length)} stored events${fleetBusReason ? ` (${fleetBusReason})` : ""}.`}
           </p>
 
@@ -651,8 +803,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
                   onClick={() => triggerTypeAction(selectedEventType, "publish")}
                   className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-0.5 text-[10px] font-semibold text-popover-foreground hover:border-primary"
                 >
-                  <Send className="h-2.5 w-2.5 text-primary" />
-                  Stream Type
+                  <Send className="h-2.5 w-2.5 text-primary" />+ Allow Type
                 </button>
                 <button
                   type="button"
@@ -679,7 +830,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
               <p className="rounded border border-dashed border-border p-4 text-xs text-muted-foreground">
                 {selectedEventType !== null
                   ? `No public events found for ${selectedEventType}.`
-                  : "No public events projected yet. Enable a rule in 3. Public Rules or click Save & Sync."}
+                  : "No public events projected yet. Click + Allow on an event type and Save & Sync Public Stream."}
               </p>
             ) : (
               <div className="max-h-[42rem] space-y-2 overflow-y-auto overflow-x-hidden pr-0.5">
@@ -690,6 +841,14 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
                   const curatedEv = curatedById.get(evt.id);
                   const rawType = curatedEv?.rawType ?? evt.type;
                   const typeSelected = selectedEventType === rawType;
+
+                  const matchedRule =
+                    curatedEv?.ruleId !== undefined ? ruleById.get(curatedEv.ruleId) : undefined;
+
+                  const ruleBadge =
+                    curatedEv?.ruleAction === "manual_public"
+                      ? "Manual"
+                      : (matchedRule?.name ?? curatedEv?.ruleId);
 
                   const isPromoted =
                     curatedEv?.promotedPostId !== undefined && curatedEv.promotedPostId.length > 0;
@@ -716,6 +875,11 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
                           >
                             {rawType}
                           </button>
+                          {ruleBadge !== undefined && ruleBadge.length > 0 && (
+                            <span className="rounded border border-border bg-popover px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground">
+                              Rule: {ruleBadge}
+                            </span>
+                          )}
                           {evt.count !== undefined && evt.count > 1 && (
                             <span className="shrink-0 rounded bg-popover px-1 py-0.5 text-[10px] font-semibold text-primary">
                               ×{String(evt.count)}
@@ -780,6 +944,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
                           ))}
                         <button
                           type="button"
+                          title="Hide from public stream permanently until restored"
                           disabled={pubBusy || delBusy || thoughtBusy}
                           onClick={() => void handleSetPublic(evt.id, false)}
                           className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-0.5 text-[11px] font-semibold text-popover-foreground hover:border-primary disabled:opacity-50"
@@ -816,6 +981,9 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
                 const pubBusy = storedEv !== undefined && busyId === `pub:${storedEv.id}`;
                 const delBusy = storedEv !== undefined && busyId === `delete-ev:${storedEv.id}`;
                 const thoughtBusy = storedEv !== undefined && busyId === `thought:${storedEv.id}`;
+
+                const disposition = classifyEventDisposition(item, streamConfig);
+                const badgeMeta = dispositionBadgeMeta(disposition);
 
                 const isPromoted =
                   storedEv?.promotedPostId !== undefined && storedEv.promotedPostId.length > 0;
@@ -871,31 +1039,16 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
                     )}
 
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                      <span
-                        className={`badge ${
-                          item.isPublic
-                            ? "badge-ok"
-                            : item.origin === "fleet"
-                              ? "badge-warn"
-                              : "badge-neutral"
-                        }`}
-                      >
-                        {item.isPublic
-                          ? "Public"
-                          : item.origin === "fleet"
-                            ? "Fleet · Filtered"
-                            : "Stored · Private"}
-                      </span>
+                      <span className={`badge ${badgeMeta.className}`}>{badgeMeta.label}</span>
 
                       <div className="flex flex-wrap items-center gap-1.5">
-                        {!item.isPublic && (
+                        {disposition === "not_allowed" && (
                           <button
                             type="button"
                             onClick={() => triggerTypeAction(item.eventType, "publish")}
-                            className="inline-flex items-center gap-1 rounded border border-border bg-popover px-2 py-0.5 text-[11px] font-semibold text-primary hover:border-primary"
+                            className="inline-flex items-center gap-1 rounded border border-primary/50 bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary hover:bg-primary/20"
                           >
-                            <Send className="h-3 w-3" />
-                            Stream Type
+                            <Send className="h-3 w-3" />+ Allow Type
                           </button>
                         )}
                         <button
@@ -936,7 +1089,7 @@ export function EventCuratorView(props: EventCuratorViewProps): React.ReactEleme
                               ) : (
                                 <>
                                   <Eye className="h-3 w-3" />
-                                  {pubBusy ? "Publishing..." : "Make Public"}
+                                  {pubBusy ? "Restoring..." : "Restore"}
                                 </>
                               )}
                             </button>

@@ -199,6 +199,7 @@ export function App() {
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantChannel, setAssistantChannel] = useState("general");
   const [assistantRefreshNonce, setAssistantRefreshNonce] = useState(0);
+  const [eventStreamRefreshNonce, setEventStreamRefreshNonce] = useState(0);
   const [sseConnected, setSseConnected] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [publishStatus, setPublishStatus] = useState<PublishStatus | null>(null);
@@ -590,7 +591,14 @@ export function App() {
       }, 200);
     }
 
+    function handleContentMutationSse(): void {
+      scheduleRefreshAll();
+      setEventStreamRefreshNonce((prev) => prev + 1);
+    }
+
     function handleEventsSse(): void {
+      setEventStreamRefreshNonce((prev) => prev + 1);
+
       if (Date.now() < suppressEventsSseUntilRef.current) {
         return;
       }
@@ -609,14 +617,14 @@ export function App() {
 
     const source = new EventSource("/api/sse");
     source.addEventListener("ready", () => setSseConnected(true));
-    source.addEventListener("post.updated", scheduleRefreshAll);
+    source.addEventListener("post.updated", handleContentMutationSse);
     source.addEventListener("post.deleted", scheduleRefreshAll);
-    source.addEventListener("doc.updated", scheduleRefreshAll);
+    source.addEventListener("doc.updated", handleContentMutationSse);
     source.addEventListener("media.updated", scheduleRefreshAll);
     source.addEventListener("obsidian.synced", scheduleRefreshAll);
     source.addEventListener("artifact.updated", scheduleRefreshAll);
-    source.addEventListener("reference.saved", scheduleRefreshAll);
-    source.addEventListener("portfolio.updated", scheduleRefreshAll);
+    source.addEventListener("reference.saved", handleContentMutationSse);
+    source.addEventListener("portfolio.updated", handleContentMutationSse);
     source.addEventListener("resume.generated", (event) => {
       try {
         const parsed = z
@@ -1212,6 +1220,7 @@ export function App() {
               events={curatedEvents}
               publicEvents={events}
               publicSiteLabel={siteState?.effective.siteTitle || undefined}
+              refreshNonce={eventStreamRefreshNonce}
               onEventsChange={applyCuratedEventsUpdate}
               onRefreshEvents={refreshEventsOnly}
               onPostPromoted={refreshAll}

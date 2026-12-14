@@ -327,7 +327,7 @@ func emitPublishedPostEvent(ctx context.Context, emitter publish.FleetEventEmitt
 	if evType == "bigboi.doc.published" {
 		postPath = "/docs/" + url.PathEscape(post.Slug)
 	}
-	_ = emitter.Emit(ctx, publish.FleetEventEnvelope{
+	if emitErr := emitter.Emit(ctx, publish.FleetEventEnvelope{
 		Type:      evType,
 		Source:    "plugin:big-boi",
 		Subject:   "bigboi:post:" + post.ID,
@@ -343,5 +343,7 @@ func emitPublishedPostEvent(ctx context.Context, emitter publish.FleetEventEmitt
 			"tags":       post.Tags,
 			"visibility": "public",
 		},
-	})
+	}); emitErr != nil {
+		log.Printf("emit %s warning: %v", evType, emitErr)
+	}
 }

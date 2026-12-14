@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -210,7 +211,7 @@ func emitReferenceEvent(ctx context.Context, emitter publish.FleetEventEmitter, 
 	if emitter == nil {
 		return
 	}
-	_ = emitter.Emit(ctx, publish.FleetEventEnvelope{
+	if emitErr := emitter.Emit(ctx, publish.FleetEventEnvelope{
 		Type:      evType,
 		Source:    "plugin:big-boi",
 		Subject:   "bigboi:ref:" + ref.ID,
@@ -224,5 +225,7 @@ func emitReferenceEvent(ctx context.Context, emitter publish.FleetEventEmitter, 
 			"tags":       ref.Tags,
 			"visibility": ref.Visibility,
 		},
-	})
+	}); emitErr != nil {
+		log.Printf("emit %s warning: %v", evType, emitErr)
+	}
 }

@@ -527,11 +527,11 @@ func TestStreamWebhookLiveS3SyncProxyAndBlueskyDiagnostics(t *testing.T) {
 	}
 	appSyncSpy.waitCount(t, 2)
 
-	// Re-promote and delete via StreamWebhookPayload op="delete" -> emits public.event and then public.event.removed.
+	// Restore via PATCH public=true and delete via StreamWebhookPayload op="delete" -> emits public.event and then public.event.removed.
 	recReup := httptest.NewRecorder()
-	h.ServeHTTP(recReup, newLocalJSONPost("/internal/fleet-events", upsertBody))
+	h.ServeHTTP(recReup, httptest.NewRequest(http.MethodPatch, "/api/events/stream-digest-1", strings.NewReader(`{"public":true}`)))
 	if recReup.Code != http.StatusOK {
-		t.Fatalf("re-upsert failed: %d", recReup.Code)
+		t.Fatalf("re-promote PATCH failed: %d", recReup.Code)
 	}
 	appSyncSpy.waitCount(t, 3)
 
@@ -1463,5 +1463,191 @@ func TestXStreamCanonicalTimestampAndRepairOrder(t *testing.T) {
 		orderedPosts[1].ID != "post-x-stale" ||
 		orderedPosts[2].ExternalURL != "https://x.com/sampleuser/status/981750977660424193" {
 		t.Fatalf("expected strict reverse-chronological order [2026 manual, 2023 X, 2018 X], got %+v", orderedPosts)
+	}
+}
+
+func TestStreamManualHidePreservedAndReplayReconcilesLocalEvents(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+
+	// Seed 3 public events:
+	// 1) A PR merge event that is no longer in the Fleet allowlist (auto_public, fleetEventId=10).
+	// 2) A PR merge event that was manually published by the user (manual_public, fleetEventId=11).
+	// 3) A Bluesky post that will be manually hidden (dismissed) before replay.
+	for _, ev := range []model.Event{
+		{
+			ID: "pub-evt-10", Kind: "github.pr.merged", RawType: "github.pr.merged",
+			Source: "bdatdo0601/big-boi", Repo: "bdatdo0601/big-boi", Title: "Unwanted PR merge",
+			Public: true, RuleAction: model.EventRuleActionAutoPublic, RuleID: "public-github-pr-merged",
+			FleetEventID: 10, Timestamp: "2026-12-12T10:00:00Z",
+		},
+		{
+			ID: "pub-evt-11", Kind: "github.pr.merged", RawType: "github.pr.merged",
+			Source: "bdatdo0601/big-boi", Repo: "bdatdo0601/big-boi", Title: "Manual PR highlight",
+			Public: true, RuleAction: model.EventRuleActionManualPublic,
+			FleetEventID: 11, Timestamp: "2026-12-12T11:00:00Z",
+		},
+		{
+			ID: "pub-evt-12", Kind: "thought.posted", RawType: "bluesky.post",
+			Source: "bluesky", Title: "Hide me permanently",
+			Public: true, RuleAction: model.EventRuleActionAutoPublic, RuleID: "public-bluesky-post",
+			FleetEventID: 12, Timestamp: "2026-12-12T12:00:00Z",
+		},
+	} {
+		if _, err := repo.UpsertEvent(ctx, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	appSyncSpy := &spyAppSyncPublisher{notified: make(chan struct{}, 16)}
+	fleetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPut && r.URL.Path == "/v1/plugins/big-boi/event-stream" {
+			_, _ = w.Write([]byte(`{
+				"plugin": "big-boi",
+				"has_override": true,
+				"config": {
+					"exclude_private": true,
+					"rules": [
+						{"id": "public-portfolio", "name": "Portfolio Updated", "enabled": true, "priority": 90, "action": "allow", "expr": "type == 'bigboi.portfolio.updated'"},
+						{"id": "public-bluesky-post", "name": "Bluesky Posts", "enabled": true, "priority": 80, "action": "allow", "expr": "type == 'bluesky.post'"}
+					]
+				},
+				"items": [
+					{"id": "pub-evt-12", "kind": "thought.posted", "rawType": "bluesky.post", "source": "bluesky", "title": "Hide me permanently", "ruleId": "public-bluesky-post", "fleetEventId": 12, "timestamp": "2026-12-12T12:00:00Z"},
+					{"id": "pub-evt-99", "kind": "portfolio.updated", "rawType": "bigboi.portfolio.updated", "displayLabel": "Portfolio", "displaySource": "Big Boi", "source": "plugin:big-boi", "title": "Updated master portfolio", "ruleId": "public-portfolio", "fleetEventId": 99, "timestamp": "2026-12-13T12:00:00Z"}
+				],
+				"replay": {"evaluated": 50, "projected": 2, "upserted": 1, "deleted": 1}
+			}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer fleetSrv.Close()
+
+	h := NewHandler(Config{
+		Repo: repo,
+		Auth: auth.Config{
+			SessionSecret: "test-secret",
+			DevBypassAuth: true,
+		},
+		FleetAssistant: fleetassistant.NewClient(fleetSrv.URL, "adm-token"),
+		PublishConfig: publish.Config{
+			AppSync: appSyncSpy,
+		},
+		DataDir: t.TempDir(),
+	})
+
+	// 1. Manually hide pub-evt-12 -> ruleAction must become "dismissed".
+	recHide := httptest.NewRecorder()
+	reqHide := httptest.NewRequest(http.MethodPatch, "/api/events/pub-evt-12", strings.NewReader(`{"public":false}`))
+	reqHide.Header.Set("Content-Type", "application/json")
+	h.ServeHTTP(recHide, reqHide)
+	if recHide.Code != http.StatusOK {
+		t.Fatalf("PATCH /api/events/pub-evt-12 failed: %d %s", recHide.Code, recHide.Body.String())
+	}
+	ev12, err := repo.GetEvent(ctx, "pub-evt-12")
+	if err != nil || ev12 == nil || ev12.Public || ev12.RuleAction != model.EventRuleActionDismissed {
+		t.Fatalf("expected pub-evt-12 dismissed and hidden, got %+v err=%v", ev12, err)
+	}
+
+	// 2. Subsequent stream webhook upsert for pub-evt-12 must NOT resurrect it or push to AppSync.
+	appSyncSpy.mu.Lock()
+	callsBefore := len(appSyncSpy.events)
+	appSyncSpy.mu.Unlock()
+	recWebhook := httptest.NewRecorder()
+	h.ServeHTTP(recWebhook, newLocalJSONPost("/internal/fleet-events", `{
+		"op": "upsert",
+		"plugin": "big-boi",
+		"stream_item": {"id": "pub-evt-12", "kind": "thought.posted", "rawType": "bluesky.post", "source": "bluesky", "title": "Hide me permanently", "fleetEventId": 12, "timestamp": "2026-12-12T12:00:00Z"}
+	}`))
+	if recWebhook.Code != http.StatusOK || !strings.Contains(recWebhook.Body.String(), `"public":false`) {
+		t.Fatalf("expected webhook upsert to preserve dismissed state, got %d %s", recWebhook.Code, recWebhook.Body.String())
+	}
+	appSyncSpy.mu.Lock()
+	callsAfter := len(appSyncSpy.events)
+	appSyncSpy.mu.Unlock()
+	if callsAfter != callsBefore {
+		t.Fatalf("expected no AppSync publish for dismissed event, got %d new calls", callsAfter-callsBefore)
+	}
+
+	// 3. PUT /api/event-stream?replay=true must upsert pub-evt-99, keep pub-evt-11 (manual_public) and keep pub-evt-12 hidden, while removing unallowed pub-evt-10.
+	recReplay := httptest.NewRecorder()
+	reqReplay := httptest.NewRequest(http.MethodPut, "/api/event-stream?replay=true", strings.NewReader(`{"rules":[]}`))
+	reqReplay.Header.Set("Content-Type", "application/json")
+	h.ServeHTTP(recReplay, reqReplay)
+	if recReplay.Code != http.StatusOK {
+		t.Fatalf("PUT /api/event-stream?replay=true failed: %d %s", recReplay.Code, recReplay.Body.String())
+	}
+
+	if ev10, _ := repo.GetEvent(ctx, "pub-evt-10"); ev10 != nil {
+		t.Fatalf("expected unallowed pub-evt-10 to be removed on replay, got %+v", ev10)
+	}
+	if ev11, _ := repo.GetEvent(ctx, "pub-evt-11"); ev11 == nil || !ev11.Public || ev11.RuleAction != model.EventRuleActionManualPublic {
+		t.Fatalf("expected manual_public pub-evt-11 preserved as public, got %+v", ev11)
+	}
+	if ev12After, _ := repo.GetEvent(ctx, "pub-evt-12"); ev12After == nil || ev12After.Public || ev12After.RuleAction != model.EventRuleActionDismissed {
+		t.Fatalf("expected dismissed pub-evt-12 to remain hidden after replay, got %+v", ev12After)
+	}
+	if ev99, _ := repo.GetEvent(ctx, "pub-evt-99"); ev99 == nil || !ev99.Public || ev99.RawType != "bigboi.portfolio.updated" {
+		t.Fatalf("expected replayed portfolio event pub-evt-99 upserted and public, got %+v", ev99)
+	}
+}
+
+func TestPortfolioPutEmitsFleetEventWithTimestampDedupeKey(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	if err := store.SeedLocalStoreIfEmpty(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+	mp, _, err := repo.GetPortfolio(ctx)
+	if err != nil || mp == nil {
+		t.Fatalf("GetPortfolio: %v", err)
+	}
+	mp.Basic.Name = "Sample User"
+	mp.Basic.Email = "user@example.com"
+	portBytes, err := json.Marshal(mp)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	emitter := &spyFleetEmitter{}
+
+	h := NewHandler(Config{
+		Repo: repo,
+		Auth: auth.Config{
+			SessionSecret: "test-secret",
+			DevBypassAuth: true,
+		},
+		FleetEmitter: emitter,
+		DataDir:      t.TempDir(),
+	})
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPut, "/api/portfolio", strings.NewReader(string(portBytes)))
+	req.Header.Set("Content-Type", "application/json")
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/portfolio failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	emitter.mu.Lock()
+	defer emitter.mu.Unlock()
+	if len(emitter.events) != 1 {
+		t.Fatalf("expected 1 emitted portfolio event, got %d", len(emitter.events))
+	}
+	ev := emitter.events[0]
+	if ev.Type != "bigboi.portfolio.updated" || !strings.HasPrefix(ev.DedupeKey, "portfolio:") || len(ev.DedupeKey) <= len("portfolio:")+64 {
+		t.Fatalf("expected timestamped portfolio dedupe key, got %+v", ev)
 	}
 }
