@@ -335,6 +335,9 @@ func SyncObsidianMediaFolderWithOptions(
 				mr.PosterAssetKey = poster.PosterAssetKey
 				mr.PosterURL = poster.PosterURL
 				mr.PosterStatus = poster.PosterStatus
+				if len(mr.Genres) == 0 && len(poster.Genres) > 0 {
+					mr.Genres = poster.Genres
+				}
 				if _, uErr := repo.UpsertMediaReview(ctx, mr); uErr == nil && poster.PosterStatus == "found" {
 					mu.Lock()
 					res.PostersLoaded++

@@ -38,11 +38,21 @@ var (
 	partSuffixRe   = regexp.MustCompile(`(?i)\s+(?:part|pt\.?)\s+(?:\d+|i{1,3}|iv|vi{0,3}|one|two|three)\s*$`)
 )
 
+// MediaMetadata holds authoritative catalog metadata and poster URL for a media entry.
+type MediaMetadata struct {
+	Title     string   `json:"title,omitempty"`
+	MediaType string   `json:"mediaType,omitempty"`
+	Genres    []string `json:"genres,omitempty"`
+	PosterURL string   `json:"posterUrl,omitempty"`
+	Source    string   `json:"source,omitempty"`
+}
+
 // PosterResult describes the outcome of a poster lookup and caching pass.
 type PosterResult struct {
 	PosterAssetKey string
 	PosterURL      string
 	PosterStatus   string
+	Genres         []string
 }
 
 // PosterOption describes one selectable poster candidate returned by SearchPosters.
@@ -95,21 +105,26 @@ func (f *HTTPPosterFetcher) FetchPoster(ctx context.Context, mediaID, title, med
 		return PosterResult{PosterStatus: "not_found"}, nil
 	}
 
-	remoteURL := f.lookupPosterURL(ctx, cleanTitle, mediaType)
-	if remoteURL == "" {
-		return PosterResult{PosterStatus: "not_found"}, nil
+	meta := f.LookupMetadata(ctx, cleanTitle, mediaType)
+	if meta.PosterURL == "" {
+		return PosterResult{PosterStatus: "not_found", Genres: meta.Genres}, nil
 	}
 
 	if f.MediaStore == nil || f.Repo == nil {
-		return PosterResult{PosterURL: remoteURL, PosterStatus: "found"}, nil
+		return PosterResult{PosterURL: meta.PosterURL, PosterStatus: "found", Genres: meta.Genres}, nil
 	}
 
-	data, mimeType, ext, err := f.downloadImage(ctx, remoteURL)
+	data, mimeType, ext, err := f.downloadImage(ctx, meta.PosterURL)
 	if err != nil || len(data) == 0 {
-		return PosterResult{PosterURL: remoteURL, PosterStatus: "found"}, nil
+		return PosterResult{PosterURL: meta.PosterURL, PosterStatus: "found", Genres: meta.Genres}, nil
 	}
 
-	return storePosterBytes(ctx, f.Repo, f.MediaStore, mediaID, cleanTitle, data, mimeType, ext, "found")
+	res, err := storePosterBytes(ctx, f.Repo, f.MediaStore, mediaID, cleanTitle, data, mimeType, ext, "found")
+	if err != nil {
+		return res, err
+	}
+	res.Genres = meta.Genres
+	return res, nil
 }
 
 // ApplyPosterURL validates, downloads, and stores a user-selected poster URL as a manual poster artifact.
@@ -441,85 +456,177 @@ func buildTMDBSearchQueries(title string) []tmdbSearchCandidate {
 	return candidates
 }
 
-func (f *HTTPPosterFetcher) lookupPosterURL(ctx context.Context, title, mediaType string) string {
+// LookupMetadata resolves authoritative genres, canonical title, and poster URL from configured catalogs.
+func (f *HTTPPosterFetcher) LookupMetadata(ctx context.Context, title, mediaType string) MediaMetadata {
+	cleanTitle := strings.TrimSpace(title)
+	if cleanTitle == "" {
+		return MediaMetadata{}
+	}
 	lowerType := strings.ToLower(strings.TrimSpace(mediaType))
 	if key, _ := normalizeTMDBKey(f.TMDBAPIKey); key != "" &&
-		(lowerType == "" || lowerType == "media" || lowerType == "movie" || lowerType == "film" ||
+		(lowerType == "" || lowerType == "media" || lowerType == "movie" || lowerType == "movies" || lowerType == "film" ||
 			lowerType == "tv-series" || lowerType == "tv" || lowerType == "series" || lowerType == "anime" || lowerType == "documentary") {
-		if u := f.lookupTMDB(ctx, title, lowerType); u != "" {
-			return u
+		if m := f.lookupTMDBMeta(ctx, cleanTitle, lowerType); m.PosterURL != "" || len(m.Genres) > 0 {
+			return m
 		}
 	}
 
 	switch lowerType {
 	case "tv-series", "tv", "series", "show":
-		if u := f.lookupTVMaze(ctx, title); u != "" {
-			return u
+		if m := f.lookupTVMazeMeta(ctx, cleanTitle); m.PosterURL != "" || len(m.Genres) > 0 {
+			return m
 		}
-		if stripped := stripParenText(title); stripped != "" && stripped != title {
-			if u := f.lookupTVMaze(ctx, stripped); u != "" {
-				return u
+		if stripped := stripParenText(cleanTitle); stripped != "" && stripped != cleanTitle {
+			if m := f.lookupTVMazeMeta(ctx, stripped); m.PosterURL != "" || len(m.Genres) > 0 {
+				return m
 			}
 		}
-		if u := f.lookupJikan(ctx, title, "anime"); u != "" {
-			return u
+		if m := f.lookupJikanMeta(ctx, cleanTitle, "anime"); m.PosterURL != "" || len(m.Genres) > 0 {
+			return m
 		}
 	case "anime":
-		if u := f.lookupAniList(ctx, title, "ANIME"); u != "" {
-			return u
+		if m := f.lookupAniListMeta(ctx, cleanTitle, "ANIME"); m.PosterURL != "" || len(m.Genres) > 0 {
+			return m
 		}
-		if u := f.lookupJikan(ctx, title, "anime"); u != "" {
-			return u
+		if m := f.lookupJikanMeta(ctx, cleanTitle, "anime"); m.PosterURL != "" || len(m.Genres) > 0 {
+			return m
 		}
-		if u := f.lookupTVMaze(ctx, title); u != "" {
-			return u
+		if m := f.lookupTVMazeMeta(ctx, cleanTitle); m.PosterURL != "" || len(m.Genres) > 0 {
+			return m
 		}
 	case "manga":
-		if u := f.lookupAniList(ctx, title, "MANGA"); u != "" {
-			return u
+		if m := f.lookupAniListMeta(ctx, cleanTitle, "MANGA"); m.PosterURL != "" || len(m.Genres) > 0 {
+			return m
 		}
-		if u := f.lookupJikan(ctx, title, "manga"); u != "" {
-			return u
+		if m := f.lookupJikanMeta(ctx, cleanTitle, "manga"); m.PosterURL != "" || len(m.Genres) > 0 {
+			return m
 		}
-		if u := f.lookupOpenLibrary(ctx, title); u != "" {
-			return u
+		if m := f.lookupOpenLibraryMeta(ctx, cleanTitle); m.PosterURL != "" || len(m.Genres) > 0 {
+			return m
 		}
 	case "book", "books", "novel":
-		if u := f.lookupOpenLibrary(ctx, title); u != "" {
-			return u
+		if m := f.lookupOpenLibraryMeta(ctx, cleanTitle); m.PosterURL != "" || len(m.Genres) > 0 {
+			return m
 		}
-	case "movie", "film", "documentary":
-		if u := f.lookupITunes(ctx, title, "movie"); u != "" {
-			return u
+	case "movie", "movies", "film", "documentary":
+		if m := f.lookupITunesMeta(ctx, cleanTitle, "movie"); m.PosterURL != "" || len(m.Genres) > 0 {
+			return m
 		}
 	case "game", "games", "video-game", "video-games", "videogame", "videogames", "video game", "video games", "gaming":
-		if u := f.lookupSteamGame(ctx, title); u != "" {
-			return u
+		if u := f.lookupSteamGame(ctx, cleanTitle); u != "" {
+			return MediaMetadata{Title: cleanTitle, PosterURL: u, Source: "steam"}
 		}
-		if u := f.lookupWikipediaGame(ctx, title); u != "" {
-			return u
+		if u := f.lookupWikipediaGame(ctx, cleanTitle); u != "" {
+			return MediaMetadata{Title: cleanTitle, PosterURL: u, Source: "wikipedia"}
 		}
-		if u := f.lookupRAWGGame(ctx, title); u != "" {
-			return u
+		if m := f.lookupRAWGGameMeta(ctx, cleanTitle); m.PosterURL != "" || len(m.Genres) > 0 {
+			return m
 		}
 	default:
-		if u := f.lookupTVMaze(ctx, title); u != "" {
-			return u
+		if m := f.lookupTVMazeMeta(ctx, cleanTitle); m.PosterURL != "" || len(m.Genres) > 0 {
+			return m
 		}
-		if u := f.lookupITunes(ctx, title, "movie"); u != "" {
-			return u
+		if m := f.lookupITunesMeta(ctx, cleanTitle, "movie"); m.PosterURL != "" || len(m.Genres) > 0 {
+			return m
 		}
-		if u := f.lookupOpenLibrary(ctx, title); u != "" {
-			return u
+		if m := f.lookupOpenLibraryMeta(ctx, cleanTitle); m.PosterURL != "" || len(m.Genres) > 0 {
+			return m
 		}
 	}
-	return ""
+	return MediaMetadata{}
 }
 
-func (f *HTTPPosterFetcher) lookupTMDB(ctx context.Context, title, lowerType string) string {
+var tmdbGenreIDMap = map[int][]string{
+	28:    {"Action"},
+	12:    {"Adventure"},
+	16:    {"Animation"},
+	35:    {"Comedy"},
+	80:    {"Crime"},
+	99:    {"Documentary"},
+	18:    {"Drama"},
+	10751: {"Family"},
+	14:    {"Fantasy"},
+	36:    {"History"},
+	27:    {"Horror"},
+	10402: {"Music"},
+	9648:  {"Mystery"},
+	10749: {"Romance"},
+	878:   {"Sci-Fi"},
+	53:    {"Thriller"},
+	10752: {"War"},
+	37:    {"Western"},
+	10759: {"Action", "Adventure"},
+	10762: {"Kids"},
+	10764: {"Reality"},
+	10765: {"Sci-Fi", "Fantasy"},
+	10768: {"War", "Politics"},
+}
+
+var bookGenreAllowlist = map[string]string{
+	"fantasy":         "Fantasy",
+	"science fiction": "Sci-Fi",
+	"sci-fi":          "Sci-Fi",
+	"fiction":         "Fiction",
+	"mystery":         "Mystery",
+	"thriller":        "Thriller",
+	"thrillers":       "Thriller",
+	"horror":          "Horror",
+	"romance":         "Romance",
+	"history":         "History",
+	"historical":      "History",
+	"biography":       "Biography",
+	"autobiography":   "Biography",
+	"philosophy":      "Philosophy",
+	"science":         "Science",
+	"business":        "Business",
+	"economics":       "Business",
+	"self-help":       "Self-Help",
+	"non-fiction":     "Non-Fiction",
+	"nonfiction":      "Non-Fiction",
+}
+
+func normalizeCatalogGenres(raw []string) []string {
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]bool, len(raw))
+	add := func(g string) {
+		clean := strings.TrimSpace(g)
+		if clean == "" {
+			return
+		}
+		lower := strings.ToLower(clean)
+		if seen[lower] || len(out) >= 4 {
+			return
+		}
+		seen[lower] = true
+		out = append(out, clean)
+	}
+	for _, item := range raw {
+		trimmed := strings.TrimSpace(item)
+		switch strings.ToLower(trimmed) {
+		case "":
+			continue
+		case "science fiction":
+			add("Sci-Fi")
+		case "sci-fi & fantasy":
+			add("Sci-Fi")
+			add("Fantasy")
+		case "action & adventure":
+			add("Action")
+			add("Adventure")
+		case "war & politics":
+			add("War")
+			add("Politics")
+		default:
+			add(trimmed)
+		}
+	}
+	return out
+}
+
+func (f *HTTPPosterFetcher) lookupTMDBMeta(ctx context.Context, title, lowerType string) MediaMetadata {
 	key, isBearer := normalizeTMDBKey(f.TMDBAPIKey)
 	if key == "" {
-		return ""
+		return MediaMetadata{}
 	}
 	base := strings.TrimRight(nonEmpty(f.TMDBBaseURL, "https://api.themoviedb.org/3"), "/")
 	imgBase := strings.TrimRight(nonEmpty(f.TMDBImageBaseURL, "https://image.tmdb.org/t/p/w500"), "/")
@@ -528,13 +635,13 @@ func (f *HTTPPosterFetcher) lookupTMDB(ctx context.Context, title, lowerType str
 	switch lowerType {
 	case "tv-series", "tv", "series", "show", "anime":
 		kindPath = "tv"
-	case "movie", "film", "documentary":
+	case "movie", "movies", "film", "documentary":
 		kindPath = "movie"
 	}
 
 	candidates := buildTMDBSearchQueries(title)
-	if u := f.searchTMDBPath(ctx, base, imgBase, kindPath, key, isBearer, candidates); u != "" {
-		return u
+	if m := f.searchTMDBPathMeta(ctx, base, imgBase, kindPath, key, isBearer, candidates); m.PosterURL != "" || len(m.Genres) > 0 {
+		return m
 	}
 	if kindPath != "multi" {
 		var multiCandidates []tmdbSearchCandidate
@@ -545,19 +652,19 @@ func (f *HTTPPosterFetcher) lookupTMDB(ctx context.Context, title, lowerType str
 				multiCandidates = append(multiCandidates, tmdbSearchCandidate{query: c.query})
 			}
 		}
-		if u := f.searchTMDBPath(ctx, base, imgBase, "multi", key, isBearer, multiCandidates); u != "" {
-			return u
+		if m := f.searchTMDBPathMeta(ctx, base, imgBase, "multi", key, isBearer, multiCandidates); m.PosterURL != "" || len(m.Genres) > 0 {
+			return m
 		}
 	}
-	return ""
+	return MediaMetadata{}
 }
 
-func (f *HTTPPosterFetcher) searchTMDBPath(
+func (f *HTTPPosterFetcher) searchTMDBPathMeta(
 	ctx context.Context,
 	base, imgBase, kindPath, key string,
 	isBearer bool,
 	candidates []tmdbSearchCandidate,
-) string {
+) MediaMetadata {
 	for _, cand := range candidates {
 		target := fmt.Sprintf("%s/search/%s?query=%s&include_adult=false&language=en-US&page=1", base, kindPath, url.QueryEscape(cand.query))
 		if cand.year != "" {
@@ -578,7 +685,10 @@ func (f *HTTPPosterFetcher) searchTMDBPath(
 		var out struct {
 			Results []struct {
 				MediaType  string `json:"media_type"`
+				Title      string `json:"title"`
+				Name       string `json:"name"`
 				PosterPath string `json:"poster_path"`
+				GenreIDs   []int  `json:"genre_ids"`
 			} `json:"results"`
 		}
 		if err := f.getJSON(ctx, target, headers, &out); err != nil {
@@ -589,18 +699,32 @@ func (f *HTTPPosterFetcher) searchTMDBPath(
 			if strings.EqualFold(strings.TrimSpace(item.MediaType), "person") {
 				continue
 			}
+			var rawGenres []string
+			for _, id := range item.GenreIDs {
+				rawGenres = append(rawGenres, tmdbGenreIDMap[id]...)
+			}
+			genres := normalizeCatalogGenres(rawGenres)
+			poster := ""
 			if strings.TrimSpace(item.PosterPath) != "" {
-				return imgBase + item.PosterPath
+				poster = imgBase + item.PosterPath
+			}
+			if poster != "" || len(genres) > 0 {
+				return MediaMetadata{
+					Title:     nonEmpty(strings.TrimSpace(item.Title), strings.TrimSpace(item.Name)),
+					Genres:    genres,
+					PosterURL: poster,
+					Source:    "tmdb",
+				}
 			}
 		}
 	}
-	return ""
+	return MediaMetadata{}
 }
 
-func (f *HTTPPosterFetcher) lookupAniList(ctx context.Context, title, mediaType string) string {
+func (f *HTTPPosterFetcher) lookupAniListMeta(ctx context.Context, title, mediaType string) MediaMetadata {
 	target := strings.TrimRight(nonEmpty(f.AniListBaseURL, "https://graphql.anilist.co"), "/")
 	payload := map[string]any{
-		"query": "query ($search: String, $type: MediaType) { Media(search: $search, type: $type) { coverImage { extraLarge large } } }",
+		"query": "query ($search: String, $type: MediaType) { Media(search: $search, type: $type) { title { english romaji } genres coverImage { extraLarge large } } }",
 		"variables": map[string]string{
 			"search": title,
 			"type":   mediaType,
@@ -608,26 +732,31 @@ func (f *HTTPPosterFetcher) lookupAniList(ctx context.Context, title, mediaType 
 	}
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
-		return ""
+		return MediaMetadata{}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(bodyBytes))
 	if err != nil {
-		return ""
+		return MediaMetadata{}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", posterUserAgent)
 	resp, err := f.client().Do(req)
 	if err != nil {
-		return ""
+		return MediaMetadata{}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return ""
+		return MediaMetadata{}
 	}
 	var out struct {
 		Data struct {
 			Media *struct {
+				Title struct {
+					English string `json:"english"`
+					Romaji  string `json:"romaji"`
+				} `json:"title"`
+				Genres     []string `json:"genres"`
 				CoverImage struct {
 					ExtraLarge string `json:"extraLarge"`
 					Large      string `json:"large"`
@@ -636,37 +765,56 @@ func (f *HTTPPosterFetcher) lookupAniList(ctx context.Context, title, mediaType 
 		} `json:"data"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&out); err != nil || out.Data.Media == nil {
-		return ""
+		return MediaMetadata{}
 	}
-	if u := strings.TrimSpace(out.Data.Media.CoverImage.ExtraLarge); u != "" {
-		return u
+	m := out.Data.Media
+	return MediaMetadata{
+		Title:     nonEmpty(strings.TrimSpace(m.Title.English), strings.TrimSpace(m.Title.Romaji)),
+		Genres:    normalizeCatalogGenres(m.Genres),
+		PosterURL: nonEmpty(strings.TrimSpace(m.CoverImage.ExtraLarge), strings.TrimSpace(m.CoverImage.Large)),
+		Source:    "anilist",
 	}
-	return strings.TrimSpace(out.Data.Media.CoverImage.Large)
 }
 
-func (f *HTTPPosterFetcher) lookupTVMaze(ctx context.Context, title string) string {
+func (f *HTTPPosterFetcher) lookupTVMazeMeta(ctx context.Context, title string) MediaMetadata {
 	base := strings.TrimRight(nonEmpty(f.TVMazeBaseURL, "https://api.tvmaze.com"), "/")
 	target := fmt.Sprintf("%s/singlesearch/shows?q=%s", base, url.QueryEscape(title))
 	var out struct {
-		Image *struct {
+		Name   string   `json:"name"`
+		Genres []string `json:"genres"`
+		Image  *struct {
 			Original string `json:"original"`
 			Medium   string `json:"medium"`
 		} `json:"image"`
 	}
-	if err := f.getJSON(ctx, target, nil, &out); err != nil || out.Image == nil {
-		return ""
+	if err := f.getJSON(ctx, target, nil, &out); err != nil {
+		return MediaMetadata{}
 	}
-	if strings.TrimSpace(out.Image.Original) != "" {
-		return out.Image.Original
+	poster := ""
+	if out.Image != nil {
+		poster = nonEmpty(strings.TrimSpace(out.Image.Original), strings.TrimSpace(out.Image.Medium))
 	}
-	return strings.TrimSpace(out.Image.Medium)
+	return MediaMetadata{
+		Title:     strings.TrimSpace(out.Name),
+		Genres:    normalizeCatalogGenres(out.Genres),
+		PosterURL: poster,
+		Source:    "tvmaze",
+	}
 }
 
-func (f *HTTPPosterFetcher) lookupJikan(ctx context.Context, title, resource string) string {
+func (f *HTTPPosterFetcher) lookupJikanMeta(ctx context.Context, title, resource string) MediaMetadata {
 	base := strings.TrimRight(nonEmpty(f.JikanBaseURL, "https://api.jikan.moe/v4"), "/")
 	target := fmt.Sprintf("%s/%s?q=%s&limit=1", base, resource, url.QueryEscape(title))
 	var out struct {
 		Data []struct {
+			Title        string `json:"title"`
+			TitleEnglish string `json:"title_english"`
+			Genres       []struct {
+				Name string `json:"name"`
+			} `json:"genres"`
+			Themes []struct {
+				Name string `json:"name"`
+			} `json:"themes"`
 			Images struct {
 				JPG struct {
 					LargeImageURL string `json:"large_image_url"`
@@ -676,45 +824,83 @@ func (f *HTTPPosterFetcher) lookupJikan(ctx context.Context, title, resource str
 		} `json:"data"`
 	}
 	if err := f.getJSON(ctx, target, nil, &out); err != nil || len(out.Data) == 0 {
-		return ""
+		return MediaMetadata{}
 	}
-	if u := strings.TrimSpace(out.Data[0].Images.JPG.LargeImageURL); u != "" {
-		return u
+	d := out.Data[0]
+	var rawGenres []string
+	for _, g := range d.Genres {
+		rawGenres = append(rawGenres, g.Name)
 	}
-	return strings.TrimSpace(out.Data[0].Images.JPG.ImageURL)
+	if len(rawGenres) == 0 {
+		for _, th := range d.Themes {
+			rawGenres = append(rawGenres, th.Name)
+		}
+	}
+	return MediaMetadata{
+		Title:     nonEmpty(strings.TrimSpace(d.TitleEnglish), strings.TrimSpace(d.Title)),
+		Genres:    normalizeCatalogGenres(rawGenres),
+		PosterURL: nonEmpty(strings.TrimSpace(d.Images.JPG.LargeImageURL), strings.TrimSpace(d.Images.JPG.ImageURL)),
+		Source:    "jikan",
+	}
 }
 
-func (f *HTTPPosterFetcher) lookupOpenLibrary(ctx context.Context, title string) string {
+func (f *HTTPPosterFetcher) lookupOpenLibraryMeta(ctx context.Context, title string) MediaMetadata {
 	base := strings.TrimRight(nonEmpty(f.OpenLibraryBaseURL, "https://openlibrary.org"), "/")
 	coverBase := strings.TrimRight(nonEmpty(f.OpenLibraryCoverBaseURL, "https://covers.openlibrary.org"), "/")
 	target := fmt.Sprintf("%s/search.json?title=%s&limit=1", base, url.QueryEscape(title))
 	var out struct {
 		Docs []struct {
-			CoverI int `json:"cover_i"`
+			Title   string   `json:"title"`
+			CoverI  int      `json:"cover_i"`
+			Subject []string `json:"subject"`
 		} `json:"docs"`
 	}
-	if err := f.getJSON(ctx, target, nil, &out); err != nil || len(out.Docs) == 0 || out.Docs[0].CoverI <= 0 {
-		return ""
+	if err := f.getJSON(ctx, target, nil, &out); err != nil || len(out.Docs) == 0 {
+		return MediaMetadata{}
 	}
-	return fmt.Sprintf("%s/b/id/%d-L.jpg", coverBase, out.Docs[0].CoverI)
+	doc := out.Docs[0]
+	poster := ""
+	if doc.CoverI > 0 {
+		poster = fmt.Sprintf("%s/b/id/%d-L.jpg", coverBase, doc.CoverI)
+	}
+	var mappedGenres []string
+	for _, subj := range doc.Subject {
+		if g, ok := bookGenreAllowlist[strings.ToLower(strings.TrimSpace(subj))]; ok {
+			mappedGenres = append(mappedGenres, g)
+		}
+	}
+	return MediaMetadata{
+		Title:     strings.TrimSpace(doc.Title),
+		Genres:    normalizeCatalogGenres(mappedGenres),
+		PosterURL: poster,
+		Source:    "openlibrary",
+	}
 }
 
-func (f *HTTPPosterFetcher) lookupITunes(ctx context.Context, title, mediaKind string) string {
+func (f *HTTPPosterFetcher) lookupITunesMeta(ctx context.Context, title, mediaKind string) MediaMetadata {
 	base := strings.TrimRight(nonEmpty(f.ITunesBaseURL, "https://itunes.apple.com"), "/")
 	target := fmt.Sprintf("%s/search?term=%s&media=%s&limit=1", base, url.QueryEscape(title), url.QueryEscape(mediaKind))
 	var out struct {
 		Results []struct {
-			ArtworkURL100 string `json:"artworkUrl100"`
+			TrackName        string `json:"trackName"`
+			PrimaryGenreName string `json:"primaryGenreName"`
+			ArtworkURL100    string `json:"artworkUrl100"`
 		} `json:"results"`
 	}
 	if err := f.getJSON(ctx, target, nil, &out); err != nil || len(out.Results) == 0 {
-		return ""
+		return MediaMetadata{}
 	}
-	u := strings.TrimSpace(out.Results[0].ArtworkURL100)
-	if u == "" {
-		return ""
+	r := out.Results[0]
+	poster := strings.TrimSpace(r.ArtworkURL100)
+	if poster != "" {
+		poster = strings.Replace(poster, "100x100bb", "600x600bb", 1)
 	}
-	return strings.Replace(u, "100x100bb", "600x600bb", 1)
+	return MediaMetadata{
+		Title:     strings.TrimSpace(r.TrackName),
+		Genres:    normalizeCatalogGenres([]string{r.PrimaryGenreName}),
+		PosterURL: poster,
+		Source:    "itunes",
+	}
 }
 
 func (f *HTTPPosterFetcher) imageURLReachable(ctx context.Context, rawURL string) bool {
@@ -900,10 +1086,10 @@ func (f *HTTPPosterFetcher) lookupWikipediaGame(ctx context.Context, title strin
 	return ""
 }
 
-func (f *HTTPPosterFetcher) lookupRAWGGame(ctx context.Context, title string) string {
+func (f *HTTPPosterFetcher) lookupRAWGGameMeta(ctx context.Context, title string) MediaMetadata {
 	key := strings.TrimSpace(f.RAWGAPIKey)
 	if key == "" {
-		return ""
+		return MediaMetadata{}
 	}
 	base := strings.TrimRight(nonEmpty(f.RAWGBaseURL, "https://api.rawg.io/api"), "/")
 	for _, q := range buildTitleCandidates(title) {
@@ -912,29 +1098,41 @@ func (f *HTTPPosterFetcher) lookupRAWGGame(ctx context.Context, title string) st
 			Results []struct {
 				Name            string `json:"name"`
 				BackgroundImage string `json:"background_image"`
+				Genres          []struct {
+					Name string `json:"name"`
+				} `json:"genres"`
 			} `json:"results"`
 		}
 		if err := f.getJSON(ctx, target, nil, &out); err != nil || len(out.Results) == 0 {
 			continue
 		}
 		bestScore := 0
-		bestURL := ""
+		var best MediaMetadata
 		for _, r := range out.Results {
 			imgURL := strings.TrimSpace(r.BackgroundImage)
-			if imgURL == "" {
+			if imgURL == "" && len(r.Genres) == 0 {
 				continue
 			}
 			sc := scoreGameTitleMatch(q, r.Name)
 			if sc > 0 && sc > bestScore {
 				bestScore = sc
-				bestURL = imgURL
+				var rawGenres []string
+				for _, g := range r.Genres {
+					rawGenres = append(rawGenres, g.Name)
+				}
+				best = MediaMetadata{
+					Title:     strings.TrimSpace(r.Name),
+					Genres:    normalizeCatalogGenres(rawGenres),
+					PosterURL: imgURL,
+					Source:    "rawg",
+				}
 			}
 		}
-		if bestURL != "" {
-			return bestURL
+		if best.PosterURL != "" || len(best.Genres) > 0 {
+			return best
 		}
 	}
-	return ""
+	return MediaMetadata{}
 }
 
 func (f *HTTPPosterFetcher) getJSON(ctx context.Context, target string, headers map[string]string, dst any) error {

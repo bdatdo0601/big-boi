@@ -583,3 +583,89 @@ func TestEmptyNoteDeferralPruneUntitledAndRetry(t *testing.T) {
 		t.Fatalf("unexpected retried run: %+v", retried)
 	}
 }
+
+func TestInboxTriageMediaCatalogOverridesLLMGenres(t *testing.T) {
+	t.Parallel()
+	mockOR := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/api/alpha/decisions") {
+			_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"media_item","confidence":0.95},"action_mode":{"choice":"auto_file","confidence":0.95},"media_kind":{"choice":"Manga","confidence":0.95},"has_schedule":{"choice":"no","confidence":0.95}}}`))
+			return
+		}
+		// Simulate LLM guessing wrong genres ("Horror", "Psychological") for an action manga.
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"title\":\"Sample Action Manga\",\"mediaType\":\"Manga\",\"genres\":[\"Horror\",\"Psychological\"],\"started\":true,\"consumed\":false,\"ended\":false,\"body\":\"Great fight scenes.\"}"}}]}`))
+	}))
+	defer mockOR.Close()
+
+	tmp := t.TempDir()
+	vaultDir := filepath.Join(tmp, "vault")
+	if err := os.MkdirAll(filepath.Join(vaultDir, "Inbox"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfgStore := NewLocalConfigStore(filepath.Join(tmp, "plugin-config.json"))
+	mgr, err := NewManager(ManagerOptions{
+		Store:            cfgStore,
+		DataDir:          filepath.Join(tmp, "data"),
+		Debounce:         20 * time.Millisecond,
+		FallbackInterval: -1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mgr.Close() })
+
+	triageStore, err := OpenTriageStore(filepath.Join(tmp, "data", "vault-triage.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = triageStore.Close() })
+
+	var lookedUpTitle, lookedUpType string
+	triager := NewInboxTriager(TriageOptions{
+		Manager:           mgr,
+		Store:             triageStore,
+		OpenRouterAPIKey:  "test-key",
+		OpenRouterBaseURL: mockOR.URL + "/api/v1",
+		LookupMediaMetadata: func(_ context.Context, title, mediaType string) ([]string, string, string, error) {
+			lookedUpTitle = title
+			lookedUpType = mediaType
+			return []string{"Action", "Adventure"}, title, "anilist", nil
+		},
+	})
+
+	if err := mgr.UpdateVaultConfig(context.Background(), VaultConfig{
+		Enabled:       true,
+		Path:          vaultDir,
+		MediaSubpath:  "Hall of Media",
+		AutoWriteDirs: []string{"Inbox"},
+		Inbox: InboxTriageConfig{
+			Enabled:     true,
+			DefaultMode: "auto",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(vaultDir, "Inbox", "manga-note.md"), []byte("Reading Sample Action Manga, great fight scenes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := triager.ScanInboxNow(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	if lookedUpTitle != "Sample Action Manga" || lookedUpType != "Manga" {
+		t.Fatalf("unexpected catalog lookup call: title=%q type=%q", lookedUpTitle, lookedUpType)
+	}
+
+	outBytes, err := os.ReadFile(filepath.Join(vaultDir, "Hall of Media", "items", "Sample Action Manga.md"))
+	if err != nil {
+		t.Fatalf("expected auto-filed manga file: %v", err)
+	}
+	outText := string(outBytes)
+	if !strings.Contains(outText, "Genre:\n  - Action\n  - Adventure\n") {
+		t.Fatalf("expected catalog genres Action/Adventure in markdown, got:\n%s", outText)
+	}
+	if strings.Contains(outText, "Horror") || strings.Contains(outText, "Psychological") {
+		t.Fatalf("expected catalog lookup to override LLM-guessed Horror/Psychological genres, got:\n%s", outText)
+	}
+}

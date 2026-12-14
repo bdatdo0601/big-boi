@@ -521,3 +521,74 @@ func TestSearchPostersMultiCatalogDedupFuzzyRankAndErrorTolerance(t *testing.T) 
 		t.Fatalf("expected error for SVG upload")
 	}
 }
+
+func TestHTTPPosterFetcherLookupMetadataGenres(t *testing.T) {
+	t.Parallel()
+	var srvURL string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/anilist":
+			var req struct {
+				Variables struct {
+					Search string `json:"search"`
+					Type   string `json:"type"`
+				} `json:"variables"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			if req.Variables.Type == "MANGA" && req.Variables.Search == "Action Manga" {
+				_, _ = w.Write([]byte(`{"data":{"Media":{"title":{"english":"Action Manga","romaji":"Akushon"},"genres":["Action","Adventure","Sci-Fi"],"coverImage":{"extraLarge":"` + srvURL + `/img/manga.jpg"}}}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"data":{"Media":null}}`))
+		case "/jikan/manga":
+			_, _ = w.Write([]byte(`{"data":[{"title":"Fallback Manga","genres":[{"name":"Action"},{"name":"Comedy"}],"images":{"jpg":{"large_image_url":"` + srvURL + `/img/jikan.jpg"}}}]}`))
+		case "/tmdb/search/movie":
+			_, _ = w.Write([]byte(`{"results":[{"title":"Sample Movie","poster_path":"/m.jpg","genre_ids":[28,878]}]}`))
+		case "/tvmaze/singlesearch/shows":
+			_, _ = w.Write([]byte(`{"name":"Sample Show","genres":["Drama","Science-Fiction"],"image":{"original":"` + srvURL + `/img/tv.jpg"}}`))
+		case "/openlibrary/search.json":
+			_, _ = w.Write([]byte(`{"docs":[{"title":"Sample Book","cover_i":101,"subject":["Fiction","Science Fiction","Juvenile audience","Fantasy"]}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	srvURL = srv.URL
+
+	fetcher := &HTTPPosterFetcher{
+		TMDBAPIKey:              "test-key",
+		TMDBBaseURL:             srv.URL + "/tmdb",
+		TMDBImageBaseURL:        srv.URL + "/tmdb-img",
+		AniListBaseURL:          srv.URL + "/anilist",
+		JikanBaseURL:            srv.URL + "/jikan",
+		TVMazeBaseURL:           srv.URL + "/tvmaze",
+		OpenLibraryBaseURL:      srv.URL + "/openlibrary",
+		OpenLibraryCoverBaseURL: srv.URL + "/ol-covers",
+	}
+	ctx := context.Background()
+
+	// 1. AniList manga returns Action/Adventure/Sci-Fi.
+	mangaMeta := fetcher.LookupMetadata(ctx, "Action Manga", "Manga")
+	if mangaMeta.Source != "anilist" || len(mangaMeta.Genres) != 3 || mangaMeta.Genres[0] != "Action" || mangaMeta.Genres[1] != "Adventure" {
+		t.Fatalf("unexpected AniList manga metadata: %+v", mangaMeta)
+	}
+
+	// 2. Jikan manga fallback returns Action/Comedy.
+	jikanMeta := fetcher.LookupMetadata(ctx, "Fallback Manga", "Manga")
+	if jikanMeta.Source != "jikan" || len(jikanMeta.Genres) != 2 || jikanMeta.Genres[0] != "Action" || jikanMeta.Genres[1] != "Comedy" {
+		t.Fatalf("unexpected Jikan manga metadata: %+v", jikanMeta)
+	}
+
+	// 3. Plural "Movies" mediaType hits TMDB movie endpoint and normalizes genre_ids [28, 878] -> [Action, Sci-Fi].
+	movieMeta := fetcher.LookupMetadata(ctx, "Sample Movie", "Movies")
+	if movieMeta.Source != "tmdb" || len(movieMeta.Genres) != 2 || movieMeta.Genres[0] != "Action" || movieMeta.Genres[1] != "Sci-Fi" {
+		t.Fatalf("unexpected TMDB movie metadata: %+v", movieMeta)
+	}
+
+	// 4. OpenLibrary filters arbitrary subjects down to allowlisted book genres.
+	bookMeta := fetcher.LookupMetadata(ctx, "Sample Book", "Books")
+	if bookMeta.Source != "openlibrary" || len(bookMeta.Genres) != 3 || bookMeta.Genres[1] != "Sci-Fi" {
+		t.Fatalf("unexpected OpenLibrary book metadata: %+v", bookMeta)
+	}
+}

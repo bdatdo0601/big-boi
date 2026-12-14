@@ -219,9 +219,9 @@ func routeExtractionSchemaPrompt(route, mediaKindHint string) string {
 	switch route {
 	case RouteMedia:
 		return fmt.Sprintf(`{
-  "title": "Canonical title of the movie/book/show/game",
+  "title": "Canonical title of the movie/book/show/game/manga/anime",
   "mediaType": "One of: Movies, TV-Series, Books, Anime, Manga, Games, Podcast (hint: %s)",
-  "genres": ["1-3 short genre names like Sci-Fi, Drama, Thriller"],
+  "genres": ["1-3 genre names only if clearly known; otherwise [] so catalog lookup fills them"],
   "started": true/false,
   "consumed": true/false,
   "ended": true/false,

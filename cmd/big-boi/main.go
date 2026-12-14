@@ -549,6 +549,10 @@ func runServe(args []string) error {
 		OpenRouterBaseURL:   os.Getenv("BIGBOI_OPENROUTER_BASE_URL"),
 		DefaultJevModel:     os.Getenv("BIGBOI_JEV_MODEL"),
 		DefaultExtractModel: os.Getenv("BIGBOI_ENRICH_LLM_MODEL"),
+		LookupMediaMetadata: func(mCtx context.Context, title, mediaType string) ([]string, string, string, error) {
+			meta := posterFetcher.LookupMetadata(mCtx, title, mediaType)
+			return meta.Genres, meta.Title, meta.Source, nil
+		},
 		SaveReference: func(refCtx context.Context, rawURL, title, notes string, tags []string) (string, error) {
 			saved, _, sErr := ingest.SaveAndEnrichReference(refCtx, ingest.ReferenceServiceDeps{
 				Repo:     repo,

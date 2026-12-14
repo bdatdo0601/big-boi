@@ -23,6 +23,9 @@ const sseKeepaliveInterval = 25 * time.Second
 // SaveReferenceFunc persists a bare URL / reference item into Big Boi's References store.
 type SaveReferenceFunc func(ctx context.Context, rawURL, title, notes string, tags []string) (refID string, err error)
 
+// MediaMetadataLookupFunc queries external media catalogs for authoritative genres and canonical titles.
+type MediaMetadataLookupFunc func(ctx context.Context, title, mediaType string) (genres []string, canonicalTitle string, source string, err error)
+
 // TriageOptions configures the InboxTriager pipeline.
 type TriageOptions struct {
 	Manager             *Manager
@@ -33,6 +36,7 @@ type TriageOptions struct {
 	DefaultExtractModel string
 	HTTPClient          *http.Client
 	SaveReference       SaveReferenceFunc
+	LookupMediaMetadata MediaMetadataLookupFunc
 	OnTriageUpdate      func(run TriageRun)
 	Now                 func() time.Time
 	Logf                func(format string, args ...any)
@@ -403,6 +407,16 @@ func (t *InboxTriager) processQueuedItem(ctx context.Context, eff EffectiveVault
 	)
 	if exErr != nil {
 		return t.createEscalatedRun(ctx, eff, normRel, shaHex, "extract_error: "+exErr.Error(), parsed.Excerpt, jevRaw, decision), true
+	}
+
+	if route == RouteMedia && t.opts.LookupMediaMetadata != nil && strings.TrimSpace(extracted.Title) != "" {
+		metaType := cmpOr(extracted.MediaType, decision.MediaKind)
+		if genres, _, _, mErr := t.opts.LookupMediaMetadata(ctx, extracted.Title, metaType); mErr == nil && len(genres) > 0 {
+			extracted.Genres = genres
+			if normBytes, jErr := json.Marshal(extracted); jErr == nil {
+				extractedJSON = string(normBytes)
+			}
+		}
 	}
 
 	rendered, rErr := RenderInboxRoute(eff.VaultDir, eff, route, normRel, parsed, extracted, t.opts.Now())
