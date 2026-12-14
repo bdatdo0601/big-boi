@@ -594,27 +594,37 @@ func defaultRuleAction(raw RawFleetBusEvent, evType, _ string, _ bool) string {
 	return model.EventRuleActionPrivateReview
 }
 
+// normalizeGitHubBusType maps bigboi.github.* bus types onto github.* for uniform matching.
+func normalizeGitHubBusType(evType string) string {
+	clean := strings.ToLower(strings.TrimSpace(evType))
+	if strings.HasPrefix(clean, "bigboi.github.") {
+		return strings.TrimPrefix(clean, "bigboi.")
+	}
+	return clean
+}
+
 func isNoisyBusEvent(raw RawFleetBusEvent, evType string) bool {
+	norm := normalizeGitHubBusType(evType)
 	switch {
-	case evType == "github.ping",
-		evType == "github.workflow_job",
-		strings.HasPrefix(evType, "github.workflow_job."),
-		strings.HasPrefix(evType, "github.workflow_run."),
-		strings.HasPrefix(evType, "github.check_run."),
-		strings.HasPrefix(evType, "github.check_suite."),
+	case norm == "github.ping",
+		norm == "github.workflow_job",
+		strings.HasPrefix(norm, "github.workflow_job."),
+		strings.HasPrefix(norm, "github.workflow_run."),
+		strings.HasPrefix(norm, "github.check_run."),
+		strings.HasPrefix(norm, "github.check_suite."),
 		evType == "bigboi.public.published":
 		return true
-	case evType == "github.release":
+	case norm == "github.release":
 		return strings.ToLower(payloadStr(raw.Payload, "action")) != "published"
-	case strings.HasPrefix(evType, "github.release."):
-		return evType != "github.release.published"
+	case strings.HasPrefix(norm, "github.release."):
+		return norm != "github.release.published"
 	default:
 		return false
 	}
 }
 
 func mapDefaultPublicKind(raw RawFleetBusEvent, evType string) (string, bool) {
-	switch evType {
+	switch normalizeGitHubBusType(evType) {
 	case "github.pr.merged":
 		return "github.pr.merged", true
 	case "github.release.published":
@@ -695,7 +705,7 @@ func (c *CompiledRuleSet) Reevaluate(evt model.Event) EventEvaluation {
 		Tags:        evt.Tags,
 		Timestamp:   evt.Timestamp,
 	}
-	if strings.EqualFold(strings.TrimSpace(evt.RawType), "github.release") &&
+	if normalizeGitHubBusType(evt.RawType) == "github.release" &&
 		strings.EqualFold(strings.TrimSpace(evt.Kind), "github.release.published") {
 		raw.Payload = map[string]any{"action": "published"}
 	}

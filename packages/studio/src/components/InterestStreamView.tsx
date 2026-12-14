@@ -755,7 +755,7 @@ export function InterestStreamView(props: InterestStreamViewProps) {
               <input
                 value={eventTypesText}
                 onChange={(e) => setEventTypesText(e.target.value)}
-                placeholder="e.g. github.pr.merged, x.post"
+                placeholder="e.g. bigboi.github.pr.merged, x.post"
                 className="w-full rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground"
               />
             </div>

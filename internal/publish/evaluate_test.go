@@ -304,3 +304,56 @@ func TestReevaluatePreservesPublishedGitHubRelease(t *testing.T) {
 		t.Fatalf("expected x.post default public kind to map to thought.posted, got %+v", xEval)
 	}
 }
+
+func TestEvaluateBigBoiGitHubEvents(t *testing.T) {
+	prEval := EvaluateFleetEvent(RawFleetBusEvent{
+		ID:        601,
+		Type:      "bigboi.github.pr.merged",
+		Source:    "github",
+		Repo:      "example-user/big-boi",
+		Title:     "PR #190 closed (example-user/big-boi)",
+		Summary:   "feat: unify github source",
+		Timestamp: "2026-12-14T10:00:00Z",
+	}, nil)
+	if prEval.Action != model.EventRuleActionPrivateReview || prEval.Event == nil || prEval.Event.Kind != "github.pr.merged" {
+		t.Fatalf("expected bigboi.github.pr.merged to map kind=github.pr.merged with private_review, got %+v", prEval)
+	}
+
+	relPublished := EvaluateFleetEvent(RawFleetBusEvent{
+		ID:        602,
+		Type:      "bigboi.github.release",
+		Source:    "github",
+		Repo:      "example-user/big-boi",
+		Title:     "Release v2.0.0 (published) on example-user/big-boi",
+		Payload:   map[string]any{"action": "published"},
+		Timestamp: "2026-12-14T10:01:00Z",
+	}, nil)
+	if relPublished.Action != model.EventRuleActionPrivateReview || relPublished.Event == nil || relPublished.Event.Kind != "github.release.published" {
+		t.Fatalf("expected published bigboi.github.release to map kind=github.release.published, got %+v", relPublished)
+	}
+
+	relEdited := EvaluateFleetEvent(RawFleetBusEvent{
+		ID:        603,
+		Type:      "bigboi.github.release",
+		Source:    "github",
+		Repo:      "example-user/big-boi",
+		Title:     "Release v2.0.0 (edited) on example-user/big-boi",
+		Payload:   map[string]any{"action": "edited"},
+		Timestamp: "2026-12-14T10:02:00Z",
+	}, nil)
+	if relEdited.Action != model.EventRuleActionIgnore {
+		t.Fatalf("expected edited bigboi.github.release to be ignored, got %+v", relEdited)
+	}
+
+	wfNoise := EvaluateFleetEvent(RawFleetBusEvent{
+		ID:        604,
+		Type:      "bigboi.github.workflow_job",
+		Source:    "github",
+		Repo:      "example-user/big-boi",
+		Title:     "Workflow job build (completed)",
+		Timestamp: "2026-12-14T10:03:00Z",
+	}, nil)
+	if wfNoise.Action != model.EventRuleActionIgnore {
+		t.Fatalf("expected bigboi.github.workflow_job to be ignored as noisy, got %+v", wfNoise)
+	}
+}

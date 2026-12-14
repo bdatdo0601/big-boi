@@ -446,6 +446,7 @@
       {
         "name": "github",
         "kind": "plugin_webhook",
+        "allow_unsigned": true,
         "forward_only": true,
         "forward_url": "http://127.0.0.1:7810/internal/webhooks/github",
         "default_channel": "fleet-ops"
@@ -458,7 +459,7 @@
           "id": "public-github-pr-merged",
           "name": "Merged Pull Requests",
           "enabled": true,
-          "expr": "type in ['github.pr.merged', 'github.pull_request.merged', 'bigboi.github.pr.merged'] && !repo_private",
+          "expr": "type == 'bigboi.github.pr.merged' && !repo_private",
           "action": "allow",
           "public_kind": "code",
           "label": "Merged PR",
@@ -469,7 +470,7 @@
           "id": "public-github-release",
           "name": "GitHub Releases",
           "enabled": true,
-          "expr": "type in ['github.release', 'github.release.published', 'bigboi.github.release'] && !repo_private",
+          "expr": "type == 'bigboi.github.release' && !repo_private",
           "action": "allow",
           "public_kind": "release",
           "label": "Release",

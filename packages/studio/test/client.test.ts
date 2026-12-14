@@ -128,6 +128,12 @@ describe("Studio client helpers", () => {
     const xPreset = RULE_PRESETS.find((p) => p.id === "preset-x");
 
     expect(xPreset?.promoteToThought).toBe(true);
+    expect(RULE_PRESETS.find((p) => p.id === "preset-merged-prs")?.typePattern).toBe(
+      "^bigboi\\.github\\.pr\\.merged$",
+    );
+    expect(RULE_PRESETS.find((p) => p.id === "preset-releases")?.typePattern).toBe(
+      "^bigboi\\.github\\.release$",
+    );
   });
 
   it("parses X diagnostics and pull result payloads", () => {

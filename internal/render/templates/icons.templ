@@ -86,6 +86,9 @@ func resolveContactIconKind(iconValue, key, link string) string {
 
 func resolveEventIconKind(evtType, source string) string {
 	t := strings.ToLower(strings.TrimSpace(evtType))
+	if strings.HasPrefix(t, "bigboi.github.") {
+		t = strings.TrimPrefix(t, "bigboi.")
+	}
 	s := strings.ToLower(strings.TrimSpace(source))
 	switch {
 	case t == "github.pr.merged":

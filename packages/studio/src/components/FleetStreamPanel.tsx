@@ -113,7 +113,7 @@ const MUTE_PRESETS: readonly MutePreset[] = [
     id: "pushes",
     label: "Git Branch Pushes",
     reason: "Mute raw branch push commits",
-    expr: "type == 'github.push'",
+    expr: "type == 'bigboi.github.push'",
   },
   {
     id: "infra",
@@ -255,6 +255,14 @@ function inferGroupFromType(eventType: string, source: string): string {
   const lowerType = eventType.toLowerCase();
   const lowerSource = source.toLowerCase();
 
+  if (
+    lowerType.startsWith("bigboi.github.") ||
+    lowerType.startsWith("github.") ||
+    lowerSource.includes("github")
+  ) {
+    return "GitHub";
+  }
+
   if (lowerType.startsWith("bigboi.") || lowerSource === "plugin:big-boi") {
     return "Big Boi";
   }
@@ -270,10 +278,6 @@ function inferGroupFromType(eventType: string, source: string): string {
     lowerSource.includes("twitter")
   ) {
     return "X";
-  }
-
-  if (lowerType.startsWith("github.") || lowerSource.includes("github")) {
-    return "GitHub";
   }
 
   if (lowerType.startsWith("slack.") || lowerSource.includes("slack")) {
@@ -459,9 +463,10 @@ function buildDraftFromKnownType(
 
   return {
     name: label,
-    expr: eventType.startsWith("github.")
-      ? `type == '${eventType}' && !repo_private`
-      : `type == '${eventType}'`,
+    expr:
+      eventType.startsWith("bigboi.github.") || eventType.startsWith("github.")
+        ? `type == '${eventType}' && !repo_private`
+        : `type == '${eventType}'`,
     label,
     source: group,
     publicKind: group === "GitHub" ? "code" : "activity",
@@ -1918,7 +1923,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
                     type="text"
                     value={typeSearch}
                     onChange={(e) => setTypeSearch(e.target.value)}
-                    placeholder="Search event types (e.g. portfolio, github.pr, bluesky, x)..."
+                    placeholder="Search event types (e.g. portfolio, bigboi.github.pr, bluesky, x)..."
                     className="w-full rounded border border-border bg-background py-1.5 pl-8 pr-7 text-xs text-foreground"
                   />
                   {typeSearch.length > 0 && (
@@ -2156,7 +2161,7 @@ export function FleetStreamPanel(props: FleetStreamPanelProps): React.ReactEleme
                   required
                   value={draftMute.expr}
                   onChange={(e) => setDraftMute({ ...draftMute, expr: e.target.value })}
-                  placeholder="expr (e.g. actor matches `(?i)\\[bot\\]` || type == 'github.push')"
+                  placeholder="expr (e.g. actor matches `(?i)\\[bot\\]` || type == 'bigboi.github.push')"
                   className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-xs text-foreground"
                 />
                 {renderExprFeedback(muteExprCheck)}

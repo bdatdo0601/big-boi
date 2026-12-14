@@ -111,4 +111,36 @@ func TestFormatPublicEventAcrossTypes(t *testing.T) {
 			t.Fatalf("expected pull:bluesky to format as Bluesky, got %q", got)
 		}
 	})
+
+	t.Run("bigboi.github.pr.merged and bigboi.github.release format identically to github.*", func(t *testing.T) {
+		pr := ToPublicEvent(Event{
+			ID:        "pub-evt-bb-pr",
+			Kind:      "bigboi.github.pr.merged",
+			RawType:   "bigboi.github.pr.merged",
+			Source:    "github",
+			Repo:      "example-user/big-boi",
+			Title:     "PR #192 closed (example-user/big-boi)",
+			Summary:   "fix: deduplicate github source",
+			Public:    true,
+			Timestamp: "2026-12-14T10:00:00Z",
+		})
+		if pr == nil || pr.DisplayLabel != "Shipped" || pr.DisplaySource != "big-boi" || pr.Title != "Deduplicate github source" {
+			t.Fatalf("unexpected bigboi.github.pr.merged projection: %+v", pr)
+		}
+
+		rel := ToPublicEvent(Event{
+			ID:        "pub-evt-bb-rel",
+			Kind:      "bigboi.github.release",
+			RawType:   "bigboi.github.release",
+			Source:    "github",
+			Repo:      "example-user/big-boi",
+			Title:     "Release v3.0.0 published (example-user/big-boi)",
+			Summary:   "First unified release",
+			Public:    true,
+			Timestamp: "2026-12-14T10:05:00Z",
+		})
+		if rel == nil || rel.DisplayLabel != "Release" || rel.Title != "Released big-boi v3.0.0" {
+			t.Fatalf("unexpected bigboi.github.release projection: %+v", rel)
+		}
+	})
 }

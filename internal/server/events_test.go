@@ -848,7 +848,8 @@ func TestEventCatalogAndOutboundEmitToggle(t *testing.T) {
 	h.ServeHTTP(recCat, httptest.NewRequest(http.MethodGet, "/api/event-stream/catalog", nil))
 	if recCat.Code != http.StatusOK ||
 		!strings.Contains(recCat.Body.String(), `"bigboi.post.published"`) ||
-		!strings.Contains(recCat.Body.String(), `"github.pr.merged"`) ||
+		!strings.Contains(recCat.Body.String(), `"bigboi.github.pr.merged"`) ||
+		strings.Contains(recCat.Body.String(), `"github.pr.merged"`) ||
 		!strings.Contains(recCat.Body.String(), `"bluesky.post"`) ||
 		!strings.Contains(recCat.Body.String(), `"x.post"`) {
 		t.Fatalf("GET /api/event-stream/catalog unexpected response: %d %s", recCat.Code, recCat.Body.String())

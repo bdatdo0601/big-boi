@@ -33,10 +33,19 @@ func (p PublicEvent) EffectiveDisplaySource() string {
 	return FormatEventSource(p.Source, "")
 }
 
+// normalizeGitHubEventKind maps bigboi.github.* kinds/types onto github.* for uniform formatting.
+func normalizeGitHubEventKind(raw string) string {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	if strings.HasPrefix(lower, "bigboi.github.") {
+		return strings.TrimPrefix(lower, "bigboi.")
+	}
+	return lower
+}
+
 // EventTypeDisplayLabel maps internal event kinds into readable badges for public feeds.
 func EventTypeDisplayLabel(kind string) string {
 	raw := strings.TrimSpace(kind)
-	lower := strings.ToLower(raw)
+	lower := normalizeGitHubEventKind(raw)
 	switch lower {
 	case "github.pr.merged":
 		return "Shipped"
@@ -106,14 +115,15 @@ func FormatEventSource(rawSource, rawRepo string) string {
 
 // FormatPublicEvent transforms raw internal Event metadata into visitor-friendly title, summary, label, and source.
 func FormatPublicEvent(evt Event) (title, summary, displayLabel, displaySource string) {
-	effType := strings.ToLower(cmp.Or(strings.TrimSpace(evt.RawType), strings.TrimSpace(evt.Kind)))
+	effType := normalizeGitHubEventKind(cmp.Or(strings.TrimSpace(evt.RawType), strings.TrimSpace(evt.Kind)))
+	effKind := normalizeGitHubEventKind(evt.Kind)
 	displayLabel = EventTypeDisplayLabel(cmp.Or(strings.TrimSpace(evt.Kind), effType))
 	displaySource = FormatEventSource(evt.Source, evt.Repo)
 	rawTitle := collapseWhitespace(evt.Title)
 	rawSummary := strings.TrimSpace(evt.Summary)
 
 	switch {
-	case strings.HasPrefix(effType, "github.pr.") || strings.HasPrefix(strings.ToLower(strings.TrimSpace(evt.Kind)), "github.pr."):
+	case strings.HasPrefix(effType, "github.pr.") || strings.HasPrefix(effKind, "github.pr."):
 		if m := ghPRTitleRe.FindStringSubmatch(rawTitle); len(m) == 4 && rawSummary != "" {
 			num := m[1]
 			verb := strings.ToLower(m[2])
@@ -133,7 +143,7 @@ func FormatPublicEvent(evt Event) (title, summary, displayLabel, displaySource s
 		summary = cleanPublicSummary(rawSummary, title)
 		return title, summary, displayLabel, displaySource
 
-	case strings.HasPrefix(effType, "github.release") || strings.HasPrefix(strings.ToLower(strings.TrimSpace(evt.Kind)), "github.release"):
+	case strings.HasPrefix(effType, "github.release") || strings.HasPrefix(effKind, "github.release"):
 		if m := ghReleaseTitleRe.FindStringSubmatch(rawTitle); len(m) == 3 {
 			version := collapseWhitespace(m[1])
 			if strings.HasPrefix(strings.ToLower(version), strings.ToLower(displaySource)) {

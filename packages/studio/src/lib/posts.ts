@@ -154,7 +154,9 @@ function resolveCuratedEventSource(
 
   if (
     (evt.repo !== undefined && evt.repo.trim().length > 0) ||
+    rawType.startsWith("bigboi.github.") ||
     rawType.startsWith("github.") ||
+    kind.startsWith("bigboi.github.") ||
     kind.startsWith("github.") ||
     rawSource.includes("github")
   ) {
