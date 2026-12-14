@@ -110,6 +110,7 @@ type DocTreeNode struct {
 	Slug     string        `json:"slug,omitempty"`
 	ID       string        `json:"id,omitempty"`
 	Title    string        `json:"title,omitempty"`
+	Format   string        `json:"format,omitempty"`
 	Children []DocTreeNode `json:"children,omitempty"`
 }
 
@@ -835,15 +836,20 @@ func BuildDocTree(docs []model.Doc) []DocTreeNode {
 	root := &treeBuilder{dirs: make(map[string]*treeBuilder)}
 
 	for _, d := range docs {
+		format := "markdown"
+		if IsCanvasDoc(d) {
+			format = "canvas"
+		}
 		cat := strings.TrimSpace(d.Category)
 		if cat == "" || cat == "." || cat == "root" {
 			root.files = append(root.files, DocTreeNode{
-				Name:  d.Title,
-				Path:  d.Slug,
-				IsDir: false,
-				Slug:  d.Slug,
-				ID:    d.ID,
-				Title: d.Title,
+				Name:   d.Title,
+				Path:   d.Slug,
+				IsDir:  false,
+				Slug:   d.Slug,
+				ID:     d.ID,
+				Title:  d.Title,
+				Format: format,
 			})
 			continue
 		}
@@ -867,12 +873,13 @@ func BuildDocTree(docs []model.Doc) []DocTreeNode {
 			curr = child
 		}
 		curr.files = append(curr.files, DocTreeNode{
-			Name:  d.Title,
-			Path:  d.Slug,
-			IsDir: false,
-			Slug:  d.Slug,
-			ID:    d.ID,
-			Title: d.Title,
+			Name:   d.Title,
+			Path:   d.Slug,
+			IsDir:  false,
+			Slug:   d.Slug,
+			ID:     d.ID,
+			Title:  d.Title,
+			Format: format,
 		})
 	}
 
@@ -924,6 +931,12 @@ var (
 	excerptMDLinkRe = regexp.MustCompile(`!?\[([^\]]+)\]\([^)]+\)`)
 	excerptTagRe    = regexp.MustCompile(`<[^>]+>`)
 )
+
+// IsCanvasDoc reports whether d is an Obsidian Canvas document.
+func IsCanvasDoc(d model.Doc) bool {
+	return strings.EqualFold(strings.TrimSpace(d.Format), "canvas") ||
+		strings.HasSuffix(strings.ToLower(strings.TrimSpace(d.SourceFilePath)), ".canvas")
+}
 
 // IsLegacyV1Doc reports whether d belongs to the legacy v1 archive folder.
 func IsLegacyV1Doc(d model.Doc) bool {

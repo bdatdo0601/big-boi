@@ -2,6 +2,7 @@ package render
 
 import (
 	"bytes"
+	"fmt"
 	"math"
 	"path/filepath"
 	"regexp"
@@ -22,7 +23,8 @@ import (
 
 var (
 	wikilinkReplacerRe = regexp.MustCompile(`\[\[([^\]|#]+)(?:#([^\]|]+))?(?:\|([^\]]+))?\]\]`)
-	obsidianImgEmbedRe = regexp.MustCompile(`!\[\[([^\]|#]+)(?:\|([^\]]+))?\]\]`)
+	obsidianImgEmbedRe = regexp.MustCompile(`!\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|([^\]]+))?\]\]`)
+	obsidianEmbedDimRe = regexp.MustCompile(`^\d+(?:x\d+)?$`)
 	assetKeyURLRe      = regexp.MustCompile(`asset://[A-Za-z0-9._-]+`)
 )
 
@@ -58,10 +60,29 @@ func (r *MarkdownRenderer) RenderHTML(raw string, docs []model.Doc) (string, err
 	return r.RenderHTMLWithAssets(raw, docs, nil)
 }
 
-// RenderHTMLWithAssets transforms Obsidian image embeds, asset:// URLs, and wikilinks into HTML
+// RenderHTMLWithAssets transforms Obsidian image/canvas embeds, asset:// URLs, and wikilinks into HTML
 // while protecting fenced/inline code spans and sanitizing unsafe HTML.
 func (r *MarkdownRenderer) RenderHTMLWithAssets(raw string, docs []model.Doc, assetURLs map[string]string) (string, error) {
+	return r.renderHTMLWithAssetsAndDepth(raw, docs, assetURLs, 0)
+}
+
+func (r *MarkdownRenderer) renderHTMLWithAssetsAndDepth(raw string, docs []model.Doc, assetURLs map[string]string, depth int) (string, error) {
 	slugByKey := content.BuildDocLookup(docs)
+	publishedDocs := make([]model.Doc, 0, len(docs))
+	canvasDocs := make([]model.Doc, 0)
+	canvasBySlug := make(map[string]model.Doc)
+	for _, d := range docs {
+		if !d.Published {
+			continue
+		}
+		publishedDocs = append(publishedDocs, d)
+		if content.IsCanvasDoc(d) {
+			canvasDocs = append(canvasDocs, d)
+			canvasBySlug[d.Slug] = d
+		}
+	}
+	canvasLookup := content.BuildDocLookup(canvasDocs)
+	var canvasWidgets []string
 
 	segments := splitMarkdownCodeSegments(raw)
 	var expandedBuf strings.Builder
@@ -72,22 +93,51 @@ func (r *MarkdownRenderer) RenderHTMLWithAssets(raw string, docs []model.Doc, as
 			continue
 		}
 		chunk := seg.text
-		if len(assetURLs) > 0 {
+		if len(assetURLs) > 0 || len(canvasDocs) > 0 {
 			chunk = obsidianImgEmbedRe.ReplaceAllStringFunc(chunk, func(match string) string {
 				parts := obsidianImgEmbedRe.FindStringSubmatch(match)
 				if len(parts) < 2 {
 					return match
 				}
 				target := strings.TrimSpace(parts[1])
-				alt := filepath.Base(target)
-				if len(parts) > 2 && strings.TrimSpace(parts[2]) != "" {
-					alt = strings.TrimSpace(parts[2])
+				pipeText := ""
+				if len(parts) > 2 {
+					pipeText = strings.TrimSpace(parts[2])
 				}
-				if resolved := resolveAssetMatch(target, assetURLs); resolved != "" {
-					return "![" + alt + "](" + resolved + ")"
+
+				if len(canvasDocs) > 0 {
+					isCanvasTarget := strings.HasSuffix(strings.ToLower(target), ".canvas")
+					if targetSlug, ok := content.ResolveDocLookup(canvasLookup, target); ok {
+						if targetDoc, found := canvasBySlug[targetSlug]; found && (isCanvasTarget || resolveAssetMatch(target, assetURLs) == "") {
+							if depth == 0 {
+								rc, cErr := BuildRenderedCanvas(targetDoc, publishedDocs, assetURLs, r, depth+1)
+								if cErr == nil {
+									rc.Title = parseCanvasEmbedTitle(rc.Title, pipeText)
+									idx := len(canvasWidgets)
+									canvasWidgets = append(canvasWidgets, RenderCanvasWidgetHTML(rc, "embed"))
+									return fmt.Sprintf("\n\n<div data-obsidian-canvas-placeholder=\"%d\"></div>\n\n", idx)
+								}
+							} else {
+								label := parseCanvasEmbedTitle(targetDoc.Title, pipeText)
+								return "[" + label + "](/docs/" + targetDoc.Slug + ")"
+							}
+						}
+					}
+				}
+
+				if len(assetURLs) > 0 {
+					alt := filepath.Base(target)
+					if pipeText != "" {
+						alt = pipeText
+					}
+					if resolved := resolveAssetMatch(target, assetURLs); resolved != "" {
+						return "![" + alt + "](" + resolved + ")"
+					}
 				}
 				return match
 			})
+		}
+		if len(assetURLs) > 0 {
 			chunk = assetKeyURLRe.ReplaceAllStringFunc(chunk, func(match string) string {
 				if resolved, ok := assetURLs[match]; ok && resolved != "" {
 					return resolved
@@ -103,7 +153,37 @@ func (r *MarkdownRenderer) RenderHTMLWithAssets(raw string, docs []model.Doc, as
 	if err := r.md.Convert([]byte(expandedBuf.String()), &buf); err != nil {
 		return "", err
 	}
-	return sanitizeRenderedHTML(buf.String())
+	sanitized, err := sanitizeRenderedHTML(buf.String())
+	if err != nil {
+		return "", err
+	}
+	for i, widget := range canvasWidgets {
+		placeholder := fmt.Sprintf(`<div data-obsidian-canvas-placeholder="%d"></div>`, i)
+		sanitized = strings.Replace(sanitized, placeholder, widget, 1)
+	}
+	return sanitized, nil
+}
+
+func parseCanvasEmbedTitle(defaultTitle, pipeText string) string {
+	trimmed := strings.TrimSpace(pipeText)
+	if trimmed == "" {
+		return defaultTitle
+	}
+	parts := strings.Split(trimmed, "|")
+	var kept []string
+	for _, p := range parts {
+		clean := strings.TrimSpace(p)
+		if clean != "" {
+			kept = append(kept, clean)
+		}
+	}
+	if len(kept) > 0 && obsidianEmbedDimRe.MatchString(kept[len(kept)-1]) {
+		kept = kept[:len(kept)-1]
+	}
+	if len(kept) > 0 {
+		return strings.Join(kept, "|")
+	}
+	return defaultTitle
 }
 
 type mdSegment struct {

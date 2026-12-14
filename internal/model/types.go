@@ -71,6 +71,7 @@ type Doc struct {
 	Slug           string   `json:"slug"`
 	Title          string   `json:"title"`
 	Category       string   `json:"category"`
+	Format         string   `json:"format,omitempty"`
 	Tags           []string `json:"tags,omitempty"`
 	Published      bool     `json:"published"`
 	Body           string   `json:"body"`

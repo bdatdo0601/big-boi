@@ -1,6 +1,7 @@
 import Swup, { type HookUnregister } from "swup";
 
 import { cleanupBlogsIsland, cleanupCarousels, initBlogsIsland, initCarousels } from "./blogs.js";
+import { cleanupCanvasIslands, initCanvasIslands } from "./canvas.js";
 import { cleanupChangelogsIsland, initChangelogsIsland } from "./changelogs.js";
 import { cleanupDocsIsland, initDocsIsland } from "./docs.js";
 import { cleanupEventsIsland, initEventsIsland } from "./events.js";
@@ -38,6 +39,7 @@ export function cleanupPageIslands(): void {
   cleanupEventsIsland();
   cleanupInterestIsland();
   cleanupDocsIsland();
+  cleanupCanvasIslands();
   cleanupGraphIsland();
   cleanupShareAndComments();
 }
@@ -53,6 +55,7 @@ export function initPageIslands(): void {
   initEventsIsland();
   initInterestIsland();
   initDocsIsland();
+  initCanvasIslands();
   initGraphIsland();
   initShareAndComments();
   initMeshBanner();

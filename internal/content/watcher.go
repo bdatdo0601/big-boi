@@ -476,7 +476,7 @@ func isAttachmentEntry(path string, op fsnotify.Op) bool {
 func isVaultMarkdownEntry(path string, op fsnotify.Op) bool {
 	ext := strings.ToLower(filepath.Ext(path))
 	switch ext {
-	case ".md", ".mdx":
+	case ".md", ".mdx", ".canvas":
 		return true
 	case "":
 		return op&(fsnotify.Remove|fsnotify.Rename) != 0
@@ -488,7 +488,7 @@ func isVaultMarkdownEntry(path string, op fsnotify.Op) bool {
 func isRelevantVaultEntry(path string, op fsnotify.Op) bool {
 	ext := strings.ToLower(filepath.Ext(path))
 	switch ext {
-	case ".md", ".mdx":
+	case ".md", ".mdx", ".canvas":
 		return true
 	case "":
 		// Removed or renamed directories have no extension and cannot be stat'd after deletion.

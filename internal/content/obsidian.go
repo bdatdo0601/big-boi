@@ -260,10 +260,13 @@ func ExtractDocLinks(markdownBody string) []string {
 		if len(idx) < 4 || idx[2] < 0 || idx[3] < 0 {
 			continue
 		}
+		target := markdownBody[idx[2]:idx[3]]
 		if idx[0] > 0 && markdownBody[idx[0]-1] == '!' {
-			continue
+			if !strings.HasSuffix(strings.ToLower(strings.TrimSpace(target)), ".canvas") {
+				continue
+			}
 		}
-		add(NormalizeWikiTargetSlug(markdownBody[idx[2]:idx[3]]))
+		add(NormalizeWikiTargetSlug(target))
 	}
 	for _, m := range mdLinkRe.FindAllStringSubmatch(markdownBody, -1) {
 		if len(m) > 1 {
@@ -277,6 +280,15 @@ func ExtractDocLinks(markdownBody string) []string {
 
 // CollectMarkdownFiles walks rootDir returning sorted .md/.mdx paths, skipping dotfiles.
 func CollectMarkdownFiles(rootDir string) ([]string, error) {
+	return collectFilesWithExts(rootDir, ".md", ".mdx")
+}
+
+// CollectDocFiles walks rootDir returning sorted .md, .mdx, and .canvas paths, skipping dotfiles.
+func CollectDocFiles(rootDir string) ([]string, error) {
+	return collectFilesWithExts(rootDir, ".md", ".mdx", ".canvas")
+}
+
+func collectFilesWithExts(rootDir string, exts ...string) ([]string, error) {
 	info, err := os.Stat(rootDir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -286,6 +298,10 @@ func CollectMarkdownFiles(rootDir string) ([]string, error) {
 	}
 	if !info.IsDir() {
 		return nil, nil
+	}
+	allowed := make(map[string]bool, len(exts))
+	for _, ext := range exts {
+		allowed[strings.ToLower(ext)] = true
 	}
 	var files []string
 	err = filepath.WalkDir(rootDir, func(path string, d fs.DirEntry, walkErr error) error {
@@ -299,7 +315,7 @@ func CollectMarkdownFiles(rootDir string) ([]string, error) {
 			}
 			return nil
 		}
-		if !d.IsDir() && (strings.HasSuffix(name, ".md") || strings.HasSuffix(name, ".mdx")) {
+		if !d.IsDir() && allowed[strings.ToLower(filepath.Ext(name))] {
 			files = append(files, path)
 		}
 		return nil
@@ -551,7 +567,7 @@ func SyncObsidianDocsFolderWithResult(ctx context.Context, docsDir string, repo 
 	if statErr != nil || !info.IsDir() {
 		return res, model.DocGraph{}, nil
 	}
-	files, err := CollectMarkdownFiles(cleanDir)
+	files, err := CollectDocFiles(cleanDir)
 	if err != nil {
 		return res, model.DocGraph{}, err
 	}
@@ -565,14 +581,28 @@ func SyncObsidianDocsFolderWithResult(ctx context.Context, docsDir string, repo 
 		existingByID[d.ID] = d
 	}
 
+	var mdFiles, canvasFiles []string
+	for _, f := range files {
+		if strings.EqualFold(filepath.Ext(f), ".canvas") {
+			canvasFiles = append(canvasFiles, f)
+		} else {
+			mdFiles = append(mdFiles, f)
+		}
+	}
+	orderedFiles := make([]string, 0, len(files))
+	orderedFiles = append(orderedFiles, mdFiles...)
+	orderedFiles = append(orderedFiles, canvasFiles...)
+
 	type staged struct {
 		doc       model.Doc
 		linkSlugs []string
 	}
-	items := make([]staged, 0, len(files))
-	stagedDocs := make([]model.Doc, 0, len(files))
+	items := make([]staged, 0, len(orderedFiles))
+	stagedDocs := make([]model.Doc, 0, len(orderedFiles))
+	claimedSlugs := make(map[string]bool, len(orderedFiles))
+	claimedIDs := make(map[string]bool, len(orderedFiles))
 
-	for _, fullPath := range files {
+	for _, fullPath := range orderedFiles {
 		relPath, err := filepath.Rel(cleanDir, fullPath)
 		if err != nil {
 			relPath = filepath.Base(fullPath)
@@ -586,19 +616,7 @@ func SyncObsidianDocsFolderWithResult(ctx context.Context, docsDir string, repo 
 		if err != nil {
 			return res, model.DocGraph{}, err
 		}
-		fm, body, err := ParseFrontmatter(string(raw))
-		if err != nil {
-			return res, model.DocGraph{}, err
-		}
 		baseName := strings.TrimSuffix(filepath.Base(fullPath), filepath.Ext(fullPath))
-		title := stringField(fm, "title", baseName)
-		tags := stringSliceField(fm, "tags")
-		published := boolField(fm, "published", true)
-		if _, hasPublished := fm["published"]; !hasPublished {
-			if _, hasPublish := fm["publish"]; hasPublish {
-				published = boolField(fm, "publish", true)
-			}
-		}
 		slugNoExt := strings.TrimSuffix(relSlash, filepath.Ext(relSlash))
 		parts := strings.Split(slugNoExt, "/")
 		for i, p := range parts {
@@ -609,28 +627,76 @@ func SyncObsidianDocsFolderWithResult(ctx context.Context, docsDir string, repo 
 		if section != "root" {
 			id = Slugify(strings.ReplaceAll(slugNoExt, "/", "-"))
 		}
-		stat, err := os.Stat(fullPath)
+
+		stat, statErr := os.Stat(fullPath)
 		updated := generatedAt
-		if err == nil {
+		if statErr == nil {
 			updated = stat.ModTime().UTC().Format(time.RFC3339)
 		}
 
-		doc := model.Doc{
-			ID:             id,
-			Slug:           slug,
-			Title:          title,
-			Category:       section,
-			Tags:           tags,
-			Published:      published,
-			Body:           body,
-			SourceFilePath: relSlash,
-			ContentHash:    store.SHA256Hex(string(raw)),
-			UpdatedAt:      updated,
+		isCanvas := strings.EqualFold(filepath.Ext(fullPath), ".canvas")
+		var doc model.Doc
+		var linkSlugs []string
+
+		if isCanvas {
+			if _, cErr := ParseCanvas(string(raw)); cErr != nil {
+				return res, model.DocGraph{}, fmt.Errorf("parse canvas %s: %w", relSlash, cErr)
+			}
+			if claimedSlugs[slug] {
+				slug += "-canvas"
+			}
+			if claimedIDs[id] {
+				id += "-canvas"
+			}
+			doc = model.Doc{
+				ID:             id,
+				Slug:           slug,
+				Title:          baseName,
+				Category:       section,
+				Format:         "canvas",
+				Tags:           []string{},
+				Published:      true,
+				Body:           strings.TrimSpace(string(raw)),
+				SourceFilePath: relSlash,
+				ContentHash:    store.SHA256Hex(string(raw)),
+				UpdatedAt:      updated,
+			}
+			linkSlugs = ExtractCanvasDocLinks(string(raw))
+		} else {
+			fm, body, fmErr := ParseFrontmatter(string(raw))
+			if fmErr != nil {
+				return res, model.DocGraph{}, fmErr
+			}
+			title := stringField(fm, "title", baseName)
+			tags := stringSliceField(fm, "tags")
+			published := boolField(fm, "published", true)
+			if _, hasPublished := fm["published"]; !hasPublished {
+				if _, hasPublish := fm["publish"]; hasPublish {
+					published = boolField(fm, "publish", true)
+				}
+			}
+			doc = model.Doc{
+				ID:             id,
+				Slug:           slug,
+				Title:          title,
+				Category:       section,
+				Format:         "markdown",
+				Tags:           tags,
+				Published:      published,
+				Body:           body,
+				SourceFilePath: relSlash,
+				ContentHash:    store.SHA256Hex(string(raw)),
+				UpdatedAt:      updated,
+			}
+			linkSlugs = ExtractDocLinks(body)
 		}
+
+		claimedSlugs[slug] = true
+		claimedIDs[id] = true
 		stagedDocs = append(stagedDocs, doc)
 		items = append(items, staged{
 			doc:       doc,
-			linkSlugs: ExtractDocLinks(body),
+			linkSlugs: linkSlugs,
 		})
 	}
 
@@ -655,6 +721,7 @@ func SyncObsidianDocsFolderWithResult(ctx context.Context, docsDir string, repo 
 			prev.Title == item.doc.Title &&
 			prev.Slug == item.doc.Slug &&
 			prev.Category == item.doc.Category &&
+			prev.Format == item.doc.Format &&
 			prev.Published == item.doc.Published &&
 			prev.SourceFilePath == item.doc.SourceFilePath &&
 			slices.Equal(prev.Tags, item.doc.Tags) &&
@@ -693,21 +760,57 @@ func BuildDocLookup(docs []model.Doc) map[string]string {
 
 // ResolveDocLookup resolves a raw or normalized doc key against a lookup table built by BuildDocLookup.
 func ResolveDocLookup(lookup map[string]string, rawTarget string) (string, bool) {
-	norm := NormalizeWikiTargetSlug(rawTarget)
-	if norm != "" {
-		if v, ok := lookup[norm]; ok {
-			return v, true
-		}
+	cleaned := strings.Trim(strings.TrimSpace(strings.ReplaceAll(rawTarget, "\\", "/")), "/")
+	if cleaned == "" {
+		return "", false
 	}
-	flat := Slugify(strings.ReplaceAll(rawTarget, "/", "-"))
-	if flat != "" {
-		if v, ok := lookup[flat]; ok {
-			return v, true
+	cleaned = stripMarkdownExt(cleaned)
+
+	tryResolve := func(candidate string) (string, bool) {
+		norm := NormalizeWikiTargetSlug(candidate)
+		if norm != "" {
+			if v, ok := lookup[norm]; ok {
+				return v, true
+			}
 		}
+		flat := Slugify(strings.ReplaceAll(candidate, "/", "-"))
+		if flat != "" {
+			if v, ok := lookup[flat]; ok {
+				return v, true
+			}
+		}
+		if strings.Contains(norm, "/") {
+			parts := strings.Split(norm, "/")
+			for i := 1; i < len(parts); i++ {
+				suffix := strings.Join(parts[i:], "/")
+				if suffix != "" {
+					if v, ok := lookup[suffix]; ok {
+						return v, true
+					}
+				}
+				flatSuffix := Slugify(strings.Join(parts[i:], "-"))
+				if flatSuffix != "" {
+					if v, ok := lookup[flatSuffix]; ok {
+						return v, true
+					}
+				}
+			}
+		}
+		base := Slugify(filepath.Base(candidate))
+		if base != "" {
+			if v, ok := lookup[base]; ok {
+				return v, true
+			}
+		}
+		return "", false
 	}
-	base := Slugify(filepath.Base(strings.ReplaceAll(rawTarget, "\\", "/")))
-	if base != "" {
-		if v, ok := lookup[base]; ok {
+
+	if v, ok := tryResolve(cleaned); ok {
+		return v, true
+	}
+	if strings.HasSuffix(strings.ToLower(cleaned), ".canvas") {
+		withoutExt := cleaned[:len(cleaned)-len(".canvas")]
+		if v, ok := tryResolve(withoutExt); ok {
 			return v, true
 		}
 	}
@@ -715,7 +818,7 @@ func ResolveDocLookup(lookup map[string]string, rawTarget string) (string, bool)
 }
 
 func buildDocLookup(docs []model.Doc, valFn func(model.Doc) string) map[string]string {
-	lookup := make(map[string]string, len(docs)*3)
+	lookup := make(map[string]string, len(docs)*4)
 	// Pass 1: exact ID and exact path slug win unconditionally.
 	for _, d := range docs {
 		val := valFn(d)
@@ -724,26 +827,54 @@ func buildDocLookup(docs []model.Doc, valFn func(model.Doc) string) map[string]s
 		}
 		if d.Slug != "" {
 			lookup[d.Slug] = val
+			if IsCanvasDoc(d) && !strings.HasSuffix(d.Slug, "-canvas") {
+				lookup[d.Slug+"-canvas"] = val
+			}
+		}
+		if IsCanvasDoc(d) && d.SourceFilePath != "" {
+			srcSlash := filepath.ToSlash(d.SourceFilePath)
+			srcNoExt := strings.TrimSuffix(srcSlash, filepath.Ext(srcSlash))
+			if norm := NormalizeWikiTargetSlug(srcSlash); norm != "" {
+				lookup[norm] = val
+			}
+			if normNoExt := NormalizeWikiTargetSlug(srcNoExt); normNoExt != "" {
+				if _, exists := lookup[normNoExt]; !exists {
+					lookup[normNoExt] = val
+				}
+			}
 		}
 	}
 	// Pass 2: basename fallback (prefer root-level docs if duplicate basenames exist).
-	for _, d := range docs {
-		if strings.TrimSpace(d.Category) == "root" || !strings.Contains(d.Slug, "/") {
-			baseKey := Slugify(filepath.Base(d.Slug))
-			if baseKey != "" {
-				if _, exists := lookup[baseKey]; !exists {
-					lookup[baseKey] = valFn(d)
+	registerBasename := func(d model.Doc) {
+		val := valFn(d)
+		baseKey := Slugify(filepath.Base(d.Slug))
+		if baseKey != "" {
+			if _, exists := lookup[baseKey]; !exists {
+				lookup[baseKey] = val
+			}
+			if IsCanvasDoc(d) && !strings.HasSuffix(baseKey, "-canvas") {
+				canvasKey := baseKey + "-canvas"
+				if _, exists := lookup[canvasKey]; !exists {
+					lookup[canvasKey] = val
+				}
+			}
+		}
+		if IsCanvasDoc(d) && d.SourceFilePath != "" {
+			baseSrc := NormalizeWikiTargetSlug(filepath.Base(filepath.ToSlash(d.SourceFilePath)))
+			if baseSrc != "" {
+				if _, exists := lookup[baseSrc]; !exists {
+					lookup[baseSrc] = val
 				}
 			}
 		}
 	}
 	for _, d := range docs {
-		baseKey := Slugify(filepath.Base(d.Slug))
-		if baseKey != "" {
-			if _, exists := lookup[baseKey]; !exists {
-				lookup[baseKey] = valFn(d)
-			}
+		if strings.TrimSpace(d.Category) == "root" || !strings.Contains(d.Slug, "/") {
+			registerBasename(d)
 		}
+	}
+	for _, d := range docs {
+		registerBasename(d)
 	}
 	return lookup
 }
@@ -1098,6 +1229,27 @@ func SyncObsidianAttachmentsWithOptions(
 	for i := range docs {
 		d := docs[i]
 		docSourcePath := resolveDocFullPath(opts.DocsDir, d.SourceFilePath)
+		if IsCanvasDoc(d) {
+			sourceBody := d.Body
+			if docSourcePath != "" {
+				if rawDisk, rErr := os.ReadFile(docSourcePath); rErr == nil && store.SHA256Hex(string(rawDisk)) == d.ContentHash {
+					sourceBody = strings.TrimSpace(string(rawDisk))
+				}
+			}
+			rewrittenBody := RewriteCanvasAttachments(sourceBody, docSourcePath, d.Published, resolver, stagedByPath, publicAssetKeys)
+			if rewrittenBody != d.Body {
+				d.Body = rewrittenBody
+				if _, uErr := repo.UpsertDoc(ctx, d); uErr != nil {
+					return res, uErr
+				}
+				res.RewrittenDocs++
+				if d.Published {
+					res.PublicChanged = true
+				}
+			}
+			continue
+		}
+
 		sourceBody := d.Body
 		if docSourcePath != "" {
 			if rawDisk, rErr := os.ReadFile(docSourcePath); rErr == nil && store.SHA256Hex(string(rawDisk)) == d.ContentHash {

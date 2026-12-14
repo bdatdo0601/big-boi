@@ -1,3 +1,4 @@
+import { initCanvasIslands } from "./canvas.js";
 import {
   escapeHtml,
   isEditableTarget,
@@ -34,6 +35,7 @@ export interface DocPageItem {
   readonly slug: string;
   readonly title: string;
   readonly category: string;
+  readonly format: string;
   readonly tags: readonly string[];
   readonly updatedAt: string;
   readonly readingTimeMinutes: number;
@@ -102,6 +104,7 @@ export function parseDocPageItem(record: JsonRecord): DocPageItem | null {
   const slug = readRequiredString(record, "slug");
   const title = readRequiredString(record, "title");
   const category = readStringWithDefault(record, "category", "root");
+  const format = readStringWithDefault(record, "format", "markdown");
   const tags = readStringArrayWithDefault(record, "tags");
   const updatedAt = readStringWithDefault(record, "updatedAt", "");
   const readingTimeMinutes = readNumberWithDefault(record, "readingTimeMinutes", 1);
@@ -114,6 +117,7 @@ export function parseDocPageItem(record: JsonRecord): DocPageItem | null {
     slug === null ||
     title === null ||
     !category.ok ||
+    !format.ok ||
     !tags.ok ||
     !updatedAt.ok ||
     !readingTimeMinutes.ok ||
@@ -129,6 +133,7 @@ export function parseDocPageItem(record: JsonRecord): DocPageItem | null {
     slug,
     title,
     category: category.value,
+    format: format.value,
     tags: tags.value,
     updatedAt: updatedAt.value,
     readingTimeMinutes: readingTimeMinutes.value,
@@ -307,6 +312,7 @@ export function removeStackSlug(stack: readonly string[], index: number): string
 
 function stripHtmlTags(rawHtml: string): string {
   return rawHtml
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
     .replace(/<[^>]+>/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -498,15 +504,23 @@ function renderStackPaneHtml(page: DocPageItem, index: number, total: number): s
       ? `<button type="button" data-stack-close="${String(index)}" aria-label="Close pane" class="btn btn-ghost btn-sm px-2 py-0.5 text-xs">×</button>`
       : "";
 
+  const isCanvas = page.format === "canvas";
   const singlePaneClass = total === 1 ? " docs-stack-pane-single" : "";
+  const canvasPaneClass = isCanvas && total > 1 ? " docs-stack-pane-canvas" : "";
+  const canvasBadge = isCanvas ? `<span class="badge badge-info ml-2">canvas</span>` : "";
+
+  const bodyHtml = isCanvas
+    ? `<div>${page.html}</div>`
+    : `<div class="prose-content">${page.html}</div>`;
 
   return `
-    <article class="docs-stack-pane${singlePaneClass}" data-stack-pane-index="${String(index)}" data-stack-slug="${escapeHtml(page.slug)}" style="--pane-index: ${String(index)};">
+    <article class="docs-stack-pane${singlePaneClass}${canvasPaneClass}" data-stack-pane-index="${String(index)}" data-stack-slug="${escapeHtml(page.slug)}" style="--pane-index: ${String(index)};">
       <button type="button" data-stack-focus="${String(index)}" class="docs-stack-spine" title="${escapeHtml(page.title)}">${escapeHtml(page.title)}</button>
       <div class="docs-stack-body">
         <div class="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-2">
           <div class="min-w-0">
             <span class="font-mono text-[11px] text-primary">${escapeHtml(page.category)}</span>
+            ${canvasBadge}
             <span class="ml-2 text-[11px] text-muted-foreground">${String(page.readingTimeMinutes)} min read</span>
           </div>
           <div class="flex items-center gap-1.5">
@@ -516,7 +530,7 @@ function renderStackPaneHtml(page: DocPageItem, index: number, total: number): s
         </div>
         ${v1Banner}
         <h2 class="fn-heading mb-4 text-xl font-bold text-foreground">${escapeHtml(page.title)}</h2>
-        <div class="prose-content">${page.html}</div>
+        ${bodyHtml}
         ${outgoingHtml}
         <section class="mt-4 space-y-2 rounded-lg border border-border-subtle bg-surface-alt/40 p-3">
           <div class="flex items-center justify-between">
@@ -685,6 +699,7 @@ export function initDocsIsland(): void {
 
     setVisiblePane("stack");
     stackViewport.innerHTML = paneHtml.join("");
+    initCanvasIslands(stackViewport);
     const activeSlugList: string[] = [];
 
     for (const ap of activePages) {

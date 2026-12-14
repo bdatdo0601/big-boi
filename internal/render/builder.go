@@ -30,7 +30,7 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/store"
 )
 
-const templateEpochVersion = "v2.go.12"
+const templateEpochVersion = "v2.go.13"
 
 // BuildVersion is optionally stamped at build time via -ldflags
 // "-X github.com/bdatdo0601/big-boi/internal/render.BuildVersion=<tag>".
@@ -92,6 +92,7 @@ type DocsPageEntry struct {
 	Slug               string                 `json:"slug"`
 	Title              string                 `json:"title"`
 	Category           string                 `json:"category"`
+	Format             string                 `json:"format,omitempty"`
 	Tags               []string               `json:"tags"`
 	UpdatedAt          string                 `json:"updatedAt"`
 	ReadingTimeMinutes int                    `json:"readingTimeMinutes"`
@@ -144,6 +145,7 @@ type PublicDocEntry struct {
 	Slug      string   `json:"slug"`
 	Title     string   `json:"title"`
 	Category  string   `json:"category"`
+	Format    string   `json:"format,omitempty"`
 	Tags      []string `json:"tags,omitempty"`
 	Published bool     `json:"published"`
 	Body      string   `json:"body"`
@@ -450,12 +452,16 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 		}
 		if !seenBack[edgeKey] {
 			seenBack[edgeKey] = true
+			excerptSource := srcDoc.Body
+			if content.IsCanvasDoc(srcDoc) {
+				excerptSource = content.ExtractCanvasPlainText(srcDoc.Body)
+			}
 			backlinksByID[dstDoc.ID] = append(backlinksByID[dstDoc.ID], templates.DocLinkRef{
 				ID:       srcDoc.ID,
 				Slug:     srcDoc.Slug,
 				Title:    srcDoc.Title,
 				Category: srcDoc.Category,
-				Excerpt:  templates.ExtractMentionExcerpt(srcDoc.Body, dstDoc.Title, dstDoc.Slug),
+				Excerpt:  templates.ExtractMentionExcerpt(excerptSource, dstDoc.Title, dstDoc.Slug),
 			})
 		}
 	}
@@ -475,9 +481,22 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 	renderedDocs := make([]templates.RenderedDoc, 0, len(docs))
 	docsPages := make([]DocsPageEntry, 0, len(docs))
 	for _, d := range docs {
-		htmlStr, rErr := b.md.RenderHTMLWithAssets(d.Body, docs, publicAssetURLs)
-		if rErr != nil {
-			return BuildReport{}, fmt.Errorf("render doc %s: %w", d.Slug, rErr)
+		var htmlStr string
+		var readMins int
+		if content.IsCanvasDoc(d) {
+			rc, cErr := BuildRenderedCanvas(d, docs, publicAssetURLs, b.md, 0)
+			if cErr != nil {
+				return BuildReport{}, fmt.Errorf("render canvas doc %s: %w", d.Slug, cErr)
+			}
+			htmlStr = RenderCanvasWidgetHTML(rc, "standalone")
+			readMins = ReadingTimeMinutes(content.ExtractCanvasPlainText(d.Body))
+		} else {
+			var rErr error
+			htmlStr, rErr = b.md.RenderHTMLWithAssets(d.Body, docs, publicAssetURLs)
+			if rErr != nil {
+				return BuildReport{}, fmt.Errorf("render doc %s: %w", d.Slug, rErr)
+			}
+			readMins = ReadingTimeMinutes(d.Body)
 		}
 		outLinks := outgoingByID[d.ID]
 		if outLinks == nil {
@@ -491,7 +510,10 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 		if tags == nil {
 			tags = []string{}
 		}
-		readMins := ReadingTimeMinutes(d.Body)
+		format := "markdown"
+		if content.IsCanvasDoc(d) {
+			format = "canvas"
+		}
 		renderedDocs = append(renderedDocs, templates.RenderedDoc{
 			Doc:                d,
 			HTML:               htmlStr,
@@ -504,6 +526,7 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 			Slug:               d.Slug,
 			Title:              d.Title,
 			Category:           d.Category,
+			Format:             format,
 			Tags:               tags,
 			UpdatedAt:          d.UpdatedAt,
 			ReadingTimeMinutes: readMins,
@@ -722,7 +745,7 @@ func (b *Builder) Build(ctx context.Context, opts BuildOptions) (BuildReport, er
 	}
 	for _, rd := range renderedDocs {
 		rel := "docs/" + rd.Doc.Slug + "/index.html"
-		if err := renderTemplRoute(rel, []any{rd.Doc, rd.OutgoingLinks, rd.Backlinks, docTree, publicAssetURLs, graph, siteCfg}, templates.DocDetailPage(rd, docTree, graph, siteCfg)); err != nil {
+		if err := renderTemplRoute(rel, []any{rd.Doc, rd.HTML, rd.OutgoingLinks, rd.Backlinks, docTree, publicAssetURLs, graph, siteCfg}, templates.DocDetailPage(rd, docTree, graph, siteCfg)); err != nil {
 			return report, err
 		}
 	}
@@ -1087,11 +1110,16 @@ func toPublicPosts(posts []model.Post) []PublicPostEntry {
 func toPublicDocs(docs []model.Doc) []PublicDocEntry {
 	out := make([]PublicDocEntry, 0, len(docs))
 	for _, d := range docs {
+		format := "markdown"
+		if content.IsCanvasDoc(d) {
+			format = "canvas"
+		}
 		out = append(out, PublicDocEntry{
 			ID:        d.ID,
 			Slug:      d.Slug,
 			Title:     d.Title,
 			Category:  d.Category,
+			Format:    format,
 			Tags:      d.Tags,
 			Published: d.Published,
 			Body:      d.Body,

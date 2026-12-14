@@ -157,6 +157,9 @@ templ DocTreeList(nodes []DocTreeNode, activeSlug string, depth int) {
 						class={ treeItemClass(node.Slug == activeSlug) }
 					>
 						<span class="truncate">{ node.Title }</span>
+						if node.Format == "canvas" {
+							<span class="badge badge-info shrink-0 px-1.5 py-0 text-[9px]">canvas</span>
+						}
 					</a>
 				</li>
 			}
@@ -313,9 +316,14 @@ templ DocsIndexPage(docs []model.Doc, tree []DocTreeNode, graph model.DocGraph, 
 							>
 								<div class="flex items-center justify-between gap-2">
 									<span class="font-mono text-[11px] font-semibold uppercase tracking-wider text-primary">{ doc.Category }</span>
-									if strings.HasPrefix(strings.ToLower(doc.Slug), "v2/") {
-										<span class="badge badge-ok">v2</span>
-									}
+									<div class="flex items-center gap-1.5">
+										if IsCanvasDoc(doc) {
+											<span class="badge badge-info">canvas</span>
+										}
+										if strings.HasPrefix(strings.ToLower(doc.Slug), "v2/") {
+											<span class="badge badge-ok">v2</span>
+										}
+									</div>
 								</div>
 								<h3 class="mt-1 text-lg font-bold text-foreground">{ doc.Title }</h3>
 							</a>
@@ -335,7 +343,12 @@ templ DocsIndexPage(docs []model.Doc, tree []DocTreeNode, graph model.DocGraph, 
 								href={ templ.SafeURL("/docs/" + doc.Slug) }
 								class="ui-card block p-4 transition-colors hover:border-primary"
 							>
-								<span class="font-mono text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{ doc.Category }</span>
+								<div class="flex items-center justify-between gap-2">
+									<span class="font-mono text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{ doc.Category }</span>
+									if IsCanvasDoc(doc) {
+										<span class="badge badge-info">canvas</span>
+									}
+								</div>
 								<h3 class="mt-1 text-base font-bold text-foreground">{ doc.Title }</h3>
 							</a>
 						}
@@ -391,10 +404,13 @@ templ DocDetailPage(rd RenderedDoc, tree []DocTreeNode, graph model.DocGraph, cf
 						</span>
 					</div>
 				}
-				<article class="ui-card space-y-4 p-6">
+				<article class={ docArticleClass(IsCanvasDoc(rd.Doc)) }>
 					<header class="space-y-2 border-b border-border-subtle pb-4">
 						<div class="flex flex-wrap items-center gap-2">
 							<span class="font-mono text-xs text-primary">{ rd.Doc.Category }</span>
+							if IsCanvasDoc(rd.Doc) {
+								<span class="badge badge-info">canvas</span>
+							}
 							if IsLegacyV1Doc(rd.Doc) {
 								<span class="badge badge-neutral">v1 archive</span>
 							} else if strings.HasPrefix(strings.ToLower(rd.Doc.Slug), "v2/") {
@@ -406,9 +422,15 @@ templ DocDetailPage(rd RenderedDoc, tree []DocTreeNode, graph model.DocGraph, cf
 						</div>
 						<h1 class="fn-heading text-2xl font-bold text-foreground sm:text-3xl">{ rd.Doc.Title }</h1>
 					</header>
-					<div class="prose-content" data-doc-article-body>
-						@templ.Raw(rd.HTML)
-					</div>
+					if IsCanvasDoc(rd.Doc) {
+						<div data-doc-article-body>
+							@templ.Raw(rd.HTML)
+						</div>
+					} else {
+						<div class="prose-content" data-doc-article-body>
+							@templ.Raw(rd.HTML)
+						</div>
+					}
 				</article>
 				<section class="grid grid-cols-1 gap-4 lg:grid-cols-2">
 					<div class="ui-card space-y-3 p-4">
@@ -477,11 +499,18 @@ func treeListClass(depth int) string {
 	return "ml-2.5 space-y-0.5 border-l border-border-subtle pl-2 text-xs"
 }
 
+func docArticleClass(isCanvas bool) string {
+	if isCanvas {
+		return "ui-card space-y-4 p-4 sm:p-5"
+	}
+	return "ui-card space-y-4 p-6"
+}
+
 func treeItemClass(active bool) string {
 	if active {
-		return "docs-tree-active block rounded-md px-2 py-1 font-semibold text-primary bg-accent-soft"
+		return "docs-tree-active flex items-center justify-between gap-1.5 rounded-md px-2 py-1 font-semibold text-primary bg-accent-soft"
 	}
-	return "block rounded-md px-2 py-1 text-muted-foreground transition-colors hover:bg-surface-alt hover:text-foreground"
+	return "flex items-center justify-between gap-1.5 rounded-md px-2 py-1 text-muted-foreground transition-colors hover:bg-surface-alt hover:text-foreground"
 }
 
 func computeNodes(graph model.DocGraph) []GraphNodePos {

@@ -86,6 +86,14 @@
 
     --ring: var(--accent);
     --radius: 0.5rem;
+
+    /* Obsidian Canvas preset palette (1..6) */
+    --canvas-c1: #dc2626;
+    --canvas-c2: #ea580c;
+    --canvas-c3: #ca8a04;
+    --canvas-c4: #16a34a;
+    --canvas-c5: #0891b2;
+    --canvas-c6: #9333ea;
   }
 
   .dark {
@@ -169,6 +177,14 @@
 
     --ring: var(--accent);
     --radius: 0.5rem;
+
+    /* Obsidian Canvas preset palette (1..6) */
+    --canvas-c1: #f87171;
+    --canvas-c2: #fb923c;
+    --canvas-c3: #facc15;
+    --canvas-c4: #4ade80;
+    --canvas-c5: #22d3ee;
+    --canvas-c6: #c084fc;
   }
 }
 
@@ -1176,6 +1192,266 @@ html.is-animating .transition-fade {
   .docs-tree-active {
     color: var(--accent-text);
     background-color: var(--accent-soft);
+  }
+
+  .docs-stack-pane-canvas {
+    flex: 0 0 min(94vw, 840px);
+    max-width: 920px;
+  }
+
+  /* Obsidian JSON Canvas viewer */
+  .obsidian-canvas-card {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background-color: var(--surface);
+  }
+
+  .obsidian-canvas-card[data-canvas-mode="standalone"] {
+    min-height: 520px;
+    height: min(74vh, 780px);
+  }
+
+  .obsidian-canvas-card[data-canvas-mode="embed"] {
+    margin: 1.25rem 0;
+    height: 480px;
+  }
+
+  .obsidian-canvas-card.is-fullscreen {
+    position: fixed;
+    inset: 0.75rem;
+    z-index: 60;
+    margin: 0;
+    height: auto;
+    min-height: 0;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+  }
+
+  .obsidian-canvas-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    border-bottom: 1px solid var(--border-subtle);
+    background-color: var(--surface);
+    padding: 0.6rem 0.85rem;
+  }
+
+  .prose-content .obsidian-canvas-card a {
+    border-bottom: none;
+    padding-bottom: 0;
+  }
+
+  .obsidian-canvas-viewport {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 280px;
+    overflow: hidden;
+    touch-action: none;
+    user-select: none;
+    cursor: grab;
+    background-color: var(--surface-alt);
+    background-image: radial-gradient(
+      circle,
+      color-mix(in srgb, var(--border-strong) 45%, transparent) 1px,
+      transparent 1px
+    );
+    background-size: 24px 24px;
+  }
+
+  .obsidian-canvas-viewport.is-panning {
+    cursor: grabbing;
+  }
+
+  .obsidian-canvas-stage {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: 0 0;
+    will-change: transform;
+  }
+
+  .obsidian-canvas-hint {
+    pointer-events: none;
+    position: absolute;
+    right: 0.65rem;
+    bottom: 0.65rem;
+    z-index: 6;
+    border-radius: 9999px;
+    border: 1px solid var(--border);
+    background-color: color-mix(in srgb, var(--surface) 88%, transparent);
+    padding: 0.2rem 0.6rem;
+    font-size: 11px;
+    color: var(--text-muted);
+    backdrop-filter: blur(4px);
+  }
+
+  .obsidian-canvas-fallback {
+    padding: 1rem 1.25rem;
+    overflow-y: auto;
+    height: 100%;
+  }
+
+  .obsidian-canvas-node {
+    --node-accent: var(--border-strong);
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border-radius: 10px;
+    border: 1.5px solid var(--node-accent);
+    background-color: var(--surface);
+    color: var(--foreground);
+    box-shadow: var(--shadow-sm);
+    z-index: 3;
+    user-select: text;
+  }
+
+  .obsidian-canvas-node[data-node-colored="true"] {
+    background-color: color-mix(in srgb, var(--node-accent) 7%, var(--surface));
+  }
+
+  .obsidian-canvas-node-group {
+    --node-accent: var(--border-strong);
+    position: absolute;
+    border-radius: 14px;
+    border: 1.5px dashed var(--node-accent);
+    background-color: color-mix(in srgb, var(--node-accent) 9%, transparent);
+    z-index: 1;
+    pointer-events: none;
+  }
+
+  .obsidian-canvas-group-label {
+    position: absolute;
+    top: -1.65rem;
+    left: 0.15rem;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    border-radius: 6px;
+    border: 1px solid color-mix(in srgb, var(--node-accent) 45%, var(--border));
+    background-color: var(--surface);
+    padding: 0.1rem 0.5rem;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--foreground);
+    box-shadow: var(--shadow-btn);
+  }
+
+  .obsidian-canvas-node-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    border-bottom: 1px solid var(--border-subtle);
+    background-color: color-mix(in srgb, var(--surface-alt) 65%, var(--surface));
+    padding: 0.4rem 0.65rem;
+    font-size: 12px;
+  }
+
+  .obsidian-canvas-node-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0.65rem 0.8rem;
+  }
+
+  .obsidian-canvas-prose {
+    font-size: 0.875rem;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+  }
+
+  .obsidian-canvas-prose h1 {
+    font-size: 1.25rem;
+    margin-top: 0.35rem;
+    margin-bottom: 0.4rem;
+  }
+
+  .obsidian-canvas-prose h2 {
+    font-size: 1.1rem;
+    margin-top: 0.35rem;
+    margin-bottom: 0.35rem;
+  }
+
+  .obsidian-canvas-prose h3,
+  .obsidian-canvas-prose h4 {
+    font-size: 0.98rem;
+    margin-top: 0.3rem;
+    margin-bottom: 0.3rem;
+  }
+
+  .obsidian-canvas-prose p:first-child,
+  .obsidian-canvas-prose h1:first-child,
+  .obsidian-canvas-prose h2:first-child,
+  .obsidian-canvas-prose h3:first-child {
+    margin-top: 0;
+  }
+
+  .obsidian-canvas-prose p:last-child {
+    margin-bottom: 0;
+  }
+
+  .obsidian-canvas-prose pre,
+  .obsidian-canvas-prose img,
+  .obsidian-canvas-prose video {
+    margin-top: 0.5rem;
+    margin-bottom: 0.5rem;
+  }
+
+  .obsidian-canvas-media {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background-color: var(--surface-alt);
+  }
+
+  .obsidian-canvas-link-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.5rem;
+    height: 100%;
+    padding: 0.85rem 1rem;
+    color: var(--foreground);
+    text-decoration: none;
+    transition: background-color 150ms ease;
+  }
+
+  .obsidian-canvas-link-card:hover {
+    background-color: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  }
+
+  .obsidian-canvas-edge-layer {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 1px;
+    height: 1px;
+    overflow: visible;
+    pointer-events: none;
+    z-index: 2;
+  }
+
+  .obsidian-canvas-edge-label {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    z-index: 4;
+    pointer-events: none;
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    border-radius: 9999px;
+    border: 1px solid var(--border);
+    background-color: var(--surface);
+    padding: 0.1rem 0.5rem;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+    box-shadow: var(--shadow-btn);
   }
 }
 

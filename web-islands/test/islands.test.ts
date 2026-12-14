@@ -7,6 +7,17 @@ import {
   wireSwupLifecycle,
 } from "../src/app.js";
 import { clampCarouselIndex, masonryColsForWidth, resolveBlogsColumnCount } from "../src/blogs.js";
+import {
+  type ObsidianCanvasNode,
+  computeArrowPolygon,
+  computeCanvasBounds,
+  computeEdgeBezier,
+  computeFitTransform,
+  parseCanvasPayload,
+  resolveAutoEdgeSides,
+  resolveCanvasColor,
+  resolveEdgeAnchor,
+} from "../src/canvas.js";
 import { changelogCardMatchesCategory } from "../src/changelogs.js";
 import {
   isSearchShortcutKey,
@@ -385,6 +396,7 @@ describe("web-islands utilities", () => {
           slug: "overview",
           title: "Big Boi Documentation",
           category: "root",
+          format: "markdown",
           tags: ["v2"],
           updatedAt: "",
           readingTimeMinutes: 1,
@@ -397,6 +409,7 @@ describe("web-islands utilities", () => {
           slug: "v2/big-boi-v2-architecture",
           title: "Big Boi v2 Architecture",
           category: "v2",
+          format: "markdown",
           tags: ["architecture", "fleet"],
           updatedAt: "",
           readingTimeMinutes: 2,
@@ -791,5 +804,151 @@ describe("web-islands utilities", () => {
     expect(tree.nodes.map((n) => n.name)).toEqual(["Ai", "Dev Tools"]);
     expect(tree.nodes[1]?.children[0]?.name).toBe("Editors");
     expect(tree.nodes[1]?.children[0]?.rawTag).toBe("dev-tools.editors");
+  });
+
+  it("parses canvas payloads, resolves colors, fits bounds, and computes edge geometry", () => {
+    const rawCanvas: JsonRecord = {
+      title: "System Map",
+      slug: "v2/system-map",
+      nodes: [
+        {
+          id: "n1",
+          type: "text",
+          x: 100,
+          y: 120,
+          width: 260,
+          height: 140,
+          color: "4",
+          html: "<p>Entry</p>",
+        },
+        {
+          id: "n2",
+          type: "file",
+          x: 520,
+          y: 120,
+          width: 300,
+          height: 200,
+          color: "#22d3ee",
+          fileKind: "doc",
+          docSlug: "v2/architecture",
+          docHref: "/docs/v2/architecture",
+          label: "Architecture",
+          html: "<p>Full body</p>",
+        },
+      ],
+      edges: [
+        {
+          id: "e1",
+          fromNode: "n1",
+          toNode: "n2",
+          label: "calls",
+        },
+      ],
+    };
+
+    const parsed = parseCanvasPayload(rawCanvas);
+    expect(parsed?.title).toBe("System Map");
+    expect(parsed?.nodes).toHaveLength(2);
+    expect(parsed?.edges[0]?.fromEnd).toBe("none");
+    expect(parsed?.edges[0]?.toEnd).toBe("arrow");
+
+    expect(resolveCanvasColor("4")).toEqual({ stroke: "var(--canvas-c4)", isPreset: true });
+    expect(resolveCanvasColor("#22d3ee")).toEqual({ stroke: "#22d3ee", isPreset: false });
+    expect(resolveCanvasColor("red; background:url(x)")).toBeNull();
+
+    const nodes = parsed?.nodes ?? [];
+    const bounds = computeCanvasBounds(nodes);
+
+    const expectedBounds = {
+      minX: 100,
+      minY: 120,
+      maxX: 820,
+      maxY: 320,
+      width: 720,
+      height: 200,
+    };
+
+    expect(bounds).toEqual(expectedBounds);
+
+    const fit = computeFitTransform(expectedBounds, 800, 400);
+    expect(fit.zoom).toBeGreaterThan(0.15);
+    expect(fit.zoom).toBeLessThanOrEqual(1.25);
+
+    const baseNode: ObsidianCanvasNode = {
+      id: "n1",
+      type: "text",
+      x: 100,
+      y: 120,
+      width: 260,
+      height: 140,
+      color: "4",
+      html: "<p>Entry</p>",
+      label: "",
+      fileKind: "",
+      filePath: "",
+      docSlug: "",
+      docHref: "",
+      subpath: "",
+      mediaUrl: "",
+      backgroundUrl: "",
+      backgroundStyle: "cover",
+      url: "",
+      linkDomain: "",
+    };
+
+    const targetNode: ObsidianCanvasNode = {
+      id: "n2",
+      type: "file",
+      x: 520,
+      y: 120,
+      width: 300,
+      height: 200,
+      color: "#22d3ee",
+      html: "<p>Full body</p>",
+      label: "Architecture",
+      fileKind: "doc",
+      filePath: "",
+      docSlug: "v2/architecture",
+      docHref: "/docs/v2/architecture",
+      subpath: "",
+      mediaUrl: "",
+      backgroundUrl: "",
+      backgroundStyle: "cover",
+      url: "",
+      linkDomain: "",
+    };
+
+    const sides = resolveAutoEdgeSides(baseNode, targetNode);
+    expect(sides).toEqual({ fromSide: "right", toSide: "left" });
+
+    const fromPt = resolveEdgeAnchor(baseNode, sides.fromSide);
+    const toPt = resolveEdgeAnchor(targetNode, sides.toSide);
+    expect(fromPt).toEqual({ x: 360, y: 190 });
+    expect(toPt).toEqual({ x: 520, y: 220 });
+
+    const geom = computeEdgeBezier(fromPt, sides.fromSide, toPt, sides.toSide);
+    expect(geom.pathD.startsWith("M 360 190 C ")).toBe(true);
+    expect(computeArrowPolygon(geom.toTip, geom.toControl)).not.toBe("");
+  });
+
+  it("parses canvas doc format and ignores script JSON payloads during docs search", () => {
+    const rawDocs: JsonRecord = {
+      pages: [
+        {
+          id: "v2-map",
+          slug: "v2/map",
+          title: "System Map",
+          format: "canvas",
+          html: '<div data-canvas-fallback><p>Gateway Service</p></div><script type="application/json">{"fromSide":"secret_json_token"}</script>',
+        },
+      ],
+    };
+
+    const docs = parseDocsPagesPayload(rawDocs);
+    expect(docs?.pages[0]?.format).toBe("canvas");
+
+    const pages = docs?.pages ?? [];
+    expect(filterDocSearch(pages, "Gateway")).toHaveLength(1);
+    expect(filterDocSearch(pages, "secret_json_token")).toHaveLength(0);
   });
 });
