@@ -260,11 +260,22 @@ describe("Studio client helpers", () => {
       has_more: true,
       events: [
         {
+          schema_version: "fleet.event.v1",
           id: 99,
           type: "github.push",
+          kind: "vcs",
+          visibility: "private",
+          tags: ["git"],
           source: "github",
           actor: "octocat",
           title: "Pushed commits",
+          decision: {
+            stage: "ingress",
+            outcome: "digest",
+            actor_type: "rule",
+            actor_id: "default",
+            reason: "Low-urgency commit batched",
+          },
           payload: null,
           created_at: "2026-12-10T12:00:00Z",
         },
@@ -273,6 +284,8 @@ describe("Studio client helpers", () => {
 
     expect(liveBus.available).toBe(true);
     expect(liveBus.events).toHaveLength(1);
+    expect(liveBus.events[0]?.schema_version).toBe("fleet.event.v1");
+    expect(liveBus.events[0]?.decision?.outcome).toBe("digest");
     expect(liveBus.events[0]?.payload).toBeUndefined();
 
     const catalog = EventStreamCatalogSchema.parse({

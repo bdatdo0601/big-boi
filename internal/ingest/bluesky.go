@@ -22,20 +22,24 @@ type BlueskyPullRequest struct {
 	Limit  int    `json:"limit,omitempty"`
 }
 
-// FleetPullItem matches Fleet's plugin_pull normalized item payload.
+// FleetPullItem matches Fleet's plugin_pull normalized item payload (fleet.event.v1).
 type FleetPullItem struct {
-	Type       string         `json:"type"`
-	DedupeKey  string         `json:"dedupe_key"`
-	ExternalID string         `json:"external_id"`
-	EventType  string         `json:"event_type"`
-	Source     string         `json:"source"`
-	Title      string         `json:"title"`
-	Summary    string         `json:"summary,omitempty"`
-	Body       string         `json:"body,omitempty"`
-	URL        string         `json:"url,omitempty"`
-	Actor      string         `json:"actor,omitempty"`
-	Timestamp  string         `json:"timestamp,omitempty"`
-	Payload    map[string]any `json:"payload,omitempty"`
+	SchemaVersion string         `json:"schema_version,omitempty"`
+	Type          string         `json:"type"`
+	Kind          string         `json:"kind,omitempty"`
+	DedupeKey     string         `json:"dedupe_key"`
+	ExternalID    string         `json:"external_id"`
+	EventType     string         `json:"event_type"`
+	Source        string         `json:"source"`
+	Title         string         `json:"title"`
+	Summary       string         `json:"summary,omitempty"`
+	Body          string         `json:"body,omitempty"`
+	URL           string         `json:"url,omitempty"`
+	Actor         string         `json:"actor,omitempty"`
+	Visibility    string         `json:"visibility,omitempty"`
+	Tags          []string       `json:"tags,omitempty"`
+	Timestamp     string         `json:"timestamp,omitempty"`
+	Payload       map[string]any `json:"payload,omitempty"`
 }
 
 // BlueskyPullResponse is returned to Fleet's plugin_pull poller.
@@ -326,18 +330,21 @@ func toFleetPullItem(post bskyPostView, fallbackHandle string, ts time.Time) Fle
 		payload["bookmarks"] = post.BookmarkCount
 	}
 	return FleetPullItem{
-		Type:       "bluesky.post",
-		DedupeKey:  extID,
-		ExternalID: extID,
-		EventType:  "bluesky.post",
-		Source:     "bluesky",
-		Title:      title,
-		Summary:    text,
-		Body:       text,
-		URL:        postURL,
-		Actor:      authorHandle,
-		Timestamp:  tsStr,
-		Payload:    payload,
+		SchemaVersion: "fleet.event.v1",
+		Type:          "bluesky.post",
+		Kind:          "custom",
+		DedupeKey:     extID,
+		ExternalID:    extID,
+		EventType:     "bluesky.post",
+		Source:        "bluesky",
+		Title:         title,
+		Summary:       text,
+		Body:          text,
+		URL:           postURL,
+		Actor:         authorHandle,
+		Visibility:    "public",
+		Timestamp:     tsStr,
+		Payload:       payload,
 	}
 }
 

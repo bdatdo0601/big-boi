@@ -26,19 +26,24 @@ const (
 	TriageStatusError              = "error"
 )
 
-// TriageBusEvent matches Fleet's internal/events.Event JSON contract for SSE stream ingestion.
+// TriageBusEvent matches Fleet's internal/events.Event JSON contract (fleet.event.v1) for SSE stream ingestion.
 type TriageBusEvent struct {
-	Type        string         `json:"type"`
-	Severity    string         `json:"severity,omitempty"`
-	Source      string         `json:"source,omitempty"`
-	Actor       string         `json:"actor,omitempty"`
-	Subject     string         `json:"subject,omitempty"`
-	ChannelHint string         `json:"channel_hint,omitempty"`
-	DedupeKey   string         `json:"dedupe_key,omitempty"`
-	Title       string         `json:"title,omitempty"`
-	Summary     string         `json:"summary,omitempty"`
-	Payload     map[string]any `json:"payload,omitempty"`
-	CreatedAt   string         `json:"created_at,omitempty"`
+	SchemaVersion string         `json:"schema_version,omitempty"`
+	Type          string         `json:"type"`
+	Kind          string         `json:"kind,omitempty"`
+	Severity      string         `json:"severity,omitempty"`
+	Source        string         `json:"source,omitempty"`
+	Actor         string         `json:"actor,omitempty"`
+	Subject       string         `json:"subject,omitempty"`
+	ChannelHint   string         `json:"channel_hint,omitempty"`
+	DedupeKey     string         `json:"dedupe_key,omitempty"`
+	Title         string         `json:"title,omitempty"`
+	Summary       string         `json:"summary,omitempty"`
+	Tags          []string       `json:"tags,omitempty"`
+	Visibility    string         `json:"visibility,omitempty"`
+	OccurredAt    string         `json:"occurred_at,omitempty"`
+	Payload       map[string]any `json:"payload,omitempty"`
+	CreatedAt     string         `json:"created_at,omitempty"`
 }
 
 // TriageStreamRecord pairs a monotonic SSE cursor ID with a TriageBusEvent.
@@ -500,6 +505,18 @@ func (s *TriageStore) DeleteProcessedHash(ctx context.Context, sha256Hex string)
 func (s *TriageStore) AppendStreamEvent(ctx context.Context, ev TriageBusEvent) (int64, error) {
 	if strings.TrimSpace(ev.CreatedAt) == "" {
 		ev.CreatedAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	if strings.TrimSpace(ev.OccurredAt) == "" {
+		ev.OccurredAt = ev.CreatedAt
+	}
+	if strings.TrimSpace(ev.SchemaVersion) == "" {
+		ev.SchemaVersion = "fleet.event.v1"
+	}
+	if strings.TrimSpace(ev.Kind) == "" {
+		ev.Kind = "custom"
+	}
+	if strings.TrimSpace(ev.Visibility) == "" {
+		ev.Visibility = "private"
 	}
 	raw, err := json.Marshal(ev)
 	if err != nil {

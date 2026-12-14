@@ -17,19 +17,34 @@ import (
 	"time"
 )
 
-// IncomingSignalEvent carries normalized Fleet bus event fields into SignalPipeline without import cycles.
-type IncomingSignalEvent struct {
-	Type      string
-	Source    string
-	Actor     string
-	Subject   string
-	DedupeKey string
-	Title     string
-	Summary   string
-	Payload   map[string]any
-	CreatedAt string
-	URL       string
+// SignalEventEntity carries normalized typed correlation fields from fleet.event.v1.
+type SignalEventEntity struct {
+	Provider  string
+	Account   string
 	Repo      string
+	ChannelID string
+	ThreadID  string
+}
+
+// IncomingSignalEvent carries normalized Fleet bus event fields (fleet.event.v1) into SignalPipeline without import cycles.
+type IncomingSignalEvent struct {
+	SchemaVersion string
+	Kind          string
+	Type          string
+	Visibility    string
+	Source        string
+	Actor         string
+	Subject       string
+	DedupeKey     string
+	Title         string
+	Summary       string
+	Tags          []string
+	OccurredAt    string
+	Entity        *SignalEventEntity
+	Payload       map[string]any
+	CreatedAt     string
+	URL           string
+	Repo          string
 }
 
 // SignalPipelineOptions configures SignalPipeline.
@@ -570,7 +585,11 @@ func extractParticipantFromEvent(channel string, evt IncomingSignalEvent) (actor
 		}
 	case "imessage", "signal", "gmessages":
 		isOutbound = getBool("is_from_me", "is_outbound", "from_me")
-		actorID = cmp.Or(getStr("peer", "contact_id", "sender", "handle", "phone", "chat_id"), evt.Actor, evt.Subject)
+		entityCh := ""
+		if evt.Entity != nil {
+			entityCh = strings.TrimSpace(evt.Entity.ChannelID)
+		}
+		actorID = cmp.Or(getStr("peer", "contact_id", "sender", "handle", "phone", "chat_id"), entityCh, evt.Actor, evt.Subject)
 		actorName = cmp.Or(getStr("author_name", "sender_name", "display_name", "contact_name"), actorID)
 		if getBool("known_contact") {
 			knownContact = true
@@ -597,6 +616,11 @@ func extractThreadKey(channel string, evt IncomingSignalEvent, personID string) 
 					return s
 				}
 			}
+		}
+	}
+	if evt.Entity != nil {
+		if s := cmp.Or(strings.TrimSpace(evt.Entity.ThreadID), strings.TrimSpace(evt.Entity.ChannelID), strings.TrimSpace(evt.Entity.Repo)); s != "" {
+			return s
 		}
 	}
 	return cmp.Or(strings.TrimSpace(personID), strings.TrimSpace(evt.Subject), channel)

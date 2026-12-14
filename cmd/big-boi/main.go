@@ -610,13 +610,17 @@ func runServe(args []string) error {
 				return
 			}
 			_ = fleetEmitter.Emit(hCtx, publish.FleetEventEnvelope{
-				Type:      "bigboi.vault.wiki.handoff",
-				Severity:  "info",
-				Source:    "big-boi",
-				Subject:   cluster.ClusterKey,
-				DedupeKey: "wiki-handoff-" + cluster.ClusterKey,
-				Title:     "Technical note routed for Agent Wiki",
-				Summary:   summary,
+				SchemaVersion: publish.FleetEventSchemaVersion,
+				Type:          "bigboi.vault.wiki.handoff",
+				Kind:          "custom",
+				Source:        "big-boi",
+				Subject:       cluster.ClusterKey,
+				ChannelHint:   "inbox",
+				Severity:      "info",
+				Title:         "Technical note routed for Agent Wiki",
+				Summary:       summary,
+				Visibility:    "private",
+				DedupeKey:     "wiki-handoff-" + cluster.ClusterKey,
 				Payload: map[string]any{
 					"channel":      cluster.Channel,
 					"channel_hint": "inbox",
@@ -631,6 +635,14 @@ func runServe(args []string) error {
 			log.Printf("signal pipeline exited: %v", sErr)
 		}
 	}()
+	if !*local && fleetAPIURL != "" {
+		fleetSignalConsumer := vault.NewFleetRawEventConsumer(fleetAPIURL, "", signalPipeline, log.Printf)
+		go func() {
+			if cErr := fleetSignalConsumer.Run(ctx); cErr != nil {
+				log.Printf("fleet raw event consumer exited: %v", cErr)
+			}
+		}()
+	}
 
 	googleClientID := os.Getenv("BIGBOI_GOOGLE_CLIENT_ID")
 	googleClientSecret := os.Getenv("BIGBOI_GOOGLE_CLIENT_SECRET")

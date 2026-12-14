@@ -1,6 +1,7 @@
 package integrations
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,19 +10,81 @@ import (
 	"time"
 )
 
-// FleetBusEvent matches Fleet's internal/events.Event JSON contract for SSE stream ingestion.
+const fleetEventSchemaVersionV1 = "fleet.event.v1"
+
+// FleetEventEntity captures typed correlation fields matching Fleet's fleet.event.v1 schema.
+type FleetEventEntity struct {
+	Provider  string `json:"provider,omitempty"`
+	Account   string `json:"account,omitempty"`
+	Repo      string `json:"repo,omitempty"`
+	ChannelID string `json:"channel_id,omitempty"`
+	ThreadID  string `json:"thread_id,omitempty"`
+}
+
+// FleetBusEvent matches Fleet's internal/events.Event JSON contract (fleet.event.v1) for SSE stream ingestion.
 type FleetBusEvent struct {
-	Type        string         `json:"type"`
-	Severity    string         `json:"severity,omitempty"`
-	Source      string         `json:"source,omitempty"`
-	Actor       string         `json:"actor,omitempty"`
-	Subject     string         `json:"subject,omitempty"`
-	ChannelHint string         `json:"channel_hint,omitempty"`
-	DedupeKey   string         `json:"dedupe_key,omitempty"`
-	Title       string         `json:"title,omitempty"`
-	Summary     string         `json:"summary,omitempty"`
-	Payload     map[string]any `json:"payload,omitempty"`
-	CreatedAt   string         `json:"created_at,omitempty"`
+	SchemaVersion string            `json:"schema_version,omitempty"`
+	Type          string            `json:"type"`
+	Kind          string            `json:"kind,omitempty"`
+	Severity      string            `json:"severity,omitempty"`
+	Source        string            `json:"source,omitempty"`
+	Actor         string            `json:"actor,omitempty"`
+	Subject       string            `json:"subject,omitempty"`
+	ChannelHint   string            `json:"channel_hint,omitempty"`
+	DedupeKey     string            `json:"dedupe_key,omitempty"`
+	Title         string            `json:"title,omitempty"`
+	Summary       string            `json:"summary,omitempty"`
+	Tags          []string          `json:"tags,omitempty"`
+	Visibility    string            `json:"visibility,omitempty"`
+	OccurredAt    string            `json:"occurred_at,omitempty"`
+	Entity        *FleetEventEntity `json:"entity,omitempty"`
+	Payload       map[string]any    `json:"payload,omitempty"`
+	CreatedAt     string            `json:"created_at,omitempty"`
+}
+
+func normalizeMessagingBusEvent(ev FleetBusEvent, defaultProvider string) FleetBusEvent {
+	if strings.TrimSpace(ev.CreatedAt) == "" {
+		ev.CreatedAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	if strings.TrimSpace(ev.OccurredAt) == "" {
+		ev.OccurredAt = ev.CreatedAt
+	}
+	if strings.TrimSpace(ev.SchemaVersion) == "" {
+		ev.SchemaVersion = fleetEventSchemaVersionV1
+	}
+	if strings.TrimSpace(ev.Kind) == "" {
+		ev.Kind = "conversation"
+	}
+	if strings.TrimSpace(ev.Visibility) == "" {
+		ev.Visibility = "private"
+	}
+	if ev.Entity == nil && ev.Payload != nil {
+		if conv, ok := ev.Payload["conversation"].(map[string]any); ok {
+			prov := cmp.Or(payloadString(conv, "provider"), defaultProvider)
+			acct := payloadString(conv, "account")
+			chID := payloadString(conv, "channel_id")
+			thID := cmp.Or(payloadString(conv, "thread_id"), payloadString(conv, "root_id"))
+			if prov != "" || acct != "" || chID != "" || thID != "" {
+				ev.Entity = &FleetEventEntity{
+					Provider:  prov,
+					Account:   acct,
+					ChannelID: chID,
+					ThreadID:  thID,
+				}
+			}
+		}
+	}
+	return ev
+}
+
+func payloadString(m map[string]any, key string) string {
+	if m == nil {
+		return ""
+	}
+	if s, ok := m[key].(string); ok {
+		return strings.TrimSpace(s)
+	}
+	return ""
 }
 
 // StreamEventRecord pairs a monotonic SSE cursor ID with a FleetBusEvent.

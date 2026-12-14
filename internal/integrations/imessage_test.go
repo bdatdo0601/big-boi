@@ -263,7 +263,8 @@ func TestIMessageDarwinReadSearchSendAndStream(t *testing.T) {
 	if len(payloads) != 2 {
 		t.Fatalf("expected 2 replayed SSE events after cursor=1, got %d", len(payloads))
 	}
-	if payloads[0].Type != "bigboi.imessage.message" || payloads[0].Payload["visibility"] != "private" {
+	if payloads[0].Type != "bigboi.imessage.message" || payloads[0].Payload["visibility"] != "private" ||
+		payloads[0].SchemaVersion != fleetEventSchemaVersionV1 || payloads[0].Kind != "conversation" || payloads[0].Visibility != "private" {
 		t.Fatalf("unexpected first SSE event: %+v", payloads[0])
 	}
 	conv, _ := payloads[0].Payload["conversation"].(map[string]any)

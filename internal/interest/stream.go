@@ -20,17 +20,22 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/store"
 )
 
-// FleetBusEventItem represents one raw Fleet bus event fetched from /v1/events.
+// FleetBusEventItem represents one raw Fleet bus event (fleet.event.v1) fetched from /v1/events.
 type FleetBusEventItem struct {
-	ID        int64          `json:"id"`
-	Type      string         `json:"type"`
-	Source    string         `json:"source"`
-	Actor     string         `json:"actor,omitempty"`
-	Subject   string         `json:"subject,omitempty"`
-	Title     string         `json:"title,omitempty"`
-	Summary   string         `json:"summary,omitempty"`
-	Payload   map[string]any `json:"payload,omitempty"`
-	CreatedAt string         `json:"created_at"`
+	SchemaVersion string   `json:"schema_version,omitempty"`
+	ID            int64    `json:"id"`
+	Type          string   `json:"type"`
+	Kind          string   `json:"kind,omitempty"`
+	Source        string   `json:"source"`
+	Actor         string   `json:"actor,omitempty"`
+	Subject       string   `json:"subject,omitempty"`
+	Title         string   `json:"title,omitempty"`
+	Summary       string   `json:"summary,omitempty"`
+	Tags          []string `json:"tags,omitempty"`
+	Visibility    string   `json:"visibility,omitempty"`
+	OccurredAt    string   `json:"occurred_at,omitempty"`
+	Payload       map[string]any `json:"payload,omitempty"`
+	CreatedAt     string   `json:"created_at"`
 }
 
 // FleetEventsFetcher lists recent events from the Fleet Event Bus.
@@ -231,6 +236,9 @@ func BuildMergedStream(ctx context.Context, repo *store.Repository, opts BuildOp
 		if bErr == nil {
 			for _, fe := range busEvents {
 				if fe.ID > 0 && seenFleetEventIDs[fe.ID] {
+					continue
+				}
+				if publicOnly && strings.EqualFold(strings.TrimSpace(fe.Visibility), "private") {
 					continue
 				}
 				if len(cfg.EventTypes) == 0 && strings.EqualFold(strings.TrimSpace(fe.Type), EventTypeInterestSynced) {

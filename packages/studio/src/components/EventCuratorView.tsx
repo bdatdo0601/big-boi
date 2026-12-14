@@ -92,6 +92,10 @@ function extractFleetEventUrl(fe: FleetBusEvent): string | undefined {
 }
 
 function isFleetEventPrivate(fe: FleetBusEvent): boolean {
+  if (fe.visibility?.trim().toLowerCase() === "private") {
+    return true;
+  }
+
   if (fe.payload?.repo_private === true) {
     return true;
   }

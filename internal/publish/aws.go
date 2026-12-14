@@ -547,11 +547,12 @@ func NewHTTPFleetEventEmitter(fleetAPIURL, adminToken string) *HTTPFleetEventEmi
 	}
 }
 
-// Emit sends evt to Fleet's /v1/events endpoint.
+// Emit normalizes evt to fleet.event.v1 defaults and sends it to Fleet's /v1/events endpoint.
 func (e *HTTPFleetEventEmitter) Emit(ctx context.Context, evt FleetEventEnvelope) error {
 	if e.FleetAPIURL == "" {
 		return nil
 	}
+	evt = normalizeFleetEventEnvelope(evt)
 	raw, err := json.Marshal(evt)
 	if err != nil {
 		return err
@@ -647,4 +648,39 @@ func inferCacheControl(key string) string {
 		return "public, max-age=31536000, immutable"
 	}
 	return "public, max-age=60"
+}
+
+func normalizeFleetEventEnvelope(evt FleetEventEnvelope) FleetEventEnvelope {
+	if strings.TrimSpace(evt.SchemaVersion) == "" {
+		evt.SchemaVersion = FleetEventSchemaVersion
+	}
+	if strings.TrimSpace(evt.OccurredAt) == "" {
+		evt.OccurredAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	lowerType := strings.ToLower(strings.TrimSpace(evt.Type))
+	if strings.TrimSpace(evt.Kind) == "" {
+		switch {
+		case strings.HasPrefix(lowerType, "bigboi.github.ci.") || strings.HasPrefix(lowerType, "bigboi.github.workflow_") || strings.HasPrefix(lowerType, "bigboi.github.check_"):
+			evt.Kind = "ci"
+		case strings.HasPrefix(lowerType, "bigboi.github.") || strings.HasPrefix(lowerType, "github."):
+			evt.Kind = "vcs"
+		case strings.HasPrefix(lowerType, "bigboi.imessage.") || strings.HasPrefix(lowerType, "bigboi.signal.") || strings.HasPrefix(lowerType, "bigboi.gmessages.") || strings.HasPrefix(lowerType, "slack."):
+			evt.Kind = "conversation"
+		default:
+			evt.Kind = "custom"
+		}
+	}
+	if strings.TrimSpace(evt.Visibility) == "" {
+		if evt.Payload != nil {
+			if priv, ok := evt.Payload["repo_private"].(bool); ok && priv {
+				evt.Visibility = "private"
+			} else if vis, ok := evt.Payload["visibility"].(string); ok && strings.TrimSpace(vis) != "" {
+				evt.Visibility = strings.ToLower(strings.TrimSpace(vis))
+			}
+		}
+		if evt.Visibility == "" && (strings.HasPrefix(lowerType, "bigboi.public.") || lowerType == "bigboi.post.published" || lowerType == "bigboi.doc.published") {
+			evt.Visibility = "public"
+		}
+	}
+	return evt
 }

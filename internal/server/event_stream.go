@@ -339,6 +339,12 @@ func registerFleetEventStreamAndBlueskyRoutes(mux *http.ServeMux, d *serverDeps)
 		if evType := strings.TrimSpace(r.URL.Query().Get("type")); evType != "" {
 			q.Set("type", evType)
 		}
+		if kind := strings.TrimSpace(r.URL.Query().Get("kind")); kind != "" {
+			q.Set("kind", kind)
+		}
+		if visibility := strings.TrimSpace(r.URL.Query().Get("visibility")); visibility != "" {
+			q.Set("visibility", visibility)
+		}
 		if source := strings.TrimSpace(r.URL.Query().Get("source")); source != "" {
 			q.Set("source", source)
 		}

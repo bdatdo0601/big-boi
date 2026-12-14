@@ -382,3 +382,37 @@ func TestPublishSiteDoesNotMarkPostsPublishedWhenS3Fails(t *testing.T) {
 		t.Fatalf("expected HasUnpublishedChanges to remain true after S3 sync failure, got %+v err=%v", post, getErr)
 	}
 }
+
+func TestHTTPFleetEventEmitterNormalizesFleetEventV1(t *testing.T) {
+	t.Parallel()
+	var got FleetEventEnvelope
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/events" || r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Fatal(err)
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+
+	em := NewHTTPFleetEventEmitter(srv.URL, "tok")
+	err := em.Emit(context.Background(), FleetEventEnvelope{
+		Type:      "bigboi.github.workflow_run",
+		Source:    "github",
+		Subject:   "bdatdo0601/fleet",
+		Severity:  "warn",
+		Title:     "CI failed",
+		DedupeKey: "ci-1",
+		Payload:   map[string]any{"repo_private": true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SchemaVersion != FleetEventSchemaVersion || got.Kind != "ci" || got.Visibility != "private" || got.OccurredAt == "" {
+		t.Fatalf("expected normalized fleet.event.v1 envelope, got %+v", got)
+	}
+}

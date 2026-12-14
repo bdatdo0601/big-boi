@@ -42,18 +42,34 @@ func registerEventRoutes(mux *http.ServeMux, d *serverDeps) {
 			return
 		}
 		if d.cfg.SignalPipeline != nil {
+			var entity *vault.SignalEventEntity
+			if raw.Entity != nil {
+				entity = &vault.SignalEventEntity{
+					Provider:  raw.Entity.Provider,
+					Account:   raw.Entity.Account,
+					Repo:      raw.Entity.Repo,
+					ChannelID: raw.Entity.ChannelID,
+					ThreadID:  raw.Entity.ThreadID,
+				}
+			}
 			_, _, _ = d.cfg.SignalPipeline.IngestFleetEvent(r.Context(), vault.IncomingSignalEvent{
-				Type:      raw.Type,
-				Source:    raw.Source,
-				Actor:     raw.Actor,
-				Subject:   raw.Subject,
-				DedupeKey: raw.DedupeKey,
-				Title:     raw.Title,
-				Summary:   raw.Summary,
-				Payload:   raw.Payload,
-				CreatedAt: raw.CreatedAt,
-				URL:       raw.URL,
-				Repo:      raw.EffectiveRepo(),
+				SchemaVersion: raw.SchemaVersion,
+				Kind:          raw.Kind,
+				Type:          raw.Type,
+				Visibility:    raw.EffectiveVisibility(),
+				Source:        raw.Source,
+				Actor:         raw.Actor,
+				Subject:       raw.Subject,
+				DedupeKey:     raw.DedupeKey,
+				Title:         raw.Title,
+				Summary:       raw.Summary,
+				Tags:          raw.EffectiveTags(),
+				OccurredAt:    raw.OccurredAt,
+				Entity:        entity,
+				Payload:       raw.Payload,
+				CreatedAt:     raw.CreatedAt,
+				URL:           raw.URL,
+				Repo:          raw.EffectiveRepo(),
 			})
 		}
 		rules, err := d.cfg.Repo.ListEventRules(r.Context())

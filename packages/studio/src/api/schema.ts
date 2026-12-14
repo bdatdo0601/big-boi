@@ -863,8 +863,10 @@ export const OutboundUpdateResponseSchema = z.object({
 });
 
 export const FleetBusEventSchema = z.object({
+  schema_version: z.string().optional(),
   id: z.number(),
   type: z.string(),
+  kind: z.string().optional(),
   severity: z.string().optional().default("info"),
   source: z.string(),
   actor: z.string().optional(),
@@ -873,6 +875,33 @@ export const FleetBusEventSchema = z.object({
   dedupe_key: z.string().optional(),
   title: z.string().optional(),
   summary: z.string().optional(),
+  tags: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? undefined),
+  visibility: z.string().optional(),
+  occurred_at: z.string().optional(),
+  trust: z
+    .object({
+      verdict: z.string(),
+      source: z.string(),
+    })
+    .nullish()
+    .transform((val) => val ?? undefined),
+  entity: z
+    .record(z.string(), z.unknown())
+    .nullish()
+    .transform((val) => val ?? undefined),
+  decision: z
+    .object({
+      stage: z.string(),
+      outcome: z.string(),
+      actor_type: z.string(),
+      actor_id: z.string().optional(),
+      reason: z.string().optional(),
+    })
+    .nullish()
+    .transform((val) => val ?? undefined),
   payload: z
     .object({
       url: z.string().optional().catch(undefined),

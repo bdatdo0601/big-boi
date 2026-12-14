@@ -578,12 +578,30 @@ func (c *GitHubClient) ParseAndVerifyWebhook(headers http.Header, body []byte) (
 		payload["account"] = matchedAcct
 	}
 
+	kind := "vcs"
+	if strings.HasPrefix(evType, "bigboi.github.workflow_") || strings.HasPrefix(evType, "bigboi.github.check_") || strings.HasPrefix(evType, "bigboi.github.ci.") {
+		kind = "ci"
+	}
+	visibility := "public"
+	if repoPrivate {
+		visibility = "private"
+	}
 	return publish.FleetEventEnvelope{
-		Type:      evType,
-		Source:    "github",
-		Subject:   repoFullName,
-		Severity:  "info",
-		Title:     title,
+		SchemaVersion: publish.FleetEventSchemaVersion,
+		Type:          evType,
+		Kind:          kind,
+		Source:        "github",
+		Actor:         actor,
+		Subject:       repoFullName,
+		Severity:      "info",
+		Title:         title,
+		Visibility:    visibility,
+		OccurredAt:    time.Now().UTC().Format(time.RFC3339),
+		Entity: &publish.FleetEventEntity{
+			Provider: "github",
+			Account:  matchedAcct,
+			Repo:     repoFullName,
+		},
 		DedupeKey: dedupeKey,
 		Payload:   payload,
 	}, matchedAcct, nil

@@ -1365,17 +1365,20 @@ func toXFleetPullItem(tw xTweet, username string, mediaByKey map[string]xMedia) 
 	}
 
 	return FleetPullItem{
-		Type:       "x.post",
-		DedupeKey:  "x:" + tw.ID,
-		ExternalID: tw.ID,
-		EventType:  "x.post",
-		Source:     "x",
-		Title:      title,
-		Summary:    text,
-		Body:       text,
-		URL:        postURL,
-		Actor:      handle,
-		Timestamp:  tsStr,
-		Payload:    payload,
+		SchemaVersion: "fleet.event.v1",
+		Type:          "x.post",
+		Kind:          "custom",
+		DedupeKey:     "x:" + tw.ID,
+		ExternalID:    tw.ID,
+		EventType:     "x.post",
+		Source:        "x",
+		Title:         title,
+		Summary:       text,
+		Body:          text,
+		URL:           postURL,
+		Actor:         handle,
+		Visibility:    "public",
+		Timestamp:     tsStr,
+		Payload:       payload,
 	}
 }

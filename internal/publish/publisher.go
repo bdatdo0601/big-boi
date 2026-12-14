@@ -118,16 +118,49 @@ type FleetEventEmitter interface {
 	Emit(ctx context.Context, evt FleetEventEnvelope) error
 }
 
-// FleetEventEnvelope matches Fleet's /v1/events POST body.
+// FleetEventSchemaVersion is the canonical uniform Fleet event envelope version.
+const FleetEventSchemaVersion = "fleet.event.v1"
+
+// FleetEventTrust records deterministic trust metadata on a Fleet event.
+type FleetEventTrust struct {
+	Verdict string `json:"verdict"`
+	Source  string `json:"source"`
+}
+
+// FleetEventEntity captures typed correlation fields across Fleet plugins and consumers.
+type FleetEventEntity struct {
+	Provider  string `json:"provider,omitempty"`
+	Account   string `json:"account,omitempty"`
+	Repo      string `json:"repo,omitempty"`
+	Branch    string `json:"branch,omitempty"`
+	PRNumber  string `json:"pr_number,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
+	Device    string `json:"device,omitempty"`
+	Harness   string `json:"harness,omitempty"`
+	State     string `json:"state,omitempty"`
+	OldState  string `json:"old_state,omitempty"`
+	ChannelID string `json:"channel_id,omitempty"`
+	ThreadID  string `json:"thread_id,omitempty"`
+}
+
+// FleetEventEnvelope matches Fleet's /v1/events POST body (fleet.event.v1).
 type FleetEventEnvelope struct {
-	Type      string         `json:"type"`
-	Source    string         `json:"source"`
-	Subject   string         `json:"subject"`
-	Severity  string         `json:"severity"`
-	Title     string         `json:"title"`
-	Summary   string         `json:"summary,omitempty"`
-	DedupeKey string         `json:"dedupe_key"`
-	Payload   map[string]any `json:"payload"`
+	SchemaVersion string            `json:"schema_version,omitempty"`
+	Type          string            `json:"type"`
+	Kind          string            `json:"kind,omitempty"`
+	Source        string            `json:"source"`
+	Actor         string            `json:"actor,omitempty"`
+	Subject       string            `json:"subject"`
+	ChannelHint   string            `json:"channel_hint,omitempty"`
+	Severity      string            `json:"severity"`
+	Title         string            `json:"title"`
+	Summary       string            `json:"summary,omitempty"`
+	Tags          []string          `json:"tags,omitempty"`
+	Visibility    string            `json:"visibility,omitempty"`
+	OccurredAt    string            `json:"occurred_at,omitempty"`
+	Entity        *FleetEventEntity `json:"entity,omitempty"`
+	DedupeKey     string            `json:"dedupe_key"`
+	Payload       map[string]any    `json:"payload"`
 }
 
 // Config configures PublishSite execution.
@@ -288,12 +321,16 @@ func PublishSite(ctx context.Context, cfg Config) (Outcome, error) {
 		go func() {
 			defer postWG.Done()
 			if err := cfg.FleetEmitter.Emit(ctx, FleetEventEnvelope{
-				Type:      "bigboi.public.published",
-				Source:    "plugin:big-boi",
-				Subject:   "public-site",
-				Severity:  "info",
-				Title:     "Published Big Boi public site",
-				DedupeKey: "publish:" + nowISO,
+				SchemaVersion: FleetEventSchemaVersion,
+				Type:          "bigboi.public.published",
+				Kind:          "custom",
+				Source:        "plugin:big-boi",
+				Subject:       "public-site",
+				Severity:      "info",
+				Title:         "Published Big Boi public site",
+				Visibility:    "public",
+				OccurredAt:    nowISO,
+				DedupeKey:     "publish:" + nowISO,
 				Payload: map[string]any{
 					"exportedPosts":      len(posts),
 					"exportedDocs":       len(docs),
@@ -327,25 +364,30 @@ func PublishSite(ctx context.Context, cfg Config) (Outcome, error) {
 	}, nil
 }
 
-// RawFleetBusEvent represents an incoming Fleet Event Bus webhook payload (events.Event or flat overrides).
+// RawFleetBusEvent represents an incoming Fleet Event Bus webhook payload (fleet.event.v1 or flat overrides).
 type RawFleetBusEvent struct {
-	ID          int64          `json:"id"`
-	Type        string         `json:"type"`
-	Severity    string         `json:"severity,omitempty"`
-	Source      string         `json:"source"`
-	Actor       string         `json:"actor,omitempty"`
-	Subject     string         `json:"subject,omitempty"`
-	DedupeKey   string         `json:"dedupe_key,omitempty"`
-	Title       string         `json:"title"`
-	Summary     string         `json:"summary,omitempty"`
-	Payload     map[string]any `json:"payload,omitempty"`
-	CreatedAt   string         `json:"created_at,omitempty"`
-	URL         string         `json:"url,omitempty"`
-	Repo        string         `json:"repo,omitempty"`
-	RepoPrivate *bool          `json:"repo_private,omitempty"`
-	Tags        []string       `json:"tags,omitempty"`
-	Visibility  string         `json:"visibility,omitempty"`
-	Timestamp   string         `json:"timestamp,omitempty"`
+	SchemaVersion string            `json:"schema_version,omitempty"`
+	ID            int64             `json:"id"`
+	Type          string            `json:"type"`
+	Kind          string            `json:"kind,omitempty"`
+	Severity      string            `json:"severity,omitempty"`
+	Source        string            `json:"source"`
+	Actor         string            `json:"actor,omitempty"`
+	Subject       string            `json:"subject,omitempty"`
+	DedupeKey     string            `json:"dedupe_key,omitempty"`
+	Title         string            `json:"title"`
+	Summary       string            `json:"summary,omitempty"`
+	Payload       map[string]any    `json:"payload,omitempty"`
+	CreatedAt     string            `json:"created_at,omitempty"`
+	OccurredAt    string            `json:"occurred_at,omitempty"`
+	Trust         *FleetEventTrust  `json:"trust,omitempty"`
+	Entity        *FleetEventEntity `json:"entity,omitempty"`
+	URL           string            `json:"url,omitempty"`
+	Repo          string            `json:"repo,omitempty"`
+	RepoPrivate   *bool             `json:"repo_private,omitempty"`
+	Tags          []string          `json:"tags,omitempty"`
+	Visibility    string            `json:"visibility,omitempty"`
+	Timestamp     string            `json:"timestamp,omitempty"`
 }
 
 // EffectiveRepo resolves the repository full name from top-level fields, payload, or github: subject.

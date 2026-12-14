@@ -906,6 +906,7 @@ func (c *IMessageClient) fetchEventsAfter(ctx context.Context, cursor string, li
 				},
 			},
 		}
+		ev = normalizeMessagingBusEvent(ev, ProviderIMessage)
 		out = append(out, StreamEventRecord{Seq: rowID, Event: ev})
 	}
 	if err := rows.Err(); err != nil {

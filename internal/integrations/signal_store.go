@@ -421,9 +421,7 @@ func (s *SignalHistoryStore) AppendEvent(ctx context.Context, ev FleetBusEvent) 
 	if s == nil || s.db == nil {
 		return 0, false, errors.New("signal history store is closed")
 	}
-	if strings.TrimSpace(ev.CreatedAt) == "" {
-		ev.CreatedAt = time.Now().UTC().Format(time.RFC3339)
-	}
+	ev = normalizeMessagingBusEvent(ev, "signal")
 	dedupe := strings.TrimSpace(ev.DedupeKey)
 	if dedupe == "" {
 		dedupe = fmt.Sprintf("signal:%s:%d", ev.Type, time.Now().UTC().UnixNano())
