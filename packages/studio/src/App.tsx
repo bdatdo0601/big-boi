@@ -1272,6 +1272,10 @@ export function App() {
               onStateChange={setVaultState}
               onRefresh={refreshVaultOnly}
               onToast={setStatusBanner}
+              onOpenAssistant={(channel) => {
+                setAssistantChannel(channel.trim() || "inbox");
+                setAssistantOpen(true);
+              }}
             />
           )}
         </main>

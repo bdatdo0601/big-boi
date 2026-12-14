@@ -87,6 +87,7 @@ func (t *InboxTriager) Run(ctx context.Context) error {
 		case <-ticker.C:
 		case <-pruneTicker.C:
 			_, _ = t.PruneEmptyUntitled(ctx)
+			_, _ = t.ReconcileMissingSources(ctx)
 		}
 	}
 }
@@ -124,6 +125,7 @@ func (t *InboxTriager) ScanInboxNow(ctx context.Context) (int, error) {
 	}
 
 	_, _ = t.PruneEmptyUntitled(ctx)
+	_, _ = t.ReconcileMissingSources(ctx)
 
 	var rels []string
 	walkErr := filepath.WalkDir(eff.InboxDir, func(p string, d fs.DirEntry, wErr error) error {
@@ -363,17 +365,21 @@ func (t *InboxTriager) processQueuedItem(ctx context.Context, eff EffectiveVault
 
 	// Check escalation gates before Stage 2 extraction.
 	if route == "" ||
+		decision.Intent == "project_or_trip" ||
 		decision.Intent == "multi_item" ||
 		decision.Intent == "unclear" ||
 		decision.ActionMode == "needs_assistant" ||
 		decision.Confidence < eff.Inbox.ReviewThreshold ||
 		(route == RouteTodo && decision.HasSchedule) {
 		reason := "ambiguous_or_low_confidence"
-		if route == RouteTodo && decision.HasSchedule {
+		switch {
+		case decision.Intent == "project_or_trip":
+			reason = "trip_or_project_planning"
+		case route == RouteTodo && decision.HasSchedule:
 			reason = "scheduled_reminder"
-		} else if decision.Intent == "multi_item" {
+		case decision.Intent == "multi_item":
 			reason = "multi_item"
-		} else if decision.ActionMode == "needs_assistant" {
+		case decision.ActionMode == "needs_assistant":
 			reason = "assistant_requested"
 		}
 		return t.createEscalatedRun(ctx, eff, normRel, shaHex, reason, parsed.Excerpt, jevRaw, decision), true
@@ -662,22 +668,19 @@ func (t *InboxTriager) UndoRun(ctx context.Context, id string) (TriageRun, error
 		}
 	case "appended_lines":
 		if undo.TargetPath != "" && undo.AppendedBlock != "" {
-			t.markSelfWrite(undo.TargetPath, now)
-			if _, cur, _, rErr := t.opts.Manager.ReadFile(undo.TargetPath, 1024*1024); rErr == nil {
-				updated := strings.TrimSuffix(cur, undo.AppendedBlock)
-				if updated == cur {
-					updated = strings.Replace(cur, strings.TrimSpace(undo.AppendedBlock), "", 1)
-				}
-				updated = strings.TrimRight(updated, "\n")
-				if updated != "" {
-					updated += "\n"
-				}
-				if updated == "" && !undo.TargetExisted {
-					_, _ = t.opts.Manager.DeleteFile(ctx, undo.TargetPath)
-				} else {
-					_, _ = t.opts.Manager.WriteFile(ctx, undo.TargetPath, updated)
-				}
+			if rErr := t.revertSingleUndoOp(ctx, TriageUndoOp{
+				Op:              "append_lines",
+				TargetPath:      undo.TargetPath,
+				TargetExisted:   undo.TargetExisted,
+				AppendedBlock:   undo.AppendedBlock,
+				InsertedContent: undo.AppendedBlock,
+			}, now); rErr != nil {
+				return TriageRun{}, rErr
 			}
+		}
+	case "bundle", "complete":
+		if rErr := t.rollbackUndoOps(ctx, undo.Operations, now); rErr != nil {
+			return TriageRun{}, rErr
 		}
 	}
 
@@ -697,6 +700,504 @@ func (t *InboxTriager) UndoRun(ctx context.Context, id string) (TriageRun, error
 	}
 	t.notifyUpdate(run)
 	return run, nil
+}
+
+// InboxPlanOperation describes one atomic vault mutation inside an assistant triage bundle.
+type InboxPlanOperation struct {
+	Op         string `json:"op"`                  // "create_note" | "append_lines" | "append_section"
+	TargetPath string `json:"targetPath"`          // relative path inside vault
+	Content    string `json:"content"`             // full note content or lines/section items
+	Heading    string `json:"heading,omitempty"`   // section heading for "append_section"
+	Overwrite  bool   `json:"overwrite,omitempty"` // allow overwriting existing target for "create_note"
+}
+
+// InboxExternalOutput records a non-vault action performed alongside an Inbox plan (for example GSuite Calendar).
+type InboxExternalOutput struct {
+	Kind    string `json:"kind"`
+	Summary string `json:"summary"`
+	Ref     string `json:"ref,omitempty"`
+}
+
+// InboxPlanRequest carries the assistant's structured closed-loop execution bundle.
+type InboxPlanRequest struct {
+	RunID           string                `json:"runId"`
+	Summary         string                `json:"summary"`
+	Operations      []InboxPlanOperation  `json:"operations"`
+	ExternalOutputs []InboxExternalOutput `json:"externalOutputs,omitempty"`
+}
+
+// ExecutePlan autonomously executes an undoable multi-operation vault bundle for a triage run and archives the Inbox note.
+func (t *InboxTriager) ExecutePlan(ctx context.Context, req InboxPlanRequest) (TriageRun, error) {
+	return t.applyPlanBundle(ctx, req, "bundle", false)
+}
+
+// CompleteRun closes out an interactive or external-action escalation by running optional vault operations and archiving the Inbox note.
+func (t *InboxTriager) CompleteRun(ctx context.Context, req InboxPlanRequest) (TriageRun, error) {
+	return t.applyPlanBundle(ctx, req, "complete", true)
+}
+
+func (t *InboxTriager) applyPlanBundle(ctx context.Context, req InboxPlanRequest, kind string, allowEmptyOps bool) (TriageRun, error) {
+	if t == nil || t.opts.Store == nil || t.opts.Manager == nil {
+		return TriageRun{}, ErrVaultNotConfigured
+	}
+	req.RunID = strings.TrimSpace(req.RunID)
+	if req.RunID == "" {
+		return TriageRun{}, errors.New("runId is required")
+	}
+	if !allowEmptyOps && len(req.Operations) == 0 {
+		return TriageRun{}, errors.New("at least one operation is required")
+	}
+
+	run, err := t.opts.Store.GetRun(ctx, req.RunID)
+	if err != nil {
+		return TriageRun{}, err
+	}
+	if run.Status == TriageStatusApplied || run.Status == TriageStatusResolvedExternally || run.Status == TriageStatusDismissed {
+		return TriageRun{}, fmt.Errorf("cannot execute plan on run in status %q", run.Status)
+	}
+
+	eff := t.opts.Manager.EffectiveConfig()
+	if !eff.Enabled || eff.VaultDir == "" {
+		return TriageRun{}, ErrVaultNotConfigured
+	}
+	if eff.ReadOnly {
+		return TriageRun{}, ErrVaultReadOnly
+	}
+
+	normSource := ""
+	sourceExists := false
+	if strings.TrimSpace(run.SourcePath) != "" {
+		absSource, nr, sErr := ResolveJailedPath(eff.VaultDir, run.SourcePath)
+		if sErr != nil {
+			return TriageRun{}, sErr
+		}
+		normSource = nr
+		if info, statErr := os.Lstat(absSource); statErr == nil && !info.IsDir() {
+			sourceExists = true
+		} else if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+			return TriageRun{}, statErr
+		}
+	}
+	if !allowEmptyOps && !sourceExists {
+		return TriageRun{}, fmt.Errorf("source note %q no longer exists in Inbox", run.SourcePath)
+	}
+
+	// Validate all operations upfront before mutating any vault file.
+	validatedOps := make([]InboxPlanOperation, 0, len(req.Operations))
+	for i, op := range req.Operations {
+		opKind := strings.ToLower(strings.TrimSpace(op.Op))
+		absTarget, normTarget, pErr := ResolveJailedPath(eff.VaultDir, op.TargetPath)
+		if pErr != nil {
+			return TriageRun{}, fmt.Errorf("operation[%d]: %w", i, pErr)
+		}
+		if normSource != "" && normTarget == normSource {
+			return TriageRun{}, fmt.Errorf("operation[%d]: targetPath %q cannot match inbox sourcePath", i, normTarget)
+		}
+		switch opKind {
+		case "create_note":
+			if strings.TrimSpace(op.Content) == "" {
+				return TriageRun{}, fmt.Errorf("operation[%d]: content is required for create_note", i)
+			}
+			if info, statErr := os.Lstat(absTarget); statErr == nil {
+				if info.IsDir() {
+					return TriageRun{}, fmt.Errorf("operation[%d]: targetPath %q is a directory", i, normTarget)
+				}
+				if !op.Overwrite {
+					return TriageRun{}, fmt.Errorf("operation[%d]: target note %q already exists", i, normTarget)
+				}
+			} else if !errors.Is(statErr, os.ErrNotExist) {
+				return TriageRun{}, fmt.Errorf("operation[%d]: %w", i, statErr)
+			}
+		case "append_lines":
+			if strings.TrimSpace(op.Content) == "" {
+				return TriageRun{}, fmt.Errorf("operation[%d]: content is required for append_lines", i)
+			}
+		case "append_section":
+			if strings.TrimSpace(op.Heading) == "" {
+				return TriageRun{}, fmt.Errorf("operation[%d]: heading is required for append_section", i)
+			}
+			if strings.TrimSpace(op.Content) == "" {
+				return TriageRun{}, fmt.Errorf("operation[%d]: content is required for append_section", i)
+			}
+		default:
+			return TriageRun{}, fmt.Errorf("operation[%d]: unsupported op %q", i, op.Op)
+		}
+		op.Op = opKind
+		op.TargetPath = normTarget
+		validatedOps = append(validatedOps, op)
+	}
+
+	now := t.opts.Now()
+	appliedOps := make([]TriageUndoOp, 0, len(validatedOps))
+	targetSeen := make(map[string]struct{}, len(validatedOps))
+	uniqueTargets := make([]string, 0, len(validatedOps))
+
+	for _, op := range validatedOps {
+		undoOp, execErr := t.executeSinglePlanOp(ctx, eff, op, now)
+		if execErr != nil {
+			_ = t.rollbackUndoOps(ctx, appliedOps, now)
+			return TriageRun{}, execErr
+		}
+		appliedOps = append(appliedOps, undoOp)
+		if _, ok := targetSeen[op.TargetPath]; !ok {
+			targetSeen[op.TargetPath] = struct{}{}
+			uniqueTargets = append(uniqueTargets, op.TargetPath)
+		}
+	}
+
+	archRel := ""
+	if sourceExists {
+		t.markSelfWrite(normSource, now)
+		var archErr error
+		archRel, archErr = ArchiveInboxFile(eff.VaultDir, normSource, run.ID, now)
+		if archErr != nil {
+			_ = t.rollbackUndoOps(ctx, appliedOps, now)
+			return TriageRun{}, archErr
+		}
+		_ = t.opts.Manager.Index().RemoveOneFile(ctx, normSource)
+	}
+
+	primaryTarget := ""
+	if len(uniqueTargets) > 0 {
+		primaryTarget = uniqueTargets[0]
+	}
+	undo := TriageUndoRecord{
+		Kind:        kind,
+		SourcePath:  normSource,
+		ArchivePath: archRel,
+		TargetPath:  primaryTarget,
+		Operations:  appliedOps,
+	}
+	undoBytes, _ := json.Marshal(undo)
+
+	run.ArchivePath = archRel
+	run.UndoJSON = string(undoBytes)
+	run.TargetMode = kind
+	run.TargetPath = strings.Join(uniqueTargets, ", ")
+	run.Status = TriageStatusApplied
+	run.ErrorText = ""
+	if summaryPreview := formatPlanBundlePreview(req.Summary, appliedOps, req.ExternalOutputs); summaryPreview != "" {
+		run.PreviewContent = summaryPreview
+	}
+
+	if err := t.opts.Store.UpdateRun(ctx, run); err != nil {
+		return run, err
+	}
+	_ = t.opts.Store.MarkProcessedHash(ctx, run.SourceSHA256, run.ID)
+	t.emitFiledEvent(ctx, eff, run, req.Summary, uniqueTargets, req.ExternalOutputs)
+	t.notifyUpdate(run)
+	return run, nil
+}
+
+func (t *InboxTriager) executeSinglePlanOp(ctx context.Context, eff EffectiveVaultConfig, op InboxPlanOperation, now time.Time) (TriageUndoOp, error) {
+	switch op.Op {
+	case "create_note":
+		existed := false
+		prevContent := ""
+		if absTarget, _, err := ResolveJailedPath(eff.VaultDir, op.TargetPath); err == nil {
+			if raw, rErr := os.ReadFile(absTarget); rErr == nil {
+				existed = true
+				prevContent = string(raw)
+			}
+		}
+		t.markSelfWrite(op.TargetPath, now)
+		if _, err := t.opts.Manager.WriteFile(ctx, op.TargetPath, op.Content); err != nil {
+			return TriageUndoOp{}, err
+		}
+		return TriageUndoOp{
+			Op:              "create_note",
+			TargetPath:      op.TargetPath,
+			TargetExisted:   existed,
+			PreviousContent: prevContent,
+		}, nil
+
+	case "append_lines":
+		existed := false
+		curNorm := ""
+		if _, cur, _, rErr := t.opts.Manager.ReadFile(op.TargetPath, 2*1024*1024); rErr == nil {
+			existed = true
+			curNorm = strings.ReplaceAll(cur, "\r\n", "\n")
+		} else if !errors.Is(rErr, os.ErrNotExist) {
+			return TriageUndoOp{}, rErr
+		}
+		block := strings.ReplaceAll(op.Content, "\r\n", "\n")
+		if !strings.HasSuffix(block, "\n") {
+			block += "\n"
+		}
+		sep := ""
+		if curNorm != "" && !strings.HasSuffix(curNorm, "\n") {
+			sep = "\n"
+		}
+		insertedExact := sep + block
+		updated := curNorm + insertedExact
+		t.markSelfWrite(op.TargetPath, now)
+		if _, err := t.opts.Manager.WriteFile(ctx, op.TargetPath, updated); err != nil {
+			return TriageUndoOp{}, err
+		}
+		return TriageUndoOp{
+			Op:              "append_lines",
+			TargetPath:      op.TargetPath,
+			TargetExisted:   existed,
+			AppendedBlock:   insertedExact,
+			InsertedContent: insertedExact,
+		}, nil
+
+	case "append_section":
+		existed := false
+		curNorm := ""
+		if _, cur, _, rErr := t.opts.Manager.ReadFile(op.TargetPath, 2*1024*1024); rErr == nil {
+			existed = true
+			curNorm = strings.ReplaceAll(cur, "\r\n", "\n")
+		} else if !errors.Is(rErr, os.ErrNotExist) {
+			return TriageUndoOp{}, rErr
+		}
+		updated, insertedExact := insertIntoMarkdownSection(curNorm, op.Heading, op.Content)
+		t.markSelfWrite(op.TargetPath, now)
+		if _, err := t.opts.Manager.WriteFile(ctx, op.TargetPath, updated); err != nil {
+			return TriageUndoOp{}, err
+		}
+		return TriageUndoOp{
+			Op:              "append_section",
+			TargetPath:      op.TargetPath,
+			TargetExisted:   existed,
+			InsertedContent: insertedExact,
+		}, nil
+
+	default:
+		return TriageUndoOp{}, fmt.Errorf("unsupported op %q", op.Op)
+	}
+}
+
+func (t *InboxTriager) rollbackUndoOps(ctx context.Context, ops []TriageUndoOp, now time.Time) error {
+	for i := len(ops) - 1; i >= 0; i-- {
+		if err := t.revertSingleUndoOp(ctx, ops[i], now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (t *InboxTriager) revertSingleUndoOp(ctx context.Context, op TriageUndoOp, now time.Time) error {
+	if strings.TrimSpace(op.TargetPath) == "" {
+		return nil
+	}
+	t.markSelfWrite(op.TargetPath, now)
+	switch op.Op {
+	case "create_note":
+		if op.TargetExisted {
+			_, err := t.opts.Manager.WriteFile(ctx, op.TargetPath, op.PreviousContent)
+			return err
+		}
+		if _, err := t.opts.Manager.DeleteFile(ctx, op.TargetPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+
+	case "append_lines", "append_section":
+		_, cur, _, rErr := t.opts.Manager.ReadFile(op.TargetPath, 2*1024*1024)
+		if errors.Is(rErr, os.ErrNotExist) {
+			return nil
+		}
+		if rErr != nil {
+			return rErr
+		}
+		curNorm := strings.ReplaceAll(cur, "\r\n", "\n")
+		rawToken := op.InsertedContent
+		if rawToken == "" {
+			rawToken = op.AppendedBlock
+		}
+		token := strings.ReplaceAll(rawToken, "\r\n", "\n")
+		if token == "" {
+			return nil
+		}
+		updated := curNorm
+		switch {
+		case strings.HasSuffix(updated, token):
+			updated = strings.TrimSuffix(updated, token)
+		case strings.Contains(updated, token):
+			updated = strings.Replace(updated, token, "", 1)
+		case op.AppendedBlock != "" && strings.Contains(updated, strings.TrimSpace(op.AppendedBlock)):
+			updated = strings.Replace(updated, strings.TrimSpace(op.AppendedBlock), "", 1)
+		}
+		if updated == curNorm {
+			return nil
+		}
+		if strings.TrimSpace(updated) == "" && !op.TargetExisted {
+			if _, dErr := t.opts.Manager.DeleteFile(ctx, op.TargetPath); dErr != nil && !errors.Is(dErr, os.ErrNotExist) {
+				return dErr
+			}
+			return nil
+		}
+		if op.Op == "append_lines" {
+			updated = strings.TrimRight(updated, "\n")
+			if updated != "" {
+				updated += "\n"
+			}
+		} else if !strings.HasSuffix(updated, "\n") {
+			updated += "\n"
+		}
+		_, err := t.opts.Manager.WriteFile(ctx, op.TargetPath, updated)
+		return err
+
+	default:
+		return nil
+	}
+}
+
+func insertIntoMarkdownSection(existingNorm, heading, content string) (updated string, insertedExact string) {
+	headingTrim := strings.TrimSpace(heading)
+	block := strings.Trim(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
+	if existingNorm == "" {
+		updated = headingTrim + "\n" + block + "\n"
+		return updated, updated
+	}
+
+	lines := strings.Split(existingNorm, "\n")
+	headingIdx := -1
+	for i, line := range lines {
+		if strings.TrimSpace(line) == headingTrim {
+			headingIdx = i
+			break
+		}
+	}
+	if headingIdx < 0 {
+		prefix := ""
+		if !strings.HasSuffix(existingNorm, "\n\n") {
+			if strings.HasSuffix(existingNorm, "\n") {
+				prefix = "\n"
+			} else {
+				prefix = "\n\n"
+			}
+		}
+		insertedExact = prefix + headingTrim + "\n" + block + "\n"
+		return existingNorm + insertedExact, insertedExact
+	}
+
+	sectionEnd := len(lines)
+	for i := headingIdx + 1; i < len(lines); i++ {
+		if isMarkdownHeadingLine(lines[i]) {
+			sectionEnd = i
+			break
+		}
+	}
+	lastContentLine := headingIdx
+	for i := sectionEnd - 1; i > headingIdx; i-- {
+		if strings.TrimSpace(lines[i]) != "" {
+			lastContentLine = i
+			break
+		}
+	}
+
+	before := strings.Join(lines[:lastContentLine+1], "\n")
+	after := ""
+	if lastContentLine+1 < len(lines) {
+		after = "\n" + strings.Join(lines[lastContentLine+1:], "\n")
+	}
+	insertedExact = "\n" + block
+	updated = before + insertedExact + after
+	if !strings.HasSuffix(updated, "\n") {
+		updated += "\n"
+	}
+	return updated, insertedExact
+}
+
+func isMarkdownHeadingLine(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	if !strings.HasPrefix(trimmed, "#") {
+		return false
+	}
+	hashes := 0
+	for hashes < len(trimmed) && trimmed[hashes] == '#' {
+		hashes++
+	}
+	return hashes >= 1 && hashes <= 6 && len(trimmed) > hashes && trimmed[hashes] == ' '
+}
+
+func formatPlanBundlePreview(summary string, ops []TriageUndoOp, external []InboxExternalOutput) string {
+	var b strings.Builder
+	if strings.TrimSpace(summary) != "" {
+		b.WriteString(strings.TrimSpace(summary))
+		b.WriteByte('\n')
+	}
+	for _, op := range ops {
+		fmt.Fprintf(&b, "- %s: `%s`\n", op.Op, op.TargetPath)
+	}
+	for _, ext := range external {
+		if ext.Ref != "" {
+			fmt.Fprintf(&b, "- %s: %s (%s)\n", ext.Kind, ext.Summary, ext.Ref)
+		} else {
+			fmt.Fprintf(&b, "- %s: %s\n", ext.Kind, ext.Summary)
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func (t *InboxTriager) emitFiledEvent(
+	ctx context.Context,
+	eff EffectiveVaultConfig,
+	run TriageRun,
+	summary string,
+	targets []string,
+	external []InboxExternalOutput,
+) {
+	titleBase := filepath.Base(run.SourcePath)
+	msg := cmpOr(strings.TrimSpace(summary), fmt.Sprintf("Filed %s across %d vault destination(s)", titleBase, len(targets)))
+	t.emitStreamEvent(ctx, TriageBusEvent{
+		Type:        "bigboi.vault.inbox.filed",
+		Severity:    "info",
+		Source:      "big-boi",
+		Subject:     run.SourcePath,
+		ChannelHint: eff.Inbox.AssistantChannel,
+		DedupeKey:   "inbox-filed-" + run.ID,
+		Title:       fmt.Sprintf("Inbox note filed: %s", titleBase),
+		Summary:     msg,
+		Payload: map[string]any{
+			"triageId":        run.ID,
+			"sourcePath":      run.SourcePath,
+			"targetPath":      run.TargetPath,
+			"targets":         targets,
+			"archivePath":     run.ArchivePath,
+			"externalOutputs": external,
+		},
+	})
+}
+
+// ReconcileMissingSources marks unresolved runs as resolved_externally when their Inbox source no longer exists.
+func (t *InboxTriager) ReconcileMissingSources(ctx context.Context) (int, error) {
+	if t == nil || t.opts.Manager == nil || t.opts.Store == nil {
+		return 0, nil
+	}
+	eff := t.opts.Manager.EffectiveConfig()
+	if !eff.Enabled || eff.VaultDir == "" {
+		return 0, nil
+	}
+	active, err := t.opts.Store.ListActiveRuns(ctx)
+	if err != nil {
+		return 0, err
+	}
+	reconciled := 0
+	for _, run := range active {
+		if strings.TrimSpace(run.SourcePath) == "" {
+			continue
+		}
+		absPath, _, rErr := ResolveJailedPath(eff.VaultDir, run.SourcePath)
+		if rErr != nil {
+			continue
+		}
+		if _, statErr := os.Lstat(absPath); errors.Is(statErr, os.ErrNotExist) {
+			run.Status = TriageStatusResolvedExternally
+			if run.Reason == "" {
+				run.Reason = "source_removed_from_inbox"
+			}
+			if uErr := t.opts.Store.UpdateRun(ctx, run); uErr != nil {
+				continue
+			}
+			_ = t.opts.Store.MarkProcessedHash(ctx, run.SourceSHA256, run.ID)
+			t.notifyUpdate(run)
+			reconciled++
+		}
+	}
+	return reconciled, nil
 }
 
 // EscalateRun marks a run escalated and emits a Fleet Assistant review event.
@@ -861,6 +1362,7 @@ func (t *InboxTriager) ListRuns(ctx context.Context, statusFilter string, limit 
 	if t == nil || t.opts.Store == nil {
 		return []TriageRun{}, 0, nil
 	}
+	_, _ = t.ReconcileMissingSources(ctx)
 	runs, err := t.opts.Store.ListRuns(ctx, statusFilter, limit)
 	if err != nil {
 		return nil, 0, err

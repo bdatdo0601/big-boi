@@ -17,6 +17,7 @@ export interface VaultSettingsViewProps {
   readonly onStateChange: (next: VaultConfigResponse) => void;
   readonly onRefresh: () => Promise<void>;
   readonly onToast: (message: string) => void;
+  readonly onOpenAssistant?: ((channel: string) => void) | undefined;
 }
 
 function parseAutoWriteDirs(raw: string): string[] {
@@ -418,6 +419,7 @@ export function VaultSettingsView(props: VaultSettingsViewProps) {
           onChange={(nextInbox) => setDraft({ ...draft, inbox: nextInbox })}
           onSave={handleSave}
           onToast={props.onToast}
+          onOpenAssistant={props.onOpenAssistant}
         />
       )}
     </div>

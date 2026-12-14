@@ -17,12 +17,13 @@ import (
 
 // Triage status constants for inbox triage runs.
 const (
-	TriageStatusPendingReview = "pending_review"
-	TriageStatusApplied       = "applied"
-	TriageStatusEscalated     = "escalated"
-	TriageStatusUndone        = "undone"
-	TriageStatusDismissed     = "dismissed"
-	TriageStatusError         = "error"
+	TriageStatusPendingReview      = "pending_review"
+	TriageStatusApplied            = "applied"
+	TriageStatusEscalated          = "escalated"
+	TriageStatusUndone             = "undone"
+	TriageStatusDismissed          = "dismissed"
+	TriageStatusResolvedExternally = "resolved_externally"
+	TriageStatusError              = "error"
 )
 
 // TriageBusEvent matches Fleet's internal/events.Event JSON contract for SSE stream ingestion.
@@ -80,17 +81,28 @@ type TriageRun struct {
 	UpdatedAt      string  `json:"updatedAt"`
 }
 
+// TriageUndoOp captures one reversible vault mutation inside a bundle or interactive closeout.
+type TriageUndoOp struct {
+	Op              string `json:"op"` // "create_note" | "append_lines" | "append_section"
+	TargetPath      string `json:"targetPath"`
+	TargetExisted   bool   `json:"targetExisted,omitempty"`
+	AppendedBlock   string `json:"appendedBlock,omitempty"`
+	InsertedContent string `json:"insertedContent,omitempty"`
+	PreviousContent string `json:"previousContent,omitempty"`
+}
+
 // TriageUndoRecord captures the information required to undo an applied triage run.
 type TriageUndoRecord struct {
-	Kind           string `json:"kind"` // "created_file" | "appended_lines" | "reference" | "moved_file"
-	SourcePath     string `json:"sourcePath"`
-	ArchivePath    string `json:"archivePath,omitempty"`
-	TargetPath     string `json:"targetPath,omitempty"`
-	TargetExisted  bool   `json:"targetExisted,omitempty"`
-	AppendedBlock  string `json:"appendedBlock,omitempty"`
-	ReferenceID    string `json:"referenceId,omitempty"`
-	ArchivedAsset  string `json:"archivedAsset,omitempty"`
-	OriginalTarget string `json:"originalTarget,omitempty"`
+	Kind           string         `json:"kind"` // "created_file" | "appended_lines" | "reference" | "moved_file" | "bundle" | "complete"
+	SourcePath     string         `json:"sourcePath"`
+	ArchivePath    string         `json:"archivePath,omitempty"`
+	TargetPath     string         `json:"targetPath,omitempty"`
+	TargetExisted  bool           `json:"targetExisted,omitempty"`
+	AppendedBlock  string         `json:"appendedBlock,omitempty"`
+	ReferenceID    string         `json:"referenceId,omitempty"`
+	ArchivedAsset  string         `json:"archivedAsset,omitempty"`
+	OriginalTarget string         `json:"originalTarget,omitempty"`
+	Operations     []TriageUndoOp `json:"operations,omitempty"`
 }
 
 // TriageStore persists the per-file debounce queue, triage runs, processed hashes, and Fleet SSE events.
@@ -369,6 +381,38 @@ ORDER BY updated_at DESC, created_at DESC
 LIMIT ?
 `, limit)
 	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]TriageRun, 0)
+	for rows.Next() {
+		var r TriageRun
+		if err := rows.Scan(
+			&r.ID, &r.SourcePath, &r.SourceSHA256, &r.Status, &r.Route, &r.ActionMode, &r.Confidence, &r.Reason,
+			&r.JevJSON, &r.ExtractedJSON, &r.TargetPath, &r.TargetMode, &r.PreviewContent, &r.ArchivePath, &r.UndoJSON, &r.ErrorText,
+			&r.CreatedAt, &r.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// ListActiveRuns returns all unresolved (pending_review or escalated) triage runs.
+func (s *TriageStore) ListActiveRuns(ctx context.Context) ([]TriageRun, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.QueryContext(ctx, `
+SELECT id, source_path, source_sha256, status, route, action_mode, confidence, reason,
+  jev_json, extracted_json, target_path, target_mode, preview_content, archive_path, undo_json, error_text,
+  created_at, updated_at
+FROM inbox_triage_runs
+WHERE status IN ('pending_review', 'escalated')
+ORDER BY updated_at DESC, created_at DESC
+`)
 	if err != nil {
 		return nil, err
 	}

@@ -25,6 +25,10 @@ import { MediaView } from "../src/components/MediaView.js";
 import { PublicPreviewPanel } from "../src/components/portfolio/PublicPreviewPanel.js";
 import { ReferencesEventsView } from "../src/components/ReferencesEventsView.js";
 import { AlertBanner, Badge } from "../src/components/ui.js";
+import {
+  VaultInboxTriagePanel,
+  buildDefaultInboxConfig,
+} from "../src/components/VaultInboxTriagePanel.js";
 import { VaultSettingsView } from "../src/components/VaultSettingsView.js";
 import type { StudioTab } from "../src/lib/studioRoutes.js";
 import { createEmptyPortfolio } from "../src/portfolio/model.js";
@@ -245,6 +249,7 @@ describe("Studio UI components", () => {
         onStateChange={noopVaultChange}
         onRefresh={noopRefresh}
         onToast={noopToast}
+        onOpenAssistant={() => {}}
       />,
     );
 
@@ -253,6 +258,22 @@ describe("Studio UI components", () => {
     expect(html).toContain("/Users/sample/Obsidian");
     expect(html).toContain("Sync healthy");
     expect(html).toContain("48");
+
+    const panelHtml = renderToStaticMarkup(
+      <VaultInboxTriagePanel
+        vaultEnabled
+        inbox={buildDefaultInboxConfig("Drafts", "Media")}
+        saving={false}
+        triageNonce={0}
+        onChange={() => {}}
+        onSave={noopRefresh}
+        onToast={noopToast}
+        onOpenAssistant={() => {}}
+      />,
+    );
+
+    expect(panelHtml).toContain("Inbox Triage Queue &amp; Log");
+    expect(panelHtml).toContain("Resolved Externally");
   });
 
   it("renders GalleryView, MediaView, ReferencesEventsView, and IntegrationsView", () => {

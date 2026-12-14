@@ -1,4 +1,14 @@
-import { Check, Inbox, Play, RefreshCw, RotateCcw, Send, Sparkles, X } from "lucide-react";
+import {
+  Check,
+  Inbox,
+  MessageSquare,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Send,
+  Sparkles,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import {
@@ -112,6 +122,7 @@ export function buildDefaultInboxConfig(
 
 const STATUS_BADGE_VARIANTS = new Map<string, SemanticVariant>([
   ["applied", "ok"],
+  ["resolved_externally", "ok"],
   ["pending_review", "info"],
   ["escalated", "warn"],
   ["error", "danger"],
@@ -129,6 +140,7 @@ export interface VaultInboxTriagePanelProps {
   readonly onChange: (next: InboxTriageConfig) => void;
   readonly onSave: () => Promise<void>;
   readonly onToast: (message: string) => void;
+  readonly onOpenAssistant?: ((channel: string) => void) | undefined;
 }
 
 export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
@@ -529,6 +541,7 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
               <option value="pending_review">Pending Review</option>
               <option value="escalated">Escalated</option>
               <option value="applied">Applied</option>
+              <option value="resolved_externally">Resolved Externally</option>
               <option value="undone">Undone</option>
               <option value="dismissed">Dismissed</option>
             </select>
@@ -567,6 +580,7 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
               const canApprove = run.status === "pending_review" || run.status === "escalated";
               const canRetry = canApprove || run.status === "error";
               const canUndo = run.status === "applied";
+              const assistantChannel = inbox.assistantChannel.trim() || "inbox";
 
               return (
                 <div
@@ -621,6 +635,17 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
                         >
                           <Send className="h-3 w-3" />
                           Escalate
+                        </button>
+                      )}
+                      {canApprove && props.onOpenAssistant !== undefined && (
+                        <button
+                          type="button"
+                          disabled={busyAction !== null}
+                          onClick={() => props.onOpenAssistant?.(assistantChannel)}
+                          className="btn btn-sm"
+                        >
+                          <MessageSquare className="h-3 w-3" />
+                          Discuss in #{assistantChannel}
                         </button>
                       )}
                       {canApprove && (

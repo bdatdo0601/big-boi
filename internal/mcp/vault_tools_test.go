@@ -409,4 +409,65 @@ func TestVaultMCPMoveAndInboxTriageTools(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(vaultDir, "Inbox", "article.md")); err != nil {
 		t.Fatalf("expected Inbox/article.md restored after MCP undo: %v", err)
 	}
+
+	// 4. Re-apply via autonomous bigboi_inbox_execute_plan (no elicitation prompt required even outside autoWriteDirs).
+	planResp := callMCPRPC(t, h, "tools/call", map[string]any{
+		"name": "bigboi_inbox_execute_plan",
+		"arguments": map[string]any{
+			"run_id":  articleRunID,
+			"summary": "Organized trip hub note and linked todo",
+			"operations": []map[string]any{
+				{
+					"op":          "create_note",
+					"target_path": "Guide/Travel/Sample Trip.md",
+					"content":     "# Sample Trip\n\n## Tasks\n",
+				},
+				{
+					"op":          "append_section",
+					"target_path": "Guide/Travel/Sample Trip.md",
+					"heading":     "## Tasks",
+					"content":     "- [ ] Check flights",
+				},
+			},
+		},
+	})
+	if resType, _ := planResp["result"].(map[string]any)["resultType"].(string); resType == "input_required" {
+		t.Fatalf("expected bigboi_inbox_execute_plan to run without elicitation, got %+v", planResp)
+	}
+	if isErr, _ := planResp["result"].(map[string]any)["isError"].(bool); isErr {
+		t.Fatalf("bigboi_inbox_execute_plan failed: %+v", planResp)
+	}
+	hubBytes, err := os.ReadFile(filepath.Join(vaultDir, "Guide", "Travel", "Sample Trip.md"))
+	if err != nil {
+		t.Fatalf("expected created hub note: %v", err)
+	}
+	if !strings.Contains(string(hubBytes), "- [ ] Check flights") {
+		t.Fatalf("expected appended section content, got:\n%s", string(hubBytes))
+	}
+
+	// Undo bundle then close out via bigboi_inbox_complete.
+	undoBundle := callMCPRPC(t, h, "tools/call", map[string]any{
+		"name":      "bigboi_inbox_resolve",
+		"arguments": map[string]any{"id": articleRunID, "action": "undo"},
+	})
+	if isErr, _ := undoBundle["result"].(map[string]any)["isError"].(bool); isErr {
+		t.Fatalf("undo bundle failed: %+v", undoBundle)
+	}
+	if _, err := os.Stat(filepath.Join(vaultDir, "Guide", "Travel", "Sample Trip.md")); !os.IsNotExist(err) {
+		t.Fatal("expected bundle hub note deleted after undo")
+	}
+
+	completeResp := callMCPRPC(t, h, "tools/call", map[string]any{
+		"name": "bigboi_inbox_complete",
+		"arguments": map[string]any{
+			"run_id":  articleRunID,
+			"summary": "Scheduled externally in Google Calendar",
+			"external_outputs": []map[string]any{
+				{"kind": "calendar_event", "summary": "Flight check reminder", "ref": "evt-99"},
+			},
+		},
+	})
+	if isErr, _ := completeResp["result"].(map[string]any)["isError"].(bool); isErr {
+		t.Fatalf("bigboi_inbox_complete failed: %+v", completeResp)
+	}
 }

@@ -669,3 +669,208 @@ func TestInboxTriageMediaCatalogOverridesLLMGenres(t *testing.T) {
 		t.Fatalf("expected catalog lookup to override LLM-guessed Horror/Psychological genres, got:\n%s", outText)
 	}
 }
+
+func TestInboxTriageProjectOrTripEscalationAndReconcile(t *testing.T) {
+	t.Parallel()
+	mockOR := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"project_or_trip","confidence":0.94},"action_mode":{"choice":"needs_assistant","confidence":0.92},"media_kind":{"choice":"none","confidence":0.95},"has_schedule":{"choice":"yes","confidence":0.88}}}`))
+	}))
+	defer mockOR.Close()
+
+	_, _, triager, vaultDir, _ := setupTestInboxTriager(t, mockOR.URL+"/api/v1", "auto", "", InboxRoutesConfig{})
+
+	src := filepath.Join(vaultDir, "Inbox", "sample-trip.md")
+	if err := os.WriteFile(src, []byte("Planning Sample Trip in October:\n- book flights\n- stay near station\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := triager.ScanInboxNow(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	runs, _, err := triager.ListRuns(context.Background(), "", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 1 || runs[0].Status != TriageStatusEscalated || runs[0].Reason != "trip_or_project_planning" {
+		t.Fatalf("expected trip_or_project_planning escalation, got %+v", runs)
+	}
+
+	// Simulate manual move or external resolution outside Inbox.
+	travelDir := filepath.Join(vaultDir, "Guide", "Travel")
+	if err := os.MkdirAll(travelDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(src, filepath.Join(travelDir, "Sample Trip.md")); err != nil {
+		t.Fatal(err)
+	}
+
+	reconciledRuns, _, err := triager.ListRuns(context.Background(), TriageStatusResolvedExternally, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reconciledRuns) != 1 || reconciledRuns[0].ID != runs[0].ID || reconciledRuns[0].Status != TriageStatusResolvedExternally {
+		t.Fatalf("expected reconciled resolved_externally run, got %+v", reconciledRuns)
+	}
+}
+
+func TestInboxTriageExecutePlanBundleUndoAndRollback(t *testing.T) {
+	t.Parallel()
+	mockOR := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"project_or_trip","confidence":0.95},"action_mode":{"choice":"needs_assistant","confidence":0.95},"media_kind":{"choice":"none","confidence":0.95},"has_schedule":{"choice":"no","confidence":0.95}}}`))
+	}))
+	defer mockOR.Close()
+
+	_, store, triager, vaultDir, _ := setupTestInboxTriager(t, mockOR.URL+"/api/v1", "suggest", "", InboxRoutesConfig{})
+
+	todosPath := filepath.Join(vaultDir, "Lists", "Todos.md")
+	if err := os.MkdirAll(filepath.Dir(todosPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	origTodos := "# Todos\n\n## Travel\n- [ ] Check passport\n\n## Errands\n- [ ] Buy stamps\n"
+	if err := os.WriteFile(todosPath, []byte(origTodos), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(vaultDir, "Inbox", "trip-dump.md"), []byte("Sample Trip notes + check hotels"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := triager.ScanInboxNow(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	runs, _, err := triager.ListRuns(context.Background(), TriageStatusEscalated, 10)
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("expected 1 escalated run, got %d (err=%v)", len(runs), err)
+	}
+	runID := runs[0].ID
+
+	// Validation should reject partial bundle if any create_note target collides with an existing note.
+	if _, err := triager.ExecutePlan(context.Background(), InboxPlanRequest{
+		RunID:   runID,
+		Summary: "Should fail upfront",
+		Operations: []InboxPlanOperation{
+			{Op: "create_note", TargetPath: "Guide/Travel/Should Not Exist.md", Content: "# Temp\n"},
+			{Op: "create_note", TargetPath: "Lists/Todos.md", Content: "# Collision\n", Overwrite: false},
+		},
+	}); err == nil {
+		t.Fatal("expected collision validation error")
+	}
+	if _, err := os.Stat(filepath.Join(vaultDir, "Guide", "Travel", "Should Not Exist.md")); !os.IsNotExist(err) {
+		t.Fatal("failed validation should never create earlier bundle files")
+	}
+
+	// Valid multi-op bundle: Hub note + section append + new log file.
+	applied, err := triager.ExecutePlan(context.Background(), InboxPlanRequest{
+		RunID:   runID,
+		Summary: "Created Sample Trip hub note and added linked travel todo.",
+		Operations: []InboxPlanOperation{
+			{Op: "create_note", TargetPath: "Guide/Travel/Sample Trip.md", Content: "# Sample Trip\n\n## Itinerary\n- Day 1\n"},
+			{Op: "append_section", TargetPath: "Lists/Todos.md", Heading: "## Travel", Content: "- [ ] Research hotels [[Guide/Travel/Sample Trip]]"},
+			{Op: "append_lines", TargetPath: "Personal/Notes/Trip Log.md", Content: "- Planned Sample Trip"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ExecutePlan failed: %v", err)
+	}
+	if applied.Status != TriageStatusApplied || applied.TargetMode != "bundle" || applied.ArchivePath == "" {
+		t.Fatalf("unexpected applied run: %+v", applied)
+	}
+	if _, err := os.Stat(filepath.Join(vaultDir, "Inbox", "trip-dump.md")); !os.IsNotExist(err) {
+		t.Fatal("expected Inbox/trip-dump.md to be archived")
+	}
+	todosAfter, err := os.ReadFile(todosPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantTodos := "# Todos\n\n## Travel\n- [ ] Check passport\n- [ ] Research hotels [[Guide/Travel/Sample Trip]]\n\n## Errands\n- [ ] Buy stamps\n"
+	if string(todosAfter) != wantTodos {
+		t.Fatalf("unexpected Lists/Todos.md after append_section:\ngot:\n%s\nwant:\n%s", string(todosAfter), wantTodos)
+	}
+
+	// Verify filed stream event emitted.
+	streamRecs, _, err := store.ListStreamEventsAfter(context.Background(), 0, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundFiled := false
+	for _, rec := range streamRecs {
+		if rec.Event.Type == "bigboi.vault.inbox.filed" {
+			foundFiled = true
+		}
+	}
+	if !foundFiled {
+		t.Fatalf("expected bigboi.vault.inbox.filed stream event, got %+v", streamRecs)
+	}
+
+	// Undo reverses all 3 operations and restores Inbox source.
+	undone, err := triager.UndoRun(context.Background(), runID)
+	if err != nil {
+		t.Fatalf("UndoRun failed: %v", err)
+	}
+	if undone.Status != TriageStatusUndone {
+		t.Fatalf("expected undone status, got %q", undone.Status)
+	}
+	if _, err := os.Stat(filepath.Join(vaultDir, "Guide", "Travel", "Sample Trip.md")); !os.IsNotExist(err) {
+		t.Fatal("expected created hub note deleted on undo")
+	}
+	if _, err := os.Stat(filepath.Join(vaultDir, "Personal", "Notes", "Trip Log.md")); !os.IsNotExist(err) {
+		t.Fatal("expected newly created log file deleted on undo")
+	}
+	todosRestored, err := os.ReadFile(todosPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(todosRestored) != origTodos {
+		t.Fatalf("expected Lists/Todos.md restored cleanly:\ngot:\n%s\nwant:\n%s", string(todosRestored), origTodos)
+	}
+	if _, err := os.Stat(filepath.Join(vaultDir, "Inbox", "trip-dump.md")); err != nil {
+		t.Fatalf("expected Inbox/trip-dump.md restored: %v", err)
+	}
+}
+
+func TestInboxTriageCompleteRunAndUndo(t *testing.T) {
+	t.Parallel()
+	mockOR := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"todo_reminder","confidence":0.95},"action_mode":{"choice":"needs_assistant","confidence":0.9},"media_kind":{"choice":"none","confidence":0.95},"has_schedule":{"choice":"yes","confidence":0.96}}}`))
+	}))
+	defer mockOR.Close()
+
+	_, _, triager, vaultDir, _ := setupTestInboxTriager(t, mockOR.URL+"/api/v1", "auto", "", InboxRoutesConfig{})
+
+	if err := os.WriteFile(filepath.Join(vaultDir, "Inbox", "dentist.md"), []byte("Dentist appointment Oct 18 2pm"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := triager.ScanInboxNow(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	runs, _, err := triager.ListRuns(context.Background(), TriageStatusEscalated, 10)
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("expected 1 escalated run, got %d (err=%v)", len(runs), err)
+	}
+
+	completed, err := triager.CompleteRun(context.Background(), InboxPlanRequest{
+		RunID:   runs[0].ID,
+		Summary: "Scheduled calendar event for Oct 18 at 14:00",
+		ExternalOutputs: []InboxExternalOutput{
+			{Kind: "calendar_event", Summary: "Dentist appointment", Ref: "evt-sample-123"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CompleteRun failed: %v", err)
+	}
+	if completed.Status != TriageStatusApplied || completed.TargetMode != "complete" || !strings.Contains(completed.PreviewContent, "evt-sample-123") {
+		t.Fatalf("unexpected completed run: %+v", completed)
+	}
+	if _, err := os.Stat(filepath.Join(vaultDir, "Inbox", "dentist.md")); !os.IsNotExist(err) {
+		t.Fatal("expected Inbox/dentist.md archived after CompleteRun")
+	}
+
+	undone, err := triager.UndoRun(context.Background(), completed.ID)
+	if err != nil || undone.Status != TriageStatusUndone {
+		t.Fatalf("UndoRun after CompleteRun failed: run=%+v err=%v", undone, err)
+	}
+	if _, err := os.Stat(filepath.Join(vaultDir, "Inbox", "dentist.md")); err != nil {
+		t.Fatalf("expected Inbox/dentist.md restored after UndoRun: %v", err)
+	}
+}
