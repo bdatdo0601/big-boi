@@ -227,7 +227,6 @@ describe("Studio UI components", () => {
           obBin: "ob",
           obFound: true,
           hasDotObsidian: true,
-          legacyLaunchAgentDetected: false,
           restartCount: 0,
           recentLogs: ["Sync healthy"],
         },

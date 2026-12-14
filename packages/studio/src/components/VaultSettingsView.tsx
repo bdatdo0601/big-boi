@@ -134,15 +134,6 @@ export function VaultSettingsView(props: VaultSettingsViewProps) {
     <div className="space-y-4">
       {localError.length > 0 && <AlertBanner variant="danger">{localError}</AlertBanner>}
 
-      {status?.sync.legacyLaunchAgentDetected && (
-        <AlertBanner variant="warn">
-          Legacy Fleet LaunchAgent{" "}
-          <code>io.github.bdatdo0601.fleet.obsidian-sync.personal.plist</code> is still loaded. Run{" "}
-          <code>fleet assistant sync-uninstall --name personal</code> to prevent duplicate{" "}
-          <code>ob sync</code> processes.
-        </AlertBanner>
-      )}
-
       {status?.lastError !== undefined && status.lastError.length > 0 && (
         <AlertBanner variant="warn">Vault reload warning: {status.lastError}</AlertBanner>
       )}

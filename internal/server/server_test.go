@@ -268,17 +268,24 @@ func TestServerAuthCRUDTailorAndPingCORS(t *testing.T) {
 		t.Fatalf("POST /api/artifacts/gc failed: %d %s", recGC.Code, recGC.Body.String())
 	}
 
-	// POST /api/artifacts/restore-legacy restores all 35 legacy photos and redirects file preview.
-	recRestore := httptest.NewRecorder()
-	h.ServeHTTP(recRestore, httptest.NewRequest(http.MethodPost, "/api/artifacts/restore-legacy", nil))
-	if recRestore.Code != http.StatusOK || !strings.Contains(recRestore.Body.String(), `"restored":35`) {
-		t.Fatalf("POST /api/artifacts/restore-legacy failed: %d %s", recRestore.Code, recRestore.Body.String())
+	// Saving a relative-URL gallery artifact redirects file preview to PublicSiteOrigin.
+	if _, err := repo.SaveArtifact(ctx, model.Artifact{
+		ID:         "rel-gal-01",
+		AssetKey:   "asset://rel-gal-01",
+		Kind:       "image",
+		Title:      "Sample Photo",
+		URL:        "/assets/sample-photo.jpg",
+		Visibility: "public",
+		Gallery:    true,
+		CreatedAt:  "2026-12-09T12:00:00Z",
+	}); err != nil {
+		t.Fatalf("SaveArtifact relative URL: %v", err)
 	}
 
-	recLegacyFile := httptest.NewRecorder()
-	h.ServeHTTP(recLegacyFile, httptest.NewRequest(http.MethodGet, "/api/artifacts/legacy-gal-01/file", nil))
-	if recLegacyFile.Code != http.StatusFound || recLegacyFile.Header().Get("Location") != "https://example.com/assets/legacy/PHOTO_UPLOAD/paintball.jpeg" {
-		t.Fatalf("expected 302 redirect for legacy photo, got code=%d loc=%q", recLegacyFile.Code, recLegacyFile.Header().Get("Location"))
+	recRelativeFile := httptest.NewRecorder()
+	h.ServeHTTP(recRelativeFile, httptest.NewRequest(http.MethodGet, "/api/artifacts/rel-gal-01/file", nil))
+	if recRelativeFile.Code != http.StatusFound || recRelativeFile.Header().Get("Location") != "https://example.com/assets/sample-photo.jpg" {
+		t.Fatalf("expected 302 redirect for relative artifact URL, got code=%d loc=%q", recRelativeFile.Code, recRelativeFile.Header().Get("Location"))
 	}
 
 	// DELETE /api/artifacts/{id} removes both record and moved local file.

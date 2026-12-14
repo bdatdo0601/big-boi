@@ -15,25 +15,23 @@ import (
 )
 
 const (
-	legacyLaunchAgentLabel = "io.github.bdatdo0601.fleet.obsidian-sync.personal.plist"
-	syncLogRingCapacity    = 100
-	syncMinBackoff         = 2 * time.Second
-	syncMaxBackoff         = 60 * time.Second
-	syncStopGrace          = 5 * time.Second
+	syncLogRingCapacity = 100
+	syncMinBackoff      = 2 * time.Second
+	syncMaxBackoff      = 60 * time.Second
+	syncStopGrace       = 5 * time.Second
 )
 
 // SyncStatus describes runtime state of the `ob sync --continuous` supervisor.
 type SyncStatus struct {
-	Enabled                   bool     `json:"enabled"`
-	Running                   bool     `json:"running"`
-	OBBin                     string   `json:"obBin,omitempty"`
-	OBFound                   bool     `json:"obFound"`
-	HasDotObsidian            bool     `json:"hasDotObsidian"`
-	LegacyLaunchAgentDetected bool     `json:"legacyLaunchAgentDetected"`
-	LastError                 string   `json:"lastError,omitempty"`
-	RestartCount              int      `json:"restartCount"`
-	LastStartedAt             string   `json:"lastStartedAt,omitempty"`
-	RecentLogs                []string `json:"recentLogs,omitempty"`
+	Enabled        bool     `json:"enabled"`
+	Running        bool     `json:"running"`
+	OBBin          string   `json:"obBin,omitempty"`
+	OBFound        bool     `json:"obFound"`
+	HasDotObsidian bool     `json:"hasDotObsidian"`
+	LastError      string   `json:"lastError,omitempty"`
+	RestartCount   int      `json:"restartCount"`
+	LastStartedAt  string   `json:"lastStartedAt,omitempty"`
+	RecentLogs     []string `json:"recentLogs,omitempty"`
 }
 
 // FindOBBinary locates the Obsidian CLI `ob` binary from override or common install locations.
@@ -64,17 +62,6 @@ func FindOBBinary(override string) string {
 		}
 	}
 	return ""
-}
-
-// HasLegacyFleetPersonalSync detects Fleet's deprecated personal Obsidian Sync LaunchAgent plist.
-func HasLegacyFleetPersonalSync() bool {
-	home, err := os.UserHomeDir()
-	if err != nil || strings.TrimSpace(home) == "" {
-		return false
-	}
-	plist := filepath.Join(home, "Library", "LaunchAgents", legacyLaunchAgentLabel)
-	_, statErr := os.Stat(plist)
-	return statErr == nil
 }
 
 // SyncSupervisor supervises `<ob> sync --continuous` for the configured personal vault.
@@ -154,9 +141,6 @@ func (s *SyncSupervisor) Restart() {
 		s.notifyChange()
 		return
 	}
-	if HasLegacyFleetPersonalSync() {
-		s.appendLogLocked("warning: legacy Fleet LaunchAgent " + legacyLaunchAgentLabel + " is present; avoid duplicate sync")
-	}
 	s.lastErr = ""
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -198,16 +182,15 @@ func (s *SyncSupervisor) Status() SyncStatus {
 	resolved := FindOBBinary(s.obBinInput)
 	s.resolvedBin = resolved
 	return SyncStatus{
-		Enabled:                   s.enabled,
-		Running:                   s.running,
-		OBBin:                     resolved,
-		OBFound:                   resolved != "",
-		HasDotObsidian:            s.vaultDir != "" && hasDir(filepath.Join(s.vaultDir, ".obsidian")),
-		LegacyLaunchAgentDetected: HasLegacyFleetPersonalSync(),
-		LastError:                 s.lastErr,
-		RestartCount:              s.restartCount,
-		LastStartedAt:             s.lastStarted,
-		RecentLogs:                logs,
+		Enabled:        s.enabled,
+		Running:        s.running,
+		OBBin:          resolved,
+		OBFound:        resolved != "",
+		HasDotObsidian: s.vaultDir != "" && hasDir(filepath.Join(s.vaultDir, ".obsidian")),
+		LastError:      s.lastErr,
+		RestartCount:   s.restartCount,
+		LastStartedAt:  s.lastStarted,
+		RecentLogs:     logs,
 	}
 }
 

@@ -123,7 +123,7 @@ func TestFleetStoreHTTPClient(t *testing.T) {
 	}
 }
 
-func TestLegacyGalleryImportRestoreAndDeleteArtifact(t *testing.T) {
+func TestSaveListAndDeleteArtifact(t *testing.T) {
 	ctx := context.Background()
 	st, err := OpenLocalStore(":memory:")
 	if err != nil {
@@ -132,51 +132,50 @@ func TestLegacyGalleryImportRestoreAndDeleteArtifact(t *testing.T) {
 	defer func() { _ = st.Close() }()
 	repo := NewRepository(st)
 
-	// Empty store imports all 35 legacy photos.
-	imported, err := EnsureLegacyGalleryImported(ctx, repo)
-	if err != nil {
-		t.Fatalf("EnsureLegacyGalleryImported: %v", err)
+	first := model.Artifact{
+		ID:         "art-gal-01",
+		AssetKey:   "asset://art-gal-01",
+		Kind:       "image",
+		Title:      "First Photo",
+		URL:        "/media/gallery/first.jpg",
+		Visibility: "public",
+		Gallery:    true,
+		CreatedAt:  "2026-12-09T12:00:00Z",
 	}
-	if imported != len(LegacyGalleryPhotos) || imported != 35 {
-		t.Fatalf("expected 35 legacy gallery imports, got %d", imported)
+	second := model.Artifact{
+		ID:         "art-gal-02",
+		AssetKey:   "asset://art-gal-02",
+		Kind:       "image",
+		Title:      "Second Photo",
+		URL:        "/media/gallery/second.jpg",
+		Visibility: "public",
+		Gallery:    true,
+		CreatedAt:  "2026-12-09T11:59:59Z",
+	}
+	if _, err := repo.SaveArtifact(ctx, first); err != nil {
+		t.Fatalf("SaveArtifact first: %v", err)
+	}
+	if _, err := repo.SaveArtifact(ctx, second); err != nil {
+		t.Fatalf("SaveArtifact second: %v", err)
 	}
 
 	arts, err := repo.ListArtifacts(ctx, "public")
-	if err != nil || len(arts) != 35 {
-		t.Fatalf("expected 35 public artifacts, got %d err=%v", len(arts), err)
+	if err != nil || len(arts) != 2 {
+		t.Fatalf("expected 2 public artifacts, got %d err=%v", len(arts), err)
 	}
-	if arts[0].Title != LegacyGalleryPhotos[0].Key || arts[0].URL != LegacyGalleryPhotos[0].URL {
-		t.Fatalf("expected first legacy photo %+v, got %+v", LegacyGalleryPhotos[0], arts[0])
-	}
-
-	// Second EnsureLegacyGalleryImported does nothing when gallery already has items.
-	imported2, err := EnsureLegacyGalleryImported(ctx, repo)
-	if err != nil || imported2 != 0 {
-		t.Fatalf("expected 0 on second EnsureLegacyGalleryImported, got %d err=%v", imported2, err)
+	if arts[0].Title != first.Title || arts[0].URL != first.URL {
+		t.Fatalf("expected first photo %+v, got %+v", first, arts[0])
 	}
 
-	// Delete one artifact and verify EnsureLegacyGalleryImported stays at 0 (does not resurrect deleted items),
-	// while RestoreLegacyGallery restores only the missing one idempotently.
-	if err := repo.DeleteArtifact(ctx, "legacy-gal-02"); err != nil {
+	if err := repo.DeleteArtifact(ctx, "art-gal-02"); err != nil {
 		t.Fatalf("DeleteArtifact: %v", err)
 	}
-	if got, err := repo.GetArtifactByKey(ctx, "legacy-gal-02"); err != nil || got != nil {
+	if got, err := repo.GetArtifactByKey(ctx, "art-gal-02"); err != nil || got != nil {
 		t.Fatalf("expected deleted artifact gone, got %+v err=%v", got, err)
 	}
-
-	imported3, err := EnsureLegacyGalleryImported(ctx, repo)
-	if err != nil || imported3 != 0 {
-		t.Fatalf("expected EnsureLegacyGalleryImported to skip when gallery non-empty, got %d err=%v", imported3, err)
-	}
-
-	restored, err := RestoreLegacyGallery(ctx, repo)
-	if err != nil || restored != 1 {
-		t.Fatalf("expected RestoreLegacyGallery to restore 1 missing item, got %d err=%v", restored, err)
-	}
-
-	restored2, err := RestoreLegacyGallery(ctx, repo)
-	if err != nil || restored2 != 0 {
-		t.Fatalf("expected idempotent RestoreLegacyGallery (0), got %d err=%v", restored2, err)
+	remaining, err := repo.ListArtifacts(ctx, "public")
+	if err != nil || len(remaining) != 1 || remaining[0].ID != "art-gal-01" {
+		t.Fatalf("expected 1 remaining artifact, got %+v err=%v", remaining, err)
 	}
 }
 
