@@ -223,270 +223,288 @@ export function VaultSignalsPanel(props: VaultSignalsPanelProps) {
   const stats = statusResp?.stats ?? null;
 
   return (
-    <section className="card space-y-4 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-        <div className="flex items-center gap-2">
-          <Activity className="h-4 w-4 text-accent-text" />
-          <h2 className="text-sm font-semibold text-foreground">
-            Second-Brain Signals, People & Hybrid Search
-          </h2>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {stats !== null && (
-            <>
-              <Badge variant="info">{String(stats.bufferedSignals)} buffered</Badge>
-              <Badge variant="ok">{String(stats.peopleCount)} people</Badge>
-              <Badge variant="neutral">{String(stats.promotedPeopleCount)} dossiers</Badge>
-            </>
-          )}
-          <button
-            type="button"
-            disabled={busyAction !== null || !props.vaultEnabled}
-            onClick={() => void handleFlush()}
-            className="btn btn-primary btn-sm"
-          >
-            <Play className="h-3.5 w-3.5" />
-            {busyAction === "flush" ? "Flushing..." : "Flush Signals Now"}
-          </button>
-          <button
-            type="button"
-            disabled={busyAction !== null}
-            onClick={() => void refreshData()}
-            className="btn btn-sm"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            Refresh
-          </button>
-        </div>
-      </div>
-
-      {panelError.length > 0 && <AlertBanner variant="danger">{panelError}</AlertBanner>}
-
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <div className="space-y-3 rounded-lg border border-border bg-surface-alt/40 p-3">
-          <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-foreground">
-            <input
-              type="checkbox"
-              checked={props.signals.enabled}
-              onChange={(e) =>
-                props.onSignalsChange({ ...props.signals, enabled: e.target.checked })
-              }
-            />
-            Enable Fleet Event Signal Pipeline (<code>Auto/</code>)
-          </label>
-
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-            <label className="block space-y-1">
-              <span className="text-[11px] font-medium text-muted-foreground">Auto Root</span>
-              <input
-                type="text"
-                className="input w-full font-mono text-xs"
-                value={props.signals.autoSubpath}
-                onChange={(e) =>
-                  props.onSignalsChange({ ...props.signals, autoSubpath: e.target.value })
-                }
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-[11px] font-medium text-muted-foreground">Daily Subpath</span>
-              <input
-                type="text"
-                className="input w-full font-mono text-xs"
-                value={props.signals.dailySubpath}
-                onChange={(e) =>
-                  props.onSignalsChange({ ...props.signals, dailySubpath: e.target.value })
-                }
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-[11px] font-medium text-muted-foreground">People Subpath</span>
-              <input
-                type="text"
-                className="input w-full font-mono text-xs"
-                value={props.signals.peopleSubpath}
-                onChange={(e) =>
-                  props.onSignalsChange({ ...props.signals, peopleSubpath: e.target.value })
-                }
-              />
-            </label>
+    <div className="min-w-0 space-y-4">
+      <section className="ui-card min-w-0 space-y-4 overflow-hidden p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <Activity className="h-4 w-4 shrink-0 text-accent-text" />
+            <h2 className="text-sm font-semibold text-foreground">
+              Second-Brain Signals, People &amp; Hybrid Search
+            </h2>
           </div>
-
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-            <label className="block space-y-1">
-              <span className="text-[11px] font-medium text-muted-foreground">Batch (min)</span>
-              <input
-                type="number"
-                min={1}
-                max={1440}
-                className="input w-full text-xs"
-                value={props.signals.batchIntervalMinutes}
-                onChange={(e) =>
-                  props.onSignalsChange({
-                    ...props.signals,
-                    batchIntervalMinutes: Number(e.target.value) || 30,
-                  })
-                }
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-[11px] font-medium text-muted-foreground">Coalesce (sec)</span>
-              <input
-                type="number"
-                min={15}
-                max={3600}
-                className="input w-full text-xs"
-                value={props.signals.coalesceWindowSeconds}
-                onChange={(e) =>
-                  props.onSignalsChange({
-                    ...props.signals,
-                    coalesceWindowSeconds: Number(e.target.value) || 300,
-                  })
-                }
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-[11px] font-medium text-muted-foreground">
-                Promote Threshold
-              </span>
-              <input
-                type="number"
-                min={1}
-                max={20}
-                className="input w-full text-xs"
-                value={props.signals.promotionThreshold}
-                onChange={(e) =>
-                  props.onSignalsChange({
-                    ...props.signals,
-                    promotionThreshold: Number(e.target.value) || 2,
-                  })
-                }
-              />
-            </label>
-          </div>
-
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <label className="block space-y-1">
-              <span className="text-[11px] font-medium text-muted-foreground">
-                Allowed Event Prefixes
-              </span>
-              <textarea
-                rows={3}
-                className="input w-full font-mono text-[11px]"
-                value={prefixesText}
-                onChange={(e) => {
-                  setPrefixesText(e.target.value);
-                  props.onSignalsChange({
-                    ...props.signals,
-                    allowedPrefixes: parseLineList(e.target.value),
-                  });
-                }}
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-[11px] font-medium text-muted-foreground">Muted Senders</span>
-              <textarea
-                rows={3}
-                className="input w-full font-mono text-[11px]"
-                placeholder="noreply@example.com"
-                value={mutedText}
-                onChange={(e) => {
-                  setMutedText(e.target.value);
-                  props.onSignalsChange({
-                    ...props.signals,
-                    mutedSenders: parseLineList(e.target.value),
-                  });
-                }}
-              />
-            </label>
-          </div>
-        </div>
-
-        <div className="space-y-3 rounded-lg border border-border bg-surface-alt/40 p-3">
-          <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-foreground">
-            <input
-              type="checkbox"
-              checked={props.embeddings.enabled}
-              onChange={(e) =>
-                props.onEmbeddingsChange({ ...props.embeddings, enabled: e.target.checked })
-              }
-            />
-            Enable Hybrid Vector Search (FTS5 + Ollama Embeddings)
-          </label>
-
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <label className="block space-y-1">
-              <span className="text-[11px] font-medium text-muted-foreground">Ollama Base URL</span>
-              <input
-                type="text"
-                className="input w-full font-mono text-xs"
-                value={props.embeddings.baseUrl}
-                onChange={(e) =>
-                  props.onEmbeddingsChange({ ...props.embeddings, baseUrl: e.target.value })
-                }
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-[11px] font-medium text-muted-foreground">Embedding Model</span>
-              <input
-                type="text"
-                className="input w-full font-mono text-xs"
-                value={props.embeddings.model}
-                onChange={(e) =>
-                  props.onEmbeddingsChange({ ...props.embeddings, model: e.target.value })
-                }
-              />
-            </label>
-          </div>
-
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <label className="block space-y-1">
-              <span className="text-[11px] font-medium text-muted-foreground">
-                Local Extractor LLM URL (optional)
-              </span>
-              <input
-                type="text"
-                className="input w-full font-mono text-xs"
-                placeholder="http://127.0.0.1:11434/v1"
-                value={props.signals.localLlmUrl ?? ""}
-                onChange={(e) =>
-                  props.onSignalsChange({ ...props.signals, localLlmUrl: e.target.value })
-                }
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-[11px] font-medium text-muted-foreground">
-                Local Extractor Model (optional)
-              </span>
-              <input
-                type="text"
-                className="input w-full font-mono text-xs"
-                placeholder="qwen3:8b"
-                value={props.signals.localLlmModel ?? ""}
-                onChange={(e) =>
-                  props.onSignalsChange({ ...props.signals, localLlmModel: e.target.value })
-                }
-              />
-            </label>
-          </div>
-
-          <div className="pt-1">
+          <div className="flex flex-wrap items-center gap-2">
+            {stats !== null && (
+              <>
+                <Badge variant="info">{String(stats.bufferedSignals)} buffered</Badge>
+                <Badge variant="ok">{String(stats.peopleCount)} people</Badge>
+                <Badge variant="neutral">{String(stats.promotedPeopleCount)} dossiers</Badge>
+              </>
+            )}
             <button
               type="button"
-              disabled={props.saving}
-              onClick={() => void props.onSave()}
+              disabled={busyAction !== null || !props.vaultEnabled}
+              onClick={() => void handleFlush()}
+              className="btn btn-primary btn-sm"
+            >
+              <Play className="h-3.5 w-3.5" />
+              {busyAction === "flush" ? "Flushing..." : "Flush Signals Now"}
+            </button>
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => void refreshData()}
               className="btn btn-sm"
             >
-              {props.saving ? "Saving..." : "Save Signal & Search Settings"}
+              <RefreshCw className="h-3.5 w-3.5" />
+              Refresh
             </button>
           </div>
         </div>
-      </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
+        {panelError.length > 0 && <AlertBanner variant="danger">{panelError}</AlertBanner>}
+
+        <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="min-w-0 space-y-3 rounded-lg border border-border bg-surface-alt/40 p-3">
+            <div className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
+              Signal Pipeline (Auto/)
+            </div>
+
+            <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-foreground">
+              <input
+                type="checkbox"
+                checked={props.signals.enabled}
+                onChange={(e) =>
+                  props.onSignalsChange({ ...props.signals, enabled: e.target.checked })
+                }
+              />
+              Enable Fleet Event Signal Pipeline (<code>Auto/</code>)
+            </label>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <label className="block min-w-0 space-y-1">
+                <span className="text-[11px] font-medium text-muted-foreground">Auto Root</span>
+                <input
+                  type="text"
+                  className="input w-full font-mono text-xs"
+                  value={props.signals.autoSubpath}
+                  onChange={(e) =>
+                    props.onSignalsChange({ ...props.signals, autoSubpath: e.target.value })
+                  }
+                />
+              </label>
+              <label className="block min-w-0 space-y-1">
+                <span className="text-[11px] font-medium text-muted-foreground">Daily Subpath</span>
+                <input
+                  type="text"
+                  className="input w-full font-mono text-xs"
+                  value={props.signals.dailySubpath}
+                  onChange={(e) =>
+                    props.onSignalsChange({ ...props.signals, dailySubpath: e.target.value })
+                  }
+                />
+              </label>
+              <label className="block min-w-0 space-y-1">
+                <span className="text-[11px] font-medium text-muted-foreground">
+                  People Subpath
+                </span>
+                <input
+                  type="text"
+                  className="input w-full font-mono text-xs"
+                  value={props.signals.peopleSubpath}
+                  onChange={(e) =>
+                    props.onSignalsChange({ ...props.signals, peopleSubpath: e.target.value })
+                  }
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <label className="block min-w-0 space-y-1">
+                <span className="text-[11px] font-medium text-muted-foreground">Batch (min)</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={1440}
+                  className="input w-full text-xs"
+                  value={props.signals.batchIntervalMinutes}
+                  onChange={(e) =>
+                    props.onSignalsChange({
+                      ...props.signals,
+                      batchIntervalMinutes: Number(e.target.value) || 30,
+                    })
+                  }
+                />
+              </label>
+              <label className="block min-w-0 space-y-1">
+                <span className="text-[11px] font-medium text-muted-foreground">
+                  Coalesce (sec)
+                </span>
+                <input
+                  type="number"
+                  min={15}
+                  max={3600}
+                  className="input w-full text-xs"
+                  value={props.signals.coalesceWindowSeconds}
+                  onChange={(e) =>
+                    props.onSignalsChange({
+                      ...props.signals,
+                      coalesceWindowSeconds: Number(e.target.value) || 300,
+                    })
+                  }
+                />
+              </label>
+              <label className="block min-w-0 space-y-1">
+                <span className="text-[11px] font-medium text-muted-foreground">
+                  Promote Threshold
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  max={20}
+                  className="input w-full text-xs"
+                  value={props.signals.promotionThreshold}
+                  onChange={(e) =>
+                    props.onSignalsChange({
+                      ...props.signals,
+                      promotionThreshold: Number(e.target.value) || 2,
+                    })
+                  }
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <label className="block min-w-0 space-y-1">
+                <span className="text-[11px] font-medium text-muted-foreground">
+                  Allowed Event Prefixes
+                </span>
+                <textarea
+                  rows={3}
+                  className="input w-full font-mono text-[11px]"
+                  value={prefixesText}
+                  onChange={(e) => {
+                    setPrefixesText(e.target.value);
+                    props.onSignalsChange({
+                      ...props.signals,
+                      allowedPrefixes: parseLineList(e.target.value),
+                    });
+                  }}
+                />
+              </label>
+              <label className="block min-w-0 space-y-1">
+                <span className="text-[11px] font-medium text-muted-foreground">Muted Senders</span>
+                <textarea
+                  rows={3}
+                  className="input w-full font-mono text-[11px]"
+                  placeholder="noreply@example.com"
+                  value={mutedText}
+                  onChange={(e) => {
+                    setMutedText(e.target.value);
+                    props.onSignalsChange({
+                      ...props.signals,
+                      mutedSenders: parseLineList(e.target.value),
+                    });
+                  }}
+                />
+              </label>
+            </div>
+          </div>
+
+          <div className="min-w-0 space-y-3 rounded-lg border border-border bg-surface-alt/40 p-3">
+            <div className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
+              Hybrid Vector Search &amp; Local Extractor
+            </div>
+
+            <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-foreground">
+              <input
+                type="checkbox"
+                checked={props.embeddings.enabled}
+                onChange={(e) =>
+                  props.onEmbeddingsChange({ ...props.embeddings, enabled: e.target.checked })
+                }
+              />
+              Enable Hybrid Vector Search (FTS5 + Ollama Embeddings)
+            </label>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <label className="block min-w-0 space-y-1">
+                <span className="text-[11px] font-medium text-muted-foreground">
+                  Ollama Base URL
+                </span>
+                <input
+                  type="text"
+                  className="input w-full font-mono text-xs"
+                  value={props.embeddings.baseUrl}
+                  onChange={(e) =>
+                    props.onEmbeddingsChange({ ...props.embeddings, baseUrl: e.target.value })
+                  }
+                />
+              </label>
+              <label className="block min-w-0 space-y-1">
+                <span className="text-[11px] font-medium text-muted-foreground">
+                  Embedding Model
+                </span>
+                <input
+                  type="text"
+                  className="input w-full font-mono text-xs"
+                  value={props.embeddings.model}
+                  onChange={(e) =>
+                    props.onEmbeddingsChange({ ...props.embeddings, model: e.target.value })
+                  }
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <label className="block min-w-0 space-y-1">
+                <span className="text-[11px] font-medium text-muted-foreground">
+                  Local Extractor LLM URL (optional)
+                </span>
+                <input
+                  type="text"
+                  className="input w-full font-mono text-xs"
+                  placeholder="http://127.0.0.1:11434/v1"
+                  value={props.signals.localLlmUrl ?? ""}
+                  onChange={(e) =>
+                    props.onSignalsChange({ ...props.signals, localLlmUrl: e.target.value })
+                  }
+                />
+              </label>
+              <label className="block min-w-0 space-y-1">
+                <span className="text-[11px] font-medium text-muted-foreground">
+                  Local Extractor Model (optional)
+                </span>
+                <input
+                  type="text"
+                  className="input w-full font-mono text-xs"
+                  placeholder="qwen3:8b"
+                  value={props.signals.localLlmModel ?? ""}
+                  onChange={(e) =>
+                    props.onSignalsChange({ ...props.signals, localLlmModel: e.target.value })
+                  }
+                />
+              </label>
+            </div>
+
+            <div className="pt-1">
+              <button
+                type="button"
+                disabled={props.saving}
+                onClick={() => void props.onSave()}
+                className="btn btn-primary btn-sm"
+              >
+                {props.saving ? "Saving..." : "Save Signal & Search Settings"}
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
+        <section className="ui-card min-w-0 space-y-3 overflow-hidden p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-              <Users className="h-3.5 w-3.5 text-accent-text" />
+              <Users className="h-3.5 w-3.5 shrink-0 text-accent-text" />
               Resolved People ({String(people.length)})
             </div>
             {mergeSourceId !== null && (
@@ -498,28 +516,28 @@ export function VaultSignalsPanel(props: VaultSignalsPanelProps) {
           {people.length === 0 ? (
             <p className="text-xs text-muted-foreground">No contacts resolved yet.</p>
           ) : (
-            <div className="max-h-72 space-y-2 overflow-auto pr-1">
+            <div className="max-h-72 space-y-2 overflow-y-auto overflow-x-hidden pr-1">
               {people.map((person) => (
                 <div
                   key={person.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-2.5 text-xs"
+                  className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-2.5 text-xs"
                 >
-                  <div className="min-w-0 space-y-0.5">
+                  <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-1.5 font-medium text-foreground">
-                      <span>{person.canonicalName}</span>
+                      <span className="break-words">{person.canonicalName}</span>
                       {person.muted && <Badge variant="neutral">muted</Badge>}
                       {person.notePath !== undefined && person.notePath.length > 0 && (
                         <Badge variant="ok">dossier</Badge>
                       )}
                     </div>
-                    <div className="text-[11px] text-muted-foreground">
+                    <div className="break-words text-[11px] text-muted-foreground">
                       {person.channels.join(", ")} · {String(person.touchpointCount)} touchpoint(s)
                       {person.company !== undefined && person.company.length > 0
                         ? ` · ${person.company}`
                         : ""}
                     </div>
                   </div>
-                  <div className="flex items-center gap-1">
+                  <div className="flex shrink-0 items-center gap-1">
                     {mergeSourceId === null ? (
                       <button
                         type="button"
@@ -566,22 +584,22 @@ export function VaultSignalsPanel(props: VaultSignalsPanelProps) {
               ))}
             </div>
           )}
-        </div>
+        </section>
 
-        <div className="space-y-2">
-          <div className="text-xs font-semibold text-foreground">
+        <section className="ui-card min-w-0 space-y-3 overflow-hidden p-4">
+          <div className="border-b border-border pb-2.5 text-xs font-semibold text-foreground">
             Recent Signal Runs ({String(runs.length)})
           </div>
           {runs.length === 0 ? (
             <p className="text-xs text-muted-foreground">No signal runs processed yet.</p>
           ) : (
-            <div className="max-h-72 space-y-2 overflow-auto pr-1">
+            <div className="max-h-72 space-y-2 overflow-y-auto overflow-x-hidden pr-1">
               {runs.map((run) => (
                 <div
                   key={run.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-2.5 text-xs"
+                  className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-2.5 text-xs"
                 >
-                  <div className="min-w-0 space-y-0.5">
+                  <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Badge variant={signalStatusVariant(run.status)}>{run.status}</Badge>
                       {run.jevAction !== undefined && run.jevAction.length > 0 && (
@@ -592,7 +610,7 @@ export function VaultSignalsPanel(props: VaultSignalsPanelProps) {
                       </span>
                     </div>
                     {run.targets.length > 0 && (
-                      <div className="truncate font-mono text-[11px] text-muted-foreground">
+                      <div className="break-all font-mono text-[11px] text-muted-foreground">
                         {run.targets.join(", ")}
                       </div>
                     )}
@@ -602,7 +620,7 @@ export function VaultSignalsPanel(props: VaultSignalsPanelProps) {
                       type="button"
                       disabled={busyAction !== null}
                       onClick={() => void handleUndo(run.id)}
-                      className="btn btn-xs"
+                      className="btn btn-xs shrink-0"
                     >
                       <RotateCcw className="h-3 w-3" />
                       Undo
@@ -612,8 +630,8 @@ export function VaultSignalsPanel(props: VaultSignalsPanelProps) {
               ))}
             </div>
           )}
-        </div>
+        </section>
       </div>
-    </section>
+    </div>
   );
 }

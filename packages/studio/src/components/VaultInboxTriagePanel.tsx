@@ -236,11 +236,11 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
   const inbox = props.inbox;
 
   return (
-    <div className="space-y-4">
-      <section className="card space-y-4 p-4">
+    <div className="min-w-0 space-y-4">
+      <section className="ui-card min-w-0 space-y-4 overflow-hidden p-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-          <div className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-accent-text" />
+          <div className="flex min-w-0 items-center gap-2">
+            <Sparkles className="h-4 w-4 shrink-0 text-accent-text" />
             <h2 className="text-sm font-semibold text-foreground">
               Inbox Triage Pipeline &amp; LLM Enrichment
             </h2>
@@ -264,8 +264,8 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
           </label>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <label className="block space-y-1">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <label className="block min-w-0 space-y-1">
             <span className="text-xs font-medium text-muted-foreground">Inbox Subpath</span>
             <input
               type="text"
@@ -276,7 +276,7 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
             />
           </label>
 
-          <label className="block space-y-1">
+          <label className="block min-w-0 space-y-1">
             <span className="text-xs font-medium text-muted-foreground">Default Action Mode</span>
             <select
               className="input w-full text-xs"
@@ -293,7 +293,7 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
             </select>
           </label>
 
-          <label className="block space-y-1">
+          <label className="block min-w-0 space-y-1">
             <span className="text-xs font-medium text-muted-foreground">
               Fleet Assistant Channel
             </span>
@@ -306,7 +306,7 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
             />
           </label>
 
-          <label className="block space-y-1">
+          <label className="block min-w-0 space-y-1">
             <span className="text-xs font-medium text-muted-foreground">
               Quiet Debounce (seconds)
             </span>
@@ -325,7 +325,7 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
             />
           </label>
 
-          <label className="block space-y-1">
+          <label className="block min-w-0 space-y-1">
             <span className="text-xs font-medium text-muted-foreground">
               Audio Transcription Grace (seconds)
             </span>
@@ -344,7 +344,7 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
             />
           </label>
 
-          <label className="block space-y-1">
+          <label className="block min-w-0 space-y-1">
             <span className="text-xs font-medium text-muted-foreground">
               Auto-Delete Empty Untitled (min, 0=off)
             </span>
@@ -368,13 +368,13 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
           </label>
         </div>
 
-        <div className="space-y-3 rounded-lg border border-border bg-surface-alt/30 p-3">
+        <div className="min-w-0 space-y-3 rounded-lg border border-border bg-surface-alt/30 p-3">
           <div className="text-xs font-semibold text-foreground">
             Jev &amp; LLM Enrichment Controls
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <label className="block space-y-1">
+            <label className="block min-w-0 space-y-1">
               <span className="text-xs font-medium text-muted-foreground">Jev Router Model</span>
               <input
                 type="text"
@@ -385,7 +385,7 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
               />
             </label>
 
-            <label className="block space-y-1">
+            <label className="block min-w-0 space-y-1">
               <span className="text-xs font-medium text-muted-foreground">Extractor LLM Model</span>
               <input
                 type="text"
@@ -396,7 +396,7 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
               />
             </label>
 
-            <label className="block space-y-1">
+            <label className="block min-w-0 space-y-1">
               <span className="text-xs font-medium text-muted-foreground">
                 Auto-File Confidence
               </span>
@@ -416,7 +416,7 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
               />
             </label>
 
-            <label className="block space-y-1">
+            <label className="block min-w-0 space-y-1">
               <span className="text-xs font-medium text-muted-foreground">
                 Escalation Threshold
               </span>
@@ -451,9 +451,16 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
           </label>
         </div>
 
-        <div className="space-y-2">
+        <div className="min-w-0 space-y-2">
           <div className="text-xs font-semibold text-foreground">
             Per-Route Targets, Modes &amp; Enrichment Prompt Hints
+          </div>
+
+          <div className="hidden gap-2 px-2.5 text-[11px] font-medium text-muted-foreground lg:grid lg:grid-cols-12">
+            <span className="lg:col-span-3">Route</span>
+            <span className="lg:col-span-2">Mode</span>
+            <span className="lg:col-span-3">Target Path</span>
+            <span className="lg:col-span-4">Enrichment Prompt Hint</span>
           </div>
 
           <div className="space-y-2">
@@ -463,19 +470,20 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
               return (
                 <div
                   key={spec.key}
-                  className="grid grid-cols-1 gap-2 rounded-lg border border-border bg-surface-alt/20 p-2.5 lg:grid-cols-12 lg:items-center"
+                  className="grid min-w-0 grid-cols-1 gap-2 rounded-lg border border-border bg-surface-alt/20 p-2.5 lg:grid-cols-12 lg:items-center"
                 >
-                  <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground lg:col-span-3">
+                  <label className="flex min-w-0 cursor-pointer items-center gap-2 text-xs font-medium text-foreground lg:col-span-3">
                     <input
                       type="checkbox"
+                      className="shrink-0"
                       checked={routeCfg.enabled}
                       onChange={(e) => updateRoute(spec.key, { enabled: e.target.checked })}
                     />
-                    <span>{spec.label}</span>
+                    <span className="truncate">{spec.label}</span>
                   </label>
 
                   <select
-                    className="input text-xs lg:col-span-2"
+                    className="input w-full min-w-0 text-xs lg:col-span-2"
                     value={routeCfg.mode}
                     onChange={(e) => {
                       const nextMode = InboxRouteModeSchema.catch("").parse(e.target.value);
@@ -491,7 +499,7 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
 
                   <input
                     type="text"
-                    className="input font-mono text-xs lg:col-span-3"
+                    className="input w-full min-w-0 font-mono text-xs lg:col-span-3"
                     placeholder={spec.placeholderTarget}
                     disabled={spec.key === "reference"}
                     value={routeCfg.target}
@@ -500,7 +508,7 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
 
                   <input
                     type="text"
-                    className="input text-xs lg:col-span-4"
+                    className="input w-full min-w-0 text-xs lg:col-span-4"
                     placeholder={spec.placeholderHint}
                     value={routeCfg.promptHint}
                     onChange={(e) => updateRoute(spec.key, { promptHint: e.target.value })}
@@ -523,10 +531,10 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
         </div>
       </section>
 
-      <section className="card space-y-4 p-4">
+      <section className="ui-card min-w-0 space-y-4 overflow-hidden p-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-          <div className="flex items-center gap-2">
-            <Inbox className="h-4 w-4 text-accent-text" />
+          <div className="flex min-w-0 items-center gap-2">
+            <Inbox className="h-4 w-4 shrink-0 text-accent-text" />
             <h2 className="text-sm font-semibold text-foreground">Inbox Triage Queue &amp; Log</h2>
             {queuedCount > 0 && <Badge variant="info">{String(queuedCount)} settling</Badge>}
           </div>
@@ -588,16 +596,16 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
                   className="space-y-2 rounded-lg border border-border bg-surface-alt/20 p-3 text-xs"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
                       <Badge variant={statusBadgeVariant(run.status)}>{run.status}</Badge>
                       {run.route.length > 0 && (
                         <Badge variant="neutral">
                           {run.route} ({String(Math.round(run.confidence * 100))}%)
                         </Badge>
                       )}
-                      <span className="font-mono text-foreground">{run.sourcePath}</span>
+                      <span className="break-all font-mono text-foreground">{run.sourcePath}</span>
                       {run.targetPath.length > 0 && (
-                        <span className="font-mono text-muted-foreground">
+                        <span className="break-all font-mono text-muted-foreground">
                           &rarr; {run.targetPath}
                         </span>
                       )}
@@ -683,11 +691,11 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
                   )}
 
                   {run.previewContent.length > 0 && (
-                    <details className="rounded border border-border bg-muted/60 p-2">
+                    <details className="min-w-0 rounded border border-border bg-muted/60 p-2">
                       <summary className="cursor-pointer text-[11px] font-medium text-muted-foreground">
                         Preview rendered output
                       </summary>
-                      <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-foreground">
+                      <pre className="mt-2 max-h-48 max-w-full overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] text-foreground">
                         {run.previewContent}
                       </pre>
                     </details>

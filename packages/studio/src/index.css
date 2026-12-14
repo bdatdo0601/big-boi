@@ -278,6 +278,10 @@
     @apply px-2.5 py-[5px] text-xs;
   }
 
+  .btn-xs {
+    @apply rounded-[6px] px-2 py-1 text-[11px];
+  }
+
   .btn-primary {
     background: linear-gradient(180deg, color-mix(in srgb, #fff 6%, var(--accent)), var(--accent));
     border-color: var(--accent);
@@ -366,7 +370,27 @@
     @apply bg-info-bg text-info-text;
   }
 
-  .ui-card {
+  .ui-card,
+  .card {
     @apply rounded-[12px] border border-border-subtle bg-card shadow-card;
+  }
+
+  .input {
+    @apply min-w-0 max-w-full rounded-[8px] border bg-surface px-2.5 py-1.5 text-xs text-foreground transition-[border-color,box-shadow] duration-150;
+    border-color: color-mix(in srgb, var(--border-strong) 72%, transparent);
+  }
+
+  .input::placeholder {
+    color: var(--text-soft);
+  }
+
+  .input:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: var(--focus-ring);
+  }
+
+  .input:disabled {
+    @apply cursor-not-allowed bg-surface-alt/50 opacity-60;
   }
 }

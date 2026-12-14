@@ -269,6 +269,35 @@ describe("Studio UI components", () => {
     expect(html).toContain("/Users/sample/Obsidian");
     expect(html).toContain("Sync healthy");
     expect(html).toContain("48");
+    expect(html).toContain("Overview &amp; Sync");
+    expect(html).toContain("Inbox Triage");
+    expect(html).toContain("Signals &amp; Search");
+    expect(html).not.toContain("Inbox Triage Queue &amp; Log");
+
+    const inboxTabHtml = renderToStaticMarkup(
+      <VaultSettingsView
+        state={state}
+        initialSection="inbox"
+        onStateChange={noopVaultChange}
+        onRefresh={noopRefresh}
+        onToast={noopToast}
+        onOpenAssistant={() => {}}
+      />,
+    );
+
+    expect(inboxTabHtml).toContain("Inbox Triage Queue &amp; Log");
+
+    const signalsTabHtml = renderToStaticMarkup(
+      <VaultSettingsView
+        state={state}
+        initialSection="signals"
+        onStateChange={noopVaultChange}
+        onRefresh={noopRefresh}
+        onToast={noopToast}
+      />,
+    );
+
+    expect(signalsTabHtml).toContain("Second-Brain Signals, People");
 
     const panelHtml = renderToStaticMarkup(
       <VaultInboxTriagePanel
