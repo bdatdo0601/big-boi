@@ -325,6 +325,14 @@ WHERE id = ?
 	return r, nil
 }
 
+// DeleteRun removes a triage run record by ID.
+func (s *TriageStore) DeleteRun(ctx context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.ExecContext(ctx, `DELETE FROM inbox_triage_runs WHERE id = ?`, id)
+	return err
+}
+
 // ListRuns returns recent triage runs, optionally filtered by status.
 func (s *TriageStore) ListRuns(ctx context.Context, statusFilter string, limit int) ([]TriageRun, error) {
 	if limit <= 0 {

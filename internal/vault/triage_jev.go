@@ -68,9 +68,20 @@ var (
 	inboxURLRe        = regexp.MustCompile(`https?://[^\s<>()]+`)
 	inboxAmountRe     = regexp.MustCompile(`(?i)(?:\$\s*\d+(?:[.,]\d{1,2})?|\b\d+(?:\.\d{2})\s*(?:usd|dollars?)\b)`)
 	inboxDateTimeRe   = regexp.MustCompile(`(?i)\b(?:\d{1,2}(?::\d{2})?\s*(?:am|pm)|tomorrow|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday|next\s+week|\d{4}-\d{2}-\d{2})\b`)
-	inboxAudioEmbedRe = regexp.MustCompile(`(?i)!\[\[([^\]|]+\.(?:m4a|mp3|wav|ogg|webm))(?:\|[^\]]*)?\]\]`)
-	inboxCheckboxRe   = regexp.MustCompile(`(?m)^\s*-\s+\[[ xX]\]\s+`)
+	inboxAudioEmbedRe    = regexp.MustCompile(`(?i)!\[\[([^\]|]+\.(?:m4a|mp3|wav|ogg|webm))(?:\|[^\]]*)?\]\]`)
+	inboxCheckboxRe      = regexp.MustCompile(`(?m)^\s*-\s+\[[ xX]\]\s+`)
+	untitledNoteNameRe   = regexp.MustCompile(`(?i)^untitled(?:\s+\d+)?\.mdx?$`)
 )
+
+// IsUntitledNoteFilename reports whether name matches Obsidian's default Untitled note naming.
+func IsUntitledNoteFilename(name string) bool {
+	return untitledNoteNameRe.MatchString(strings.TrimSpace(filepath.Base(name)))
+}
+
+// IsEffectivelyEmptyMarkdown reports whether a parsed Inbox note has no body, URL, or audio embed yet.
+func IsEffectivelyEmptyMarkdown(parsed ParsedInboxNote) bool {
+	return strings.TrimSpace(parsed.Body) == "" && !parsed.HasAudioEmbed && strings.TrimSpace(parsed.BareURL) == ""
+}
 
 // ParseInboxMarkdown inspects frontmatter, triage directives, and signal flags without external dependencies.
 func ParseInboxMarkdown(relPath, raw string) ParsedInboxNote {
@@ -386,42 +397,20 @@ func ClassifyInboxWithJev(
 		},
 	}
 
-	payload := map[string]any{
-		"model":     model,
-		"state":     state,
-		"questions": questions,
-	}
-	if strings.Contains(strings.ToLower(baseURL), "openrouter.ai") {
-		payload["provider"] = map[string]any{"zdr": true}
-	}
-
-	rawBody, err := json.Marshal(payload)
+	useZDR := shouldUseOpenRouterZDR(baseURL, model)
+	respBytes, statusCode, err := doJevDecisionsRequest(ctx, client, apiKey, baseURL, model, state, questions, useZDR)
 	if err != nil {
 		return JevRouteDecision{}, err
 	}
-
-	reqCtx, cancel := context.WithTimeout(ctx, 3500*time.Millisecond)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, inboxDecisionsEndpoint(baseURL), bytes.NewReader(rawBody))
-	if err != nil {
-		return JevRouteDecision{}, err
+	if useZDR && isOpenRouterZDRPolicy404(statusCode, respBytes) {
+		markOpenRouterZDRUnsupported(baseURL, model)
+		respBytes, statusCode, err = doJevDecisionsRequest(ctx, client, apiKey, baseURL, model, state, questions, false)
+		if err != nil {
+			return JevRouteDecision{}, err
+		}
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(apiKey))
-	req.Header.Set("HTTP-Referer", "https://github.com/bdatdo0601/big-boi")
-	req.Header.Set("X-Title", "Big Boi Inbox Triage")
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return JevRouteDecision{}, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
-	if err != nil {
-		return JevRouteDecision{}, err
-	}
-	if resp.StatusCode >= 400 {
-		return JevRouteDecision{}, fmt.Errorf("jev inbox decisions HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBytes)))
+	if statusCode >= 400 {
+		return JevRouteDecision{}, fmt.Errorf("jev inbox decisions HTTP %d: %s", statusCode, strings.TrimSpace(string(respBytes)))
 	}
 
 	var out struct {
@@ -459,6 +448,52 @@ func ClassifyInboxWithJev(
 		dec.HasSchedule = strings.EqualFold(strings.TrimSpace(choice), "yes") && conf >= 0.55
 	}
 	return dec, nil
+}
+
+func doJevDecisionsRequest(
+	ctx context.Context,
+	client *http.Client,
+	apiKey string,
+	baseURL string,
+	model string,
+	state map[string]any,
+	questions map[string]any,
+	useZDR bool,
+) ([]byte, int, error) {
+	payload := map[string]any{
+		"model":     model,
+		"state":     state,
+		"questions": questions,
+	}
+	if useZDR {
+		payload["provider"] = map[string]any{"zdr": true}
+	}
+	rawBody, err := json.Marshal(payload)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx, 3500*time.Millisecond)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, inboxDecisionsEndpoint(baseURL), bytes.NewReader(rawBody))
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(apiKey))
+	req.Header.Set("HTTP-Referer", "https://github.com/bdatdo0601/big-boi")
+	req.Header.Set("X-Title", "Big Boi Inbox Triage")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+	if err != nil {
+		return nil, resp.StatusCode, err
+	}
+	return respBytes, resp.StatusCode, nil
 }
 
 func inboxDecisionsEndpoint(baseURL string) string {

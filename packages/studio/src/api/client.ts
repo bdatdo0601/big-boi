@@ -1242,6 +1242,16 @@ export async function dismissInboxTriage(id: string): Promise<InboxTriageRun> {
   );
 }
 
+export async function retryInboxTriage(id: string): Promise<InboxTriageRun> {
+  return fetchJson(
+    `/api/vault/inbox/triage/${encodeURIComponent(id)}/retry`,
+    InboxTriageRunSchema,
+    {
+      method: "POST",
+    },
+  );
+}
+
 export interface UpsertIntegrationAccountInput {
   readonly id: string;
   readonly label?: string | undefined;

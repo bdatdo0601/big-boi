@@ -1224,6 +1224,7 @@ export const InboxTriageConfigSchema = z.object({
   inboxSubpath: z.string().optional().default("Inbox"),
   debounceSeconds: z.number().int().min(2).max(600).optional().default(20),
   audioGraceSeconds: z.number().int().min(5).max(600).optional().default(45),
+  emptyUntitledDeleteMinutes: z.number().int().min(0).max(1440).optional().default(10),
   defaultMode: z.enum(["suggest", "auto"]).optional().default("suggest"),
   assistantChannel: z.string().optional().default("inbox"),
   jevModel: z.string().optional().default(""),

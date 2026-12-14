@@ -231,6 +231,21 @@ func registerVaultRoutes(mux *http.ServeMux, d *serverDeps) {
 		writeJSON(w, http.StatusOK, run)
 	}))
 
+	mux.HandleFunc("POST /api/vault/inbox/triage/{id}/retry", d.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if d.cfg.InboxTriager == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "inbox triager not initialized"})
+			return
+		}
+		run, err := d.cfg.InboxTriager.RetryRun(r.Context(), r.PathValue("id"))
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		b, _ := json.Marshal(run)
+		d.broker.Publish("vault.triage.updated", string(b))
+		writeJSON(w, http.StatusOK, run)
+	}))
+
 	mux.HandleFunc("POST /api/obsidian/sync", d.requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			RetryMissingPosters bool `json:"retryMissingPosters"`

@@ -167,6 +167,13 @@
               "maximum": 600,
               "default": 45
             },
+            "emptyUntitledDeleteMinutes": {
+              "type": "integer",
+              "title": "Auto-Delete Empty Untitled Notes (minutes, 0 disables)",
+              "minimum": 0,
+              "maximum": 1440,
+              "default": 10
+            },
             "defaultMode": {
               "type": "string",
               "title": "Default Triage Mode",

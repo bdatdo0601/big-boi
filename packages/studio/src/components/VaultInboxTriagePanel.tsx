@@ -6,6 +6,7 @@ import {
   dismissInboxTriage,
   escalateInboxTriage,
   listInboxTriage,
+  retryInboxTriage,
   scanVaultInbox,
   undoInboxTriage,
 } from "../api/client.js";
@@ -89,6 +90,7 @@ export function buildDefaultInboxConfig(
     inboxSubpath: "Inbox",
     debounceSeconds: 20,
     audioGraceSeconds: 45,
+    emptyUntitledDeleteMinutes: 10,
     defaultMode: "suggest",
     assistantChannel: "inbox",
     jevModel: "",
@@ -188,7 +190,7 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
 
   async function handleRunAction(
     id: string,
-    action: "apply" | "undo" | "escalate" | "dismiss",
+    action: "apply" | "undo" | "escalate" | "dismiss" | "retry",
   ): Promise<void> {
     setBusyAction(`${action}:${id}`);
     setPanelError("");
@@ -203,6 +205,9 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
       } else if (action === "escalate") {
         await escalateInboxTriage(id, "escalated_from_studio");
         props.onToast("Escalated inbox item to Fleet Assistant.");
+      } else if (action === "retry") {
+        await retryInboxTriage(id);
+        props.onToast("Retried inbox triage.");
       } else {
         await dismissInboxTriage(id);
         props.onToast("Dismissed inbox triage item.");
@@ -324,6 +329,29 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
                   audioGraceSeconds: Number(e.target.value) || 45,
                 })
               }
+            />
+          </label>
+
+          <label className="block space-y-1">
+            <span className="text-xs font-medium text-muted-foreground">
+              Auto-Delete Empty Untitled (min, 0=off)
+            </span>
+            <input
+              type="number"
+              min={0}
+              max={1440}
+              className="input w-full font-mono text-xs"
+              value={inbox.emptyUntitledDeleteMinutes}
+              onChange={(e) => {
+                const parsed = Number(e.target.value);
+
+                props.onChange({
+                  ...props.inbox,
+                  emptyUntitledDeleteMinutes: Number.isFinite(parsed)
+                    ? Math.max(0, Math.min(1440, parsed))
+                    : 10,
+                });
+              }}
             />
           </label>
         </div>
@@ -537,6 +565,7 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
           <div className="space-y-2.5">
             {runs.map((run) => {
               const canApprove = run.status === "pending_review" || run.status === "escalated";
+              const canRetry = canApprove || run.status === "error";
               const canUndo = run.status === "applied";
 
               return (
@@ -570,6 +599,17 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
                         >
                           <Check className="h-3 w-3" />
                           Apply
+                        </button>
+                      )}
+                      {canRetry && (
+                        <button
+                          type="button"
+                          disabled={busyAction !== null}
+                          onClick={() => void handleRunAction(run.id, "retry")}
+                          className="btn btn-sm"
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                          Retry
                         </button>
                       )}
                       {run.status === "pending_review" && (

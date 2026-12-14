@@ -10,8 +10,35 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
+
+var openRouterNoZDRCache sync.Map
+
+func openRouterZDRCacheKey(baseURL, model string) string {
+	return strings.ToLower(strings.TrimRight(strings.TrimSpace(baseURL), "/")) + "|" + strings.ToLower(strings.TrimSpace(model))
+}
+
+func shouldUseOpenRouterZDR(baseURL, model string) bool {
+	if !strings.Contains(strings.ToLower(baseURL), "openrouter.ai") {
+		return false
+	}
+	_, disabled := openRouterNoZDRCache.Load(openRouterZDRCacheKey(baseURL, model))
+	return !disabled
+}
+
+func markOpenRouterZDRUnsupported(baseURL, model string) {
+	openRouterNoZDRCache.Store(openRouterZDRCacheKey(baseURL, model), true)
+}
+
+func isOpenRouterZDRPolicy404(statusCode int, body []byte) bool {
+	if statusCode != http.StatusNotFound {
+		return false
+	}
+	lower := strings.ToLower(string(body))
+	return strings.Contains(lower, "zero data retention") || strings.Contains(lower, "data policy")
+}
 
 // ExtractedInboxPayload holds strict structured fields produced by Stage 2 extraction.
 type ExtractedInboxPayload struct {
@@ -99,47 +126,20 @@ func ExtractInboxStructured(
 		truncateInboxRunes(parsed.Body, 4000),
 	)
 
-	payload := map[string]any{
-		"model":       model,
-		"temperature": 0.1,
-		"max_tokens":  500,
-		"messages": []map[string]string{
-			{"role": "system", "content": "You output strictly valid JSON matching the requested schema, with no markdown code fences."},
-			{"role": "user", "content": prompt},
-		},
-	}
-	if strings.Contains(strings.ToLower(baseURL), "openrouter.ai") {
-		payload["provider"] = map[string]any{"zdr": true}
-	}
-
-	rawBody, err := json.Marshal(payload)
+	useZDR := shouldUseOpenRouterZDR(baseURL, model)
+	respBytes, statusCode, err := doExtractCompletionRequest(ctx, client, apiKey, baseURL, model, prompt, useZDR)
 	if err != nil {
 		return ExtractedInboxPayload{}, "", err
 	}
-
-	reqCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	endpoint := strings.TrimRight(strings.TrimSpace(baseURL), "/") + "/chat/completions"
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(rawBody))
-	if err != nil {
-		return ExtractedInboxPayload{}, "", err
+	if useZDR && isOpenRouterZDRPolicy404(statusCode, respBytes) {
+		markOpenRouterZDRUnsupported(baseURL, model)
+		respBytes, statusCode, err = doExtractCompletionRequest(ctx, client, apiKey, baseURL, model, prompt, false)
+		if err != nil {
+			return ExtractedInboxPayload{}, "", err
+		}
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(apiKey))
-	req.Header.Set("HTTP-Referer", "https://github.com/bdatdo0601/big-boi")
-	req.Header.Set("X-Title", "Big Boi Inbox Extractor")
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return ExtractedInboxPayload{}, "", err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
-	if err != nil {
-		return ExtractedInboxPayload{}, "", err
-	}
-	if resp.StatusCode >= 400 {
-		return ExtractedInboxPayload{}, "", fmt.Errorf("llm extract HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBytes)))
+	if statusCode >= 400 {
+		return ExtractedInboxPayload{}, "", fmt.Errorf("llm extract HTTP %d: %s", statusCode, strings.TrimSpace(string(respBytes)))
 	}
 
 	var chatResp struct {
@@ -163,6 +163,56 @@ func ExtractInboxStructured(
 	}
 	normJSON, _ := json.Marshal(out)
 	return out, string(normJSON), nil
+}
+
+func doExtractCompletionRequest(
+	ctx context.Context,
+	client *http.Client,
+	apiKey string,
+	baseURL string,
+	model string,
+	prompt string,
+	useZDR bool,
+) ([]byte, int, error) {
+	payload := map[string]any{
+		"model":       model,
+		"temperature": 0.1,
+		"max_tokens":  500,
+		"messages": []map[string]string{
+			{"role": "system", "content": "You output strictly valid JSON matching the requested schema, with no markdown code fences."},
+			{"role": "user", "content": prompt},
+		},
+	}
+	if useZDR {
+		payload["provider"] = map[string]any{"zdr": true}
+	}
+	rawBody, err := json.Marshal(payload)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	endpoint := strings.TrimRight(strings.TrimSpace(baseURL), "/") + "/chat/completions"
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(rawBody))
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(apiKey))
+	req.Header.Set("HTTP-Referer", "https://github.com/bdatdo0601/big-boi")
+	req.Header.Set("X-Title", "Big Boi Inbox Extractor")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+	if err != nil {
+		return nil, resp.StatusCode, err
+	}
+	return respBytes, resp.StatusCode, nil
 }
 
 func routeExtractionSchemaPrompt(route, mediaKindHint string) string {

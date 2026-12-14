@@ -72,6 +72,8 @@ func (t *InboxTriager) Run(ctx context.Context) error {
 	}
 	ticker := time.NewTicker(1 * time.Second)
 	defer ticker.Stop()
+	pruneTicker := time.NewTicker(30 * time.Second)
+	defer pruneTicker.Stop()
 	for {
 		t.drainDue(ctx)
 		select {
@@ -79,6 +81,8 @@ func (t *InboxTriager) Run(ctx context.Context) error {
 			return nil
 		case <-t.wakeCh:
 		case <-ticker.C:
+		case <-pruneTicker.C:
+			_, _ = t.PruneEmptyUntitled(ctx)
 		}
 	}
 }
@@ -114,6 +118,8 @@ func (t *InboxTriager) ScanInboxNow(ctx context.Context) (int, error) {
 	if err != nil || !info.IsDir() {
 		return 0, nil
 	}
+
+	_, _ = t.PruneEmptyUntitled(ctx)
 
 	var rels []string
 	walkErr := filepath.WalkDir(eff.InboxDir, func(p string, d fs.DirEntry, wErr error) error {
@@ -186,7 +192,7 @@ func (t *InboxTriager) enqueueFile(ctx context.Context, eff EffectiveVaultConfig
 	fastTrack := immediate
 	if isInboxMarkdownExt(ext) {
 		parsed := ParseInboxMarkdown(normRel, string(rawBytes))
-		if parsed.TriageDirective == "hold" || parsed.TriageDirective == "done" {
+		if IsEffectivelyEmptyMarkdown(parsed) || parsed.TriageDirective == "hold" || parsed.TriageDirective == "done" {
 			_ = t.opts.Store.DeleteQueue(ctx, normRel)
 			return false, nil
 		}
@@ -246,70 +252,67 @@ func (t *InboxTriager) drainDue(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		t.processQueuedItem(ctx, eff, item)
+		_, _ = t.processQueuedItem(ctx, eff, item)
 	}
 }
 
-func (t *InboxTriager) processQueuedItem(ctx context.Context, eff EffectiveVaultConfig, item InboxQueueItem) {
+func (t *InboxTriager) processQueuedItem(ctx context.Context, eff EffectiveVaultConfig, item InboxQueueItem) (TriageRun, bool) {
 	absPath, normRel, err := ResolveJailedPath(eff.VaultDir, item.SourcePath)
 	if err != nil {
 		_ = t.opts.Store.DeleteQueue(ctx, item.SourcePath)
-		return
+		return TriageRun{}, false
 	}
 	info, err := os.Lstat(absPath)
 	if err != nil || info.IsDir() {
 		_ = t.opts.Store.DeleteQueue(ctx, item.SourcePath)
-		return
+		return TriageRun{}, false
 	}
 	// Re-arm quiet timer if file changed between enqueue and settle check.
 	if info.Size() != item.Size || info.ModTime().UnixNano() != item.MtimeNs {
 		_, _ = t.enqueueFile(ctx, eff, normRel, false)
-		return
+		return TriageRun{}, false
 	}
 	_ = t.opts.Store.DeleteQueue(ctx, normRel)
 
 	rawBytes, err := os.ReadFile(absPath)
 	if err != nil {
-		return
+		return TriageRun{}, false
 	}
 	shaHex := sha256HexBytes(rawBytes)
 	if done, _ := t.opts.Store.HasProcessedHash(ctx, shaHex); done {
-		return
+		return TriageRun{}, false
 	}
 	if existingRun, ok, _ := t.opts.Store.FindActiveRunBySourceAndHash(ctx, normRel, shaHex); ok {
-		_ = existingRun
-		return
+		return existingRun, true
 	}
 
 	ext := strings.ToLower(filepath.Ext(normRel))
 	if isInboxAudioExt(ext) {
 		if t.hasSiblingOrReferencingMarkdown(eff, normRel) {
 			_ = t.opts.Store.MarkProcessedHash(ctx, shaHex, "paired-with-markdown")
-			return
+			return TriageRun{}, false
 		}
-		t.createEscalatedRun(ctx, eff, normRel, shaHex, "untranscribed_audio", string(rawBytes), nil, JevRouteDecision{
+		return t.createEscalatedRun(ctx, eff, normRel, shaHex, "untranscribed_audio", string(rawBytes), nil, JevRouteDecision{
 			Intent:     "unclear",
 			ActionMode: "needs_assistant",
 			Source:     "audio_grace_expired",
-		})
-		return
+		}), true
 	}
 	if isInboxImageExt(ext) {
-		t.createEscalatedRun(ctx, eff, normRel, shaHex, "image_needs_review", "", nil, JevRouteDecision{
+		return t.createEscalatedRun(ctx, eff, normRel, shaHex, "image_needs_review", "", nil, JevRouteDecision{
 			Intent:     "unclear",
 			ActionMode: "needs_assistant",
 			Source:     "image_attachment",
-		})
-		return
+		}), true
 	}
 	if !isInboxMarkdownExt(ext) {
-		return
+		return TriageRun{}, false
 	}
 
 	rawStr := string(rawBytes)
 	parsed := ParseInboxMarkdown(normRel, rawStr)
-	if parsed.TriageDirective == "hold" || parsed.TriageDirective == "done" {
-		return
+	if IsEffectivelyEmptyMarkdown(parsed) || parsed.TriageDirective == "hold" || parsed.TriageDirective == "done" {
+		return TriageRun{}, false
 	}
 
 	// Stage 0 -> Stage 1 routing decision.
@@ -333,22 +336,20 @@ func (t *InboxTriager) processQueuedItem(ctx context.Context, eff EffectiveVault
 		}
 	default:
 		if strings.TrimSpace(t.opts.OpenRouterAPIKey) == "" {
-			t.createEscalatedRun(ctx, eff, normRel, shaHex, "no_openrouter_key", parsed.Excerpt, nil, JevRouteDecision{
+			return t.createEscalatedRun(ctx, eff, normRel, shaHex, "no_openrouter_key", parsed.Excerpt, nil, JevRouteDecision{
 				Intent:     "unclear",
 				ActionMode: "needs_assistant",
 				Source:     "unconfigured",
-			})
-			return
+			}), true
 		}
 		jevModel := cmpOr(eff.Inbox.JevModel, t.opts.DefaultJevModel, defaultInboxJevModel)
 		dec, jErr := ClassifyInboxWithJev(ctx, t.opts.HTTPClient, t.opts.OpenRouterAPIKey, t.opts.OpenRouterBaseURL, jevModel, parsed)
 		if jErr != nil {
-			t.createEscalatedRun(ctx, eff, normRel, shaHex, "jev_error: "+jErr.Error(), parsed.Excerpt, nil, JevRouteDecision{
+			return t.createEscalatedRun(ctx, eff, normRel, shaHex, "jev_error: "+jErr.Error(), parsed.Excerpt, nil, JevRouteDecision{
 				Intent:     "unclear",
 				ActionMode: "needs_assistant",
 				Source:     "jev_error",
-			})
-			return
+			}), true
 		}
 		decision = dec
 	}
@@ -371,22 +372,19 @@ func (t *InboxTriager) processQueuedItem(ctx context.Context, eff EffectiveVault
 		} else if decision.ActionMode == "needs_assistant" {
 			reason = "assistant_requested"
 		}
-		t.createEscalatedRun(ctx, eff, normRel, shaHex, reason, parsed.Excerpt, jevRaw, decision)
-		return
+		return t.createEscalatedRun(ctx, eff, normRel, shaHex, reason, parsed.Excerpt, jevRaw, decision), true
 	}
 
 	routeCfg, ok := RouteConfigFor(eff.Inbox, route)
 	if !ok || !routeCfg.IsEnabled() {
-		t.createEscalatedRun(ctx, eff, normRel, shaHex, "route_disabled", parsed.Excerpt, jevRaw, decision)
-		return
+		return t.createEscalatedRun(ctx, eff, normRel, shaHex, "route_disabled", parsed.Excerpt, jevRaw, decision), true
 	}
 	effectiveMode := strings.ToLower(strings.TrimSpace(routeCfg.Mode))
 	if effectiveMode == "" {
 		effectiveMode = eff.Inbox.DefaultMode
 	}
 	if effectiveMode == "assistant" {
-		t.createEscalatedRun(ctx, eff, normRel, shaHex, "route_assistant_only", parsed.Excerpt, jevRaw, decision)
-		return
+		return t.createEscalatedRun(ctx, eff, normRel, shaHex, "route_assistant_only", parsed.Excerpt, jevRaw, decision), true
 	}
 
 	// Stage 2: Fast LLM structured extraction + deterministic Go template rendering.
@@ -404,18 +402,15 @@ func (t *InboxTriager) processQueuedItem(ctx context.Context, eff EffectiveVault
 		routeCfg.PromptHint,
 	)
 	if exErr != nil {
-		t.createEscalatedRun(ctx, eff, normRel, shaHex, "extract_error: "+exErr.Error(), parsed.Excerpt, jevRaw, decision)
-		return
+		return t.createEscalatedRun(ctx, eff, normRel, shaHex, "extract_error: "+exErr.Error(), parsed.Excerpt, jevRaw, decision), true
 	}
 
 	rendered, rErr := RenderInboxRoute(eff.VaultDir, eff, route, normRel, parsed, extracted, t.opts.Now())
 	if rErr != nil {
-		t.createEscalatedRun(ctx, eff, normRel, shaHex, "render_error: "+rErr.Error(), parsed.Excerpt, jevRaw, decision)
-		return
+		return t.createEscalatedRun(ctx, eff, normRel, shaHex, "render_error: "+rErr.Error(), parsed.Excerpt, jevRaw, decision), true
 	}
 	if rendered.NeedsEscalation {
-		t.createEscalatedRun(ctx, eff, normRel, shaHex, rendered.EscalationReason, parsed.Excerpt, jevRaw, decision)
-		return
+		return t.createEscalatedRun(ctx, eff, normRel, shaHex, rendered.EscalationReason, parsed.Excerpt, jevRaw, decision), true
 	}
 
 	run := TriageRun{
@@ -441,7 +436,7 @@ func (t *InboxTriager) processQueuedItem(ctx context.Context, eff EffectiveVault
 			run.ErrorText = err.Error()
 			_ = t.opts.Store.CreateRun(ctx, run)
 			t.notifyUpdate(run)
-			return
+			return run, true
 		}
 		_ = t.opts.Store.CreateRun(ctx, run)
 		_ = t.opts.Store.MarkProcessedHash(ctx, shaHex, run.ID)
@@ -463,14 +458,15 @@ func (t *InboxTriager) processQueuedItem(ctx context.Context, eff EffectiveVault
 			},
 		})
 		t.notifyUpdate(run)
-		return
+		return run, true
 	}
 
 	if err := t.opts.Store.CreateRun(ctx, run); err != nil {
 		t.logf("create pending triage run %s error: %v", run.ID, err)
-		return
+		return TriageRun{}, false
 	}
 	t.notifyUpdate(run)
+	return run, true
 }
 
 func (t *InboxTriager) createEscalatedRun(
@@ -482,7 +478,7 @@ func (t *InboxTriager) createEscalatedRun(
 	excerpt string,
 	jevRaw []byte,
 	decision JevRouteDecision,
-) {
+) TriageRun {
 	run := TriageRun{
 		ID:           newTriageRunID(),
 		SourcePath:   sourceRel,
@@ -496,10 +492,11 @@ func (t *InboxTriager) createEscalatedRun(
 	}
 	if err := t.opts.Store.CreateRun(ctx, run); err != nil {
 		t.logf("create escalated run error: %v", err)
-		return
+		return run
 	}
 	t.emitEscalationEvent(ctx, eff, run, excerpt)
 	t.notifyUpdate(run)
+	return run
 }
 
 func (t *InboxTriager) emitEscalationEvent(ctx context.Context, eff EffectiveVaultConfig, run TriageRun, excerpt string) {
@@ -728,6 +725,121 @@ func (t *InboxTriager) DismissRun(ctx context.Context, id string) (TriageRun, er
 	_ = t.opts.Store.MarkProcessedHash(ctx, run.SourceSHA256, run.ID)
 	t.notifyUpdate(run)
 	return run, nil
+}
+
+// RetryRun re-runs Stage 0-2 triage for an existing Inbox note and replaces the prior run.
+func (t *InboxTriager) RetryRun(ctx context.Context, id string) (TriageRun, error) {
+	oldRun, err := t.opts.Store.GetRun(ctx, id)
+	if err != nil {
+		return TriageRun{}, err
+	}
+	if oldRun.Status == TriageStatusApplied {
+		return TriageRun{}, errors.New("cannot retry an already applied run; undo it first")
+	}
+	eff := t.opts.Manager.EffectiveConfig()
+	if !eff.Enabled || eff.VaultDir == "" {
+		return TriageRun{}, ErrVaultNotConfigured
+	}
+	absPath, normRel, err := ResolveJailedPath(eff.VaultDir, oldRun.SourcePath)
+	if err != nil {
+		return TriageRun{}, err
+	}
+	info, err := os.Lstat(absPath)
+	if err != nil || info.IsDir() {
+		return TriageRun{}, fmt.Errorf("source note %q no longer exists in Inbox", oldRun.SourcePath)
+	}
+	rawBytes, err := os.ReadFile(absPath)
+	if err != nil {
+		return TriageRun{}, err
+	}
+	ext := strings.ToLower(filepath.Ext(normRel))
+	if isInboxMarkdownExt(ext) {
+		parsed := ParseInboxMarkdown(normRel, string(rawBytes))
+		if IsEffectivelyEmptyMarkdown(parsed) {
+			return TriageRun{}, errors.New("note is still empty; add content before retrying")
+		}
+		if parsed.TriageDirective == "hold" || parsed.TriageDirective == "done" {
+			return TriageRun{}, fmt.Errorf("note has triage directive %q", parsed.TriageDirective)
+		}
+	}
+
+	shaHex := sha256HexBytes(rawBytes)
+	_ = t.opts.Store.DeleteProcessedHash(ctx, oldRun.SourceSHA256)
+	_ = t.opts.Store.DeleteProcessedHash(ctx, shaHex)
+	_ = t.opts.Store.DeleteRun(ctx, oldRun.ID)
+
+	newRun, created := t.processQueuedItem(ctx, eff, InboxQueueItem{
+		SourcePath: normRel,
+		MtimeNs:    info.ModTime().UnixNano(),
+		Size:       info.Size(),
+		SHA256:     shaHex,
+	})
+	if !created {
+		return TriageRun{}, errors.New("note did not produce a triage run")
+	}
+	return newRun, nil
+}
+
+// PruneEmptyUntitled deletes stale empty Untitled*.md notes left in Inbox past EmptyUntitledDeleteMinutes.
+func (t *InboxTriager) PruneEmptyUntitled(ctx context.Context) (int, error) {
+	if t == nil || t.opts.Manager == nil || t.opts.Store == nil {
+		return 0, nil
+	}
+	eff := t.opts.Manager.EffectiveConfig()
+	if !eff.Enabled || !eff.Inbox.Enabled || eff.ReadOnly || eff.VaultDir == "" || eff.InboxDir == "" {
+		return 0, nil
+	}
+	ttlMinutes := eff.Inbox.EffectiveEmptyUntitledDeleteMinutes()
+	if ttlMinutes <= 0 {
+		return 0, nil
+	}
+	info, err := os.Stat(eff.InboxDir)
+	if err != nil || !info.IsDir() {
+		return 0, nil
+	}
+
+	cutoff := t.opts.Now().Add(-time.Duration(ttlMinutes) * time.Minute)
+	deleted := 0
+	walkErr := filepath.WalkDir(eff.InboxDir, func(p string, d fs.DirEntry, wErr error) error {
+		if wErr != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if p != eff.InboxDir && strings.HasPrefix(d.Name(), ".") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasPrefix(d.Name(), ".") || isIgnoredInboxFilename(d.Name()) || !IsUntitledNoteFilename(d.Name()) {
+			return nil
+		}
+		fi, iErr := d.Info()
+		if iErr != nil || fi.ModTime().After(cutoff) {
+			return nil
+		}
+		rel, rErr := filepath.Rel(eff.VaultDir, p)
+		if rErr != nil {
+			return nil
+		}
+		normRel, nErr := NormalizeRelPath(filepath.ToSlash(rel))
+		if nErr != nil {
+			return nil
+		}
+		rawBytes, readErr := os.ReadFile(p)
+		if readErr != nil {
+			return nil
+		}
+		if !IsEffectivelyEmptyMarkdown(ParseInboxMarkdown(normRel, string(rawBytes))) {
+			return nil
+		}
+		t.markSelfWrite(normRel, t.opts.Now())
+		_ = t.opts.Store.DeleteQueue(ctx, normRel)
+		if _, dErr := t.opts.Manager.DeleteFile(ctx, normRel); dErr == nil {
+			deleted++
+		}
+		return nil
+	})
+	return deleted, walkErr
 }
 
 // ListRuns returns recent triage runs and current queue depth.

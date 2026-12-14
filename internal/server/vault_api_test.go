@@ -256,4 +256,10 @@ func TestVaultInboxTriageHTTPAPI(t *testing.T) {
 	if disRec.Code != http.StatusOK {
 		t.Fatalf("dismiss failed: %d %s", disRec.Code, disRec.Body.String())
 	}
+
+	retryRec := httptest.NewRecorder()
+	h.ServeHTTP(retryRec, httptest.NewRequest(http.MethodPost, "/api/vault/inbox/triage/"+runID+"/retry", nil))
+	if retryRec.Code != http.StatusOK {
+		t.Fatalf("retry failed: %d %s", retryRec.Code, retryRec.Body.String())
+	}
 }

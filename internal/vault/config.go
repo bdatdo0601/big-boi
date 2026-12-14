@@ -28,6 +28,7 @@ const (
 	defaultInboxSubpath       = "Inbox"
 	defaultInboxDebounceSec   = 20
 	defaultAudioGraceSec      = 45
+	defaultEmptyUntitledMin   = 10
 	defaultInboxChannel       = "inbox"
 	defaultConfidenceThresh   = 0.75
 	defaultReviewThresh       = 0.45
@@ -69,11 +70,12 @@ type InboxRoutesConfig struct {
 
 // InboxTriageConfig configures the debounced Jev + LLM inbox triage pipeline.
 type InboxTriageConfig struct {
-	Enabled             bool              `json:"enabled"`
-	InboxSubpath        string            `json:"inboxSubpath,omitempty"`
-	DebounceSeconds     int               `json:"debounceSeconds,omitempty"`
-	AudioGraceSeconds   int               `json:"audioGraceSeconds,omitempty"`
-	DefaultMode         string            `json:"defaultMode,omitempty"`
+	Enabled                    bool              `json:"enabled"`
+	InboxSubpath               string            `json:"inboxSubpath,omitempty"`
+	DebounceSeconds            int               `json:"debounceSeconds,omitempty"`
+	AudioGraceSeconds          int               `json:"audioGraceSeconds,omitempty"`
+	EmptyUntitledDeleteMinutes *int              `json:"emptyUntitledDeleteMinutes,omitempty"`
+	DefaultMode                string            `json:"defaultMode,omitempty"`
 	AssistantChannel    string            `json:"assistantChannel,omitempty"`
 	JevModel            string            `json:"jevModel,omitempty"`
 	ExtractModel        string            `json:"extractModel,omitempty"`
@@ -137,6 +139,26 @@ func boolPtr(v bool) *bool {
 	return &b
 }
 
+func intPtr(v int) *int {
+	n := v
+	return &n
+}
+
+// EffectiveEmptyUntitledDeleteMinutes returns the normalized TTL in minutes (0 disables auto-delete).
+func (c InboxTriageConfig) EffectiveEmptyUntitledDeleteMinutes() int {
+	if c.EmptyUntitledDeleteMinutes == nil {
+		return defaultEmptyUntitledMin
+	}
+	v := *c.EmptyUntitledDeleteMinutes
+	if v < 0 {
+		return 0
+	}
+	if v > 1440 {
+		return 1440
+	}
+	return v
+}
+
 func defaultMediaTarget(mediaSubpath string) string {
 	clean := strings.Trim(strings.ReplaceAll(strings.TrimSpace(mediaSubpath), `\`, "/"), "/")
 	if clean == "" {
@@ -151,11 +173,12 @@ func defaultMediaTarget(mediaSubpath string) string {
 // DefaultInboxTriageConfig returns default InboxTriageConfig values.
 func DefaultInboxTriageConfig() InboxTriageConfig {
 	return InboxTriageConfig{
-		Enabled:             false,
-		InboxSubpath:        defaultInboxSubpath,
-		DebounceSeconds:     defaultInboxDebounceSec,
-		AudioGraceSeconds:   defaultAudioGraceSec,
-		DefaultMode:         "suggest",
+		Enabled:                    false,
+		InboxSubpath:               defaultInboxSubpath,
+		DebounceSeconds:            defaultInboxDebounceSec,
+		AudioGraceSeconds:          defaultAudioGraceSec,
+		EmptyUntitledDeleteMinutes: intPtr(defaultEmptyUntitledMin),
+		DefaultMode:                "suggest",
 		AssistantChannel:    defaultInboxChannel,
 		ConfidenceThreshold: defaultConfidenceThresh,
 		ReviewThreshold:     defaultReviewThresh,
@@ -210,6 +233,7 @@ func NormalizeInboxTriageConfig(cfg InboxTriageConfig, draftsSubpath, mediaSubpa
 	} else if out.AudioGraceSeconds > 600 {
 		out.AudioGraceSeconds = 600
 	}
+	out.EmptyUntitledDeleteMinutes = intPtr(out.EffectiveEmptyUntitledDeleteMinutes())
 	out.DefaultMode = strings.ToLower(strings.TrimSpace(out.DefaultMode))
 	if out.DefaultMode != "auto" {
 		out.DefaultMode = "suggest"

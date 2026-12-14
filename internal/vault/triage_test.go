@@ -363,3 +363,223 @@ func TestInboxTriageSuggestModeDebounceAudioGraceAndMissingCost(t *testing.T) {
 	}
 	_ = store
 }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
+func TestOpenRouterZDR404AutomaticFallbackAndCache(t *testing.T) {
+	t.Parallel()
+	var (
+		mu       sync.Mutex
+		sawFlags []bool
+	)
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			raw, _ := io.ReadAll(r.Body)
+			var payload map[string]any
+			_ = json.Unmarshal(raw, &payload)
+			_, hasProvider := payload["provider"]
+			mu.Lock()
+			sawFlags = append(sawFlags, hasProvider)
+			mu.Unlock()
+
+			rec := httptest.NewRecorder()
+			rec.Header().Set("Content-Type", "application/json")
+			if hasProvider {
+				rec.WriteHeader(http.StatusNotFound)
+				_, _ = rec.WriteString(`{"error":{"message":"No endpoints found matching your data policy (Zero data retention). Configure: https://openrouter.ai/settings/privacy","code":404}}`)
+			} else {
+				rec.WriteHeader(http.StatusOK)
+				_, _ = rec.WriteString(`{"choices":[{"message":{"content":"{\"title\":\"Sample Movie\",\"mediaType\":\"Movies\",\"genres\":[\"Action\"],\"started\":true,\"consumed\":true,\"ended\":true}"}}]}`)
+			}
+			return rec.Result(), nil
+		}),
+	}
+
+	parsed := ParseInboxMarkdown("Inbox/sample.md", "---\nroute: media\n---\nSample Movie")
+	ext, _, err := ExtractInboxStructured(
+		context.Background(),
+		client,
+		"test-key",
+		"https://openrouter.ai/api/v1",
+		"test/zdr-fallback-model",
+		RouteMedia,
+		"Movies",
+		parsed,
+		"",
+		"",
+	)
+	if err != nil {
+		t.Fatalf("expected ZDR 404 to fall back and succeed, got err=%v", err)
+	}
+	if ext.Title != "Sample Movie" {
+		t.Fatalf("unexpected extracted title: %+v", ext)
+	}
+
+	// Second call with the same model must skip ZDR upfront thanks to cache.
+	_, _, err = ExtractInboxStructured(
+		context.Background(),
+		client,
+		"test-key",
+		"https://openrouter.ai/api/v1",
+		"test/zdr-fallback-model",
+		RouteMedia,
+		"Movies",
+		parsed,
+		"",
+		"",
+	)
+	if err != nil {
+		t.Fatalf("second ExtractInboxStructured failed: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(sawFlags) != 3 || !sawFlags[0] || sawFlags[1] || sawFlags[2] {
+		t.Fatalf("expected provider.zdr call sequence [true, false, false], got %v", sawFlags)
+	}
+}
+
+func TestEmptyNoteDeferralPruneUntitledAndRetry(t *testing.T) {
+	t.Parallel()
+	var (
+		mu       sync.Mutex
+		failJev  = true
+		curClock = time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	)
+	mockOR := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		mu.Lock()
+		shouldFail := failJev
+		mu.Unlock()
+		if shouldFail {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"error":"temporary failure"}`))
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/api/alpha/decisions") {
+			_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"personal_note","confidence":0.9},"action_mode":{"choice":"auto_file","confidence":0.9},"media_kind":{"choice":"none","confidence":0.95},"has_schedule":{"choice":"no","confidence":0.95}}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"title\":\"Recovered Note\",\"tags\":[\"note\"],\"body\":\"Finished note content.\"}"}}]}`))
+	}))
+	defer mockOR.Close()
+
+	tmp := t.TempDir()
+	vaultDir := filepath.Join(tmp, "vault")
+	if err := os.MkdirAll(filepath.Join(vaultDir, "Inbox"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cfgStore := NewLocalConfigStore(filepath.Join(tmp, "plugin-config.json"))
+	mgr, err := NewManager(ManagerOptions{
+		Store:            cfgStore,
+		DataDir:          filepath.Join(tmp, "data"),
+		Debounce:         20 * time.Millisecond,
+		FallbackInterval: -1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mgr.Close() })
+
+	triageStore, err := OpenTriageStore(filepath.Join(tmp, "data", "vault-triage.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = triageStore.Close() })
+
+	triager := NewInboxTriager(TriageOptions{
+		Manager:           mgr,
+		Store:             triageStore,
+		OpenRouterAPIKey:  "test-key",
+		OpenRouterBaseURL: mockOR.URL + "/api/v1",
+		Now: func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			return curClock
+		},
+	})
+
+	ttl := 10
+	if err := mgr.UpdateVaultConfig(context.Background(), VaultConfig{
+		Enabled:       true,
+		Path:          vaultDir,
+		AutoWriteDirs: []string{"Inbox"},
+		Inbox: InboxTriageConfig{
+			Enabled:                    true,
+			DefaultMode:                "suggest",
+			EmptyUntitledDeleteMinutes: &ttl,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create empty Untitled notes, empty named note, non-empty Untitled 3, and a retryable note.
+	writeAt := func(name, content string, mtime time.Time) {
+		p := filepath.Join(vaultDir, "Inbox", name)
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	staleTime := curClock.Add(-15 * time.Minute)
+	freshTime := curClock.Add(-2 * time.Minute)
+	writeAt("Untitled.md", "", staleTime)
+	writeAt("Untitled 2.md", "---\ntags: []\n---\n   \n", freshTime)
+	writeAt("Untitled 3.md", "Actual thoughts worth keeping", staleTime)
+	writeAt("NamedEmpty.md", "", staleTime)
+	writeAt("retry-me.md", "Quick thought to triage later", freshTime)
+
+	// ScanInboxNow should prune stale empty Untitled.md (15m > 10m), keep fresh Untitled 2.md,
+	// keep non-empty Untitled 3.md, keep NamedEmpty.md, and never create runs for empty files!
+	if _, err := triager.ScanInboxNow(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(vaultDir, "Inbox", "Untitled.md")); !os.IsNotExist(err) {
+		t.Fatal("expected stale empty Untitled.md to be auto-deleted")
+	}
+	if _, err := os.Stat(filepath.Join(vaultDir, "Inbox", "Untitled 2.md")); err != nil {
+		t.Fatal("expected fresh empty Untitled 2.md to still exist")
+	}
+	if _, err := os.Stat(filepath.Join(vaultDir, "Inbox", "Untitled 3.md")); err != nil {
+		t.Fatal("expected non-empty Untitled 3.md to be preserved")
+	}
+	if _, err := os.Stat(filepath.Join(vaultDir, "Inbox", "NamedEmpty.md")); err != nil {
+		t.Fatal("expected empty named note NamedEmpty.md to be preserved")
+	}
+
+	runs, _, err := triager.ListRuns(context.Background(), "", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var retryRunID string
+	for _, r := range runs {
+		if r.SourcePath == "Inbox/Untitled.md" || r.SourcePath == "Inbox/Untitled 2.md" || r.SourcePath == "Inbox/NamedEmpty.md" {
+			t.Fatalf("empty note should never have produced a triage run: %+v", r)
+		}
+		if r.SourcePath == "Inbox/retry-me.md" {
+			retryRunID = r.ID
+		}
+	}
+	if retryRunID == "" {
+		t.Fatalf("expected run for Inbox/retry-me.md, got %+v", runs)
+	}
+
+	// Retry after backend recovers -> replaces escalated error run with pending_review run.
+	mu.Lock()
+	failJev = false
+	mu.Unlock()
+	retried, err := triager.RetryRun(context.Background(), retryRunID)
+	if err != nil {
+		t.Fatalf("RetryRun failed: %v", err)
+	}
+	if retried.Status != TriageStatusPendingReview || retried.Route != RouteNote || retried.ID == retryRunID {
+		t.Fatalf("unexpected retried run: %+v", retried)
+	}
+}
