@@ -56,14 +56,16 @@ jobs:
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
         with:
           role-to-assume: ${{ secrets.AWS_PUBLISHER_ROLE_ARN }}
-          aws-region: us-east-1
+          aws-region: ${{ vars.BIGBOI_CDK_REGION || 'us-east-1' }}
 
       - name: Migrate S3 SQLite backup and build static site
         run: |
           pnpm install --frozen-lockfile
           make generate
-          BACKUP_BUCKET="big-private-backup-${{ inputs.stage }}"
-          aws s3 cp "s3://${BACKUP_BUCKET}/bootstrap/bigboi.db" /tmp/bigboi.db --region us-east-1
+          PREFIX="${{ vars.BIGBOI_CDK_BUCKET_PREFIX || 'big' }}"
+          REGION="${{ vars.BIGBOI_CDK_REGION || 'us-east-1' }}"
+          BACKUP_BUCKET="${PREFIX}-private-backup-${{ inputs.stage }}"
+          aws s3 cp "s3://${BACKUP_BUCKET}/bootstrap/bigboi.db" /tmp/bigboi.db --region "${REGION}"
           go run ./cmd/big-boi migrate --from /tmp/bigboi.db --local --data-dir /tmp/bigboi-local
           go run ./cmd/big-boi build --data-dir /tmp/bigboi-local --out /tmp/public-dist
           STUDIO_URL="${{ vars.BIGBOI_STUDIO_URL }}" node -e '
@@ -97,7 +99,9 @@ jobs:
 
       - name: Sync to S3 (preserving legacy media) and invalidate CloudFront
         run: |
-          BUCKET="big-public-site-${{ inputs.stage }}"
+          PREFIX="${{ vars.BIGBOI_CDK_BUCKET_PREFIX || 'big' }}"
+          REGION="${{ vars.BIGBOI_CDK_REGION || 'us-east-1' }}"
+          BUCKET="${PREFIX}-public-site-${{ inputs.stage }}"
           if [ -d /tmp/public-dist/assets ]; then
             aws s3 sync /tmp/public-dist/assets "s3://${BUCKET}/assets" \
               --delete \
@@ -122,7 +126,7 @@ jobs:
           if [ -z "${DIST_ID}" ] || [ "${DIST_ID}" = "None" ]; then
             DIST_ID="$(aws cloudformation describe-stacks \
               --stack-name "BigBoiPublicStack-${{ inputs.stage }}" \
-              --region us-east-1 \
+              --region "${REGION}" \
               --query "Stacks[0].Outputs[?OutputKey=='DistributionId'].OutputValue | [0]" \
               --output text 2>/dev/null || true)"
           fi

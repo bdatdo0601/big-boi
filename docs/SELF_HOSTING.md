@@ -5,7 +5,7 @@ Install Big Boi on any Fleet Lighthouse to run your own private Studio behind Po
 ## 1. Prerequisites
 
 - A working **Fleet** installation with a mesh/edge domain (`<your-fleet-domain>`, for example `fleet.example.com`).
-- **Pocket ID** exposed on your Fleet edge at `https://auth.<your-fleet-domain>`.
+- **Fleet Core Edge SSO** configured on your Fleet lighthouse (`fleet auth setup` with Pocket ID).
 - **Optional (for publishing a public website):** An AWS account with Route 53 hosted zone for your public domain (for example `example.com`) and the AWS CDK bootstrap stack (`cdk bootstrap`).
 
 ## 2. Install the Plugin
@@ -18,24 +18,13 @@ fleet plugin install --setup github:bdatdo0601/big-boi
 
 Fleet downloads the prebuilt release bundle matching your host OS and CPU architecture (`darwin/arm64`, `darwin/amd64`, `linux/arm64`, or `linux/amd64`), expands `${FLEET_DOMAIN}` and `${PLUGIN_URL}` in the service environment, starts the plugin daemon on `127.0.0.1:7810`, and exposes Studio over the mesh at `https://bigboi.<your-fleet-domain>`.
 
-## 3. Configure Pocket ID OIDC
+## 3. Configure Fleet Core Edge SSO
 
-1. Open Pocket ID and create a new OIDC Client (for example **Big Boi Studio**).
-2. Enable **PKCE** (Public Client) or copy the Client Secret if disabled.
-3. Add the callback URL shown in Studio → **Site & Domain** (or `https://bigboi.<your-fleet-domain>/auth/callback`).
-4. Set the Client ID (and optional secret) on the plugin:
+Big Boi Private Studio (`https://bigboi.<your-fleet-domain>`) delegates authentication to **Fleet Core Edge** (`X-Fleet-Identity` Ed25519 JWT verified against `FLEET_AUTH_JWKS_URL`). You do **not** need a separate Pocket ID OIDC client, callback URL, client secret, or `BIGBOI_SESSION_SECRET` override.
 
-```bash
-fleet plugin secret set big-boi pocket_id_client_id=<CLIENT_ID>
-# Optional if PKCE public client is disabled:
-fleet plugin secret set big-boi pocket_id_client_secret=<CLIENT_SECRET>
-```
-
-5. Restart or reload the plugin:
-
-```bash
-fleet plugin restart big-boi
-```
+1. Enable Fleet Core Edge auth on your lighthouse (`fleet auth setup`) with callback URL `https://<your-fleet-domain>/_fleet/auth/callback`.
+2. Ensure your user belongs to the `big_boi_admin` group declared in `fleet-plugin/manifest.json` (`edge.auth.groups`).
+3. See [fleet-plugin/pocket-id/README.md](../fleet-plugin/pocket-id/README.md) for edge policy details.
 
 ## 4. First-Run Site & Domain Setup in Studio
 
@@ -80,7 +69,7 @@ Context parameters can also be passed via environment variables:
 
 ### Wire Publisher Credentials into Fleet
 
-After `cdk deploy` completes, connect its outputs (`PublicSiteBucketName`, `DistributionId`, `BackupBucketName`, `MediaBucketName`, `AppSyncEventsHttpDns`, `AppSyncEventsRealtimeDns`, `AppSyncEventsApiKey`, `LighthousePublisherPolicyArn`) via `./fleet-plugin/onboard.sh --stage prod` or set them with `fleet plugin secret set big-boi ...`.
+After `cdk deploy` completes, connect its outputs (`PublicSiteBucketName`, `DistributionId`, `BackupBucketName`, `MediaBucketName`, `AppSyncEventsHttpDns`, `AppSyncEventsRealtimeDns`, `AppSyncEventsApiKey`, `LighthousePublisherPolicyArn`) via `fleet plugin setup --setup-aws big-boi` or set them individually with `fleet plugin secret set big-boi ...`.
 
 ### GitHub Actions Automation (Forks)
 
