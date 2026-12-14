@@ -1206,7 +1206,6 @@ export const VaultSyncStatusSchema = z.object({
   obBin: z.string().optional(),
   obFound: z.boolean(),
   hasDotObsidian: z.boolean(),
-  legacyLaunchAgentDetected: z.boolean(),
   lastError: z.string().optional(),
   restartCount: z.number().int().min(0),
   lastStartedAt: z.string().optional(),

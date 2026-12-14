@@ -1070,9 +1070,6 @@ func runDoctor(_ []string) error {
 	fmt.Printf("[%s] personal vault (%s): %s\n", okWarn(!effVault.Enabled || effVault.VaultDir != ""), cfgStore.Source(), vaultDetail)
 	obPath := vault.FindOBBinary(effVault.ObsidianSync.OBBin)
 	fmt.Printf("[%s] ob cli: %s\n", okWarn(!effVault.ObsidianSync.Enabled || obPath != ""), cmpOr(obPath, "not found"))
-	if vault.HasLegacyFleetPersonalSync() {
-		fmt.Printf("[warn] legacy fleet personal sync LaunchAgent detected; run `fleet assistant sync-uninstall --name personal`\n")
-	}
 	return nil
 }
 

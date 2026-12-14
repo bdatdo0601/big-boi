@@ -1,5 +1,21 @@
 [
   {
+    "id": "v2-2026-12-14",
+    "repo": "bdatdo0601/big-boi",
+    "series": "v2",
+    "version": "v2 · 2026-12-14",
+    "title": "2 updates — 1 feature, 1 maintenance",
+    "bodyMarkdown": "### Features\n\n* **auth:** delegate Studio SSO to Fleet Core Edge X-Fleet-Identity ([#189](https://github.com/bdatdo0601/big-boi/pull/189)) ([1a0a508](https://github.com/bdatdo0601/big-boi/commit/1a0a5084e54256f7f3b0ac1ee20a1caf9cb02cf3))\n\n### Maintenance\n\n* remove legacy installer scripts and update self-hosting docs ([#190](https://github.com/bdatdo0601/big-boi/pull/190)) ([5564be6](https://github.com/bdatdo0601/big-boi/commit/5564be6e1c8076adb30e832cecebec1971989e9d))",
+    "releaseUrl": "https://github.com/bdatdo0601/big-boi/compare/b2bfb67ffc0833972a47b806a78d072dd37fe222...5564be6e1c8076adb30e832cecebec1971989e9d",
+    "compareUrl": "https://github.com/bdatdo0601/big-boi/compare/b2bfb67ffc0833972a47b806a78d072dd37fe222...5564be6e1c8076adb30e832cecebec1971989e9d",
+    "publishedAt": "2026-12-14T03:18:38Z",
+    "categories": [
+      "feat",
+      "chore"
+    ],
+    "commitCount": 2
+  },
+  {
     "id": "v2-2026-12-13",
     "repo": "bdatdo0601/big-boi",
     "series": "v2",

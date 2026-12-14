@@ -398,20 +398,6 @@ func registerArtifactRoutes(mux *http.ServeMux, d *serverDeps) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": existing.ID})
 	}))
 
-	mux.HandleFunc("POST /api/artifacts/restore-legacy", d.requireAuth(func(w http.ResponseWriter, r *http.Request) {
-		restored, err := store.RestoreLegacyGallery(r.Context(), d.cfg.Repo)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-		b, _ := json.Marshal(map[string]int{"restored": restored})
-		d.broker.Publish("artifact.updated", string(b))
-		if restored > 0 {
-			d.schedulePublish("artifact.restored")
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"restored": restored, "total": len(store.LegacyGalleryPhotos)})
-	}))
-
 	mux.HandleFunc("POST /api/artifacts/gc", d.requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			DryRun *bool `json:"dryRun"`

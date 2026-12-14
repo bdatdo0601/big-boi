@@ -345,7 +345,7 @@ func TestBuilderSkipsPrivateVariantPDFsAndRespectsSectionOrder(t *testing.T) {
 	}
 }
 
-func TestBuilderEmitsGalleryJSONAndUploadedAndLegacyPhotos(t *testing.T) {
+func TestBuilderEmitsGalleryJSONAndUploadedAndURLPhotos(t *testing.T) {
 	ctx := context.Background()
 	st, err := store.OpenLocalStore(":memory:")
 	if err != nil {
@@ -354,8 +354,17 @@ func TestBuilderEmitsGalleryJSONAndUploadedAndLegacyPhotos(t *testing.T) {
 	defer func() { _ = st.Close() }()
 	repo := store.NewRepository(st)
 
-	if _, err := store.RestoreLegacyGallery(ctx, repo); err != nil {
-		t.Fatalf("RestoreLegacyGallery: %v", err)
+	if _, err := repo.SaveArtifact(ctx, model.Artifact{
+		ID:         "gal-url-01",
+		AssetKey:   "asset://gal-url-01",
+		Kind:       "image",
+		Title:      "Sample Photo",
+		URL:        "/media/gallery/sample.jpg",
+		Visibility: "public",
+		Gallery:    true,
+		CreatedAt:  "2026-12-09T11:59:00Z",
+	}); err != nil {
+		t.Fatalf("SaveArtifact url gallery: %v", err)
 	}
 
 	mediaDir := t.TempDir()
@@ -394,8 +403,8 @@ func TestBuilderEmitsGalleryJSONAndUploadedAndLegacyPhotos(t *testing.T) {
 	if !strings.Contains(homeHTML, "/assets/art-custom1.png") {
 		t.Fatalf("expected uploaded photo URL in index.html")
 	}
-	if !strings.Contains(homeHTML, "/assets/legacy/PHOTO_UPLOAD/paintball.jpeg") {
-		t.Fatalf("expected legacy photo URL in index.html")
+	if !strings.Contains(homeHTML, "/media/gallery/sample.jpg") {
+		t.Fatalf("expected URL-backed photo URL in index.html")
 	}
 
 	galleryJSON, err := os.ReadFile(filepath.Join(outDir, "data/gallery.json"))
@@ -403,7 +412,7 @@ func TestBuilderEmitsGalleryJSONAndUploadedAndLegacyPhotos(t *testing.T) {
 		t.Fatalf("expected data/gallery.json: %v", err)
 	}
 	if !strings.Contains(string(galleryJSON), "/assets/art-custom1.png") ||
-		!strings.Contains(string(galleryJSON), "/assets/legacy/PHOTO_UPLOAD/paintball.jpeg") {
+		!strings.Contains(string(galleryJSON), "/media/gallery/sample.jpg") {
 		t.Fatalf("unexpected gallery.json contents: %s", string(galleryJSON))
 	}
 
