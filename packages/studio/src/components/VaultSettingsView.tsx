@@ -6,14 +6,22 @@ import type {
   InboxTriageConfig,
   VaultConfig,
   VaultConfigResponse,
+  VaultEmbeddingsConfig,
+  VaultSignalsConfig,
   VaultStatus,
 } from "../api/schema.js";
 import { AlertBanner, Badge } from "./ui.js";
 import { VaultInboxTriagePanel, buildDefaultInboxConfig } from "./VaultInboxTriagePanel.js";
+import {
+  VaultSignalsPanel,
+  buildDefaultEmbeddingsConfig,
+  buildDefaultSignalsConfig,
+} from "./VaultSignalsPanel.js";
 
 export interface VaultSettingsViewProps {
   readonly state: VaultConfigResponse | null;
   readonly triageNonce?: number | undefined;
+  readonly signalsNonce?: number | undefined;
   readonly onStateChange: (next: VaultConfigResponse) => void;
   readonly onRefresh: () => Promise<void>;
   readonly onToast: (message: string) => void;
@@ -54,6 +62,8 @@ export function VaultSettingsView(props: VaultSettingsViewProps) {
       inbox:
         props.state.config.inbox ??
         buildDefaultInboxConfig(props.state.config.draftsSubpath, props.state.config.mediaSubpath),
+      signals: props.state.config.signals ?? buildDefaultSignalsConfig(),
+      embeddings: props.state.config.embeddings ?? buildDefaultEmbeddingsConfig(),
     });
     setAutoWriteText(props.state.config.autoWriteDirs.join("\n"));
   }, [props.state]);
@@ -70,6 +80,11 @@ export function VaultSettingsView(props: VaultSettingsViewProps) {
       const inboxPayload: InboxTriageConfig =
         draft.inbox ?? buildDefaultInboxConfig(draft.draftsSubpath, draft.mediaSubpath);
 
+      const signalsPayload: VaultSignalsConfig = draft.signals ?? buildDefaultSignalsConfig();
+
+      const embeddingsPayload: VaultEmbeddingsConfig =
+        draft.embeddings ?? buildDefaultEmbeddingsConfig();
+
       const payload: VaultConfig = {
         ...draft,
         path: draft.path.trim(),
@@ -83,6 +98,16 @@ export function VaultSettingsView(props: VaultSettingsViewProps) {
           obBin: (draft.obsidianSync.obBin ?? "").trim() || undefined,
         },
         inbox: inboxPayload,
+        signals: {
+          ...signalsPayload,
+          localLlmUrl: (signalsPayload.localLlmUrl ?? "").trim() || undefined,
+          localLlmModel: (signalsPayload.localLlmModel ?? "").trim() || undefined,
+        },
+        embeddings: {
+          ...embeddingsPayload,
+          baseUrl: embeddingsPayload.baseUrl.trim() || "http://127.0.0.1:11434",
+          model: embeddingsPayload.model.trim() || "nomic-embed-text",
+        },
       };
 
       const next = await updateVaultConfig(payload);
@@ -420,6 +445,22 @@ export function VaultSettingsView(props: VaultSettingsViewProps) {
           onSave={handleSave}
           onToast={props.onToast}
           onOpenAssistant={props.onOpenAssistant}
+        />
+      )}
+
+      {draft !== null && (
+        <VaultSignalsPanel
+          vaultEnabled={status?.enabled ?? false}
+          signals={draft.signals ?? buildDefaultSignalsConfig()}
+          embeddings={draft.embeddings ?? buildDefaultEmbeddingsConfig()}
+          saving={busyAction === "save"}
+          signalsNonce={props.signalsNonce ?? 0}
+          onSignalsChange={(nextSignals) => setDraft({ ...draft, signals: nextSignals })}
+          onEmbeddingsChange={(nextEmbeddings) =>
+            setDraft({ ...draft, embeddings: nextEmbeddings })
+          }
+          onSave={handleSave}
+          onToast={props.onToast}
         />
       )}
     </div>

@@ -31,6 +31,11 @@ import {
   InboxTriageListResponseSchema,
   InboxTriageRunSchema,
   InboxTriageScanResponseSchema,
+  PeopleListResponseSchema,
+  PersonRecordSchema,
+  SignalRunSchema,
+  SignalRunsListResponseSchema,
+  SignalsStatusResponseSchema,
   IntegrationAccountSchema,
   IntegrationsResponseSchema,
   IntegrationTestResultSchema,
@@ -66,6 +71,9 @@ import {
   type InboxTriageListResponse,
   type InboxTriageRun,
   type InboxTriageScanResponse,
+  type PersonRecord,
+  type SignalRun,
+  type SignalsStatusResponse,
   type IntegrationAccount,
   type IntegrationProvider,
   type IntegrationTestResult,
@@ -1250,6 +1258,61 @@ export async function retryInboxTriage(id: string): Promise<InboxTriageRun> {
       method: "POST",
     },
   );
+}
+
+export async function getVaultSignalsStatus(): Promise<SignalsStatusResponse> {
+  return fetchJson("/api/vault/signals/status", SignalsStatusResponseSchema);
+}
+
+export async function listVaultSignalRuns(status = ""): Promise<SignalRun[]> {
+  const qs = status.length > 0 && status !== "all" ? `?status=${encodeURIComponent(status)}` : "";
+  const res = await fetchJson(`/api/vault/signals/runs${qs}`, SignalRunsListResponseSchema);
+
+  return res.runs;
+}
+
+export async function flushVaultSignals(): Promise<SignalRun[]> {
+  const res = await fetchJson(
+    "/api/vault/signals/flush",
+    z.object({
+      runs: z
+        .array(SignalRunSchema)
+        .nullish()
+        .transform((val) => val ?? []),
+    }),
+    { method: "POST" },
+  );
+
+  return res.runs;
+}
+
+export async function undoVaultSignalRun(id: string): Promise<SignalRun> {
+  return fetchJson(`/api/vault/signals/runs/${encodeURIComponent(id)}/undo`, SignalRunSchema, {
+    method: "POST",
+  });
+}
+
+export async function listVaultPeople(query = ""): Promise<PersonRecord[]> {
+  const qs = query.length > 0 ? `?q=${encodeURIComponent(query)}` : "";
+  const res = await fetchJson(`/api/vault/people${qs}`, PeopleListResponseSchema);
+
+  return res.people;
+}
+
+export async function mergeVaultPeople(keepId: string, mergeId: string): Promise<PersonRecord> {
+  return fetchJson("/api/vault/people/merge", PersonRecordSchema, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ keepId, mergeId }),
+  });
+}
+
+export async function muteVaultPerson(id: string, muted: boolean): Promise<PersonRecord> {
+  return fetchJson(`/api/vault/people/${encodeURIComponent(id)}/mute`, PersonRecordSchema, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ muted }),
+  });
 }
 
 export interface UpsertIntegrationAccountInput {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -39,6 +40,7 @@ type ManagerOptions struct {
 	FallbackInterval   time.Duration
 	OnContentSync      func(ctx context.Context, eff EffectiveVaultConfig, changes content.VaultChangeSet)
 	OnInboxFiles       func(ctx context.Context, eff EffectiveVaultConfig, relPaths []string)
+	OnVaultSync        func(ctx context.Context, eff EffectiveVaultConfig)
 	OnStatusChange     func(Status)
 	OnSiteConfigChange func(SiteSettings)
 	Logf               func(format string, args ...any)
@@ -213,11 +215,23 @@ func (m *Manager) applyConfig(ctx context.Context, cfg PluginConfig, loadErr err
 	m.stopWatcher()
 
 	m.supervisor.Configure(eff.Enabled && eff.ObsidianSync.Enabled, eff.VaultDir, eff.ObsidianSync.OBBin)
+	if eff.Enabled && eff.Embeddings.Enabled {
+		m.index.SetEmbedder(NewOllamaEmbedder(eff.Embeddings.BaseURL, eff.Embeddings.Model))
+	} else {
+		m.index.SetEmbedder(nil)
+	}
 
 	if eff.Enabled && eff.VaultDir != "" {
 		if vaultDirChanged {
 			if _, err := m.index.Sync(ctx, eff.VaultDir); err != nil {
 				m.setLastError(fmt.Sprintf("vault index sync error: %v", err))
+			} else if eff.Embeddings.Enabled {
+				go func() {
+					_, _ = m.index.BackfillEmbeddings(parentCtx, 32)
+				}()
+			}
+			if m.opts.OnVaultSync != nil {
+				go m.opts.OnVaultSync(parentCtx, eff)
 			}
 		}
 		if err := m.startWatcher(parentCtx, eff); err != nil {
@@ -256,7 +270,13 @@ func (m *Manager) startWatcher(parentCtx context.Context, eff EffectiveVaultConf
 					if _, iErr := m.index.Sync(syncCtx, curEff.VaultDir); iErr != nil {
 						m.logf("vault index incremental sync warning: %v", iErr)
 					} else {
+						if curEff.Embeddings.Enabled {
+							_, _ = m.index.BackfillEmbeddings(syncCtx, 16)
+						}
 						m.emitStatus()
+					}
+					if m.opts.OnVaultSync != nil {
+						m.opts.OnVaultSync(syncCtx, curEff)
 					}
 				}
 			}
@@ -318,6 +338,12 @@ func (m *Manager) TriggerResync(ctx context.Context) (Status, error) {
 			m.setLastError(err.Error())
 			return m.Status(ctx), err
 		}
+		if eff.Embeddings.Enabled {
+			_, _ = m.index.BackfillEmbeddings(ctx, 64)
+		}
+		if m.opts.OnVaultSync != nil {
+			m.opts.OnVaultSync(ctx, eff)
+		}
 	}
 	if m.opts.OnContentSync != nil {
 		m.opts.OnContentSync(ctx, eff, content.VaultChangeSet{
@@ -341,6 +367,20 @@ func (m *Manager) RestartSync(ctx context.Context) Status {
 	return m.Status(ctx)
 }
 
+func cloneSignalsSlices(s VaultSignalsConfig) VaultSignalsConfig {
+	if s.AllowedPrefixes != nil {
+		cp := make([]string, len(s.AllowedPrefixes))
+		copy(cp, s.AllowedPrefixes)
+		s.AllowedPrefixes = cp
+	}
+	if s.MutedSenders != nil {
+		cp := make([]string, len(s.MutedSenders))
+		copy(cp, s.MutedSenders)
+		s.MutedSenders = cp
+	}
+	return s
+}
+
 // PluginConfig returns the latest loaded/saved PluginConfig.
 func (m *Manager) PluginConfig() PluginConfig {
 	m.mu.RLock()
@@ -356,6 +396,7 @@ func (m *Manager) PluginConfig() PluginConfig {
 		copy(copied, out.Vault.AutoWriteDirs)
 		out.Vault.AutoWriteDirs = copied
 	}
+	out.Vault.Signals = cloneSignalsSlices(out.Vault.Signals)
 	return out
 }
 
@@ -367,6 +408,7 @@ func (m *Manager) EffectiveConfig() EffectiveVaultConfig {
 	copied := make([]string, len(out.AutoWriteDirs))
 	copy(copied, out.AutoWriteDirs)
 	out.AutoWriteDirs = copied
+	out.Signals = cloneSignalsSlices(out.Signals)
 	return out
 }
 
@@ -402,11 +444,84 @@ func (m *Manager) Status(ctx context.Context) Status {
 
 // Search queries indexed Markdown notes in the personal vault.
 func (m *Manager) Search(ctx context.Context, query string, limit int) ([]SearchHit, error) {
+	return m.SearchWithOptions(ctx, query, limit, SearchOptions{})
+}
+
+// SearchWithOptions queries indexed Markdown notes optionally scoped to a path prefix.
+func (m *Manager) SearchWithOptions(ctx context.Context, query string, limit int, opts SearchOptions) ([]SearchHit, error) {
 	eff := m.EffectiveConfig()
 	if !eff.Enabled || eff.VaultDir == "" {
 		return nil, ErrVaultNotConfigured
 	}
-	return m.index.Search(ctx, query, limit)
+	return m.index.SearchWithOptions(ctx, query, limit, opts)
+}
+
+// BuildWikiIndexSummary builds a compact Markdown overview of Auto/Index.md, recent Daily/People notes, and top folders.
+func (m *Manager) BuildWikiIndexSummary(maxBytes int) (string, error) {
+	eff := m.EffectiveConfig()
+	if !eff.Enabled || eff.VaultDir == "" {
+		return "", ErrVaultNotConfigured
+	}
+	if maxBytes <= 0 {
+		maxBytes = 4096
+	}
+	var b strings.Builder
+	autoIndexRel := strings.Trim(eff.Signals.AutoSubpath, "/") + "/Index.md"
+	if _, body, _, err := ReadFile(eff.VaultDir, autoIndexRel, maxBytes/2); err == nil && strings.TrimSpace(body) != "" {
+		b.WriteString(strings.TrimSpace(body))
+		b.WriteString("\n\n")
+	}
+	entries, err := ListFiles(eff.VaultDir, "", 500)
+	if err != nil {
+		return "", err
+	}
+	folders := make(map[string]int)
+	var people, daily []string
+	peoplePrefix := strings.Trim(eff.Signals.PeopleSubpath, "/") + "/"
+	dailyPrefix := strings.Trim(eff.Signals.DailySubpath, "/") + "/"
+	for _, e := range entries {
+		if parts := strings.SplitN(e.Path, "/", 2); len(parts) == 2 {
+			folders[parts[0]]++
+		}
+		if strings.HasPrefix(e.Path, peoplePrefix) && strings.HasSuffix(e.Path, ".md") {
+			people = append(people, strings.TrimSuffix(strings.TrimPrefix(e.Path, peoplePrefix), ".md"))
+		} else if strings.HasPrefix(e.Path, dailyPrefix) && strings.HasSuffix(e.Path, ".md") {
+			daily = append(daily, strings.TrimSuffix(strings.TrimPrefix(e.Path, dailyPrefix), ".md"))
+		}
+	}
+	if len(folders) > 0 {
+		names := make([]string, 0, len(folders))
+		for k := range folders {
+			names = append(names, fmt.Sprintf("%s (%d)", k, folders[k]))
+		}
+		sort.Strings(names)
+		b.WriteString("## Vault Folders\n")
+		b.WriteString(strings.Join(names, ", "))
+		b.WriteString("\n\n")
+	}
+	if len(people) > 0 {
+		sort.Strings(people)
+		if len(people) > 30 {
+			people = people[:30]
+		}
+		b.WriteString("## People\n")
+		b.WriteString(strings.Join(people, ", "))
+		b.WriteString("\n\n")
+	}
+	if len(daily) > 0 {
+		sort.Sort(sort.Reverse(sort.StringSlice(daily)))
+		if len(daily) > 14 {
+			daily = daily[:14]
+		}
+		b.WriteString("## Recent Daily Logs\n")
+		b.WriteString(strings.Join(daily, ", "))
+		b.WriteString("\n")
+	}
+	out := strings.TrimSpace(b.String())
+	if len(out) > maxBytes {
+		out = strings.TrimSpace(out[:maxBytes])
+	}
+	return out, nil
 }
 
 // ReadFile reads up to maxBytes of a note or text file from the personal vault.

@@ -437,3 +437,111 @@ func TestMoveArchiveRestoreAndInboxConfigValidation(t *testing.T) {
 		t.Fatalf("expected blogDraft target to inherit draftsSubpath, got %+v", eff.Inbox.Routes.BlogDraft)
 	}
 }
+
+func TestHybridIndexSearchPathPrefixAndFallback(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	vaultDir := filepath.Join(tmp, "vault")
+	if err := os.MkdirAll(filepath.Join(vaultDir, "Auto", "People"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(vaultDir, "Personal", "Notes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(vaultDir, "Auto", "People", "Alex Chen.md"), []byte("# Alex Chen\nDiscussed payment gateway migration.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(vaultDir, "Personal", "Notes", "Ideas.md"), []byte("# Ideas\nRandom recipe and vacation notes.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Mock Ollama embeddings server that returns orthogonal unit vectors for different topics.
+	embedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Prompt string `json:"prompt"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		low := strings.ToLower(req.Prompt)
+		vec := []float32{0.1, 0.9, 0.0}
+		if strings.Contains(low, "alex") || strings.Contains(low, "payment") || strings.Contains(low, "billing") {
+			vec = []float32{1.0, 0.0, 0.0}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"embedding": vec})
+	}))
+	defer embedSrv.Close()
+
+	idx, err := OpenIndex(filepath.Join(tmp, "vault-index.db"))
+	if err != nil {
+		t.Fatalf("OpenIndex failed: %v", err)
+	}
+	defer func() { _ = idx.Close() }()
+	idx.SetEmbedder(NewOllamaEmbedder(embedSrv.URL, "nomic-embed-text"))
+
+	if _, err := idx.Sync(context.Background(), vaultDir); err != nil {
+		t.Fatalf("Sync failed: %v", err)
+	}
+	n, err := idx.BackfillEmbeddings(context.Background(), 20)
+	if err != nil || n != 2 {
+		t.Fatalf("expected 2 embedded chunks, got n=%d err=%v", n, err)
+	}
+	stats, err := idx.Stats(context.Background())
+	if err != nil || stats.EmbeddedChunks != 2 {
+		t.Fatalf("expected EmbeddedChunks=2, got %+v err=%v", stats, err)
+	}
+
+	// Semantic query "billing" (not present verbatim) should match Alex Chen via vector similarity.
+	hits, err := idx.SearchWithOptions(context.Background(), "billing", 5, SearchOptions{})
+	if err != nil || len(hits) == 0 || hits[0].Path != "Auto/People/Alex Chen.md" {
+		t.Fatalf("expected semantic vector hit for Alex Chen, got hits=%+v err=%v", hits, err)
+	}
+
+	// PathPrefix scoping must exclude Auto/People when searching Personal/Notes.
+	scoped, err := idx.SearchWithOptions(context.Background(), "vacation", 5, SearchOptions{PathPrefix: "Personal"})
+	if err != nil || len(scoped) != 1 || scoped[0].Path != "Personal/Notes/Ideas.md" {
+		t.Fatalf("expected scoped hit in Personal/Notes, got %+v err=%v", scoped, err)
+	}
+
+	// Offline embedder must degrade cleanly to FTS5.
+	idx.SetEmbedder(NewOllamaEmbedder("http://127.0.0.1:1", "nomic-embed-text"))
+	ftsHits, err := idx.SearchWithOptions(context.Background(), "payment", 5, SearchOptions{PathPrefix: "Auto"})
+	if err != nil || len(ftsHits) == 0 || ftsHits[0].Path != "Auto/People/Alex Chen.md" {
+		t.Fatalf("expected FTS5 fallback hit when embedder offline, got %+v err=%v", ftsHits, err)
+	}
+}
+
+func TestSignalsAndEmbeddingsConfigValidation(t *testing.T) {
+	t.Parallel()
+	cfg := PluginConfig{
+		Vault: VaultConfig{
+			Enabled: true,
+			Path:    "/tmp/test-vault",
+			Signals: VaultSignalsConfig{
+				Enabled:               true,
+				AutoSubpath:           "Auto",
+				DailySubpath:          "Auto/Daily",
+				PeopleSubpath:         "Auto/People",
+				BatchIntervalMinutes:  15,
+				CoalesceWindowSeconds: 120,
+				PromotionThreshold:    3,
+				AllowedPrefixes:       []string{"bigboi.imessage.", "slack."},
+				MutedSenders:          []string{"bot@example.com"},
+			},
+			Embeddings: VaultEmbeddingsConfig{
+				Enabled: true,
+				BaseURL: "http://127.0.0.1:11434/",
+				Model:   "nomic-embed-text",
+			},
+		},
+	}
+	if err := ValidatePluginConfig(cfg); err != nil {
+		t.Fatalf("ValidatePluginConfig failed: %v", err)
+	}
+	eff := ResolveEffective(cfg, func(string) string { return "" })
+	if eff.AutoPeopleDir != "/tmp/test-vault/Auto/People" || eff.AutoDailyDir != "/tmp/test-vault/Auto/Daily" {
+		t.Fatalf("unexpected resolved Auto dirs: %+v", eff)
+	}
+	if eff.Embeddings.BaseURL != "http://127.0.0.1:11434" {
+		t.Fatalf("expected trimmed BaseURL, got %q", eff.Embeddings.BaseURL)
+	}
+}

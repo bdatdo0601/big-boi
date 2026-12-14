@@ -1,10 +1,14 @@
 package server
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -333,5 +337,339 @@ func registerVaultRoutes(mux *http.ServeMux, d *serverDeps) {
 		}
 		graph := content.BuildDocGraph(docs, time.Now().UTC().Format(time.RFC3339))
 		writeJSON(w, http.StatusOK, map[string]any{"docs": docs, "graph": graph})
+	}))
+
+	registerWikiFederationRoutes(mux, d)
+	registerVaultSignalsRoutes(mux, d)
+}
+
+func registerWikiFederationRoutes(mux *http.ServeMux, d *serverDeps) {
+	const personalWikiID = "personal"
+	const personalWikiName = "Personal Notes"
+	const personalWikiDomain = "Personal life, people, conversations, daily logs, career, companies, media, budgeting, travel, and personal notes."
+
+	handleSearch := func(w http.ResponseWriter, r *http.Request) {
+		if d.cfg.VaultManager == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "vault manager not initialized"})
+			return
+		}
+		var req struct {
+			Query      string `json:"query"`
+			Limit      int    `json:"limit"`
+			PathPrefix string `json:"path_prefix"`
+		}
+		if r.Method == http.MethodPost && r.Body != nil {
+			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+				return
+			}
+		} else {
+			req.Query = r.URL.Query().Get("query")
+			if req.Query == "" {
+				req.Query = r.URL.Query().Get("q")
+			}
+			req.PathPrefix = r.URL.Query().Get("path_prefix")
+			if limRaw := strings.TrimSpace(r.URL.Query().Get("limit")); limRaw != "" {
+				if n, err := strconv.Atoi(limRaw); err == nil {
+					req.Limit = n
+				}
+			}
+		}
+		if strings.TrimSpace(req.Query) == "" {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"wiki_id": personalWikiID,
+				"name":    personalWikiName,
+				"hits":    []vault.SearchHit{},
+			})
+			return
+		}
+		hits, err := d.cfg.VaultManager.SearchWithOptions(r.Context(), req.Query, req.Limit, vault.SearchOptions{
+			PathPrefix: req.PathPrefix,
+		})
+		if err != nil {
+			status := http.StatusInternalServerError
+			if errors.Is(err, vault.ErrVaultNotConfigured) {
+				status = http.StatusBadRequest
+			}
+			writeJSON(w, status, map[string]string{"error": err.Error()})
+			return
+		}
+		if hits == nil {
+			hits = []vault.SearchHit{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"wiki_id": personalWikiID,
+			"name":    personalWikiName,
+			"hits":    hits,
+		})
+	}
+	mux.HandleFunc("GET /internal/wiki/search", d.requireLocalOrAuth(handleSearch))
+	mux.HandleFunc("POST /internal/wiki/search", d.requireLocalOrAuth(d.requireJSONPost(handleSearch)))
+
+	mux.HandleFunc("GET /internal/wiki/index", d.requireLocalOrAuth(func(w http.ResponseWriter, r *http.Request) {
+		if d.cfg.VaultManager == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "vault manager not initialized"})
+			return
+		}
+		summary, err := d.cfg.VaultManager.BuildWikiIndexSummary(4096)
+		if err != nil {
+			status := http.StatusInternalServerError
+			if errors.Is(err, vault.ErrVaultNotConfigured) {
+				status = http.StatusBadRequest
+			}
+			writeJSON(w, status, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"wiki_id": personalWikiID,
+			"name":    personalWikiName,
+			"domain":  personalWikiDomain,
+			"summary": summary,
+		})
+	}))
+
+	mux.HandleFunc("POST /internal/wiki/ingest", d.requireLocalOrAuth(d.requireJSONPost(func(w http.ResponseWriter, r *http.Request) {
+		if d.cfg.VaultManager == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "vault manager not initialized"})
+			return
+		}
+		eff := d.cfg.VaultManager.EffectiveConfig()
+		if !eff.Enabled || eff.VaultDir == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": vault.ErrVaultNotConfigured.Error()})
+			return
+		}
+		if eff.ReadOnly {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": vault.ErrVaultReadOnly.Error()})
+			return
+		}
+		var req struct {
+			Title   string   `json:"title"`
+			Content string   `json:"content"`
+			Kind    string   `json:"kind"`
+			Source  string   `json:"source"`
+			Tags    []string `json:"tags"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+			return
+		}
+		if strings.TrimSpace(req.Content) == "" && strings.TrimSpace(req.Title) == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "title or content is required"})
+			return
+		}
+
+		kind := strings.ToLower(strings.TrimSpace(req.Kind))
+		if kind == "signal" && d.cfg.SignalPipeline != nil {
+			accepted, reason, err := d.cfg.SignalPipeline.IngestFleetEvent(r.Context(), vault.IncomingSignalEvent{
+				Type:    "bigboi.wiki.signal",
+				Source:  cmp.Or(strings.TrimSpace(req.Source), "fleet-assistant"),
+				Title:   req.Title,
+				Summary: req.Content,
+			})
+			if err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"wiki_id":  personalWikiID,
+				"status":   reason,
+				"accepted": accepted,
+			})
+			return
+		}
+
+		stem := vault.SanitizeNoteFilename(cmp.Or(strings.TrimSpace(req.Title), "fleet-capture-"+time.Now().UTC().Format("20060102-150405")))
+		inboxSub := cmp.Or(strings.Trim(eff.Inbox.InboxSubpath, "/"), "Inbox")
+		targetRel := path.Join(inboxSub, stem+".md")
+		if _, _, _, existsErr := d.cfg.VaultManager.ReadFile(targetRel, 64); existsErr == nil {
+			targetRel = path.Join(inboxSub, fmt.Sprintf("%s-%s.md", stem, time.Now().UTC().Format("150405")))
+		}
+
+		var md strings.Builder
+		if len(req.Tags) > 0 || strings.TrimSpace(req.Source) != "" {
+			md.WriteString("---\n")
+			if strings.TrimSpace(req.Source) != "" {
+				fmt.Fprintf(&md, "source: %q\n", strings.TrimSpace(req.Source))
+			}
+			if len(req.Tags) > 0 {
+				quoted := make([]string, 0, len(req.Tags))
+				for _, t := range req.Tags {
+					if clean := strings.TrimSpace(t); clean != "" {
+						quoted = append(quoted, fmt.Sprintf("%q", clean))
+					}
+				}
+				if len(quoted) > 0 {
+					fmt.Fprintf(&md, "tags: [%s]\n", strings.Join(quoted, ", "))
+				}
+			}
+			md.WriteString("---\n\n")
+		}
+		if strings.TrimSpace(req.Title) != "" {
+			fmt.Fprintf(&md, "# %s\n\n", strings.TrimSpace(req.Title))
+		}
+		md.WriteString(strings.TrimSpace(req.Content))
+		md.WriteByte('\n')
+
+		savedPath, err := d.cfg.VaultManager.WriteFile(r.Context(), targetRel, md.String())
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if d.cfg.InboxTriager != nil && eff.Inbox.Enabled {
+			d.cfg.InboxTriager.NotifyInboxChanges(r.Context(), eff, []string{savedPath})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"wiki_id": personalWikiID,
+			"status":  "saved",
+			"path":    savedPath,
+		})
+	})))
+}
+
+func registerVaultSignalsRoutes(mux *http.ServeMux, d *serverDeps) {
+	mux.HandleFunc("GET /api/vault/signals/status", d.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if d.cfg.SignalPipeline == nil {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"configured": false,
+				"stats":      vault.SignalsStats{},
+			})
+			return
+		}
+		stats, err := d.cfg.SignalPipeline.Stats(r.Context())
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		var enabled bool
+		if d.cfg.VaultManager != nil {
+			eff := d.cfg.VaultManager.EffectiveConfig()
+			enabled = eff.Enabled && eff.Signals.Enabled
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"configured": true,
+			"enabled":    enabled,
+			"stats":      stats,
+		})
+	}))
+
+	mux.HandleFunc("GET /api/vault/signals/runs", d.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if d.cfg.SignalPipeline == nil {
+			writeJSON(w, http.StatusOK, map[string]any{"runs": []vault.SignalRun{}})
+			return
+		}
+		status := strings.TrimSpace(r.URL.Query().Get("status"))
+		limit := 50
+		if rawLim := strings.TrimSpace(r.URL.Query().Get("limit")); rawLim != "" {
+			if n, err := strconv.Atoi(rawLim); err == nil && n > 0 {
+				limit = n
+			}
+		}
+		runs, err := d.cfg.SignalPipeline.ListRuns(r.Context(), status, limit)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if runs == nil {
+			runs = []vault.SignalRun{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"runs": runs})
+	}))
+
+	mux.HandleFunc("POST /api/vault/signals/flush", d.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if d.cfg.SignalPipeline == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "signal pipeline not initialized"})
+			return
+		}
+		runs, err := d.cfg.SignalPipeline.FlushNow(r.Context())
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if runs == nil {
+			runs = []vault.SignalRun{}
+		}
+		d.broker.Publish("vault.signals.updated", "{}")
+		writeJSON(w, http.StatusOK, map[string]any{"runs": runs, "processed": len(runs)})
+	}))
+
+	mux.HandleFunc("POST /api/vault/signals/runs/{id}/undo", d.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if d.cfg.SignalPipeline == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "signal pipeline not initialized"})
+			return
+		}
+		run, err := d.cfg.SignalPipeline.UndoRun(r.Context(), r.PathValue("id"))
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		b, _ := json.Marshal(run)
+		d.broker.Publish("vault.signals.updated", string(b))
+		writeJSON(w, http.StatusOK, run)
+	}))
+
+	mux.HandleFunc("GET /api/vault/people", d.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if d.cfg.SignalPipeline == nil {
+			writeJSON(w, http.StatusOK, map[string]any{"people": []vault.PersonRecord{}})
+			return
+		}
+		query := strings.TrimSpace(r.URL.Query().Get("q"))
+		limit := 100
+		if rawLim := strings.TrimSpace(r.URL.Query().Get("limit")); rawLim != "" {
+			if n, err := strconv.Atoi(rawLim); err == nil && n > 0 {
+				limit = n
+			}
+		}
+		people, err := d.cfg.SignalPipeline.ListPeople(r.Context(), query, limit)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if people == nil {
+			people = []vault.PersonRecord{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"people": people})
+	}))
+
+	mux.HandleFunc("POST /api/vault/people/merge", d.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if d.cfg.SignalPipeline == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "signal pipeline not initialized"})
+			return
+		}
+		var req struct {
+			KeepID  string `json:"keepId"`
+			MergeID string `json:"mergeId"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+			return
+		}
+		merged, err := d.cfg.SignalPipeline.MergePeople(r.Context(), req.KeepID, req.MergeID)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		d.broker.Publish("vault.signals.updated", "{}")
+		writeJSON(w, http.StatusOK, merged)
+	}))
+
+	mux.HandleFunc("POST /api/vault/people/{id}/mute", d.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if d.cfg.SignalPipeline == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "signal pipeline not initialized"})
+			return
+		}
+		var req struct {
+			Muted bool `json:"muted"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+			return
+		}
+		updated, err := d.cfg.SignalPipeline.SetPersonMuted(r.Context(), r.PathValue("id"), req.Muted)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		d.broker.Publish("vault.signals.updated", "{}")
+		writeJSON(w, http.StatusOK, updated)
 	}))
 }

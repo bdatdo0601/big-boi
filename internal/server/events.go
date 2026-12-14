@@ -16,6 +16,7 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/model"
 	"github.com/bdatdo0601/big-boi/internal/publish"
 	"github.com/bdatdo0601/big-boi/internal/store"
+	"github.com/bdatdo0601/big-boi/internal/vault"
 )
 
 func registerEventRoutes(mux *http.ServeMux, d *serverDeps) {
@@ -39,6 +40,21 @@ func registerEventRoutes(mux *http.ServeMux, d *serverDeps) {
 		if err := json.Unmarshal(bodyBytes, &raw); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
 			return
+		}
+		if d.cfg.SignalPipeline != nil {
+			_, _, _ = d.cfg.SignalPipeline.IngestFleetEvent(r.Context(), vault.IncomingSignalEvent{
+				Type:      raw.Type,
+				Source:    raw.Source,
+				Actor:     raw.Actor,
+				Subject:   raw.Subject,
+				DedupeKey: raw.DedupeKey,
+				Title:     raw.Title,
+				Summary:   raw.Summary,
+				Payload:   raw.Payload,
+				CreatedAt: raw.CreatedAt,
+				URL:       raw.URL,
+				Repo:      raw.EffectiveRepo(),
+			})
 		}
 		rules, err := d.cfg.Repo.ListEventRules(r.Context())
 		if err != nil {

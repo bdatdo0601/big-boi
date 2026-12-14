@@ -226,6 +226,106 @@
               }
             }
           }
+        },
+        "signals": {
+          "type": "object",
+          "title": "Second-Brain Signal Pipeline",
+          "description": "Automatic signal buffering, identity resolution, Jev gating, and undoable Auto/ note distillation.",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "title": "Enable Signal Pipeline",
+              "default": false
+            },
+            "autoSubpath": {
+              "type": "string",
+              "title": "Auto Root Subpath",
+              "default": "Auto"
+            },
+            "dailySubpath": {
+              "type": "string",
+              "title": "Auto Daily Subpath",
+              "default": "Auto/Daily"
+            },
+            "peopleSubpath": {
+              "type": "string",
+              "title": "Auto People Subpath",
+              "default": "Auto/People"
+            },
+            "batchIntervalMinutes": {
+              "type": "integer",
+              "title": "Batch Flush Interval (minutes)",
+              "minimum": 1,
+              "maximum": 1440,
+              "default": 30
+            },
+            "coalesceWindowSeconds": {
+              "type": "integer",
+              "title": "Coalesce Window (seconds)",
+              "minimum": 15,
+              "maximum": 3600,
+              "default": 300
+            },
+            "promotionThreshold": {
+              "type": "integer",
+              "title": "Person Note Promotion Threshold",
+              "minimum": 1,
+              "maximum": 20,
+              "default": 2
+            },
+            "allowedPrefixes": {
+              "type": "array",
+              "title": "Allowed Event Type Prefixes",
+              "items": { "type": "string" }
+            },
+            "mutedSenders": {
+              "type": "array",
+              "title": "Muted Sender Identifiers",
+              "items": { "type": "string" }
+            },
+            "jevModel": {
+              "type": "string",
+              "title": "Signal Jev Model",
+              "default": "typesafe/jev-1.14"
+            },
+            "extractModel": {
+              "type": "string",
+              "title": "Signal Extractor Model",
+              "default": "google/gemini-2.5-flash-lite"
+            },
+            "localLlmUrl": {
+              "type": "string",
+              "title": "Optional Local OpenAI-Compatible LLM URL"
+            },
+            "localLlmModel": {
+              "type": "string",
+              "title": "Optional Local LLM Model"
+            }
+          }
+        },
+        "embeddings": {
+          "type": "object",
+          "title": "Hybrid Vault Embeddings",
+          "description": "Optional local Ollama vector embeddings fused with FTS5 BM25 via Reciprocal Rank Fusion.",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "title": "Enable Hybrid Embeddings",
+              "default": false
+            },
+            "baseUrl": {
+              "type": "string",
+              "title": "Ollama Base URL",
+              "default": "http://127.0.0.1:11434"
+            },
+            "model": {
+              "type": "string",
+              "title": "Embedding Model",
+              "default": "nomic-embed-text"
+            }
+          }
         }
       }
     }

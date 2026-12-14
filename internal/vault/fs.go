@@ -151,6 +151,11 @@ func ListFiles(root, prefix string, limit int) ([]FileEntry, error) {
 		limit = 1000
 	}
 	startDir := root
+	relBase := root
+	if evalRoot, rErr := filepath.EvalSymlinks(root); rErr == nil {
+		relBase = evalRoot
+		startDir = evalRoot
+	}
 	var normPrefix string
 	if strings.TrimSpace(prefix) != "" {
 		var err error
@@ -201,7 +206,7 @@ func ListFiles(root, prefix string, limit int) ([]FileEntry, error) {
 		if p == startDir {
 			return nil
 		}
-		rel, rErr := filepath.Rel(root, p)
+		rel, rErr := filepath.Rel(relBase, p)
 		if rErr != nil {
 			return nil
 		}

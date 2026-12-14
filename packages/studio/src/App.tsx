@@ -200,6 +200,7 @@ export function App() {
   const [assistantChannel, setAssistantChannel] = useState("general");
   const [assistantRefreshNonce, setAssistantRefreshNonce] = useState(0);
   const [vaultTriageNonce, setVaultTriageNonce] = useState(0);
+  const [vaultSignalsNonce, setVaultSignalsNonce] = useState(0);
   const [eventStreamRefreshNonce, setEventStreamRefreshNonce] = useState(0);
   const [sseConnected, setSseConnected] = useState(false);
   const [publishing, setPublishing] = useState(false);
@@ -721,6 +722,9 @@ export function App() {
     });
     source.addEventListener("vault.triage.updated", () => {
       setVaultTriageNonce((prev) => prev + 1);
+    });
+    source.addEventListener("vault.signals.updated", () => {
+      setVaultSignalsNonce((prev) => prev + 1);
     });
     source.addEventListener("config.site.updated", (event) => {
       try {
@@ -1269,6 +1273,7 @@ export function App() {
             <VaultSettingsView
               state={vaultState}
               triageNonce={vaultTriageNonce}
+              signalsNonce={vaultSignalsNonce}
               onStateChange={setVaultState}
               onRefresh={refreshVaultOnly}
               onToast={setStatusBanner}

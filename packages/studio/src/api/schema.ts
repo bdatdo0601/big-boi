@@ -1290,6 +1290,126 @@ export const InboxTriageScanResponseSchema = z.object({
 
 export type InboxTriageScanResponse = z.infer<typeof InboxTriageScanResponseSchema>;
 
+export const VaultSignalsConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  autoSubpath: z.string().default("Auto"),
+  dailySubpath: z.string().default("Auto/Daily"),
+  peopleSubpath: z.string().default("Auto/People"),
+  batchIntervalMinutes: z.number().int().min(1).max(1440).default(30),
+  coalesceWindowSeconds: z.number().int().min(15).max(3600).default(300),
+  promotionThreshold: z.number().int().min(1).max(20).default(2),
+  allowedPrefixes: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? undefined),
+  mutedSenders: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? []),
+  jevModel: z.string().optional(),
+  extractModel: z.string().optional(),
+  localLlmUrl: z.string().optional(),
+  localLlmModel: z.string().optional(),
+});
+
+export type VaultSignalsConfig = z.infer<typeof VaultSignalsConfigSchema>;
+
+export const VaultEmbeddingsConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  baseUrl: z.string().default("http://127.0.0.1:11434"),
+  model: z.string().default("nomic-embed-text"),
+});
+
+export type VaultEmbeddingsConfig = z.infer<typeof VaultEmbeddingsConfigSchema>;
+
+export const PersonIdentitySchema = z.object({
+  channel: z.string(),
+  identifier: z.string(),
+  personId: z.string(),
+  displayName: z.string().optional(),
+  confidence: z.number().default(1),
+  createdAt: z.string(),
+});
+
+export type PersonIdentity = z.infer<typeof PersonIdentitySchema>;
+
+export const PersonRecordSchema = z.object({
+  id: z.string(),
+  canonicalName: z.string(),
+  slug: z.string(),
+  notePath: z.string().optional(),
+  company: z.string().optional(),
+  summary: z.string().optional(),
+  channels: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? []),
+  identities: z
+    .array(PersonIdentitySchema)
+    .nullish()
+    .transform((val) => val ?? []),
+  touchpointCount: z.number().int().min(0).default(0),
+  twoWay: z.boolean().default(false),
+  knownContact: z.boolean().default(false),
+  muted: z.boolean().default(false),
+  lastContactAt: z.string().optional(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export type PersonRecord = z.infer<typeof PersonRecordSchema>;
+
+export const SignalRunSchema = z.object({
+  id: z.string(),
+  clusterKey: z.string(),
+  status: z.string(),
+  jevAction: z.string().optional(),
+  confidence: z.number().default(0),
+  summary: z.string().optional(),
+  targets: z
+    .array(z.string())
+    .nullish()
+    .transform((val) => val ?? []),
+  errorText: z.string().optional(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export type SignalRun = z.infer<typeof SignalRunSchema>;
+
+export const SignalsStatsSchema = z.object({
+  bufferedSignals: z.number().int().min(0).default(0),
+  processedSignals: z.number().int().min(0).default(0),
+  ignoredSignals: z.number().int().min(0).default(0),
+  peopleCount: z.number().int().min(0).default(0),
+  promotedPeopleCount: z.number().int().min(0).default(0),
+  runsCount: z.number().int().min(0).default(0),
+});
+
+export type SignalsStats = z.infer<typeof SignalsStatsSchema>;
+
+export const SignalsStatusResponseSchema = z.object({
+  configured: z.boolean(),
+  enabled: z.boolean().optional(),
+  stats: SignalsStatsSchema,
+});
+
+export type SignalsStatusResponse = z.infer<typeof SignalsStatusResponseSchema>;
+
+export const SignalRunsListResponseSchema = z.object({
+  runs: z
+    .array(SignalRunSchema)
+    .nullish()
+    .transform((val) => val ?? []),
+});
+
+export const PeopleListResponseSchema = z.object({
+  people: z
+    .array(PersonRecordSchema)
+    .nullish()
+    .transform((val) => val ?? []),
+});
+
 export const VaultConfigSchema = z.object({
   enabled: z.boolean().default(false),
   path: z.string().default(""),
@@ -1304,6 +1424,8 @@ export const VaultConfigSchema = z.object({
     .transform((val) => val ?? []),
   obsidianSync: ObsidianSyncConfigSchema.optional().default({ enabled: false }),
   inbox: InboxTriageConfigSchema.optional(),
+  signals: VaultSignalsConfigSchema.optional(),
+  embeddings: VaultEmbeddingsConfigSchema.optional(),
 });
 
 export type VaultConfig = z.infer<typeof VaultConfigSchema>;
@@ -1317,6 +1439,9 @@ export const EffectiveVaultConfigSchema = z.object({
   mediaDir: z.string().default(""),
   docsDir: z.string().default(""),
   inboxDir: z.string().default(""),
+  autoDir: z.string().default(""),
+  autoDailyDir: z.string().default(""),
+  autoPeopleDir: z.string().default(""),
   readOnly: z.boolean(),
   autoWriteDirs: z
     .array(z.string())
@@ -1324,6 +1449,8 @@ export const EffectiveVaultConfigSchema = z.object({
     .transform((val) => val ?? []),
   obsidianSync: ObsidianSyncConfigSchema.optional().default({ enabled: false }),
   inbox: InboxTriageConfigSchema.optional(),
+  signals: VaultSignalsConfigSchema.optional(),
+  embeddings: VaultEmbeddingsConfigSchema.optional(),
 });
 
 export type EffectiveVaultConfig = z.infer<typeof EffectiveVaultConfigSchema>;
@@ -1331,6 +1458,7 @@ export type EffectiveVaultConfig = z.infer<typeof EffectiveVaultConfigSchema>;
 export const VaultIndexStatsSchema = z.object({
   fileCount: z.number().int().min(0),
   chunkCount: z.number().int().min(0),
+  embeddedChunks: z.number().int().min(0).optional(),
   lastIndexedAt: z.string().optional(),
 });
 

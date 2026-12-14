@@ -33,9 +33,17 @@ const (
 	defaultConfidenceThresh   = 0.75
 	defaultReviewThresh       = 0.45
 	defaultBudgetTarget       = "Budgeting/items"
-	defaultTodoTarget         = "Lists/Todos.md"
-	defaultGroceryTarget      = "Lists/Groceries.md"
-	defaultPersonalNoteTarget = "Personal/Notes"
+	defaultTodoTarget            = "Lists/Todos.md"
+	defaultGroceryTarget         = "Lists/Groceries.md"
+	defaultPersonalNoteTarget    = "Personal/Notes"
+	defaultAutoSubpath           = "Auto"
+	defaultAutoDailySubpath      = "Auto/Daily"
+	defaultAutoPeopleSubpath     = "Auto/People"
+	defaultSignalBatchMinutes    = 30
+	defaultSignalCoalesceSeconds = 300
+	defaultSignalPromoThreshold  = 2
+	defaultEmbedBaseURL          = "http://127.0.0.1:11434"
+	defaultEmbedModel            = "nomic-embed-text"
 )
 
 // ObsidianSyncConfig configures supervised `ob sync --continuous` execution.
@@ -85,18 +93,44 @@ type InboxTriageConfig struct {
 	Routes              InboxRoutesConfig `json:"routes"`
 }
 
+// VaultSignalsConfig configures automatic signal buffering, identity resolution, Jev gating, and Auto/ note writing.
+type VaultSignalsConfig struct {
+	Enabled               bool     `json:"enabled"`
+	AutoSubpath           string   `json:"autoSubpath,omitempty"`
+	DailySubpath          string   `json:"dailySubpath,omitempty"`
+	PeopleSubpath         string   `json:"peopleSubpath,omitempty"`
+	BatchIntervalMinutes  int      `json:"batchIntervalMinutes,omitempty"`
+	CoalesceWindowSeconds int      `json:"coalesceWindowSeconds,omitempty"`
+	PromotionThreshold    int      `json:"promotionThreshold,omitempty"`
+	AllowedPrefixes       []string `json:"allowedPrefixes,omitempty"`
+	MutedSenders          []string `json:"mutedSenders,omitempty"`
+	JevModel              string   `json:"jevModel,omitempty"`
+	ExtractModel          string   `json:"extractModel,omitempty"`
+	LocalLLMURL           string   `json:"localLlmUrl,omitempty"`
+	LocalLLMModel         string   `json:"localLlmModel,omitempty"`
+}
+
+// VaultEmbeddingsConfig configures optional Ollama vector embeddings for hybrid vault search.
+type VaultEmbeddingsConfig struct {
+	Enabled bool   `json:"enabled"`
+	BaseURL string `json:"baseUrl,omitempty"`
+	Model   string `json:"model,omitempty"`
+}
+
 // VaultConfig configures the personal Obsidian vault owned by Big Boi.
 type VaultConfig struct {
-	Enabled        bool               `json:"enabled"`
-	Path           string             `json:"path"`
-	DraftsSubpath  string             `json:"draftsSubpath"`
-	ArchiveSubpath string             `json:"archiveSubpath"`
-	MediaSubpath   string             `json:"mediaSubpath"`
-	DocsSubpath    string             `json:"docsSubpath"`
-	ReadOnly       bool               `json:"readOnly"`
-	AutoWriteDirs  []string           `json:"autoWriteDirs"`
-	ObsidianSync   ObsidianSyncConfig `json:"obsidianSync"`
-	Inbox          InboxTriageConfig  `json:"inbox"`
+	Enabled        bool                  `json:"enabled"`
+	Path           string                `json:"path"`
+	DraftsSubpath  string                `json:"draftsSubpath"`
+	ArchiveSubpath string                `json:"archiveSubpath"`
+	MediaSubpath   string                `json:"mediaSubpath"`
+	DocsSubpath    string                `json:"docsSubpath"`
+	ReadOnly       bool                  `json:"readOnly"`
+	AutoWriteDirs  []string              `json:"autoWriteDirs"`
+	ObsidianSync   ObsidianSyncConfig    `json:"obsidianSync"`
+	Inbox          InboxTriageConfig     `json:"inbox"`
+	Signals        VaultSignalsConfig    `json:"signals"`
+	Embeddings     VaultEmbeddingsConfig `json:"embeddings"`
 }
 
 // SiteSettings configures public site branding, public origin, and Studio/Fleet URL overrides.
@@ -120,18 +154,23 @@ type PluginConfig struct {
 
 // EffectiveVaultConfig holds resolved absolute paths and effective policies at runtime.
 type EffectiveVaultConfig struct {
-	Enabled       bool               `json:"enabled"`
-	Source        string             `json:"source"` // "config", "env", or "disabled"
-	VaultDir      string             `json:"vaultDir"`
-	DraftsDir     string             `json:"draftsDir"`
-	ArchiveDir    string             `json:"archiveDir"`
-	MediaDir      string             `json:"mediaDir"`
-	DocsDir       string             `json:"docsDir"`
-	InboxDir      string             `json:"inboxDir"`
-	ReadOnly      bool               `json:"readOnly"`
-	AutoWriteDirs []string           `json:"autoWriteDirs"`
-	ObsidianSync  ObsidianSyncConfig `json:"obsidianSync"`
-	Inbox         InboxTriageConfig  `json:"inbox"`
+	Enabled       bool                  `json:"enabled"`
+	Source        string                `json:"source"` // "config", "env", or "disabled"
+	VaultDir      string                `json:"vaultDir"`
+	DraftsDir     string                `json:"draftsDir"`
+	ArchiveDir    string                `json:"archiveDir"`
+	MediaDir      string                `json:"mediaDir"`
+	DocsDir       string                `json:"docsDir"`
+	InboxDir      string                `json:"inboxDir"`
+	AutoDir       string                `json:"autoDir"`
+	AutoDailyDir  string                `json:"autoDailyDir"`
+	AutoPeopleDir string                `json:"autoPeopleDir"`
+	ReadOnly      bool                  `json:"readOnly"`
+	AutoWriteDirs []string              `json:"autoWriteDirs"`
+	ObsidianSync  ObsidianSyncConfig    `json:"obsidianSync"`
+	Inbox         InboxTriageConfig     `json:"inbox"`
+	Signals       VaultSignalsConfig    `json:"signals"`
+	Embeddings    VaultEmbeddingsConfig `json:"embeddings"`
 }
 
 func boolPtr(v bool) *bool {
@@ -282,6 +321,135 @@ func NormalizeInboxTriageConfig(cfg InboxTriageConfig, draftsSubpath, mediaSubpa
 	return out
 }
 
+// DefaultSignalAllowedPrefixes returns the default Fleet bus event prefixes routed into the second-brain signal buffer.
+func DefaultSignalAllowedPrefixes() []string {
+	return []string{
+		"bigboi.imessage.",
+		"bigboi.signal.",
+		"bigboi.gmessages.",
+		"bigboi.gsuite.",
+		"bigboi.github.",
+		"slack.",
+	}
+}
+
+// DefaultVaultSignalsConfig returns default VaultSignalsConfig values.
+func DefaultVaultSignalsConfig() VaultSignalsConfig {
+	return VaultSignalsConfig{
+		Enabled:               false,
+		AutoSubpath:           defaultAutoSubpath,
+		DailySubpath:          defaultAutoDailySubpath,
+		PeopleSubpath:         defaultAutoPeopleSubpath,
+		BatchIntervalMinutes:  defaultSignalBatchMinutes,
+		CoalesceWindowSeconds: defaultSignalCoalesceSeconds,
+		PromotionThreshold:    defaultSignalPromoThreshold,
+		AllowedPrefixes:       DefaultSignalAllowedPrefixes(),
+		JevModel:              "typesafe/jev-1.14",
+		ExtractModel:          "google/gemini-2.5-flash-lite",
+	}
+}
+
+// DefaultVaultEmbeddingsConfig returns default VaultEmbeddingsConfig values.
+func DefaultVaultEmbeddingsConfig() VaultEmbeddingsConfig {
+	return VaultEmbeddingsConfig{
+		Enabled: false,
+		BaseURL: defaultEmbedBaseURL,
+		Model:   defaultEmbedModel,
+	}
+}
+
+func cleanSignalStringList(items []string, lower bool) []string {
+	if items == nil {
+		return nil
+	}
+	out := make([]string, 0, len(items))
+	seen := make(map[string]struct{}, len(items))
+	for _, raw := range items {
+		v := strings.TrimSpace(raw)
+		if lower {
+			v = strings.ToLower(v)
+		}
+		if v == "" {
+			continue
+		}
+		if _, dup := seen[v]; dup {
+			continue
+		}
+		seen[v] = struct{}{}
+		out = append(out, v)
+	}
+	return out
+}
+
+// NormalizeVaultSignalsConfig fills defaults and clamps bounds for VaultSignalsConfig.
+func NormalizeVaultSignalsConfig(cfg VaultSignalsConfig) VaultSignalsConfig {
+	out := cfg
+	out.AutoSubpath = strings.Trim(strings.ReplaceAll(strings.TrimSpace(out.AutoSubpath), `\`, "/"), "/")
+	if out.AutoSubpath == "" {
+		out.AutoSubpath = defaultAutoSubpath
+	}
+	out.DailySubpath = strings.Trim(strings.ReplaceAll(strings.TrimSpace(out.DailySubpath), `\`, "/"), "/")
+	if out.DailySubpath == "" {
+		out.DailySubpath = out.AutoSubpath + "/Daily"
+	}
+	out.PeopleSubpath = strings.Trim(strings.ReplaceAll(strings.TrimSpace(out.PeopleSubpath), `\`, "/"), "/")
+	if out.PeopleSubpath == "" {
+		out.PeopleSubpath = out.AutoSubpath + "/People"
+	}
+	if out.BatchIntervalMinutes <= 0 {
+		out.BatchIntervalMinutes = defaultSignalBatchMinutes
+	} else if out.BatchIntervalMinutes < 1 {
+		out.BatchIntervalMinutes = 1
+	} else if out.BatchIntervalMinutes > 1440 {
+		out.BatchIntervalMinutes = 1440
+	}
+	if out.CoalesceWindowSeconds <= 0 {
+		out.CoalesceWindowSeconds = defaultSignalCoalesceSeconds
+	} else if out.CoalesceWindowSeconds < 15 {
+		out.CoalesceWindowSeconds = 15
+	} else if out.CoalesceWindowSeconds > 3600 {
+		out.CoalesceWindowSeconds = 3600
+	}
+	if out.PromotionThreshold <= 0 {
+		out.PromotionThreshold = defaultSignalPromoThreshold
+	} else if out.PromotionThreshold < 1 {
+		out.PromotionThreshold = 1
+	} else if out.PromotionThreshold > 20 {
+		out.PromotionThreshold = 20
+	}
+	if out.AllowedPrefixes == nil {
+		out.AllowedPrefixes = DefaultSignalAllowedPrefixes()
+	} else {
+		out.AllowedPrefixes = cleanSignalStringList(out.AllowedPrefixes, true)
+	}
+	out.MutedSenders = cleanSignalStringList(out.MutedSenders, true)
+	out.JevModel = strings.TrimSpace(out.JevModel)
+	if out.JevModel == "" {
+		out.JevModel = "typesafe/jev-1.14"
+	}
+	out.ExtractModel = strings.TrimSpace(out.ExtractModel)
+	if out.ExtractModel == "" {
+		out.ExtractModel = "google/gemini-2.5-flash-lite"
+	}
+	out.LocalLLMURL = strings.TrimRight(strings.TrimSpace(out.LocalLLMURL), "/")
+	out.LocalLLMModel = strings.TrimSpace(out.LocalLLMModel)
+	return out
+}
+
+// NormalizeVaultEmbeddingsConfig fills defaults for VaultEmbeddingsConfig.
+func NormalizeVaultEmbeddingsConfig(cfg VaultEmbeddingsConfig) VaultEmbeddingsConfig {
+	out := cfg
+	out.BaseURL = strings.TrimRight(strings.TrimSpace(out.BaseURL), "/")
+	if out.BaseURL == "" {
+		out.BaseURL = defaultEmbedBaseURL
+	}
+	out.Model = strings.TrimSpace(out.Model)
+	if out.Model == "" {
+		out.Model = defaultEmbedModel
+	}
+	return out
+}
+
 // DefaultPluginConfig returns default Big Boi plugin settings.
 func DefaultPluginConfig() PluginConfig {
 	return PluginConfig{
@@ -293,6 +461,8 @@ func DefaultPluginConfig() PluginConfig {
 			DocsSubpath:    defaultDocsSubpath,
 			AutoWriteDirs:  []string{"Inbox"},
 			Inbox:          DefaultInboxTriageConfig(),
+			Signals:        DefaultVaultSignalsConfig(),
+			Embeddings:     DefaultVaultEmbeddingsConfig(),
 		},
 	}
 }
@@ -383,6 +553,8 @@ func ResolveEffective(cfg PluginConfig, envLookup func(string) string) Effective
 		OBBin:   ExpandHome(cfg.Vault.ObsidianSync.OBBin),
 	}
 	inboxCfg := NormalizeInboxTriageConfig(cfg.Vault.Inbox, cfg.Vault.DraftsSubpath, cfg.Vault.MediaSubpath)
+	signalsCfg := NormalizeVaultSignalsConfig(cfg.Vault.Signals)
+	embedCfg := NormalizeVaultEmbeddingsConfig(cfg.Vault.Embeddings)
 
 	rawPath := strings.TrimSpace(cfg.Vault.Path)
 	if cfg.Vault.Enabled && rawPath != "" {
@@ -410,10 +582,15 @@ func ResolveEffective(cfg PluginConfig, envLookup func(string) string) Effective
 			MediaDir:      resolveSubpath(vaultDir, mediaSub),
 			DocsDir:       resolveSubpath(vaultDir, docsSub),
 			InboxDir:      resolveSubpath(vaultDir, inboxCfg.InboxSubpath),
+			AutoDir:       resolveSubpath(vaultDir, signalsCfg.AutoSubpath),
+			AutoDailyDir:  resolveSubpath(vaultDir, signalsCfg.DailySubpath),
+			AutoPeopleDir: resolveSubpath(vaultDir, signalsCfg.PeopleSubpath),
 			ReadOnly:      cfg.Vault.ReadOnly,
 			AutoWriteDirs: autoDirs,
 			ObsidianSync:  syncCfg,
 			Inbox:         inboxCfg,
+			Signals:       signalsCfg,
+			Embeddings:    embedCfg,
 		}
 	}
 
@@ -446,10 +623,15 @@ func ResolveEffective(cfg PluginConfig, envLookup func(string) string) Effective
 				MediaDir:      resolveEnvSub(envMedia, defaultMediaSubpath),
 				DocsDir:       resolveEnvSub(envDocs, defaultDocsSubpath),
 				InboxDir:      resolveSubpath(envVault, inboxCfg.InboxSubpath),
+				AutoDir:       resolveSubpath(envVault, signalsCfg.AutoSubpath),
+				AutoDailyDir:  resolveSubpath(envVault, signalsCfg.DailySubpath),
+				AutoPeopleDir: resolveSubpath(envVault, signalsCfg.PeopleSubpath),
 				ReadOnly:      cfg.Vault.ReadOnly,
 				AutoWriteDirs: autoDirs,
 				ObsidianSync:  syncCfg,
 				Inbox:         inboxCfg,
+				Signals:       signalsCfg,
+				Embeddings:    embedCfg,
 			}
 		}
 	}
@@ -461,6 +643,8 @@ func ResolveEffective(cfg PluginConfig, envLookup func(string) string) Effective
 		AutoWriteDirs: autoDirs,
 		ObsidianSync:  syncCfg,
 		Inbox:         inboxCfg,
+		Signals:       signalsCfg,
+		Embeddings:    embedCfg,
 	}
 }
 
@@ -614,6 +798,8 @@ func normalizePluginConfigForWire(cfg PluginConfig) PluginConfig {
 	out.Vault.ObsidianSync.OBBin = strings.TrimSpace(cfg.Vault.ObsidianSync.OBBin)
 	out.Vault.AutoWriteDirs = NormalizeAutoWriteDirs(cfg.Vault.AutoWriteDirs)
 	out.Vault.Inbox = NormalizeInboxTriageConfig(cfg.Vault.Inbox, out.Vault.DraftsSubpath, out.Vault.MediaSubpath)
+	out.Vault.Signals = NormalizeVaultSignalsConfig(cfg.Vault.Signals)
+	out.Vault.Embeddings = NormalizeVaultEmbeddingsConfig(cfg.Vault.Embeddings)
 	return out
 }
 

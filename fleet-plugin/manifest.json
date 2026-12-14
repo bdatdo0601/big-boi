@@ -381,8 +381,25 @@
       "mode": "sso",
       "cookie_scope": "parent",
       "groups": ["big_boi_admin"],
-      "machine_paths": ["/healthz", "/api/ping", "/mcp", "/internal/fleet-events"]
+      "machine_paths": [
+        "/healthz",
+        "/api/ping",
+        "/mcp",
+        "/internal/fleet-events",
+        "/internal/wiki/search",
+        "/internal/wiki/index",
+        "/internal/wiki/ingest"
+      ]
     }
+  },
+  "wiki": {
+    "id": "personal",
+    "name": "Personal Notes",
+    "trust_profile": "personal",
+    "domain": "Personal life, people, conversations, daily logs, career, companies, media, budgeting, travel, and personal notes.",
+    "search_url": "http://127.0.0.1:7810/internal/wiki/search",
+    "index_url": "http://127.0.0.1:7810/internal/wiki/index",
+    "ingest_url": "http://127.0.0.1:7810/internal/wiki/ingest"
   },
   "mcp": {
     "url": "http://127.0.0.1:7810/mcp",

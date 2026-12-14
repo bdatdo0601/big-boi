@@ -55,4 +55,9 @@ Use `mcp__big-boi__bigboi_*` tools when the owner asks to save reading material,
   3. **Option B — External side effects or ambiguous intent (interactive):**
      - For `reason: "scheduled_reminder"`, missing trip dates requiring Google Calendar events, or unclear dumps, ask a concise clarification or confirm external actions (for example creating Calendar events via `big-boi-gsuite`).
      - Once confirmed and external actions finish, close the triage loop by calling `mcp__big-boi__bigboi_inbox_complete({ run_id, summary, operations, external_outputs })` so the Inbox source archives cleanly and no duplicate escalations remain.
+     - For **technical, homelab, or Fleet-ops notes captured in `PersonalNotes/Inbox/`** that belong in Fleet's agent wiki (`agent-ob-vault/wiki/`), write the compiled page into `agent-ob-vault/wiki/` and close the `PersonalNotes` run with `bigboi_inbox_complete({ run_id, summary, external_outputs: [{ kind: "agent_wiki", summary: "...", ref: "wiki/..." }] })`.
   4. Use `bigboi_inbox_resolve({ id, action: "apply" | "undo" | "dismiss" })` for single-target proposals or reverting any applied run.
+- **"Look up people, daily logs, or flush/undo second-brain signals (`Auto/Daily/`, `Auto/People/`)"**:
+  1. Call `mcp__big-boi__bigboi_vault_people_list({ query })` to find cross-channel contacts (`imessage`, `signal`, `gmessages`, `gmail`, `calendar`, `slack`, `github`) and their `notePath` under `Auto/People/`.
+  2. Call `mcp__big-boi__bigboi_vault_search({ query, path_prefix: "Auto" })` and `bigboi_vault_read({ path })` to inspect recent conversations in `Auto/Daily/YYYY-MM-DD.md` or `Auto/People/<Name>.md`.
+  3. Use `mcp__big-boi__bigboi_vault_signals_flush()` to process buffered events immediately or `bigboi_vault_signals_undo({ id })` to revert an automatic update cleanly.

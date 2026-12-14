@@ -890,6 +890,20 @@ func (t *InboxTriager) applyPlanBundle(ctx context.Context, req InboxPlanRequest
 }
 
 func (t *InboxTriager) executeSinglePlanOp(ctx context.Context, eff EffectiveVaultConfig, op InboxPlanOperation, now time.Time) (TriageUndoOp, error) {
+	return executeVaultPlanOp(ctx, t.opts.Manager, eff, t.markSelfWrite, op, now)
+}
+
+func executeVaultPlanOp(
+	ctx context.Context,
+	mgr *Manager,
+	eff EffectiveVaultConfig,
+	markSelfWrite func(string, time.Time),
+	op InboxPlanOperation,
+	now time.Time,
+) (TriageUndoOp, error) {
+	if markSelfWrite == nil {
+		markSelfWrite = func(string, time.Time) {}
+	}
 	switch op.Op {
 	case "create_note":
 		existed := false
@@ -900,8 +914,8 @@ func (t *InboxTriager) executeSinglePlanOp(ctx context.Context, eff EffectiveVau
 				prevContent = string(raw)
 			}
 		}
-		t.markSelfWrite(op.TargetPath, now)
-		if _, err := t.opts.Manager.WriteFile(ctx, op.TargetPath, op.Content); err != nil {
+		markSelfWrite(op.TargetPath, now)
+		if _, err := mgr.WriteFile(ctx, op.TargetPath, op.Content); err != nil {
 			return TriageUndoOp{}, err
 		}
 		return TriageUndoOp{
@@ -914,7 +928,7 @@ func (t *InboxTriager) executeSinglePlanOp(ctx context.Context, eff EffectiveVau
 	case "append_lines":
 		existed := false
 		curNorm := ""
-		if _, cur, _, rErr := t.opts.Manager.ReadFile(op.TargetPath, 2*1024*1024); rErr == nil {
+		if _, cur, _, rErr := mgr.ReadFile(op.TargetPath, 2*1024*1024); rErr == nil {
 			existed = true
 			curNorm = strings.ReplaceAll(cur, "\r\n", "\n")
 		} else if !errors.Is(rErr, os.ErrNotExist) {
@@ -930,8 +944,8 @@ func (t *InboxTriager) executeSinglePlanOp(ctx context.Context, eff EffectiveVau
 		}
 		insertedExact := sep + block
 		updated := curNorm + insertedExact
-		t.markSelfWrite(op.TargetPath, now)
-		if _, err := t.opts.Manager.WriteFile(ctx, op.TargetPath, updated); err != nil {
+		markSelfWrite(op.TargetPath, now)
+		if _, err := mgr.WriteFile(ctx, op.TargetPath, updated); err != nil {
 			return TriageUndoOp{}, err
 		}
 		return TriageUndoOp{
@@ -945,15 +959,15 @@ func (t *InboxTriager) executeSinglePlanOp(ctx context.Context, eff EffectiveVau
 	case "append_section":
 		existed := false
 		curNorm := ""
-		if _, cur, _, rErr := t.opts.Manager.ReadFile(op.TargetPath, 2*1024*1024); rErr == nil {
+		if _, cur, _, rErr := mgr.ReadFile(op.TargetPath, 2*1024*1024); rErr == nil {
 			existed = true
 			curNorm = strings.ReplaceAll(cur, "\r\n", "\n")
 		} else if !errors.Is(rErr, os.ErrNotExist) {
 			return TriageUndoOp{}, rErr
 		}
 		updated, insertedExact := insertIntoMarkdownSection(curNorm, op.Heading, op.Content)
-		t.markSelfWrite(op.TargetPath, now)
-		if _, err := t.opts.Manager.WriteFile(ctx, op.TargetPath, updated); err != nil {
+		markSelfWrite(op.TargetPath, now)
+		if _, err := mgr.WriteFile(ctx, op.TargetPath, updated); err != nil {
 			return TriageUndoOp{}, err
 		}
 		return TriageUndoOp{
@@ -969,32 +983,54 @@ func (t *InboxTriager) executeSinglePlanOp(ctx context.Context, eff EffectiveVau
 }
 
 func (t *InboxTriager) rollbackUndoOps(ctx context.Context, ops []TriageUndoOp, now time.Time) error {
+	return rollbackVaultPlanOps(ctx, t.opts.Manager, t.markSelfWrite, ops, now)
+}
+
+func (t *InboxTriager) revertSingleUndoOp(ctx context.Context, op TriageUndoOp, now time.Time) error {
+	return revertVaultUndoOp(ctx, t.opts.Manager, t.markSelfWrite, op, now)
+}
+
+func rollbackVaultPlanOps(
+	ctx context.Context,
+	mgr *Manager,
+	markSelfWrite func(string, time.Time),
+	ops []TriageUndoOp,
+	now time.Time,
+) error {
 	for i := len(ops) - 1; i >= 0; i-- {
-		if err := t.revertSingleUndoOp(ctx, ops[i], now); err != nil {
+		if err := revertVaultUndoOp(ctx, mgr, markSelfWrite, ops[i], now); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (t *InboxTriager) revertSingleUndoOp(ctx context.Context, op TriageUndoOp, now time.Time) error {
+func revertVaultUndoOp(
+	ctx context.Context,
+	mgr *Manager,
+	markSelfWrite func(string, time.Time),
+	op TriageUndoOp,
+	now time.Time,
+) error {
 	if strings.TrimSpace(op.TargetPath) == "" {
 		return nil
 	}
-	t.markSelfWrite(op.TargetPath, now)
+	if markSelfWrite != nil {
+		markSelfWrite(op.TargetPath, now)
+	}
 	switch op.Op {
 	case "create_note":
 		if op.TargetExisted {
-			_, err := t.opts.Manager.WriteFile(ctx, op.TargetPath, op.PreviousContent)
+			_, err := mgr.WriteFile(ctx, op.TargetPath, op.PreviousContent)
 			return err
 		}
-		if _, err := t.opts.Manager.DeleteFile(ctx, op.TargetPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if _, err := mgr.DeleteFile(ctx, op.TargetPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		return nil
 
 	case "append_lines", "append_section":
-		_, cur, _, rErr := t.opts.Manager.ReadFile(op.TargetPath, 2*1024*1024)
+		_, cur, _, rErr := mgr.ReadFile(op.TargetPath, 2*1024*1024)
 		if errors.Is(rErr, os.ErrNotExist) {
 			return nil
 		}
@@ -1023,7 +1059,7 @@ func (t *InboxTriager) revertSingleUndoOp(ctx context.Context, op TriageUndoOp, 
 			return nil
 		}
 		if strings.TrimSpace(updated) == "" && !op.TargetExisted {
-			if _, dErr := t.opts.Manager.DeleteFile(ctx, op.TargetPath); dErr != nil && !errors.Is(dErr, os.ErrNotExist) {
+			if _, dErr := mgr.DeleteFile(ctx, op.TargetPath); dErr != nil && !errors.Is(dErr, os.ErrNotExist) {
 				return dErr
 			}
 			return nil
@@ -1036,7 +1072,7 @@ func (t *InboxTriager) revertSingleUndoOp(ctx context.Context, op TriageUndoOp, 
 		} else if !strings.HasSuffix(updated, "\n") {
 			updated += "\n"
 		}
-		_, err := t.opts.Manager.WriteFile(ctx, op.TargetPath, updated)
+		_, err := mgr.WriteFile(ctx, op.TargetPath, updated)
 		return err
 
 	default:

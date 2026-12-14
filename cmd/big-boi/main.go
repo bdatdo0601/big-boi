@@ -382,6 +382,7 @@ func runServe(args []string) error {
 		initialSyncDone atomic.Bool
 		autoPub         *publish.AutoPublisher
 		inboxTriager    *vault.InboxTriager
+		signalPipeline  *vault.SignalPipeline
 	)
 	vaultCfgStore := newVaultConfigStore(*local, dataDir)
 	vaultManager, err := vault.NewManager(vault.ManagerOptions{
@@ -394,6 +395,11 @@ func runServe(args []string) error {
 		OnInboxFiles: func(syncCtx context.Context, eff vault.EffectiveVaultConfig, relPaths []string) {
 			if inboxTriager != nil {
 				inboxTriager.NotifyInboxChanges(syncCtx, eff, relPaths)
+			}
+		},
+		OnVaultSync: func(syncCtx context.Context, _ vault.EffectiveVaultConfig) {
+			if signalPipeline != nil {
+				_, _ = signalPipeline.SyncPeopleFromVault(syncCtx)
 			}
 		},
 		OnContentSync: func(syncCtx context.Context, eff vault.EffectiveVaultConfig, changes content.VaultChangeSet) {
@@ -584,6 +590,48 @@ func runServe(args []string) error {
 		}
 	}()
 
+	signalsStore, ssErr := vault.OpenSignalsStore(filepath.Join(dataDir, "vault-signals.db"))
+	if ssErr != nil {
+		return fmt.Errorf("init vault signals store: %w", ssErr)
+	}
+	defer func() { _ = signalsStore.Close() }()
+
+	signalPipeline = vault.NewSignalPipeline(vault.SignalPipelineOptions{
+		Manager:           vaultManager,
+		Store:             signalsStore,
+		OpenRouterAPIKey:  os.Getenv("BIGBOI_OPENROUTER_API_KEY"),
+		OpenRouterBaseURL: os.Getenv("BIGBOI_OPENROUTER_BASE_URL"),
+		OnSignalUpdate: func(run vault.SignalRun) {
+			b, _ := json.Marshal(run)
+			sseBroker.Publish("vault.signals.updated", string(b))
+		},
+		OnWikiHandoff: func(hCtx context.Context, cluster vault.SignalCluster, summary string, topics []string) {
+			if fleetEmitter == nil {
+				return
+			}
+			_ = fleetEmitter.Emit(hCtx, publish.FleetEventEnvelope{
+				Type:      "bigboi.vault.wiki.handoff",
+				Severity:  "info",
+				Source:    "big-boi",
+				Subject:   cluster.ClusterKey,
+				DedupeKey: "wiki-handoff-" + cluster.ClusterKey,
+				Title:     "Technical note routed for Agent Wiki",
+				Summary:   summary,
+				Payload: map[string]any{
+					"channel":      cluster.Channel,
+					"channel_hint": "inbox",
+					"topics":       topics,
+				},
+			})
+		},
+		Logf: log.Printf,
+	})
+	go func() {
+		if sErr := signalPipeline.Run(ctx); sErr != nil {
+			log.Printf("signal pipeline exited: %v", sErr)
+		}
+	}()
+
 	googleClientID := os.Getenv("BIGBOI_GOOGLE_CLIENT_ID")
 	googleClientSecret := os.Getenv("BIGBOI_GOOGLE_CLIENT_SECRET")
 	googleRedirectURI := cleanEnvURL("BIGBOI_GOOGLE_REDIRECT_URI")
@@ -692,6 +740,7 @@ func runServe(args []string) error {
 		ObsidianDocsDir:    effVault.DocsDir,
 		VaultManager:       vaultManager,
 		InboxTriager:       inboxTriager,
+		SignalPipeline:     signalPipeline,
 		DataDir:            dataDir,
 		MediaDir:           mediaDir,
 		MediaStore:          mediaStore,

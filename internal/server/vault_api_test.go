@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/bdatdo0601/big-boi/internal/auth"
+	"github.com/bdatdo0601/big-boi/internal/store"
 	"github.com/bdatdo0601/big-boi/internal/vault"
 )
 
@@ -261,5 +262,112 @@ func TestVaultInboxTriageHTTPAPI(t *testing.T) {
 	h.ServeHTTP(retryRec, httptest.NewRequest(http.MethodPost, "/api/vault/inbox/triage/"+runID+"/retry", nil))
 	if retryRec.Code != http.StatusOK {
 		t.Fatalf("retry failed: %d %s", retryRec.Code, retryRec.Body.String())
+	}
+}
+
+func TestWikiFederationAndVaultSignalsRoutes(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	vaultDir := filepath.Join(tmp, "vault")
+	if err := os.MkdirAll(filepath.Join(vaultDir, "Inbox"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	localStore := vault.NewLocalConfigStore(filepath.Join(tmp, "plugin-config.json"))
+	mgr, err := vault.NewManager(vault.ManagerOptions{
+		Store:   localStore,
+		DataDir: filepath.Join(tmp, "data"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = mgr.Close() }()
+
+	if err := mgr.UpdateVaultConfig(context.Background(), vault.VaultConfig{
+		Enabled:       true,
+		Path:          vaultDir,
+		AutoWriteDirs: []string{"Inbox", "Auto"},
+		Signals: vault.VaultSignalsConfig{
+			Enabled:            true,
+			PromotionThreshold: 1,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	signalsStore, err := vault.OpenSignalsStore(filepath.Join(tmp, "data", "vault-signals.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = signalsStore.Close() }()
+
+	pipe := vault.NewSignalPipeline(vault.SignalPipelineOptions{
+		Manager: mgr,
+		Store:   signalsStore,
+		Now:     func() time.Time { return time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC) },
+	})
+
+	localDB, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = localDB.Close() })
+
+	h := NewHandler(Config{
+		Repo:           store.NewRepository(localDB),
+		Auth:           auth.Config{DevBypassAuth: true},
+		DataDir:        filepath.Join(tmp, "data"),
+		MediaDir:       filepath.Join(tmp, "media"),
+		VaultManager:   mgr,
+		SignalPipeline: pipe,
+	})
+
+	// 1. Wiki ingest writes into Inbox/ and search/index surface it.
+	ingReq := httptest.NewRequest(http.MethodPost, "/internal/wiki/ingest", strings.NewReader(`{"title":"Alex Dinner Plan","content":"Meet Alex Chen at 7pm","source":"fleet"}`))
+	ingReq.Header.Set("Content-Type", "application/json")
+	ingReq.RemoteAddr = "127.0.0.1:4444"
+	ingRec := httptest.NewRecorder()
+	h.ServeHTTP(ingRec, ingReq)
+	if ingRec.Code != http.StatusOK {
+		t.Fatalf("POST /internal/wiki/ingest failed: %d %s", ingRec.Code, ingRec.Body.String())
+	}
+
+	searchReq := httptest.NewRequest(http.MethodPost, "/internal/wiki/search", strings.NewReader(`{"query":"Alex Chen","limit":5}`))
+	searchReq.Header.Set("Content-Type", "application/json")
+	searchReq.RemoteAddr = "127.0.0.1:4444"
+	searchRec := httptest.NewRecorder()
+	h.ServeHTTP(searchRec, searchReq)
+	if searchRec.Code != http.StatusOK || !strings.Contains(searchRec.Body.String(), "Alex Dinner Plan.md") {
+		t.Fatalf("POST /internal/wiki/search unexpected: %d %s", searchRec.Code, searchRec.Body.String())
+	}
+
+	idxReq := httptest.NewRequest(http.MethodGet, "/internal/wiki/index", nil)
+	idxReq.RemoteAddr = "127.0.0.1:4444"
+	idxRec := httptest.NewRecorder()
+	h.ServeHTTP(idxRec, idxReq)
+	if idxRec.Code != http.StatusOK || !strings.Contains(idxRec.Body.String(), `"wiki_id":"personal"`) {
+		t.Fatalf("GET /internal/wiki/index unexpected: %d %s", idxRec.Code, idxRec.Body.String())
+	}
+
+	// 2. Fleet bus event -> signal buffer -> flush -> people -> undo.
+	evtReq := httptest.NewRequest(http.MethodPost, "/internal/fleet-events", strings.NewReader(`{"type":"bigboi.imessage.message","source":"imessage","dedupe_key":"sig-http-1","summary":"Let us meet Friday","payload":{"sender":"+15550100333","sender_name":"Alex Chen","is_from_me":true}}`))
+	evtReq.Header.Set("Content-Type", "application/json")
+	evtReq.RemoteAddr = "127.0.0.1:4444"
+	evtRec := httptest.NewRecorder()
+	h.ServeHTTP(evtRec, evtReq)
+	if evtRec.Code != http.StatusOK {
+		t.Fatalf("POST /internal/fleet-events failed: %d %s", evtRec.Code, evtRec.Body.String())
+	}
+
+	flushRec := httptest.NewRecorder()
+	h.ServeHTTP(flushRec, httptest.NewRequest(http.MethodPost, "/api/vault/signals/flush", nil))
+	if flushRec.Code != http.StatusOK || !strings.Contains(flushRec.Body.String(), `"processed":1`) {
+		t.Fatalf("POST /api/vault/signals/flush failed: %d %s", flushRec.Code, flushRec.Body.String())
+	}
+
+	peopleRec := httptest.NewRecorder()
+	h.ServeHTTP(peopleRec, httptest.NewRequest(http.MethodGet, "/api/vault/people?q=Alex", nil))
+	if peopleRec.Code != http.StatusOK || !strings.Contains(peopleRec.Body.String(), "Alex Chen") {
+		t.Fatalf("GET /api/vault/people unexpected: %d %s", peopleRec.Code, peopleRec.Body.String())
 	}
 }

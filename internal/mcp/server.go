@@ -32,6 +32,7 @@ type Deps struct {
 	Repo              *store.Repository
 	VaultManager      *vault.Manager
 	InboxTriager      *vault.InboxTriager
+	SignalPipeline    *vault.SignalPipeline
 	ElicitationSecret []byte
 	ObsidianVaultDir  string
 	ObsidianPostsDir  string

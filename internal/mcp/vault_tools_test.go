@@ -471,3 +471,77 @@ func TestVaultMCPMoveAndInboxTriageTools(t *testing.T) {
 		t.Fatalf("bigboi_inbox_complete failed: %+v", completeResp)
 	}
 }
+
+func TestVaultSignalAndPeopleMCPTools(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	vaultDir := filepath.Join(tmp, "vault")
+	if err := os.MkdirAll(vaultDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := vault.NewManager(vault.ManagerOptions{
+		Store:   vault.NewLocalConfigStore(filepath.Join(tmp, "cfg.json")),
+		DataDir: tmp,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = mgr.Close() }()
+	if err := mgr.UpdateVaultConfig(context.Background(), vault.VaultConfig{
+		Enabled:       true,
+		Path:          vaultDir,
+		AutoWriteDirs: []string{"Inbox", "Auto"},
+		Signals:       vault.VaultSignalsConfig{Enabled: true, PromotionThreshold: 1},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	sStore, err := vault.OpenSignalsStore(filepath.Join(tmp, "vault-signals.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sStore.Close() }()
+	pipe := vault.NewSignalPipeline(vault.SignalPipelineOptions{Manager: mgr, Store: sStore})
+
+	_, _, err = pipe.IngestFleetEvent(context.Background(), vault.IncomingSignalEvent{
+		Type:      "bigboi.signal.message",
+		DedupeKey: "mcp-sig-1",
+		Summary:   "Reviewing second brain plan",
+		Payload:   map[string]any{"sender": "+15550100444", "sender_name": "Morgan Reed", "is_from_me": true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h := Handler(Deps{
+		VaultManager:      mgr,
+		SignalPipeline:    pipe,
+		ElicitationSecret: []byte("0123456789abcdef0123456789abcdef"),
+	})
+
+	flushResp := callMCPRPC(t, h, "tools/call", map[string]any{
+		"name":      "bigboi_vault_signals_flush",
+		"arguments": map[string]any{},
+	})
+	if isErr, _ := flushResp["result"].(map[string]any)["isError"].(bool); isErr {
+		t.Fatalf("bigboi_vault_signals_flush failed: %+v", flushResp)
+	}
+
+	peopleResp := callMCPRPC(t, h, "tools/call", map[string]any{
+		"name":      "bigboi_vault_people_list",
+		"arguments": map[string]any{"query": "Morgan"},
+	})
+	peopleText := peopleResp["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(peopleText, "Morgan Reed") {
+		t.Fatalf("expected Morgan Reed in bigboi_vault_people_list, got %s", peopleText)
+	}
+
+	searchResp := callMCPRPC(t, h, "tools/call", map[string]any{
+		"name":      "bigboi_vault_search",
+		"arguments": map[string]any{"query": "Morgan", "path_prefix": "Auto/People"},
+	})
+	searchText := searchResp["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(searchText, "Auto/People/Morgan Reed.md") {
+		t.Fatalf("expected scoped search hit in Auto/People, got %s", searchText)
+	}
+}

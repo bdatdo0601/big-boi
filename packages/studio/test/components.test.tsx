@@ -29,6 +29,11 @@ import {
   VaultInboxTriagePanel,
   buildDefaultInboxConfig,
 } from "../src/components/VaultInboxTriagePanel.js";
+import {
+  VaultSignalsPanel,
+  buildDefaultEmbeddingsConfig,
+  buildDefaultSignalsConfig,
+} from "../src/components/VaultSignalsPanel.js";
 import { VaultSettingsView } from "../src/components/VaultSettingsView.js";
 import type { StudioTab } from "../src/lib/studioRoutes.js";
 import { createEmptyPortfolio } from "../src/portfolio/model.js";
@@ -207,6 +212,9 @@ describe("Studio UI components", () => {
         mediaDir: "/Users/sample/Obsidian/Media",
         docsDir: "/Users/sample/Obsidian/Docs",
         inboxDir: "/Users/sample/Obsidian/Inbox",
+        autoDir: "/Users/sample/Obsidian/Auto",
+        autoDailyDir: "/Users/sample/Obsidian/Auto/Daily",
+        autoPeopleDir: "/Users/sample/Obsidian/Auto/People",
         readOnly: false,
         autoWriteDirs: ["00 - Inbox/Assistant"],
         obsidianSync: { enabled: true, obBin: "ob" },
@@ -226,6 +234,9 @@ describe("Studio UI components", () => {
           mediaDir: "/Users/sample/Obsidian/Media",
           docsDir: "/Users/sample/Obsidian/Docs",
           inboxDir: "/Users/sample/Obsidian/Inbox",
+          autoDir: "/Users/sample/Obsidian/Auto",
+          autoDailyDir: "/Users/sample/Obsidian/Auto/Daily",
+          autoPeopleDir: "/Users/sample/Obsidian/Auto/People",
           readOnly: false,
           autoWriteDirs: ["00 - Inbox/Assistant"],
           obsidianSync: { enabled: true, obBin: "ob" },
@@ -651,5 +662,25 @@ describe("Studio UI components", () => {
         cfg,
       ),
     ).toBe("not_allowed");
+  });
+
+  it("renders VaultSignalsPanel controls for signals, people, and hybrid search", () => {
+    const html = renderToStaticMarkup(
+      <VaultSignalsPanel
+        vaultEnabled
+        signals={buildDefaultSignalsConfig()}
+        embeddings={buildDefaultEmbeddingsConfig()}
+        saving={false}
+        signalsNonce={0}
+        onSignalsChange={() => {}}
+        onEmbeddingsChange={() => {}}
+        onSave={noopRefresh}
+        onToast={noopToast}
+      />,
+    );
+
+    expect(html).toContain("Second-Brain Signals, People");
+    expect(html).toContain("Flush Signals Now");
+    expect(html).toContain("Enable Hybrid Vector Search");
   });
 });

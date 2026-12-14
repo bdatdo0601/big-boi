@@ -1,15 +1,22 @@
 package vault
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"math"
+	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -19,9 +26,100 @@ import (
 )
 
 const (
-	maxChunkRunes = 1500
-	maxIndexBytes = 2 * 1024 * 1024
+	maxChunkRunes   = 1500
+	maxIndexBytes   = 2 * 1024 * 1024
+	vaultMinCosine  = 0.25
+	vaultRRFK       = 60.0
+	embedHTTPTimeout = 3 * time.Second
 )
+
+// Embedder computes dense vector embeddings for vault chunks and search queries.
+type Embedder interface {
+	ModelName() string
+	Embed(ctx context.Context, text string) ([]float32, error)
+}
+
+// OllamaEmbedder calls a local Ollama /api/embeddings endpoint.
+type OllamaEmbedder struct {
+	BaseURL    string
+	Model      string
+	HTTPClient *http.Client
+}
+
+// NewOllamaEmbedder constructs an OllamaEmbedder with sane defaults.
+func NewOllamaEmbedder(baseURL, model string) *OllamaEmbedder {
+	b := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if b == "" {
+		b = defaultEmbedBaseURL
+	}
+	m := strings.TrimSpace(model)
+	if m == "" {
+		m = defaultEmbedModel
+	}
+	return &OllamaEmbedder{
+		BaseURL:    b,
+		Model:      m,
+		HTTPClient: &http.Client{Timeout: embedHTTPTimeout},
+	}
+}
+
+// ModelName returns the configured embedding model name.
+func (e *OllamaEmbedder) ModelName() string {
+	if e == nil {
+		return ""
+	}
+	return e.Model
+}
+
+// Embed requests an embedding vector from Ollama /api/embeddings.
+func (e *OllamaEmbedder) Embed(ctx context.Context, text string) ([]float32, error) {
+	if e == nil || strings.TrimSpace(e.BaseURL) == "" || strings.TrimSpace(e.Model) == "" {
+		return nil, errors.New("ollama embedder is not configured")
+	}
+	body, err := json.Marshal(map[string]any{
+		"model":  e.Model,
+		"prompt": text,
+	})
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.BaseURL+"/api/embeddings", bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	client := e.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: embedHTTPTimeout}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= 400 {
+		return nil, fmt.Errorf("ollama embeddings HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	var out struct {
+		Embedding []float32 `json:"embedding"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	if len(out.Embedding) == 0 {
+		return nil, errors.New("empty embedding vector returned")
+	}
+	return out.Embedding, nil
+}
+
+// SearchOptions filters vault search by path prefix.
+type SearchOptions struct {
+	PathPrefix string
+}
 
 // SearchHit represents one FTS5 chunk match in the personal vault index.
 type SearchHit struct {
@@ -33,9 +131,10 @@ type SearchHit struct {
 
 // IndexStats summarizes the current SQLite FTS5 vault index state.
 type IndexStats struct {
-	FileCount     int    `json:"fileCount"`
-	ChunkCount    int    `json:"chunkCount"`
-	LastIndexedAt string `json:"lastIndexedAt,omitempty"`
+	FileCount      int    `json:"fileCount"`
+	ChunkCount     int    `json:"chunkCount"`
+	EmbeddedChunks int    `json:"embeddedChunks"`
+	LastIndexedAt  string `json:"lastIndexedAt,omitempty"`
 }
 
 // SyncResult reports incremental changes applied during Index.Sync.
@@ -45,10 +144,31 @@ type SyncResult struct {
 	Removed int `json:"removed"`
 }
 
-// Index is a pure-Go SQLite FTS5 chunk index for Markdown/MDX notes.
+// Index is a pure-Go SQLite FTS5 + optional vector chunk index for Markdown/MDX notes.
 type Index struct {
-	db *sql.DB
-	mu sync.Mutex
+	db       *sql.DB
+	mu       sync.Mutex
+	embedMu  sync.RWMutex
+	embedder Embedder
+}
+
+// SetEmbedder configures or clears the optional vector Embedder used for hybrid search.
+func (idx *Index) SetEmbedder(e Embedder) {
+	if idx == nil {
+		return
+	}
+	idx.embedMu.Lock()
+	idx.embedder = e
+	idx.embedMu.Unlock()
+}
+
+func (idx *Index) currentEmbedder() Embedder {
+	if idx == nil {
+		return nil
+	}
+	idx.embedMu.RLock()
+	defer idx.embedMu.RUnlock()
+	return idx.embedder
 }
 
 // OpenIndex opens or initializes the SQLite FTS5 index at dbPath.
@@ -128,6 +248,13 @@ CREATE TABLE IF NOT EXISTS vault_meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS vault_chunk_embeddings (
+  chunk_id INTEGER PRIMARY KEY,
+  model TEXT NOT NULL,
+  vec BLOB NOT NULL,
+  updated_at TEXT NOT NULL
+);
 `
 
 // Close closes the underlying SQLite connection.
@@ -147,6 +274,9 @@ func (idx *Index) Clear(ctx context.Context) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM vault_chunk_embeddings`); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM vault_chunks`); err != nil {
 		return err
 	}
@@ -300,6 +430,9 @@ func (idx *Index) Sync(ctx context.Context, vaultRoot string) (SyncResult, error
 
 	nowISO := time.Now().UTC().Format(time.RFC3339)
 	for _, delPath := range toRemove {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM vault_chunk_embeddings WHERE chunk_id IN (SELECT id FROM vault_chunks WHERE path = ?)`, delPath); err != nil {
+			return res, err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM vault_chunks WHERE path = ?`, delPath); err != nil {
 			return res, err
 		}
@@ -381,6 +514,9 @@ func (idx *Index) RemoveOneFile(ctx context.Context, normRel string) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM vault_chunk_embeddings WHERE chunk_id IN (SELECT id FROM vault_chunks WHERE path = ?)`, normRel); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM vault_chunks WHERE path = ?`, normRel); err != nil {
 		return err
 	}
@@ -391,6 +527,9 @@ func (idx *Index) RemoveOneFile(ctx context.Context, normRel string) error {
 }
 
 func upsertIndexedFileTx(ctx context.Context, tx *sql.Tx, normRel string, mtimeNs, size int64, shaHex string, chunks []noteChunk, nowISO string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM vault_chunk_embeddings WHERE chunk_id IN (SELECT id FROM vault_chunks WHERE path = ?)`, normRel); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM vault_chunks WHERE path = ?`, normRel); err != nil {
 		return err
 	}
@@ -416,8 +555,95 @@ ON CONFLICT(path) DO UPDATE SET
 	return err
 }
 
-// Search queries the FTS5 index and returns BM25-ranked chunks.
+// BackfillEmbeddings computes missing chunk vectors using the configured Embedder up to limit chunks.
+func (idx *Index) BackfillEmbeddings(ctx context.Context, limit int) (int, error) {
+	emb := idx.currentEmbedder()
+	if idx == nil || idx.db == nil || emb == nil {
+		return 0, nil
+	}
+	if limit <= 0 {
+		limit = 64
+	}
+	model := emb.ModelName()
+
+	type chunkWork struct {
+		id      int64
+		path    string
+		heading string
+		content string
+	}
+	idx.mu.Lock()
+	rows, err := idx.db.QueryContext(ctx, `
+SELECT c.id, c.path, c.heading, c.content
+FROM vault_chunks c
+LEFT JOIN vault_chunk_embeddings e ON e.chunk_id = c.id AND e.model = ?
+WHERE e.chunk_id IS NULL
+LIMIT ?`, model, limit)
+	if err != nil {
+		idx.mu.Unlock()
+		return 0, err
+	}
+	var work []chunkWork
+	for rows.Next() {
+		var w chunkWork
+		if sErr := rows.Scan(&w.id, &w.path, &w.heading, &w.content); sErr != nil {
+			_ = rows.Close()
+			idx.mu.Unlock()
+			return 0, sErr
+		}
+		work = append(work, w)
+	}
+	_ = rows.Close()
+	idx.mu.Unlock()
+
+	if len(work) == 0 {
+		return 0, nil
+	}
+
+	updated := 0
+	for _, w := range work {
+		if ctx.Err() != nil {
+			break
+		}
+		prompt := strings.TrimSpace(w.path + "\n" + w.heading + "\n" + w.content)
+		vec, eErr := emb.Embed(ctx, prompt)
+		if eErr != nil {
+			// Graceful fail-open when Ollama is offline.
+			if updated == 0 {
+				return 0, eErr
+			}
+			break
+		}
+		blob := encodeFloat32Slice(vec)
+		nowISO := time.Now().UTC().Format(time.RFC3339)
+		idx.mu.Lock()
+		_, wErr := idx.db.ExecContext(ctx, `
+INSERT INTO vault_chunk_embeddings(chunk_id, model, vec, updated_at)
+VALUES (?, ?, ?, ?)
+ON CONFLICT(chunk_id) DO UPDATE SET model = excluded.model, vec = excluded.vec, updated_at = excluded.updated_at`,
+			w.id, model, blob, nowISO,
+		)
+		idx.mu.Unlock()
+		if wErr != nil {
+			return updated, wErr
+		}
+		updated++
+	}
+	return updated, nil
+}
+
+// Search queries the FTS5 (and optional hybrid vector) index and returns ranked chunks.
 func (idx *Index) Search(ctx context.Context, query string, limit int) ([]SearchHit, error) {
+	return idx.SearchWithOptions(ctx, query, limit, SearchOptions{})
+}
+
+type scoredChunkHit struct {
+	chunkID int64
+	hit     SearchHit
+}
+
+// SearchWithOptions queries FTS5 and optionally fuses cosine vector similarity via Reciprocal Rank Fusion.
+func (idx *Index) SearchWithOptions(ctx context.Context, query string, limit int, opts SearchOptions) ([]SearchHit, error) {
 	if idx == nil || idx.db == nil {
 		return nil, errors.New("vault index is closed")
 	}
@@ -427,16 +653,58 @@ func (idx *Index) Search(ctx context.Context, query string, limit int) ([]Search
 	if limit > 30 {
 		limit = 30
 	}
+	prefix := strings.Trim(strings.ReplaceAll(strings.TrimSpace(opts.PathPrefix), `\`, "/"), "/")
 	ftsQuery := buildSafeFTSQuery(query)
-	if ftsQuery == "" {
+	if ftsQuery == "" && strings.TrimSpace(query) == "" {
 		return []SearchHit{}, nil
 	}
 
+	ftsHits, err := idx.searchFTS(ctx, ftsQuery, prefix, limit*2)
+	if err != nil {
+		return nil, err
+	}
+
+	emb := idx.currentEmbedder()
+	if emb == nil || strings.TrimSpace(query) == "" {
+		return trimScoredHits(ftsHits, limit), nil
+	}
+
+	vecHits, vErr := idx.searchVectors(ctx, emb, query, prefix, limit*2)
+	if vErr != nil || len(vecHits) == 0 {
+		return trimScoredHits(ftsHits, limit), nil
+	}
+	return fuseRRFHits(ftsHits, vecHits, limit), nil
+}
+
+func (idx *Index) searchFTS(ctx context.Context, ftsQuery, prefix string, limit int) ([]scoredChunkHit, error) {
+	if ftsQuery == "" {
+		return nil, nil
+	}
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
 
-	rows, err := idx.db.QueryContext(ctx, `
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if prefix != "" {
+		rows, err = idx.db.QueryContext(ctx, `
 SELECT
+  c.id,
+  c.path,
+  c.heading,
+  snippet(vault_chunks_fts, 2, '', '', '...', 24) AS snip,
+  c.content,
+  bm25(vault_chunks_fts) AS rank
+FROM vault_chunks_fts
+JOIN vault_chunks c ON c.id = vault_chunks_fts.rowid
+WHERE vault_chunks_fts MATCH ? AND (c.path = ? OR c.path LIKE ?)
+ORDER BY rank ASC
+LIMIT ?`, ftsQuery, prefix, prefix+"/%", limit)
+	} else {
+		rows, err = idx.db.QueryContext(ctx, `
+SELECT
+  c.id,
   c.path,
   c.heading,
   snippet(vault_chunks_fts, 2, '', '', '...', 24) AS snip,
@@ -447,26 +715,31 @@ JOIN vault_chunks c ON c.id = vault_chunks_fts.rowid
 WHERE vault_chunks_fts MATCH ?
 ORDER BY rank ASC
 LIMIT ?`, ftsQuery, limit)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("fts search failed: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
-	var hits []SearchHit
+	var hits []scoredChunkHit
 	for rows.Next() {
+		var cid int64
 		var pathStr, heading, snip, content string
 		var rank float64
-		if scanErr := rows.Scan(&pathStr, &heading, &snip, &content, &rank); scanErr != nil {
+		if scanErr := rows.Scan(&cid, &pathStr, &heading, &snip, &content, &rank); scanErr != nil {
 			return nil, scanErr
 		}
 		if strings.TrimSpace(snip) == "" {
 			snip = truncateRunes(content, 240)
 		}
-		hits = append(hits, SearchHit{
-			Path:    pathStr,
-			Heading: heading,
-			Snippet: snip,
-			Score:   -rank, // BM25 is more negative for better matches in SQLite FTS5.
+		hits = append(hits, scoredChunkHit{
+			chunkID: cid,
+			hit: SearchHit{
+				Path:    pathStr,
+				Heading: heading,
+				Snippet: snip,
+				Score:   -rank,
+			},
 		})
 	}
 	if rowsErr := rows.Err(); rowsErr != nil {
@@ -475,7 +748,173 @@ LIMIT ?`, ftsQuery, limit)
 	return hits, nil
 }
 
-// Stats returns file count, chunk count, and last sync timestamp.
+func (idx *Index) searchVectors(ctx context.Context, emb Embedder, query, prefix string, limit int) ([]scoredChunkHit, error) {
+	model := emb.ModelName()
+	// Check quickly whether any chunk embeddings exist before hitting Ollama.
+	idx.mu.Lock()
+	var count int
+	_ = idx.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM vault_chunk_embeddings WHERE model = ?`, model).Scan(&count)
+	idx.mu.Unlock()
+	if count == 0 {
+		return nil, nil
+	}
+
+	qVec, err := emb.Embed(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+
+	idx.mu.Lock()
+	var (
+		rows *sql.Rows
+		qErr error
+	)
+	if prefix != "" {
+		rows, qErr = idx.db.QueryContext(ctx, `
+SELECT c.id, c.path, c.heading, c.content, e.vec
+FROM vault_chunk_embeddings e
+JOIN vault_chunks c ON c.id = e.chunk_id
+WHERE e.model = ? AND (c.path = ? OR c.path LIKE ?)`, model, prefix, prefix+"/%")
+	} else {
+		rows, qErr = idx.db.QueryContext(ctx, `
+SELECT c.id, c.path, c.heading, c.content, e.vec
+FROM vault_chunk_embeddings e
+JOIN vault_chunks c ON c.id = e.chunk_id
+WHERE e.model = ?`, model)
+	}
+	if qErr != nil {
+		idx.mu.Unlock()
+		return nil, qErr
+	}
+	var cands []scoredChunkHit
+	for rows.Next() {
+		var cid int64
+		var pathStr, heading, content string
+		var blob []byte
+		if sErr := rows.Scan(&cid, &pathStr, &heading, &content, &blob); sErr != nil {
+			_ = rows.Close()
+			idx.mu.Unlock()
+			return nil, sErr
+		}
+		vec := decodeFloat32Slice(blob)
+		sim := cosineSimilarity(qVec, vec)
+		if sim < vaultMinCosine {
+			continue
+		}
+		cands = append(cands, scoredChunkHit{
+			chunkID: cid,
+			hit: SearchHit{
+				Path:    pathStr,
+				Heading: heading,
+				Snippet: truncateRunes(content, 240),
+				Score:   sim,
+			},
+		})
+	}
+	_ = rows.Close()
+	idx.mu.Unlock()
+
+	sort.Slice(cands, func(i, j int) bool {
+		return cands[i].hit.Score > cands[j].hit.Score
+	})
+	if len(cands) > limit {
+		cands = cands[:limit]
+	}
+	return cands, nil
+}
+
+func trimScoredHits(hits []scoredChunkHit, limit int) []SearchHit {
+	if len(hits) > limit {
+		hits = hits[:limit]
+	}
+	out := make([]SearchHit, 0, len(hits))
+	for _, h := range hits {
+		out = append(out, h.hit)
+	}
+	return out
+}
+
+func fuseRRFHits(ftsHits, vecHits []scoredChunkHit, limit int) []SearchHit {
+	type fusedEntry struct {
+		hit   SearchHit
+		score float64
+	}
+	byID := make(map[int64]*fusedEntry, len(ftsHits)+len(vecHits))
+	for rank, h := range ftsHits {
+		entry := byID[h.chunkID]
+		if entry == nil {
+			entry = &fusedEntry{hit: h.hit}
+			byID[h.chunkID] = entry
+		}
+		entry.score += 1.0 / (vaultRRFK + float64(rank+1))
+	}
+	for rank, h := range vecHits {
+		entry := byID[h.chunkID]
+		if entry == nil {
+			entry = &fusedEntry{hit: h.hit}
+			byID[h.chunkID] = entry
+		}
+		entry.score += 1.0 / (vaultRRFK + float64(rank+1))
+	}
+	merged := make([]fusedEntry, 0, len(byID))
+	for _, e := range byID {
+		e.hit.Score = e.score
+		merged = append(merged, *e)
+	}
+	sort.Slice(merged, func(i, j int) bool {
+		if merged[i].score != merged[j].score {
+			return merged[i].score > merged[j].score
+		}
+		return merged[i].hit.Path < merged[j].hit.Path
+	})
+	if len(merged) > limit {
+		merged = merged[:limit]
+	}
+	out := make([]SearchHit, 0, len(merged))
+	for _, m := range merged {
+		out = append(out, m.hit)
+	}
+	return out
+}
+
+func encodeFloat32Slice(v []float32) []byte {
+	buf := make([]byte, len(v)*4)
+	for i, f := range v {
+		binary.LittleEndian.PutUint32(buf[i*4:], math.Float32bits(f))
+	}
+	return buf
+}
+
+func decodeFloat32Slice(b []byte) []float32 {
+	if len(b)%4 != 0 || len(b) == 0 {
+		return nil
+	}
+	out := make([]float32, len(b)/4)
+	for i := range out {
+		out[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[i*4:]))
+	}
+	return out
+}
+
+func cosineSimilarity(a, b []float32) float64 {
+	if len(a) == 0 || len(a) != len(b) {
+		return 0
+	}
+	var dot, normA, normB float64
+	for i := range a {
+		fa := float64(a[i])
+		fb := float64(b[i])
+		dot += fa * fb
+		normA += fa * fa
+		normB += fb * fb
+	}
+	if normA == 0 || normB == 0 {
+		return 0
+	}
+	return dot / (math.Sqrt(normA) * math.Sqrt(normB))
+}
+
+// Stats returns file count, chunk count, embedded chunk count, and last sync timestamp.
 func (idx *Index) Stats(ctx context.Context) (IndexStats, error) {
 	var stats IndexStats
 	if idx == nil || idx.db == nil {
@@ -490,6 +929,7 @@ func (idx *Index) Stats(ctx context.Context) (IndexStats, error) {
 	if err := idx.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM vault_chunks`).Scan(&stats.ChunkCount); err != nil {
 		return stats, err
 	}
+	_ = idx.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM vault_chunk_embeddings`).Scan(&stats.EmbeddedChunks)
 	var last string
 	err := idx.db.QueryRowContext(ctx, `SELECT value FROM vault_meta WHERE key = 'last_indexed_at'`).Scan(&last)
 	if err == nil {

@@ -89,6 +89,7 @@ type Config struct {
 	TokenVerifier        auth.TokenVerifier
 	VaultManager         *vault.Manager
 	InboxTriager         *vault.InboxTriager
+	SignalPipeline       *vault.SignalPipeline
 	ObsidianVaultDir     string
 	ObsidianPostsDir     string
 	ObsidianDraftsDir    string
@@ -374,6 +375,7 @@ func NewHandler(cfg Config) http.Handler {
 		Repo:              cfg.Repo,
 		VaultManager:      cfg.VaultManager,
 		InboxTriager:      cfg.InboxTriager,
+		SignalPipeline:    cfg.SignalPipeline,
 		ObsidianVaultDir:  cfg.ObsidianVaultDir,
 		ObsidianPostsDir:  draftsDir,
 		MediaDir:          cfg.MediaDir,

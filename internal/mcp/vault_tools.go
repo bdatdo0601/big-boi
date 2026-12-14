@@ -28,11 +28,12 @@ func vaultToolDefinitions() []toolDefinition {
 	return []toolDefinition{
 		{
 			Name:        "bigboi_vault_search",
-			Description: "Full-text search across notes in the configured personal Obsidian vault.",
+			Description: "Full-text (and optional hybrid vector) search across notes in the configured personal Obsidian vault.",
 			InputSchema: objSchema(map[string]any{
-				"query":  map[string]any{"type": "string", "description": "Search query keywords or phrase"},
-				"limit":  map[string]any{"type": "integer", "minimum": 1, "maximum": 30},
-				"detail": map[string]any{"type": "string", "enum": []string{"concise", "full"}, "description": "Response detail: concise (default) or full."},
+				"query":       map[string]any{"type": "string", "description": "Search query keywords or phrase"},
+				"path_prefix": map[string]any{"type": "string", "description": "Optional vault-relative folder prefix (e.g. Auto/People or Personal)"},
+				"limit":       map[string]any{"type": "integer", "minimum": 1, "maximum": 30},
+				"detail":      map[string]any{"type": "string", "enum": []string{"concise", "full"}, "description": "Response detail: concise (default) or full."},
 			}, "query"),
 			Annotations: &toolAnnotations{ReadOnlyHint: true},
 		},
@@ -159,6 +160,29 @@ func vaultToolDefinitions() []toolDefinition {
 			}, "run_id", "summary"),
 			Annotations: &toolAnnotations{DestructiveHint: false},
 		},
+		{
+			Name:        "bigboi_vault_people_list",
+			Description: "List resolved contacts in the second-brain identity graph along with channels, note paths, and last contact timestamps.",
+			InputSchema: objSchema(map[string]any{
+				"query": map[string]any{"type": "string", "description": "Optional filter by name, company, email, phone, or handle"},
+				"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 200},
+			}),
+			Annotations: &toolAnnotations{ReadOnlyHint: true},
+		},
+		{
+			Name:        "bigboi_vault_signals_flush",
+			Description: "Flush buffered Fleet event signals through Jev gating and write Auto/Daily and Auto/People updates immediately.",
+			InputSchema: objSchema(map[string]any{}),
+			Annotations: &toolAnnotations{DestructiveHint: false},
+		},
+		{
+			Name:        "bigboi_vault_signals_undo",
+			Description: "Undo an applied second-brain signal run and revert its Auto/ note mutations.",
+			InputSchema: objSchema(map[string]any{
+				"id": map[string]any{"type": "string", "description": "Signal run ID"},
+			}, "id"),
+			Annotations: &toolAnnotations{DestructiveHint: true},
+		},
 	}
 }
 
@@ -181,7 +205,10 @@ func callVaultTool(
 		"bigboi_inbox_list_triage",
 		"bigboi_inbox_resolve",
 		"bigboi_inbox_execute_plan",
-		"bigboi_inbox_complete":
+		"bigboi_inbox_complete",
+		"bigboi_vault_people_list",
+		"bigboi_vault_signals_flush",
+		"bigboi_vault_signals_undo":
 	default:
 		return nil, toolOutput{}, false
 	}
@@ -196,14 +223,17 @@ func callVaultTool(
 	switch name {
 	case "bigboi_vault_search":
 		var in struct {
-			Query  string `json:"query"`
-			Limit  int    `json:"limit"`
-			Detail string `json:"detail"`
+			Query      string `json:"query"`
+			PathPrefix string `json:"path_prefix"`
+			Limit      int    `json:"limit"`
+			Detail     string `json:"detail"`
 		}
 		if err := json.Unmarshal(rawArgs, &in); err != nil || strings.TrimSpace(in.Query) == "" {
 			return nil, errTextOut(`{"error":"query is required"}`), true
 		}
-		hits, err := deps.VaultManager.Search(ctx, in.Query, in.Limit)
+		hits, err := deps.VaultManager.SearchWithOptions(ctx, in.Query, in.Limit, vault.SearchOptions{
+			PathPrefix: in.PathPrefix,
+		})
 		if err != nil {
 			return nil, errOut(err), true
 		}
@@ -473,6 +503,47 @@ func callVaultTool(
 			return nil, errOut(err), true
 		}
 		return nil, jsonOut(updated), true
+
+	case "bigboi_vault_people_list":
+		if deps.SignalPipeline == nil {
+			return nil, jsonOut(map[string]any{"people": []vault.PersonRecord{}}), true
+		}
+		var in struct {
+			Query string `json:"query"`
+			Limit int    `json:"limit"`
+		}
+		_ = json.Unmarshal(rawArgs, &in)
+		people, err := deps.SignalPipeline.ListPeople(ctx, in.Query, in.Limit)
+		if err != nil {
+			return nil, errOut(err), true
+		}
+		return nil, jsonOut(map[string]any{"people": people}), true
+
+	case "bigboi_vault_signals_flush":
+		if deps.SignalPipeline == nil {
+			return nil, errTextOut(`{"error":"signal pipeline is not configured"}`), true
+		}
+		runs, err := deps.SignalPipeline.FlushNow(ctx)
+		if err != nil {
+			return nil, errOut(err), true
+		}
+		return nil, jsonOut(map[string]any{"runs": runs, "processed": len(runs)}), true
+
+	case "bigboi_vault_signals_undo":
+		if deps.SignalPipeline == nil {
+			return nil, errTextOut(`{"error":"signal pipeline is not configured"}`), true
+		}
+		var in struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(rawArgs, &in); err != nil || strings.TrimSpace(in.ID) == "" {
+			return nil, errTextOut(`{"error":"id is required"}`), true
+		}
+		run, err := deps.SignalPipeline.UndoRun(ctx, in.ID)
+		if err != nil {
+			return nil, errOut(err), true
+		}
+		return nil, jsonOut(run), true
 	}
 
 	return nil, toolOutput{}, false

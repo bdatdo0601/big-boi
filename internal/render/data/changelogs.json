@@ -4,17 +4,17 @@
     "repo": "bdatdo0601/big-boi",
     "series": "v2",
     "version": "v2 · 2026-12-14",
-    "title": "8 updates — 3 features, 3 fixes, 2 maintenance updates",
-    "bodyMarkdown": "### Features\n\n* **media,vault:** enrich Hall of Media genres from catalog APIs and override LLM guesses ([625f372](https://github.com/bdatdo0601/big-boi/commit/625f372caad7e981142f75da46d1f29a72200833))\n* **vault:** add configurable Jev-powered inbox triage pipeline and Studio enrichment controls ([1016cb9](https://github.com/bdatdo0601/big-boi/commit/1016cb902e553b7716cdc206a6e6eadf590d91bc))\n* **auth:** delegate Studio SSO to Fleet Core Edge X-Fleet-Identity ([#189](https://github.com/bdatdo0601/big-boi/pull/189)) ([1a0a508](https://github.com/bdatdo0601/big-boi/commit/1a0a5084e54256f7f3b0ac1ee20a1caf9cb02cf3))\n\n### Bug Fixes\n\n* **vault:** fall back on OpenRouter ZDR 404, defer empty notes, prune stale Untitled, and add triage Retry ([9e8584c](https://github.com/bdatdo0601/big-boi/commit/9e8584cb78627bda8add266c71e8a1cd3541b7ea))\n* **events,studio:** unify GitHub events onto bigboi.github.* and allow forwarded webhook delivery ([91f1a6a](https://github.com/bdatdo0601/big-boi/commit/91f1a6aa555422434ddd52042b639cfb79f23696))\n* **events,studio:** preserve manual hide, reconcile replay, and streamline event-to-public stream UX ([4e60d7b](https://github.com/bdatdo0601/big-boi/commit/4e60d7b8ce3351aae6c9f629858f6f5236dc86ee))\n\n### Maintenance\n\n* remove legacy obsidian plist check and legacy gallery endpoint ([#191](https://github.com/bdatdo0601/big-boi/pull/191)) ([bda13e6](https://github.com/bdatdo0601/big-boi/commit/bda13e630e8d8e653c4f069ec00c33e65894ec2b))\n* remove legacy installer scripts and update self-hosting docs ([#190](https://github.com/bdatdo0601/big-boi/pull/190)) ([5564be6](https://github.com/bdatdo0601/big-boi/commit/5564be6e1c8076adb30e832cecebec1971989e9d))",
-    "releaseUrl": "https://github.com/bdatdo0601/big-boi/compare/b2bfb67ffc0833972a47b806a78d072dd37fe222...625f372caad7e981142f75da46d1f29a72200833",
-    "compareUrl": "https://github.com/bdatdo0601/big-boi/compare/b2bfb67ffc0833972a47b806a78d072dd37fe222...625f372caad7e981142f75da46d1f29a72200833",
-    "publishedAt": "2026-12-14T16:50:11Z",
+    "title": "9 updates — 4 features, 3 fixes, 2 maintenance updates",
+    "bodyMarkdown": "### Features\n\n* **vault,mcp,studio:** closed-loop inbox execution, trip planning, and external reconciliation ([1755298](https://github.com/bdatdo0601/big-boi/commit/1755298c6e386648ce99ff393d17ccc900656ebc))\n* **media,vault:** enrich Hall of Media genres from catalog APIs and override LLM guesses ([625f372](https://github.com/bdatdo0601/big-boi/commit/625f372caad7e981142f75da46d1f29a72200833))\n* **vault:** add configurable Jev-powered inbox triage pipeline and Studio enrichment controls ([1016cb9](https://github.com/bdatdo0601/big-boi/commit/1016cb902e553b7716cdc206a6e6eadf590d91bc))\n* **auth:** delegate Studio SSO to Fleet Core Edge X-Fleet-Identity ([#189](https://github.com/bdatdo0601/big-boi/pull/189)) ([1a0a508](https://github.com/bdatdo0601/big-boi/commit/1a0a5084e54256f7f3b0ac1ee20a1caf9cb02cf3))\n\n### Bug Fixes\n\n* **vault:** fall back on OpenRouter ZDR 404, defer empty notes, prune stale Untitled, and add triage Retry ([9e8584c](https://github.com/bdatdo0601/big-boi/commit/9e8584cb78627bda8add266c71e8a1cd3541b7ea))\n* **events,studio:** unify GitHub events onto bigboi.github.* and allow forwarded webhook delivery ([91f1a6a](https://github.com/bdatdo0601/big-boi/commit/91f1a6aa555422434ddd52042b639cfb79f23696))\n* **events,studio:** preserve manual hide, reconcile replay, and streamline event-to-public stream UX ([4e60d7b](https://github.com/bdatdo0601/big-boi/commit/4e60d7b8ce3351aae6c9f629858f6f5236dc86ee))\n\n### Maintenance\n\n* remove legacy obsidian plist check and legacy gallery endpoint ([#191](https://github.com/bdatdo0601/big-boi/pull/191)) ([bda13e6](https://github.com/bdatdo0601/big-boi/commit/bda13e630e8d8e653c4f069ec00c33e65894ec2b))\n* remove legacy installer scripts and update self-hosting docs ([#190](https://github.com/bdatdo0601/big-boi/pull/190)) ([5564be6](https://github.com/bdatdo0601/big-boi/commit/5564be6e1c8076adb30e832cecebec1971989e9d))",
+    "releaseUrl": "https://github.com/bdatdo0601/big-boi/compare/b2bfb67ffc0833972a47b806a78d072dd37fe222...1755298c6e386648ce99ff393d17ccc900656ebc",
+    "compareUrl": "https://github.com/bdatdo0601/big-boi/compare/b2bfb67ffc0833972a47b806a78d072dd37fe222...1755298c6e386648ce99ff393d17ccc900656ebc",
+    "publishedAt": "2026-12-14T17:08:59Z",
     "categories": [
       "feat",
       "fix",
       "chore"
     ],
-    "commitCount": 8
+    "commitCount": 9
   },
   {
     "id": "v2-2026-12-13",
