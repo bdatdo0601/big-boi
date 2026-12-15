@@ -71,6 +71,11 @@ type ExtractedInboxPayload struct {
 	Body    string   `json:"body,omitempty"`
 }
 
+func isMarkdownTargetPath(target string) bool {
+	lower := strings.ToLower(strings.TrimSpace(target))
+	return strings.HasSuffix(lower, ".md") || strings.HasSuffix(lower, ".mdx")
+}
+
 // ExtractInboxStructured runs Stage 2 fast LLM structured extraction with user-editable instructions.
 func ExtractInboxStructured(
 	ctx context.Context,
@@ -84,8 +89,39 @@ func ExtractInboxStructured(
 	globalInstructions string,
 	routePromptHint string,
 ) (ExtractedInboxPayload, string, error) {
+	return ExtractInboxStructuredForTarget(
+		ctx,
+		client,
+		apiKey,
+		baseURL,
+		model,
+		route,
+		mediaKindHint,
+		"",
+		"",
+		parsed,
+		globalInstructions,
+		routePromptHint,
+	)
+}
+
+// ExtractInboxStructuredForTarget runs Stage 2 fast LLM structured extraction with optional custom target metadata.
+func ExtractInboxStructuredForTarget(
+	ctx context.Context,
+	client *http.Client,
+	apiKey string,
+	baseURL string,
+	model string,
+	route string,
+	mediaKindHint string,
+	routeTarget string,
+	routeDescription string,
+	parsed ParsedInboxNote,
+	globalInstructions string,
+	routePromptHint string,
+) (ExtractedInboxPayload, string, error) {
 	if strings.TrimSpace(apiKey) == "" {
-		out := fallbackExtractDeterministic(route, mediaKindHint, parsed)
+		out := fallbackExtractDeterministic(route, mediaKindHint, routeTarget, parsed)
 		raw, _ := json.Marshal(out)
 		return out, string(raw), nil
 	}
@@ -99,8 +135,16 @@ func ExtractInboxStructured(
 		client = &http.Client{Timeout: 8 * time.Second}
 	}
 
-	schemaSpec := routeExtractionSchemaPrompt(route, mediaKindHint)
+	schemaSpec := routeExtractionSchemaPrompt(route, mediaKindHint, routeTarget)
 	var prefSection strings.Builder
+	if strings.TrimSpace(routeTarget) != "" {
+		prefSection.WriteString("\n- Destination path: ")
+		prefSection.WriteString(strings.TrimSpace(routeTarget))
+	}
+	if strings.TrimSpace(routeDescription) != "" {
+		prefSection.WriteString("\n- Destination description: ")
+		prefSection.WriteString(strings.TrimSpace(routeDescription))
+	}
 	if strings.TrimSpace(globalInstructions) != "" {
 		prefSection.WriteString("\n- Global owner preferences: ")
 		prefSection.WriteString(strings.TrimSpace(globalInstructions))
@@ -215,7 +259,20 @@ func doExtractCompletionRequest(
 	return respBytes, resp.StatusCode, nil
 }
 
-func routeExtractionSchemaPrompt(route, mediaKindHint string) string {
+func routeExtractionSchemaPrompt(route, mediaKindHint, routeTarget string) string {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(route)), CustomRoutePrefix) {
+		if isMarkdownTargetPath(routeTarget) {
+			return `{
+  "items": ["concise bullet or checklist entries to append (optional if body is used)"],
+  "body": "Optional cleaned Markdown snippet to append if items is empty"
+}`
+		}
+		return `{
+  "title": "Short descriptive note title",
+  "tags": ["1-3 concise tags"],
+  "body": "Cleaned Markdown note body preserving any ![[recording]] wikilinks verbatim"
+}`
+	}
 	switch route {
 	case RouteMedia:
 		return fmt.Sprintf(`{
@@ -246,7 +303,7 @@ func routeExtractionSchemaPrompt(route, mediaKindHint string) string {
 	case RouteTodo:
 		return `{
   "items": ["concise actionable task strings"],
-  "dueDate": "YYYY-MM-DD if a date is mentioned without a calendar meeting time, else empty"
+  "dueDate": "YYYY-MM-DD if a date is mentioned, else empty"
 }`
 	case RouteBlogDraft:
 		return `{
@@ -271,8 +328,45 @@ func routeExtractionSchemaPrompt(route, mediaKindHint string) string {
 	}
 }
 
-func fallbackExtractDeterministic(route, mediaKindHint string, parsed ParsedInboxNote) ExtractedInboxPayload {
+func extractBulletItems(body string) []string {
+	var items []string
+	for _, line := range strings.Split(body, "\n") {
+		t := strings.TrimSpace(line)
+		t = strings.TrimPrefix(t, "- [ ]")
+		t = strings.TrimPrefix(t, "- [x]")
+		t = strings.TrimPrefix(t, "- [X]")
+		t = strings.TrimPrefix(t, "-")
+		t = strings.TrimPrefix(t, "*")
+		t = strings.TrimSpace(t)
+		if t != "" && !strings.EqualFold(t, "#triage") {
+			items = append(items, t)
+		}
+	}
+	return items
+}
+
+func fallbackExtractDeterministic(route, mediaKindHint, routeTarget string, parsed ParsedInboxNote) ExtractedInboxPayload {
 	stem := strings.TrimSuffix(parsed.Filename, filepath.Ext(parsed.Filename))
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(route)), CustomRoutePrefix) {
+		if isMarkdownTargetPath(routeTarget) {
+			return ExtractedInboxPayload{
+				Items: extractBulletItems(parsed.Body),
+				Body:  parsed.Body,
+			}
+		}
+		title := firstMapValue(parsed.Frontmatter, "title")
+		if title == "" && len(parsed.Headings) > 0 {
+			title = parsed.Headings[0]
+		}
+		if title == "" {
+			title = stem
+		}
+		return ExtractedInboxPayload{
+			Title: title,
+			Tags:  parsed.Tags,
+			Body:  parsed.Body,
+		}
+	}
 	switch route {
 	case RouteReference:
 		return ExtractedInboxPayload{
@@ -282,20 +376,7 @@ func fallbackExtractDeterministic(route, mediaKindHint string, parsed ParsedInbo
 			Body:  parsed.Body,
 		}
 	case RouteGrocery, RouteTodo:
-		var items []string
-		for _, line := range strings.Split(parsed.Body, "\n") {
-			t := strings.TrimSpace(line)
-			t = strings.TrimPrefix(t, "- [ ]")
-			t = strings.TrimPrefix(t, "- [x]")
-			t = strings.TrimPrefix(t, "- [X]")
-			t = strings.TrimPrefix(t, "-")
-			t = strings.TrimPrefix(t, "*")
-			t = strings.TrimSpace(t)
-			if t != "" && !strings.EqualFold(t, "#triage") {
-				items = append(items, t)
-			}
-		}
-		return ExtractedInboxPayload{Items: items}
+		return ExtractedInboxPayload{Items: extractBulletItems(parsed.Body)}
 	case RouteMedia:
 		title := firstMapValue(parsed.Frontmatter, "title", "name")
 		if title == "" {

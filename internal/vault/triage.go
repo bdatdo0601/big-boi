@@ -12,15 +12,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
-)
-
-const (
-	sseKeepaliveInterval         = 25 * time.Second
-	minAssistantActionConfidence = 0.65
 )
 
 // SaveReferenceFunc persists a bare URL / reference item into Big Boi's References store.
@@ -45,14 +39,12 @@ type TriageOptions struct {
 	Logf                func(format string, args ...any)
 }
 
-// InboxTriager orchestrates quiet debouncing, Stage 0-3 classification/extraction, and Fleet SSE streaming.
+// InboxTriager orchestrates quiet debouncing and Stage 0-2 classification/extraction/filing into known vault destinations.
 type InboxTriager struct {
 	opts TriageOptions
 
 	mu               sync.Mutex
 	recentSelfWrites map[string]time.Time
-	streamSubs       map[uint64]chan struct{}
-	nextSubID        uint64
 	wakeCh           chan struct{}
 }
 
@@ -67,7 +59,6 @@ func NewInboxTriager(opts TriageOptions) *InboxTriager {
 	return &InboxTriager{
 		opts:             opts,
 		recentSelfWrites: make(map[string]time.Time),
-		streamSubs:       make(map[uint64]chan struct{}),
 		wakeCh:           make(chan struct{}, 1),
 	}
 }
@@ -301,17 +292,15 @@ func (t *InboxTriager) processQueuedItem(ctx context.Context, eff EffectiveVault
 			_ = t.opts.Store.MarkProcessedHash(ctx, shaHex, "paired-with-markdown")
 			return TriageRun{}, false
 		}
-		return t.createEscalatedRun(ctx, eff, normRel, shaHex, "untranscribed_audio", string(rawBytes), nil, JevRouteDecision{
-			Intent:     "unclear",
-			ActionMode: "needs_assistant",
-			Source:     "audio_grace_expired",
+		return t.createLeftInInboxRun(ctx, normRel, shaHex, "untranscribed_audio", nil, JevRouteDecision{
+			Intent: "unclear",
+			Source: "audio_grace_expired",
 		}), true
 	}
 	if isInboxImageExt(ext) {
-		return t.createEscalatedRun(ctx, eff, normRel, shaHex, "image_needs_review", "", nil, JevRouteDecision{
-			Intent:     "unclear",
-			ActionMode: "needs_assistant",
-			Source:     "image_attachment",
+		return t.createLeftInInboxRun(ctx, normRel, shaHex, "image_attachment", nil, JevRouteDecision{
+			Intent: "unclear",
+			Source: "image_attachment",
 		}), true
 	}
 	if !isInboxMarkdownExt(ext) {
@@ -326,38 +315,35 @@ func (t *InboxTriager) processQueuedItem(ctx context.Context, eff EffectiveVault
 
 	// Stage 0 -> Stage 1 routing decision.
 	var decision JevRouteDecision
+	explicitRoute := ResolveExplicitRoute(parsed.ExplicitRouteRaw, eff.Inbox)
 	switch {
-	case parsed.ExplicitRoute != "":
+	case explicitRoute != "":
 		decision = JevRouteDecision{
-			Intent:      parsed.ExplicitRoute,
-			ActionMode:  "auto_file",
+			Intent:      explicitRoute,
 			Confidence:  1.0,
 			Source:      "frontmatter",
-			MappedRoute: parsed.ExplicitRoute,
+			MappedRoute: explicitRoute,
 		}
 	case parsed.BareURL != "":
 		decision = JevRouteDecision{
 			Intent:      "reference_url",
-			ActionMode:  "auto_file",
 			Confidence:  0.98,
 			Source:      "bare_url",
 			MappedRoute: RouteReference,
 		}
 	default:
 		if strings.TrimSpace(t.opts.OpenRouterAPIKey) == "" {
-			return t.createEscalatedRun(ctx, eff, normRel, shaHex, "no_openrouter_key", parsed.Excerpt, nil, JevRouteDecision{
-				Intent:     "unclear",
-				ActionMode: "needs_assistant",
-				Source:     "unconfigured",
+			return t.createLeftInInboxRun(ctx, normRel, shaHex, "no_openrouter_key", nil, JevRouteDecision{
+				Intent: "unclear",
+				Source: "unconfigured",
 			}), true
 		}
 		jevModel := cmpOr(eff.Inbox.JevModel, t.opts.DefaultJevModel, defaultInboxJevModel)
-		dec, jErr := ClassifyInboxWithJev(ctx, t.opts.HTTPClient, t.opts.OpenRouterAPIKey, t.opts.OpenRouterBaseURL, jevModel, parsed)
+		dec, jErr := ClassifyInboxWithJev(ctx, t.opts.HTTPClient, t.opts.OpenRouterAPIKey, t.opts.OpenRouterBaseURL, jevModel, parsed, eff.Inbox)
 		if jErr != nil {
-			return t.createEscalatedRun(ctx, eff, normRel, shaHex, "jev_error: "+jErr.Error(), parsed.Excerpt, nil, JevRouteDecision{
-				Intent:     "unclear",
-				ActionMode: "needs_assistant",
-				Source:     "jev_error",
+			return t.createLeftInInboxRun(ctx, normRel, shaHex, "jev_error: "+jErr.Error(), nil, JevRouteDecision{
+				Intent: "unclear",
+				Source: "jev_error",
 			}), true
 		}
 		decision = dec
@@ -366,44 +352,53 @@ func (t *InboxTriager) processQueuedItem(ctx context.Context, eff EffectiveVault
 	jevRaw, _ := json.Marshal(decision)
 	route := decision.MappedRoute
 
-	// Check escalation gates before Stage 2 extraction.
-	assistantEscalation := shouldEscalateAssistantRequested(decision, eff)
-	if route == "" ||
-		decision.Intent == "project_or_trip" ||
-		decision.Intent == "multi_item" ||
-		decision.Intent == "unclear" ||
-		assistantEscalation ||
-		decision.Confidence < eff.Inbox.ReviewThreshold ||
-		(route == RouteTodo && decision.HasSchedule) {
-		reason := "ambiguous_or_low_confidence"
-		switch {
-		case decision.Intent == "project_or_trip":
-			reason = "trip_or_project_planning"
-		case route == RouteTodo && decision.HasSchedule:
-			reason = "scheduled_reminder"
-		case decision.Intent == "multi_item":
-			reason = "multi_item"
-		case assistantEscalation:
-			reason = "assistant_requested"
-		}
-		return t.createEscalatedRun(ctx, eff, normRel, shaHex, reason, parsed.Excerpt, jevRaw, decision), true
+	// Leave uncertain, multi-item, or unmapped items untouched in Inbox.
+	if decision.Source == "no_enabled_routes" {
+		return t.createLeftInInboxRun(ctx, normRel, shaHex, "no_enabled_routes", jevRaw, decision), true
+	}
+	if decision.Intent == "multi_item" {
+		return t.createLeftInInboxRun(ctx, normRel, shaHex, "multi_item", jevRaw, decision), true
+	}
+	if route == "" || decision.Intent == "unclear" {
+		return t.createLeftInInboxRun(ctx, normRel, shaHex, "unclear_intent", jevRaw, decision), true
+	}
+	if decision.Confidence < eff.Inbox.ConfidenceThreshold {
+		return t.createLeftInInboxRun(ctx, normRel, shaHex, "low_confidence", jevRaw, decision), true
 	}
 
-	routeCfg, ok := RouteConfigFor(eff.Inbox, route)
-	if !ok || !routeCfg.IsEnabled() {
-		return t.createEscalatedRun(ctx, eff, normRel, shaHex, "route_disabled", parsed.Excerpt, jevRaw, decision), true
+	var (
+		routeEnabled bool
+		routeMode    string
+		routeTarget  string
+		routeDesc    string
+		routeHint    string
+	)
+	if customCfg, isCustom := CustomRouteConfigFor(eff.Inbox, route); isCustom {
+		routeEnabled = customCfg.IsEnabled()
+		routeMode = customCfg.Mode
+		routeTarget = customCfg.Target
+		routeDesc = customCfg.Description
+		routeHint = customCfg.PromptHint
+	} else if routeCfg, ok := RouteConfigFor(eff.Inbox, route); ok {
+		routeEnabled = routeCfg.IsEnabled()
+		routeMode = routeCfg.Mode
+		routeTarget = routeCfg.Target
+		routeHint = routeCfg.PromptHint
 	}
-	effectiveMode := strings.ToLower(strings.TrimSpace(routeCfg.Mode))
+	if !routeEnabled {
+		return t.createLeftInInboxRun(ctx, normRel, shaHex, "route_disabled", jevRaw, decision), true
+	}
+	effectiveMode := strings.ToLower(strings.TrimSpace(routeMode))
 	if effectiveMode == "" {
 		effectiveMode = eff.Inbox.DefaultMode
 	}
-	if effectiveMode == "assistant" {
-		return t.createEscalatedRun(ctx, eff, normRel, shaHex, "route_assistant_only", parsed.Excerpt, jevRaw, decision), true
+	if effectiveMode != "auto" {
+		effectiveMode = "suggest"
 	}
 
 	// Stage 2: Fast LLM structured extraction + deterministic Go template rendering.
 	extractModel := cmpOr(eff.Inbox.ExtractModel, t.opts.DefaultExtractModel, defaultInboxExtractModel)
-	extracted, extractedJSON, exErr := ExtractInboxStructured(
+	extracted, extractedJSON, exErr := ExtractInboxStructuredForTarget(
 		ctx,
 		t.opts.HTTPClient,
 		t.opts.OpenRouterAPIKey,
@@ -411,12 +406,14 @@ func (t *InboxTriager) processQueuedItem(ctx context.Context, eff EffectiveVault
 		extractModel,
 		route,
 		decision.MediaKind,
+		routeTarget,
+		routeDesc,
 		parsed,
 		eff.Inbox.CustomInstructions,
-		routeCfg.PromptHint,
+		routeHint,
 	)
 	if exErr != nil {
-		return t.createEscalatedRun(ctx, eff, normRel, shaHex, "extract_error: "+exErr.Error(), parsed.Excerpt, jevRaw, decision), true
+		return t.createLeftInInboxRun(ctx, normRel, shaHex, "extract_error: "+exErr.Error(), jevRaw, decision), true
 	}
 
 	if route == RouteMedia && t.opts.LookupMediaMetadata != nil && strings.TrimSpace(extracted.Title) != "" {
@@ -431,10 +428,10 @@ func (t *InboxTriager) processQueuedItem(ctx context.Context, eff EffectiveVault
 
 	rendered, rErr := RenderInboxRoute(eff.VaultDir, eff, route, normRel, parsed, extracted, t.opts.Now())
 	if rErr != nil {
-		return t.createEscalatedRun(ctx, eff, normRel, shaHex, "render_error: "+rErr.Error(), parsed.Excerpt, jevRaw, decision), true
+		return t.createLeftInInboxRun(ctx, normRel, shaHex, "render_error: "+rErr.Error(), jevRaw, decision), true
 	}
-	if rendered.NeedsEscalation {
-		return t.createEscalatedRun(ctx, eff, normRel, shaHex, rendered.EscalationReason, parsed.Excerpt, jevRaw, decision), true
+	if rendered.LeaveInInbox {
+		return t.createLeftInInboxRun(ctx, normRel, shaHex, rendered.LeaveReason, jevRaw, decision), true
 	}
 
 	run := TriageRun{
@@ -443,7 +440,6 @@ func (t *InboxTriager) processQueuedItem(ctx context.Context, eff EffectiveVault
 		SourceSHA256:   shaHex,
 		Status:         TriageStatusPendingReview,
 		Route:          route,
-		ActionMode:     decision.ActionMode,
 		Confidence:     decision.Confidence,
 		Reason:         decision.Source,
 		JevJSON:        string(jevRaw),
@@ -464,23 +460,6 @@ func (t *InboxTriager) processQueuedItem(ctx context.Context, eff EffectiveVault
 		}
 		_ = t.opts.Store.CreateRun(ctx, run)
 		_ = t.opts.Store.MarkProcessedHash(ctx, shaHex, run.ID)
-		t.emitStreamEvent(ctx, TriageBusEvent{
-			Type:        "bigboi.vault.inbox.filed",
-			Severity:    "info",
-			Source:      "big-boi",
-			Subject:     normRel,
-			ChannelHint: eff.Inbox.AssistantChannel,
-			DedupeKey:   "inbox-filed-" + run.ID,
-			Title:       fmt.Sprintf("Inbox auto-filed %s", filepath.Base(normRel)),
-			Summary:     fmt.Sprintf("Filed to %s (%s, %.0f%%)", run.TargetPath, run.Route, run.Confidence*100),
-			Payload: map[string]any{
-				"triageId":   run.ID,
-				"sourcePath": run.SourcePath,
-				"route":      run.Route,
-				"targetPath": run.TargetPath,
-				"confidence": run.Confidence,
-			},
-		})
 		t.notifyUpdate(run)
 		return run, true
 	}
@@ -493,29 +472,11 @@ func (t *InboxTriager) processQueuedItem(ctx context.Context, eff EffectiveVault
 	return run, true
 }
 
-func shouldEscalateAssistantRequested(decision JevRouteDecision, eff EffectiveVaultConfig) bool {
-	if decision.ActionMode != "needs_assistant" {
-		return false
-	}
-	if decision.ActionModeConfidence > 0 && decision.ActionModeConfidence < minAssistantActionConfidence {
-		return false
-	}
-	switch decision.MappedRoute {
-	case RouteMedia, RouteBudget, RouteGrocery, RouteReference:
-		if decision.Confidence >= eff.Inbox.ConfidenceThreshold {
-			return false
-		}
-	}
-	return true
-}
-
-func (t *InboxTriager) createEscalatedRun(
+func (t *InboxTriager) createLeftInInboxRun(
 	ctx context.Context,
-	eff EffectiveVaultConfig,
 	sourceRel string,
 	shaHex string,
 	reason string,
-	excerpt string,
 	jevRaw []byte,
 	decision JevRouteDecision,
 ) TriageRun {
@@ -523,43 +484,18 @@ func (t *InboxTriager) createEscalatedRun(
 		ID:           newTriageRunID(),
 		SourcePath:   sourceRel,
 		SourceSHA256: shaHex,
-		Status:       TriageStatusEscalated,
+		Status:       TriageStatusLeftInInbox,
 		Route:        decision.MappedRoute,
-		ActionMode:   decision.ActionMode,
 		Confidence:   decision.Confidence,
 		Reason:       reason,
 		JevJSON:      string(jevRaw),
 	}
 	if err := t.opts.Store.CreateRun(ctx, run); err != nil {
-		t.logf("create escalated run error: %v", err)
+		t.logf("create left_in_inbox run error: %v", err)
 		return run
 	}
-	t.emitEscalationEvent(ctx, eff, run, excerpt)
 	t.notifyUpdate(run)
 	return run
-}
-
-func (t *InboxTriager) emitEscalationEvent(ctx context.Context, eff EffectiveVaultConfig, run TriageRun, excerpt string) {
-	t.emitStreamEvent(ctx, TriageBusEvent{
-		Type:        "bigboi.vault.inbox.needs_review",
-		Severity:    "warn",
-		Source:      "big-boi",
-		Subject:     run.SourcePath,
-		ChannelHint: eff.Inbox.AssistantChannel,
-		DedupeKey:   "inbox-review-" + run.SourceSHA256,
-		Title:       fmt.Sprintf("Inbox item needs review: %s", filepath.Base(run.SourcePath)),
-		Summary:     fmt.Sprintf("Reason: %s (route=%s, confidence=%.0f%%)", run.Reason, cmpOr(run.Route, "unknown"), run.Confidence*100),
-		Payload: map[string]any{
-			"triageId":       run.ID,
-			"sourcePath":     run.SourcePath,
-			"reason":         run.Reason,
-			"route":          run.Route,
-			"confidence":     run.Confidence,
-			"targetPath":     run.TargetPath,
-			"previewContent": run.PreviewContent,
-			"excerpt":        truncateInboxRunes(excerpt, 700),
-		},
-	})
 }
 
 func (t *InboxTriager) executeApply(ctx context.Context, eff EffectiveVaultConfig, run *TriageRun) error {
@@ -626,7 +562,7 @@ func (t *InboxTriager) executeApply(ctx context.Context, eff EffectiveVaultConfi
 	return nil
 }
 
-// ApplyRun executes a pending_review or escalated run's rendered proposal.
+// ApplyRun executes a pending_review run's rendered proposal.
 func (t *InboxTriager) ApplyRun(ctx context.Context, id string) (TriageRun, error) {
 	run, err := t.opts.Store.GetRun(ctx, id)
 	if err != nil {
@@ -688,7 +624,7 @@ func (t *InboxTriager) UndoRun(ctx context.Context, id string) (TriageRun, error
 		}
 	case "appended_lines":
 		if undo.TargetPath != "" && undo.AppendedBlock != "" {
-			if rErr := t.revertSingleUndoOp(ctx, TriageUndoOp{
+			if rErr := revertVaultUndoOp(ctx, t.opts.Manager, t.markSelfWrite, TriageUndoOp{
 				Op:              "append_lines",
 				TargetPath:      undo.TargetPath,
 				TargetExisted:   undo.TargetExisted,
@@ -699,7 +635,7 @@ func (t *InboxTriager) UndoRun(ctx context.Context, id string) (TriageRun, error
 			}
 		}
 	case "bundle", "complete":
-		if rErr := t.rollbackUndoOps(ctx, undo.Operations, now); rErr != nil {
+		if rErr := rollbackVaultPlanOps(ctx, t.opts.Manager, t.markSelfWrite, undo.Operations, now); rErr != nil {
 			return TriageRun{}, rErr
 		}
 	}
@@ -722,195 +658,13 @@ func (t *InboxTriager) UndoRun(ctx context.Context, id string) (TriageRun, error
 	return run, nil
 }
 
-// InboxPlanOperation describes one atomic vault mutation inside an assistant triage bundle.
+// InboxPlanOperation describes one atomic vault mutation for shared vault plan execution (used by Signal pipeline).
 type InboxPlanOperation struct {
 	Op         string `json:"op"`                  // "create_note" | "append_lines" | "append_section"
 	TargetPath string `json:"targetPath"`          // relative path inside vault
 	Content    string `json:"content"`             // full note content or lines/section items
 	Heading    string `json:"heading,omitempty"`   // section heading for "append_section"
 	Overwrite  bool   `json:"overwrite,omitempty"` // allow overwriting existing target for "create_note"
-}
-
-// InboxExternalOutput records a non-vault action performed alongside an Inbox plan (for example GSuite Calendar).
-type InboxExternalOutput struct {
-	Kind    string `json:"kind"`
-	Summary string `json:"summary"`
-	Ref     string `json:"ref,omitempty"`
-}
-
-// InboxPlanRequest carries the assistant's structured closed-loop execution bundle.
-type InboxPlanRequest struct {
-	RunID           string                `json:"runId"`
-	Summary         string                `json:"summary"`
-	Operations      []InboxPlanOperation  `json:"operations"`
-	ExternalOutputs []InboxExternalOutput `json:"externalOutputs,omitempty"`
-}
-
-// ExecutePlan autonomously executes an undoable multi-operation vault bundle for a triage run and archives the Inbox note.
-func (t *InboxTriager) ExecutePlan(ctx context.Context, req InboxPlanRequest) (TriageRun, error) {
-	return t.applyPlanBundle(ctx, req, "bundle", false)
-}
-
-// CompleteRun closes out an interactive or external-action escalation by running optional vault operations and archiving the Inbox note.
-func (t *InboxTriager) CompleteRun(ctx context.Context, req InboxPlanRequest) (TriageRun, error) {
-	return t.applyPlanBundle(ctx, req, "complete", true)
-}
-
-func (t *InboxTriager) applyPlanBundle(ctx context.Context, req InboxPlanRequest, kind string, allowEmptyOps bool) (TriageRun, error) {
-	if t == nil || t.opts.Store == nil || t.opts.Manager == nil {
-		return TriageRun{}, ErrVaultNotConfigured
-	}
-	req.RunID = strings.TrimSpace(req.RunID)
-	if req.RunID == "" {
-		return TriageRun{}, errors.New("runId is required")
-	}
-	if !allowEmptyOps && len(req.Operations) == 0 {
-		return TriageRun{}, errors.New("at least one operation is required")
-	}
-
-	run, err := t.opts.Store.GetRun(ctx, req.RunID)
-	if err != nil {
-		return TriageRun{}, err
-	}
-	if run.Status == TriageStatusApplied || run.Status == TriageStatusResolvedExternally || run.Status == TriageStatusDismissed {
-		return TriageRun{}, fmt.Errorf("cannot execute plan on run in status %q", run.Status)
-	}
-
-	eff := t.opts.Manager.EffectiveConfig()
-	if !eff.Enabled || eff.VaultDir == "" {
-		return TriageRun{}, ErrVaultNotConfigured
-	}
-	if eff.ReadOnly {
-		return TriageRun{}, ErrVaultReadOnly
-	}
-
-	normSource := ""
-	sourceExists := false
-	if strings.TrimSpace(run.SourcePath) != "" {
-		absSource, nr, sErr := ResolveJailedPath(eff.VaultDir, run.SourcePath)
-		if sErr != nil {
-			return TriageRun{}, sErr
-		}
-		normSource = nr
-		if info, statErr := os.Lstat(absSource); statErr == nil && !info.IsDir() {
-			sourceExists = true
-		} else if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
-			return TriageRun{}, statErr
-		}
-	}
-	if !allowEmptyOps && !sourceExists {
-		return TriageRun{}, fmt.Errorf("source note %q no longer exists in Inbox", run.SourcePath)
-	}
-
-	// Validate all operations upfront before mutating any vault file.
-	validatedOps := make([]InboxPlanOperation, 0, len(req.Operations))
-	for i, op := range req.Operations {
-		opKind := strings.ToLower(strings.TrimSpace(op.Op))
-		absTarget, normTarget, pErr := ResolveJailedPath(eff.VaultDir, op.TargetPath)
-		if pErr != nil {
-			return TriageRun{}, fmt.Errorf("operation[%d]: %w", i, pErr)
-		}
-		if normSource != "" && normTarget == normSource {
-			return TriageRun{}, fmt.Errorf("operation[%d]: targetPath %q cannot match inbox sourcePath", i, normTarget)
-		}
-		switch opKind {
-		case "create_note":
-			if strings.TrimSpace(op.Content) == "" {
-				return TriageRun{}, fmt.Errorf("operation[%d]: content is required for create_note", i)
-			}
-			if info, statErr := os.Lstat(absTarget); statErr == nil {
-				if info.IsDir() {
-					return TriageRun{}, fmt.Errorf("operation[%d]: targetPath %q is a directory", i, normTarget)
-				}
-				if !op.Overwrite {
-					return TriageRun{}, fmt.Errorf("operation[%d]: target note %q already exists", i, normTarget)
-				}
-			} else if !errors.Is(statErr, os.ErrNotExist) {
-				return TriageRun{}, fmt.Errorf("operation[%d]: %w", i, statErr)
-			}
-		case "append_lines":
-			if strings.TrimSpace(op.Content) == "" {
-				return TriageRun{}, fmt.Errorf("operation[%d]: content is required for append_lines", i)
-			}
-		case "append_section":
-			if strings.TrimSpace(op.Heading) == "" {
-				return TriageRun{}, fmt.Errorf("operation[%d]: heading is required for append_section", i)
-			}
-			if strings.TrimSpace(op.Content) == "" {
-				return TriageRun{}, fmt.Errorf("operation[%d]: content is required for append_section", i)
-			}
-		default:
-			return TriageRun{}, fmt.Errorf("operation[%d]: unsupported op %q", i, op.Op)
-		}
-		op.Op = opKind
-		op.TargetPath = normTarget
-		validatedOps = append(validatedOps, op)
-	}
-
-	now := t.opts.Now()
-	appliedOps := make([]TriageUndoOp, 0, len(validatedOps))
-	targetSeen := make(map[string]struct{}, len(validatedOps))
-	uniqueTargets := make([]string, 0, len(validatedOps))
-
-	for _, op := range validatedOps {
-		undoOp, execErr := t.executeSinglePlanOp(ctx, eff, op, now)
-		if execErr != nil {
-			_ = t.rollbackUndoOps(ctx, appliedOps, now)
-			return TriageRun{}, execErr
-		}
-		appliedOps = append(appliedOps, undoOp)
-		if _, ok := targetSeen[op.TargetPath]; !ok {
-			targetSeen[op.TargetPath] = struct{}{}
-			uniqueTargets = append(uniqueTargets, op.TargetPath)
-		}
-	}
-
-	archRel := ""
-	if sourceExists {
-		t.markSelfWrite(normSource, now)
-		var archErr error
-		archRel, archErr = ArchiveInboxFile(eff.VaultDir, normSource, run.ID, now)
-		if archErr != nil {
-			_ = t.rollbackUndoOps(ctx, appliedOps, now)
-			return TriageRun{}, archErr
-		}
-		_ = t.opts.Manager.Index().RemoveOneFile(ctx, normSource)
-	}
-
-	primaryTarget := ""
-	if len(uniqueTargets) > 0 {
-		primaryTarget = uniqueTargets[0]
-	}
-	undo := TriageUndoRecord{
-		Kind:        kind,
-		SourcePath:  normSource,
-		ArchivePath: archRel,
-		TargetPath:  primaryTarget,
-		Operations:  appliedOps,
-	}
-	undoBytes, _ := json.Marshal(undo)
-
-	run.ArchivePath = archRel
-	run.UndoJSON = string(undoBytes)
-	run.TargetMode = kind
-	run.TargetPath = strings.Join(uniqueTargets, ", ")
-	run.Status = TriageStatusApplied
-	run.ErrorText = ""
-	if summaryPreview := formatPlanBundlePreview(req.Summary, appliedOps, req.ExternalOutputs); summaryPreview != "" {
-		run.PreviewContent = summaryPreview
-	}
-
-	if err := t.opts.Store.UpdateRun(ctx, run); err != nil {
-		return run, err
-	}
-	_ = t.opts.Store.MarkProcessedHash(ctx, run.SourceSHA256, run.ID)
-	t.emitFiledEvent(ctx, eff, run, req.Summary, uniqueTargets, req.ExternalOutputs)
-	t.notifyUpdate(run)
-	return run, nil
-}
-
-func (t *InboxTriager) executeSinglePlanOp(ctx context.Context, eff EffectiveVaultConfig, op InboxPlanOperation, now time.Time) (TriageUndoOp, error) {
-	return executeVaultPlanOp(ctx, t.opts.Manager, eff, t.markSelfWrite, op, now)
 }
 
 func executeVaultPlanOp(
@@ -1000,14 +754,6 @@ func executeVaultPlanOp(
 	default:
 		return TriageUndoOp{}, fmt.Errorf("unsupported op %q", op.Op)
 	}
-}
-
-func (t *InboxTriager) rollbackUndoOps(ctx context.Context, ops []TriageUndoOp, now time.Time) error {
-	return rollbackVaultPlanOps(ctx, t.opts.Manager, t.markSelfWrite, ops, now)
-}
-
-func (t *InboxTriager) revertSingleUndoOp(ctx context.Context, op TriageUndoOp, now time.Time) error {
-	return revertVaultUndoOp(ctx, t.opts.Manager, t.markSelfWrite, op, now)
 }
 
 func rollbackVaultPlanOps(
@@ -1169,55 +915,6 @@ func isMarkdownHeadingLine(line string) bool {
 	return hashes >= 1 && hashes <= 6 && len(trimmed) > hashes && trimmed[hashes] == ' '
 }
 
-func formatPlanBundlePreview(summary string, ops []TriageUndoOp, external []InboxExternalOutput) string {
-	var b strings.Builder
-	if strings.TrimSpace(summary) != "" {
-		b.WriteString(strings.TrimSpace(summary))
-		b.WriteByte('\n')
-	}
-	for _, op := range ops {
-		fmt.Fprintf(&b, "- %s: `%s`\n", op.Op, op.TargetPath)
-	}
-	for _, ext := range external {
-		if ext.Ref != "" {
-			fmt.Fprintf(&b, "- %s: %s (%s)\n", ext.Kind, ext.Summary, ext.Ref)
-		} else {
-			fmt.Fprintf(&b, "- %s: %s\n", ext.Kind, ext.Summary)
-		}
-	}
-	return strings.TrimSpace(b.String())
-}
-
-func (t *InboxTriager) emitFiledEvent(
-	ctx context.Context,
-	eff EffectiveVaultConfig,
-	run TriageRun,
-	summary string,
-	targets []string,
-	external []InboxExternalOutput,
-) {
-	titleBase := filepath.Base(run.SourcePath)
-	msg := cmpOr(strings.TrimSpace(summary), fmt.Sprintf("Filed %s across %d vault destination(s)", titleBase, len(targets)))
-	t.emitStreamEvent(ctx, TriageBusEvent{
-		Type:        "bigboi.vault.inbox.filed",
-		Severity:    "info",
-		Source:      "big-boi",
-		Subject:     run.SourcePath,
-		ChannelHint: eff.Inbox.AssistantChannel,
-		DedupeKey:   "inbox-filed-" + run.ID,
-		Title:       fmt.Sprintf("Inbox note filed: %s", titleBase),
-		Summary:     msg,
-		Payload: map[string]any{
-			"triageId":        run.ID,
-			"sourcePath":      run.SourcePath,
-			"targetPath":      run.TargetPath,
-			"targets":         targets,
-			"archivePath":     run.ArchivePath,
-			"externalOutputs": external,
-		},
-	})
-}
-
 // ReconcileMissingSources marks unresolved runs as resolved_externally when their Inbox source no longer exists.
 func (t *InboxTriager) ReconcileMissingSources(ctx context.Context) (int, error) {
 	if t == nil || t.opts.Manager == nil || t.opts.Store == nil {
@@ -1254,33 +951,6 @@ func (t *InboxTriager) ReconcileMissingSources(ctx context.Context) (int, error)
 		}
 	}
 	return reconciled, nil
-}
-
-// EscalateRun marks a run escalated and emits a Fleet Assistant review event.
-func (t *InboxTriager) EscalateRun(ctx context.Context, id, reason string) (TriageRun, error) {
-	run, err := t.opts.Store.GetRun(ctx, id)
-	if err != nil {
-		return TriageRun{}, err
-	}
-	eff := t.opts.Manager.EffectiveConfig()
-	if strings.TrimSpace(reason) != "" {
-		run.Reason = strings.TrimSpace(reason)
-	} else if run.Reason == "" {
-		run.Reason = "manual_escalation"
-	}
-	run.Status = TriageStatusEscalated
-	if err := t.opts.Store.UpdateRun(ctx, run); err != nil {
-		return run, err
-	}
-	excerpt := ""
-	if eff.Enabled && eff.VaultDir != "" {
-		if _, body, _, rErr := t.opts.Manager.ReadFile(run.SourcePath, 4096); rErr == nil {
-			excerpt = body
-		}
-	}
-	t.emitEscalationEvent(ctx, eff, run, excerpt)
-	t.notifyUpdate(run)
-	return run, nil
 }
 
 // DismissRun marks a run dismissed and prevents re-triaging the same file hash.
@@ -1435,84 +1105,6 @@ func (t *InboxTriager) GetRun(ctx context.Context, id string) (TriageRun, error)
 	return t.opts.Store.GetRun(ctx, id)
 }
 
-// StreamHandler returns an HTTP SSE handler serving FleetBusEvent records for Fleet PluginStreamIngester.
-func (t *InboxTriager) StreamHandler() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		flusher, ok := w.(http.Flusher)
-		if !ok {
-			http.Error(w, "streaming unsupported", http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Cache-Control", "no-cache")
-		w.Header().Set("Connection", "keep-alive")
-		w.WriteHeader(http.StatusOK)
-		flusher.Flush()
-
-		cursorStr := strings.TrimSpace(r.Header.Get("Last-Event-ID"))
-		if cursorStr == "" {
-			cursorStr = strings.TrimSpace(r.URL.Query().Get("cursor"))
-		}
-		var cursor int64
-		if cursorStr != "" {
-			cursor, _ = strconv.ParseInt(cursorStr, 10, 64)
-		}
-
-		wakeCh, unsub := t.subscribeStream()
-		defer unsub()
-
-		sendBatch := func() bool {
-			if t == nil || t.opts.Store == nil {
-				return true
-			}
-			recs, nextCursor, err := t.opts.Store.ListStreamEventsAfter(r.Context(), cursor, 100)
-			if err != nil {
-				return true
-			}
-			for _, rec := range recs {
-				b, mErr := json.Marshal(rec.Event)
-				if mErr != nil {
-					continue
-				}
-				if _, wErr := fmt.Fprintf(w, "id: %d\ndata: %s\n\n", rec.Seq, b); wErr != nil {
-					return false
-				}
-			}
-			if nextCursor > cursor {
-				cursor = nextCursor
-			}
-			flusher.Flush()
-			return true
-		}
-
-		if !sendBatch() {
-			return
-		}
-
-		ticker := time.NewTicker(sseKeepaliveInterval)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-r.Context().Done():
-				return
-			case <-wakeCh:
-				if !sendBatch() {
-					return
-				}
-			case <-ticker.C:
-				if _, wErr := fmt.Fprintf(w, ": keepalive\n\n"); wErr != nil {
-					return
-				}
-				flusher.Flush()
-				if !sendBatch() {
-					return
-				}
-			}
-		}
-	})
-}
-
 func (t *InboxTriager) hasSiblingOrReferencingMarkdown(eff EffectiveVaultConfig, audioRel string) bool {
 	base := filepath.Base(audioRel)
 	stem := strings.TrimSuffix(base, filepath.Ext(base))
@@ -1539,46 +1131,6 @@ func (t *InboxTriager) hasSiblingOrReferencingMarkdown(eff EffectiveVaultConfig,
 		}
 	}
 	return false
-}
-
-func (t *InboxTriager) emitStreamEvent(ctx context.Context, ev TriageBusEvent) {
-	if t == nil || t.opts.Store == nil {
-		return
-	}
-	if _, err := t.opts.Store.AppendStreamEvent(ctx, ev); err != nil {
-		t.logf("append triage stream event warning: %v", err)
-		return
-	}
-	t.wakeStreamSubscribers()
-}
-
-func (t *InboxTriager) subscribeStream() (<-chan struct{}, func()) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	id := t.nextSubID
-	t.nextSubID++
-	ch := make(chan struct{}, 8)
-	t.streamSubs[id] = ch
-	var once sync.Once
-	return ch, func() {
-		once.Do(func() {
-			t.mu.Lock()
-			defer t.mu.Unlock()
-			delete(t.streamSubs, id)
-			close(ch)
-		})
-	}
-}
-
-func (t *InboxTriager) wakeStreamSubscribers() {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	for _, ch := range t.streamSubs {
-		select {
-		case ch <- struct{}{}:
-		default:
-		}
-	}
 }
 
 func (t *InboxTriager) markSelfWrite(relPath string, now time.Time) {

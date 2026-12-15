@@ -32,37 +32,38 @@ const (
 	RouteNote      = "note"
 )
 
+// CustomRoutePrefix prefixes mapped route identifiers for user-defined folder mappings.
+const CustomRoutePrefix = "custom:"
+
 // JevRouteDecision holds Stage 0 / Stage 1 classification outputs.
 type JevRouteDecision struct {
-	Intent               string             `json:"intent"`
-	ActionMode           string             `json:"actionMode"`
-	ActionModeConfidence float64            `json:"actionModeConfidence,omitempty"`
-	MediaKind            string             `json:"mediaKind,omitempty"`
-	HasSchedule          bool               `json:"hasSchedule"`
-	Confidence           float64            `json:"confidence"`
-	Probabilities        map[string]float64 `json:"probabilities,omitempty"`
-	Source               string             `json:"source"` // "frontmatter" | "bare_url" | "jev" | "heuristic"
-	MappedRoute          string             `json:"mappedRoute,omitempty"`
+	Intent        string             `json:"intent"`
+	MediaKind     string             `json:"mediaKind,omitempty"`
+	Confidence    float64            `json:"confidence"`
+	Probabilities map[string]float64 `json:"probabilities,omitempty"`
+	Source        string             `json:"source"` // "frontmatter" | "bare_url" | "jev" | "no_enabled_routes" | "unconfigured" | "jev_error" | "audio_grace_expired" | "image_attachment"
+	MappedRoute   string             `json:"mappedRoute,omitempty"`
 }
 
 // ParsedInboxNote holds extracted frontmatter and signal flags for Stage 0 and Stage 1.
 type ParsedInboxNote struct {
-	Filename      string
-	Ext           string
-	Frontmatter   map[string]string
-	Tags          []string
-	Headings      []string
-	Body          string
-	Excerpt       string
-	TriageDirective string // "hold" | "done" | "now" | ""
-	ExplicitRoute string
-	BareURL       string
-	HasURL        bool
-	HasAmount     bool
-	HasDatetime   bool
-	HasAudioEmbed bool
-	HasCheckboxes bool
-	AudioEmbeds   []string
+	Filename         string
+	Ext              string
+	Frontmatter      map[string]string
+	Tags             []string
+	Headings         []string
+	Body             string
+	Excerpt          string
+	TriageDirective  string // "hold" | "done" | "now" | ""
+	ExplicitRoute    string
+	ExplicitRouteRaw string
+	BareURL          string
+	HasURL           bool
+	HasAmount        bool
+	HasDatetime      bool
+	HasAudioEmbed    bool
+	HasCheckboxes    bool
+	AudioEmbeds      []string
 }
 
 var (
@@ -129,7 +130,8 @@ func ParseInboxMarkdown(relPath, raw string) ParsedInboxNote {
 		triageVal = "now"
 	}
 
-	explicitRoute := normalizeExplicitRoute(firstMapValue(fmMap, "route", "triage_route", "type"))
+	explicitRouteRaw := firstMapValue(fmMap, "route", "triage_route", "type")
+	explicitRoute := normalizeExplicitRoute(explicitRouteRaw)
 	bareURL := detectBareURL(body)
 
 	var audioEmbeds []string
@@ -140,22 +142,23 @@ func ParseInboxMarkdown(relPath, raw string) ParsedInboxNote {
 	}
 
 	return ParsedInboxNote{
-		Filename:        filepath.Base(relPath),
-		Ext:             strings.ToLower(filepath.Ext(relPath)),
-		Frontmatter:     fmMap,
-		Tags:            tags,
-		Headings:        headings,
-		Body:            strings.TrimSpace(body),
-		Excerpt:         truncateInboxRunes(body, 1500),
-		TriageDirective: triageVal,
-		ExplicitRoute:   explicitRoute,
-		BareURL:         bareURL,
-		HasURL:          inboxURLRe.MatchString(body),
-		HasAmount:       inboxAmountRe.MatchString(body),
-		HasDatetime:     inboxDateTimeRe.MatchString(body),
-		HasAudioEmbed:   len(audioEmbeds) > 0,
-		HasCheckboxes:   inboxCheckboxRe.MatchString(body),
-		AudioEmbeds:     audioEmbeds,
+		Filename:         filepath.Base(relPath),
+		Ext:              strings.ToLower(filepath.Ext(relPath)),
+		Frontmatter:      fmMap,
+		Tags:             tags,
+		Headings:         headings,
+		Body:             strings.TrimSpace(body),
+		Excerpt:          truncateInboxRunes(body, 1500),
+		TriageDirective:  triageVal,
+		ExplicitRoute:    explicitRoute,
+		ExplicitRouteRaw: explicitRouteRaw,
+		BareURL:          bareURL,
+		HasURL:           inboxURLRe.MatchString(body),
+		HasAmount:        inboxAmountRe.MatchString(body),
+		HasDatetime:      inboxDateTimeRe.MatchString(body),
+		HasAudioEmbed:    len(audioEmbeds) > 0,
+		HasCheckboxes:    inboxCheckboxRe.MatchString(body),
+		AudioEmbeds:      audioEmbeds,
 	}
 }
 
@@ -266,9 +269,71 @@ func detectBareURL(body string) string {
 	return ""
 }
 
-// MapIntentToRoute maps a Jev intent label to a canonical Route constant.
-func MapIntentToRoute(intent string) string {
-	switch strings.ToLower(strings.TrimSpace(intent)) {
+// CustomRouteKey formats the canonical route key for a custom folder mapping ID.
+func CustomRouteKey(id string) string {
+	clean := strings.TrimSpace(id)
+	if clean == "" {
+		return ""
+	}
+	return CustomRoutePrefix + clean
+}
+
+// ParseCustomRouteID extracts the custom route ID from a "custom:<id>" route string.
+func ParseCustomRouteID(route string) (string, bool) {
+	trimmed := strings.TrimSpace(route)
+	if !strings.HasPrefix(strings.ToLower(trimmed), CustomRoutePrefix) {
+		return "", false
+	}
+	id := strings.TrimSpace(trimmed[len(CustomRoutePrefix):])
+	if id == "" {
+		return "", false
+	}
+	return id, true
+}
+
+// CustomRouteConfigFor returns the custom route configuration matching a "custom:<id>" route key.
+func CustomRouteConfigFor(cfg InboxTriageConfig, route string) (InboxCustomRouteConfig, bool) {
+	id, ok := ParseCustomRouteID(route)
+	if !ok {
+		return InboxCustomRouteConfig{}, false
+	}
+	for _, cr := range cfg.CustomRoutes {
+		if strings.EqualFold(strings.TrimSpace(cr.ID), id) {
+			return cr, true
+		}
+	}
+	return InboxCustomRouteConfig{}, false
+}
+
+// ResolveExplicitRoute maps a frontmatter route string to either a built-in route or an enabled custom route.
+func ResolveExplicitRoute(raw string, cfg InboxTriageConfig) string {
+	if builtin := normalizeExplicitRoute(raw); builtin != "" {
+		return builtin
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if id, ok := ParseCustomRouteID(trimmed); ok {
+		for _, cr := range cfg.CustomRoutes {
+			if strings.EqualFold(cr.ID, id) {
+				return CustomRouteKey(cr.ID)
+			}
+		}
+		return ""
+	}
+	for _, cr := range cfg.CustomRoutes {
+		if strings.EqualFold(cr.ID, trimmed) || strings.EqualFold(cr.Name, trimmed) {
+			return CustomRouteKey(cr.ID)
+		}
+	}
+	return ""
+}
+
+// MapIntentToRoute maps a Jev intent label to a canonical built-in or custom Route key.
+func MapIntentToRoute(intent string, cfg InboxTriageConfig) string {
+	clean := strings.ToLower(strings.TrimSpace(intent))
+	switch clean {
 	case "media_item":
 		return RouteMedia
 	case "budget_expense":
@@ -284,6 +349,9 @@ func MapIntentToRoute(intent string) string {
 	case "personal_note":
 		return RouteNote
 	default:
+		if cr, ok := CustomRouteConfigFor(cfg, clean); ok {
+			return CustomRouteKey(cr.ID)
+		}
 		return ""
 	}
 }
@@ -310,7 +378,7 @@ func RouteConfigFor(cfg InboxTriageConfig, route string) (InboxRouteConfig, bool
 	}
 }
 
-// ClassifyInboxWithJev calls OpenRouter /api/alpha/decisions using Jev for fast closed-set routing.
+// ClassifyInboxWithJev calls OpenRouter /api/alpha/decisions using Jev for closed-set routing against known destinations.
 func ClassifyInboxWithJev(
 	ctx context.Context,
 	client *http.Client,
@@ -318,7 +386,63 @@ func ClassifyInboxWithJev(
 	baseURL string,
 	model string,
 	parsed ParsedInboxNote,
+	cfg InboxTriageConfig,
 ) (JevRouteDecision, error) {
+	intentCriteria := make(map[string]string)
+	hasRoute := false
+	if cfg.Routes.Media.IsEnabled() {
+		intentCriteria["media_item"] = "A movie, TV series, book, anime, manga, game, or podcast recommendation, snippet, or review"
+		hasRoute = true
+	}
+	if cfg.Routes.Budget.IsEnabled() {
+		intentCriteria["budget_expense"] = "A restaurant visit, purchase, bill, subscription, or financial expense/income entry"
+		hasRoute = true
+	}
+	if cfg.Routes.Todo.IsEnabled() {
+		intentCriteria["todo_reminder"] = "An action item, reminder, appointment, or task to complete"
+		hasRoute = true
+	}
+	if cfg.Routes.Grocery.IsEnabled() {
+		intentCriteria["grocery"] = "A grocery or household shopping list"
+		hasRoute = true
+	}
+	if cfg.Routes.Reference.IsEnabled() {
+		intentCriteria["reference_url"] = "A link, article, repo, or video saved mainly to read or watch later"
+		hasRoute = true
+	}
+	if cfg.Routes.BlogDraft.IsEnabled() {
+		intentCriteria["blog_draft"] = "Long-form writing or an essay outline intended as a blog post draft"
+		hasRoute = true
+	}
+	if cfg.Routes.Note.IsEnabled() {
+		intentCriteria["personal_note"] = "A standalone personal thought, journal reflection, voice memo note, or meeting note"
+		hasRoute = true
+	}
+	for _, cr := range cfg.CustomRoutes {
+		if !cr.IsEnabled() || strings.TrimSpace(cr.Target) == "" {
+			continue
+		}
+		key := CustomRouteKey(cr.ID)
+		if key == "" {
+			continue
+		}
+		if strings.TrimSpace(cr.Description) != "" {
+			intentCriteria[key] = fmt.Sprintf("%s (destination: %s): %s", cr.Name, cr.Target, cr.Description)
+		} else {
+			intentCriteria[key] = fmt.Sprintf("%s (destination: %s)", cr.Name, cr.Target)
+		}
+		hasRoute = true
+	}
+	if !hasRoute {
+		return JevRouteDecision{
+			Intent: "unclear",
+			Source: "no_enabled_routes",
+		}, nil
+	}
+
+	intentCriteria["multi_item"] = "Contains multiple unrelated items belonging in different destinations"
+	intentCriteria["unclear"] = "Too vague, incomplete, or does not clearly fit any configured destination"
+
 	if strings.TrimSpace(baseURL) == "" {
 		baseURL = defaultOpenRouterBaseURL
 	}
@@ -352,30 +476,12 @@ func ClassifyInboxWithJev(
 	questions := map[string]any{
 		"intent": map[string]any{
 			"type":         "choice",
-			"instructions": "Classify the primary intent of this personal vault inbox note.",
-			"criteria": map[string]string{
-				"media_item":     "A movie, TV series, book, anime, manga, game, or podcast recommendation, snippet, or review",
-				"budget_expense": "A restaurant visit, purchase, bill, subscription, or financial expense/income entry",
-				"todo_reminder":  "An action item, reminder, appointment, or task to complete",
-				"grocery":        "A grocery or household shopping list",
-				"reference_url":  "A link, article, repo, or video saved mainly to read or watch later",
-				"blog_draft":      "Long-form writing or an essay outline intended as a blog post draft",
-				"personal_note":   "A standalone personal thought, journal reflection, voice memo note, or meeting note",
-				"project_or_trip": "A trip plan, vacation itinerary, multi-step project, or event planning note",
-				"multi_item":      "Contains multiple unrelated items needing separate destinations",
-				"unclear":         "Too vague or incomplete to classify safely",
-			},
+			"instructions": "Classify which configured personal vault destination this inbox note belongs to, or choose unclear/multi_item if unsure.",
+			"criteria":     intentCriteria,
 		},
-		"action_mode": map[string]any{
-			"type":         "choice",
-			"instructions": "Decide whether this note can be structured and filed by the automated extraction pipeline (which normalizes titles, media types, genres, and tags) or genuinely requires an interactive AI assistant.",
-			"criteria": map[string]string{
-				"auto_file":        "Clear single category that can be filed directly using a template, even if brief",
-				"needs_enrichment": "Clear single category (such as a brief movie/book/game rating, expense, list, link, or note) where automated extraction and catalog lookup can fill in canonical title, media type, genres, or tags",
-				"needs_assistant":  "Genuinely ambiguous intent, multiple unrelated topics/destinations, trip or project planning, or requires external actions like calendar scheduling or web research",
-			},
-		},
-		"media_kind": map[string]any{
+	}
+	if cfg.Routes.Media.IsEnabled() {
+		questions["media_kind"] = map[string]any{
 			"type":         "choice",
 			"instructions": "If intent is media_item, choose the media kind; otherwise choose none.",
 			"criteria": map[string]string{
@@ -388,15 +494,7 @@ func ClassifyInboxWithJev(
 				"Podcast":   "Podcast",
 				"none":      "Not a media item",
 			},
-		},
-		"has_schedule": map[string]any{
-			"type":         "choice",
-			"instructions": "Does this note specify a concrete date or time for an event, deadline, or reminder?",
-			"criteria": map[string]string{
-				"yes": "Contains a specific date, day, or time to schedule or be reminded on",
-				"no":  "No specific schedule or appointment time",
-			},
-		},
+		}
 	}
 
 	useZDR := shouldUseOpenRouterZDR(baseURL, model)
@@ -433,22 +531,13 @@ func ClassifyInboxWithJev(
 		dec.Intent = strings.ToLower(strings.TrimSpace(choice))
 		dec.Confidence = conf
 		dec.Probabilities = ans.Probabilities
-		dec.MappedRoute = MapIntentToRoute(dec.Intent)
-	}
-	if ans, ok := out.Answers["action_mode"]; ok {
-		choice, conf := pickJevChoice(ans.Choice, ans.Value, ans.Confidence, ans.Probabilities)
-		dec.ActionMode = strings.ToLower(strings.TrimSpace(choice))
-		dec.ActionModeConfidence = conf
+		dec.MappedRoute = MapIntentToRoute(dec.Intent, cfg)
 	}
 	if ans, ok := out.Answers["media_kind"]; ok {
 		choice, conf := pickJevChoice(ans.Choice, ans.Value, ans.Confidence, ans.Probabilities)
 		if conf >= 0.45 && !strings.EqualFold(choice, "none") {
 			dec.MediaKind = strings.TrimSpace(choice)
 		}
-	}
-	if ans, ok := out.Answers["has_schedule"]; ok {
-		choice, conf := pickJevChoice(ans.Choice, ans.Value, ans.Confidence, ans.Probabilities)
-		dec.HasSchedule = strings.EqualFold(strings.TrimSpace(choice), "yes") && conf >= 0.55
 	}
 	return dec, nil
 }

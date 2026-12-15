@@ -1,20 +1,9 @@
-import {
-  Check,
-  Inbox,
-  MessageSquare,
-  Play,
-  RefreshCw,
-  RotateCcw,
-  Send,
-  Sparkles,
-  X,
-} from "lucide-react";
+import { Check, Inbox, Play, Plus, RefreshCw, RotateCcw, Sparkles, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import {
   applyInboxTriage,
   dismissInboxTriage,
-  escalateInboxTriage,
   listInboxTriage,
   retryInboxTriage,
   scanVaultInbox,
@@ -22,6 +11,7 @@ import {
 } from "../api/client.js";
 import {
   InboxRouteModeSchema,
+  type InboxCustomRouteConfig,
   type InboxRouteConfig,
   type InboxRoutesConfig,
   type InboxTriageConfig,
@@ -102,11 +92,9 @@ export function buildDefaultInboxConfig(
     audioGraceSeconds: 45,
     emptyUntitledDeleteMinutes: 10,
     defaultMode: "suggest",
-    assistantChannel: "inbox",
     jevModel: "",
     extractModel: "",
     confidenceThreshold: 0.75,
-    reviewThreshold: 0.45,
     customInstructions: "",
     routes: {
       media: { enabled: true, mode: "", target: mediaTarget, promptHint: "" },
@@ -117,6 +105,7 @@ export function buildDefaultInboxConfig(
       reference: { enabled: true, mode: "", target: "", promptHint: "" },
       note: { enabled: true, mode: "", target: "Personal/Notes", promptHint: "" },
     },
+    customRoutes: [],
   };
 }
 
@@ -124,12 +113,21 @@ const STATUS_BADGE_VARIANTS = new Map<string, SemanticVariant>([
   ["applied", "ok"],
   ["resolved_externally", "ok"],
   ["pending_review", "info"],
+  ["left_in_inbox", "warn"],
   ["escalated", "warn"],
   ["error", "danger"],
 ]);
 
 function statusBadgeVariant(status: string): SemanticVariant {
   return STATUS_BADGE_VARIANTS.get(status) ?? "neutral";
+}
+
+function formatRunStatus(status: string): string {
+  if (status === "left_in_inbox") {
+    return "Left in Inbox";
+  }
+
+  return status;
 }
 
 export interface VaultInboxTriagePanelProps {
@@ -140,7 +138,6 @@ export interface VaultInboxTriagePanelProps {
   readonly onChange: (next: InboxTriageConfig) => void;
   readonly onSave: () => Promise<void>;
   readonly onToast: (message: string) => void;
-  readonly onOpenAssistant?: ((channel: string) => void) | undefined;
 }
 
 export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
@@ -183,6 +180,38 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
     });
   }
 
+  function addCustomRoute(): void {
+    const next: InboxCustomRouteConfig = {
+      id: "",
+      name: "",
+      enabled: true,
+      mode: "",
+      target: "",
+      description: "",
+      promptHint: "",
+    };
+
+    props.onChange({
+      ...props.inbox,
+      customRoutes: [...props.inbox.customRoutes, next],
+    });
+  }
+
+  function updateCustomRoute(index: number, patch: Partial<InboxCustomRouteConfig>): void {
+    const next = props.inbox.customRoutes.map((item, i) =>
+      i === index ? { ...item, ...patch } : item,
+    );
+
+    props.onChange({ ...props.inbox, customRoutes: next });
+  }
+
+  function removeCustomRoute(index: number): void {
+    props.onChange({
+      ...props.inbox,
+      customRoutes: props.inbox.customRoutes.filter((_, i) => i !== index),
+    });
+  }
+
   async function handleScanNow(): Promise<void> {
     setBusyAction("scan");
     setPanelError("");
@@ -202,7 +231,7 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
 
   async function handleRunAction(
     id: string,
-    action: "apply" | "undo" | "escalate" | "dismiss" | "retry",
+    action: "apply" | "undo" | "dismiss" | "retry",
   ): Promise<void> {
     setBusyAction(`${action}:${id}`);
     setPanelError("");
@@ -214,9 +243,6 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
       } else if (action === "undo") {
         await undoInboxTriage(id);
         props.onToast("Undid applied inbox item and restored original note.");
-      } else if (action === "escalate") {
-        await escalateInboxTriage(id, "escalated_from_studio");
-        props.onToast("Escalated inbox item to Fleet Assistant.");
       } else if (action === "retry") {
         await retryInboxTriage(id);
         props.onToast("Retried inbox triage.");
@@ -295,19 +321,6 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
 
           <label className="block min-w-0 space-y-1">
             <span className="text-xs font-medium text-muted-foreground">
-              Fleet Assistant Channel
-            </span>
-            <input
-              type="text"
-              className="input w-full font-mono text-xs"
-              placeholder="inbox"
-              value={inbox.assistantChannel}
-              onChange={(e) => props.onChange({ ...inbox, assistantChannel: e.target.value })}
-            />
-          </label>
-
-          <label className="block min-w-0 space-y-1">
-            <span className="text-xs font-medium text-muted-foreground">
               Quiet Debounce (seconds)
             </span>
             <input
@@ -373,7 +386,7 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
             Jev &amp; LLM Enrichment Controls
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <label className="block min-w-0 space-y-1">
               <span className="text-xs font-medium text-muted-foreground">Jev Router Model</span>
               <input
@@ -397,9 +410,7 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
             </label>
 
             <label className="block min-w-0 space-y-1">
-              <span className="text-xs font-medium text-muted-foreground">
-                Auto-File Confidence
-              </span>
+              <span className="text-xs font-medium text-muted-foreground">Minimum Confidence</span>
               <input
                 type="number"
                 step={0.05}
@@ -411,26 +422,6 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
                   props.onChange({
                     ...props.inbox,
                     confidenceThreshold: Number(e.target.value) || 0.75,
-                  })
-                }
-              />
-            </label>
-
-            <label className="block min-w-0 space-y-1">
-              <span className="text-xs font-medium text-muted-foreground">
-                Escalation Threshold
-              </span>
-              <input
-                type="number"
-                step={0.05}
-                min={0.05}
-                max={0.95}
-                className="input w-full font-mono text-xs"
-                value={inbox.reviewThreshold}
-                onChange={(e) =>
-                  props.onChange({
-                    ...props.inbox,
-                    reviewThreshold: Number(e.target.value) || 0.45,
                   })
                 }
               />
@@ -494,7 +485,6 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
                     <option value="">Inherit ({inbox.defaultMode})</option>
                     <option value="suggest">Suggest</option>
                     <option value="auto">Auto-File</option>
-                    <option value="assistant">Assistant Only</option>
                   </select>
 
                   <input
@@ -519,6 +509,100 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
           </div>
         </div>
 
+        <div className="min-w-0 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-semibold text-foreground">
+                Custom Known Folder Mappings
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                Matched notes go to the configured vault folder (new note) or{" "}
+                <span className="font-mono">.md</span> file (append lines). Unmatched or uncertain
+                notes stay untouched in Inbox.
+              </p>
+            </div>
+            <button type="button" onClick={addCustomRoute} className="btn btn-sm">
+              <Plus className="h-3.5 w-3.5" />
+              Add Folder Mapping
+            </button>
+          </div>
+
+          {inbox.customRoutes.length > 0 && (
+            <div className="space-y-2">
+              {inbox.customRoutes.map((customCfg, idx) => (
+                <div
+                  key={`${customCfg.id || "custom"}-${String(idx)}`}
+                  className="grid min-w-0 grid-cols-1 gap-2 rounded-lg border border-border bg-surface-alt/20 p-2.5 lg:grid-cols-12 lg:items-center"
+                >
+                  <div className="flex min-w-0 items-center gap-2 lg:col-span-2">
+                    <input
+                      type="checkbox"
+                      className="shrink-0"
+                      checked={customCfg.enabled}
+                      onChange={(e) => updateCustomRoute(idx, { enabled: e.target.checked })}
+                    />
+                    <input
+                      type="text"
+                      className="input w-full min-w-0 text-xs"
+                      placeholder="Name (e.g. Travel)"
+                      value={customCfg.name}
+                      onChange={(e) => updateCustomRoute(idx, { name: e.target.value })}
+                    />
+                  </div>
+
+                  <select
+                    className="input w-full min-w-0 text-xs lg:col-span-2"
+                    value={customCfg.mode}
+                    onChange={(e) => {
+                      const nextMode = InboxRouteModeSchema.catch("").parse(e.target.value);
+
+                      updateCustomRoute(idx, { mode: nextMode });
+                    }}
+                  >
+                    <option value="">Inherit ({inbox.defaultMode})</option>
+                    <option value="suggest">Suggest</option>
+                    <option value="auto">Auto-File</option>
+                  </select>
+
+                  <input
+                    type="text"
+                    className="input w-full min-w-0 font-mono text-xs lg:col-span-3"
+                    placeholder="Guide/Travel or Lists/Ideas.md"
+                    value={customCfg.target}
+                    onChange={(e) => updateCustomRoute(idx, { target: e.target.value })}
+                  />
+
+                  <input
+                    type="text"
+                    className="input w-full min-w-0 text-xs lg:col-span-2"
+                    placeholder="When should notes go here?"
+                    value={customCfg.description}
+                    onChange={(e) => updateCustomRoute(idx, { description: e.target.value })}
+                  />
+
+                  <div className="flex min-w-0 items-center gap-1.5 lg:col-span-3">
+                    <input
+                      type="text"
+                      className="input w-full min-w-0 text-xs"
+                      placeholder="Optional enrichment prompt hint"
+                      value={customCfg.promptHint}
+                      onChange={(e) => updateCustomRoute(idx, { promptHint: e.target.value })}
+                    />
+                    <button
+                      type="button"
+                      title="Remove folder mapping"
+                      onClick={() => removeCustomRoute(idx)}
+                      className="btn btn-sm shrink-0"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -539,6 +623,100 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
             {queuedCount > 0 && <Badge variant="info">{String(queuedCount)} settling</Badge>}
           </div>
 
+          <div className="min-w-0 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-semibold text-foreground">
+                  Custom Known Folder Mappings
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Matched notes go to the configured vault folder (new note) or{" "}
+                  <span className="font-mono">.md</span> file (append lines). Unmatched or uncertain
+                  notes stay untouched in Inbox.
+                </p>
+              </div>
+              <button type="button" onClick={addCustomRoute} className="btn btn-sm">
+                <Plus className="h-3.5 w-3.5" />
+                Add Folder Mapping
+              </button>
+            </div>
+
+            {inbox.customRoutes.length > 0 && (
+              <div className="space-y-2">
+                {inbox.customRoutes.map((customCfg, idx) => (
+                  <div
+                    key={`${customCfg.id || "custom"}-${String(idx)}`}
+                    className="grid min-w-0 grid-cols-1 gap-2 rounded-lg border border-border bg-surface-alt/20 p-2.5 lg:grid-cols-12 lg:items-center"
+                  >
+                    <div className="flex min-w-0 items-center gap-2 lg:col-span-2">
+                      <input
+                        type="checkbox"
+                        className="shrink-0"
+                        checked={customCfg.enabled}
+                        onChange={(e) => updateCustomRoute(idx, { enabled: e.target.checked })}
+                      />
+                      <input
+                        type="text"
+                        className="input w-full min-w-0 text-xs"
+                        placeholder="Name (e.g. Travel)"
+                        value={customCfg.name}
+                        onChange={(e) => updateCustomRoute(idx, { name: e.target.value })}
+                      />
+                    </div>
+
+                    <select
+                      className="input w-full min-w-0 text-xs lg:col-span-2"
+                      value={customCfg.mode}
+                      onChange={(e) => {
+                        const nextMode = InboxRouteModeSchema.catch("").parse(e.target.value);
+
+                        updateCustomRoute(idx, { mode: nextMode });
+                      }}
+                    >
+                      <option value="">Inherit ({inbox.defaultMode})</option>
+                      <option value="suggest">Suggest</option>
+                      <option value="auto">Auto-File</option>
+                    </select>
+
+                    <input
+                      type="text"
+                      className="input w-full min-w-0 font-mono text-xs lg:col-span-3"
+                      placeholder="Guide/Travel or Lists/Ideas.md"
+                      value={customCfg.target}
+                      onChange={(e) => updateCustomRoute(idx, { target: e.target.value })}
+                    />
+
+                    <input
+                      type="text"
+                      className="input w-full min-w-0 text-xs lg:col-span-2"
+                      placeholder="When should notes go here?"
+                      value={customCfg.description}
+                      onChange={(e) => updateCustomRoute(idx, { description: e.target.value })}
+                    />
+
+                    <div className="flex min-w-0 items-center gap-1.5 lg:col-span-3">
+                      <input
+                        type="text"
+                        className="input w-full min-w-0 text-xs"
+                        placeholder="Optional enrichment prompt hint"
+                        value={customCfg.promptHint}
+                        onChange={(e) => updateCustomRoute(idx, { promptHint: e.target.value })}
+                      />
+                      <button
+                        type="button"
+                        title="Remove folder mapping"
+                        onClick={() => removeCustomRoute(idx)}
+                        className="btn btn-sm shrink-0"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           <div className="flex flex-wrap items-center gap-2">
             <select
               className="input text-xs"
@@ -547,7 +725,7 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
             >
               <option value="all">All Statuses</option>
               <option value="pending_review">Pending Review</option>
-              <option value="escalated">Escalated</option>
+              <option value="left_in_inbox">Left in Inbox</option>
               <option value="applied">Applied</option>
               <option value="resolved_externally">Resolved Externally</option>
               <option value="undone">Undone</option>
@@ -585,10 +763,16 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
         ) : (
           <div className="space-y-2.5">
             {runs.map((run) => {
-              const canApprove = run.status === "pending_review" || run.status === "escalated";
-              const canRetry = canApprove || run.status === "error";
+              const canApply = run.status === "pending_review" && run.targetPath.length > 0;
+
+              const canDismiss =
+                run.status === "pending_review" ||
+                run.status === "left_in_inbox" ||
+                run.status === "escalated" ||
+                run.status === "error";
+
+              const canRetry = canDismiss;
               const canUndo = run.status === "applied";
-              const assistantChannel = inbox.assistantChannel.trim() || "inbox";
 
               return (
                 <div
@@ -597,7 +781,9 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex min-w-0 flex-wrap items-center gap-2">
-                      <Badge variant={statusBadgeVariant(run.status)}>{run.status}</Badge>
+                      <Badge variant={statusBadgeVariant(run.status)}>
+                        {formatRunStatus(run.status)}
+                      </Badge>
                       {run.route.length > 0 && (
                         <Badge variant="neutral">
                           {run.route} ({String(Math.round(run.confidence * 100))}%)
@@ -612,7 +798,7 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
-                      {canApprove && run.targetPath.length > 0 && (
+                      {canApply && (
                         <button
                           type="button"
                           disabled={busyAction !== null}
@@ -634,29 +820,7 @@ export function VaultInboxTriagePanel(props: VaultInboxTriagePanelProps) {
                           Retry
                         </button>
                       )}
-                      {run.status === "pending_review" && (
-                        <button
-                          type="button"
-                          disabled={busyAction !== null}
-                          onClick={() => void handleRunAction(run.id, "escalate")}
-                          className="btn btn-sm"
-                        >
-                          <Send className="h-3 w-3" />
-                          Escalate
-                        </button>
-                      )}
-                      {canApprove && props.onOpenAssistant !== undefined && (
-                        <button
-                          type="button"
-                          disabled={busyAction !== null}
-                          onClick={() => props.onOpenAssistant?.(assistantChannel)}
-                          className="btn btn-sm"
-                        >
-                          <MessageSquare className="h-3 w-3" />
-                          Discuss in #{assistantChannel}
-                        </button>
-                      )}
-                      {canApprove && (
+                      {canDismiss && (
                         <button
                           type="button"
                           disabled={busyAction !== null}

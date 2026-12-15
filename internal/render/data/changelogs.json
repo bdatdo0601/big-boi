@@ -1,5 +1,19 @@
 [
   {
+    "id": "v2-2026-12-15",
+    "repo": "bdatdo0601/big-boi",
+    "series": "v2",
+    "version": "v2 · 2026-12-15",
+    "title": "tighten Jev action_mode criteria and guard needs_assistant escalation",
+    "bodyMarkdown": "### Bug Fixes\n\n* **vault:** tighten Jev action_mode criteria and guard needs_assistant escalation ([08041d1](https://github.com/bdatdo0601/big-boi/commit/08041d1140a233d3efb6a1ed9eadd23086840327))",
+    "releaseUrl": "https://github.com/bdatdo0601/big-boi/commit/08041d1140a233d3efb6a1ed9eadd23086840327",
+    "publishedAt": "2026-12-15T16:41:30Z",
+    "categories": [
+      "fix"
+    ],
+    "commitCount": 1
+  },
+  {
     "id": "v2-2026-12-14",
     "repo": "bdatdo0601/big-boi",
     "series": "v2",

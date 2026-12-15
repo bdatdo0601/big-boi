@@ -3,7 +3,6 @@ package vault
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -19,38 +18,13 @@ import (
 const (
 	TriageStatusPendingReview      = "pending_review"
 	TriageStatusApplied            = "applied"
-	TriageStatusEscalated          = "escalated"
+	TriageStatusLeftInInbox        = "left_in_inbox"
+	TriageStatusEscalated          = "escalated" // legacy persisted status retained for backward-compatible reads
 	TriageStatusUndone             = "undone"
 	TriageStatusDismissed          = "dismissed"
 	TriageStatusResolvedExternally = "resolved_externally"
 	TriageStatusError              = "error"
 )
-
-// TriageBusEvent matches Fleet's internal/events.Event JSON contract (fleet.event.v1) for SSE stream ingestion.
-type TriageBusEvent struct {
-	SchemaVersion string         `json:"schema_version,omitempty"`
-	Type          string         `json:"type"`
-	Kind          string         `json:"kind,omitempty"`
-	Severity      string         `json:"severity,omitempty"`
-	Source        string         `json:"source,omitempty"`
-	Actor         string         `json:"actor,omitempty"`
-	Subject       string         `json:"subject,omitempty"`
-	ChannelHint   string         `json:"channel_hint,omitempty"`
-	DedupeKey     string         `json:"dedupe_key,omitempty"`
-	Title         string         `json:"title,omitempty"`
-	Summary       string         `json:"summary,omitempty"`
-	Tags          []string       `json:"tags,omitempty"`
-	Visibility    string         `json:"visibility,omitempty"`
-	OccurredAt    string         `json:"occurred_at,omitempty"`
-	Payload       map[string]any `json:"payload,omitempty"`
-	CreatedAt     string         `json:"created_at,omitempty"`
-}
-
-// TriageStreamRecord pairs a monotonic SSE cursor ID with a TriageBusEvent.
-type TriageStreamRecord struct {
-	Seq   int64
-	Event TriageBusEvent
-}
 
 // InboxQueueItem tracks a debounced file waiting in the per-file quiet queue.
 type InboxQueueItem struct {
@@ -406,7 +380,7 @@ LIMIT ?
 	return out, rows.Err()
 }
 
-// ListActiveRuns returns all unresolved (pending_review or escalated) triage runs.
+// ListActiveRuns returns all unresolved (pending_review, left_in_inbox, or legacy escalated) triage runs.
 func (s *TriageStore) ListActiveRuns(ctx context.Context) ([]TriageRun, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -415,7 +389,7 @@ SELECT id, source_path, source_sha256, status, route, action_mode, confidence, r
   jev_json, extracted_json, target_path, target_mode, preview_content, archive_path, undo_json, error_text,
   created_at, updated_at
 FROM inbox_triage_runs
-WHERE status IN ('pending_review', 'escalated')
+WHERE status IN ('pending_review', 'left_in_inbox', 'escalated')
 ORDER BY updated_at DESC, created_at DESC
 `)
 	if err != nil {
@@ -448,7 +422,7 @@ SELECT id, source_path, source_sha256, status, route, action_mode, confidence, r
   jev_json, extracted_json, target_path, target_mode, preview_content, archive_path, undo_json, error_text,
   created_at, updated_at
 FROM inbox_triage_runs
-WHERE source_path = ? AND source_sha256 = ? AND status IN ('pending_review', 'escalated')
+WHERE source_path = ? AND source_sha256 = ? AND status IN ('pending_review', 'left_in_inbox', 'escalated')
 ORDER BY updated_at DESC
 LIMIT 1
 `, sourcePath, sha256Hex).Scan(
@@ -499,78 +473,6 @@ func (s *TriageStore) DeleteProcessedHash(ctx context.Context, sha256Hex string)
 	defer s.mu.Unlock()
 	_, err := s.db.ExecContext(ctx, `DELETE FROM inbox_processed_hashes WHERE sha256 = ?`, sha256Hex)
 	return err
-}
-
-// AppendStreamEvent stores a FleetBusEvent JSON record and returns its monotonic cursor ID.
-func (s *TriageStore) AppendStreamEvent(ctx context.Context, ev TriageBusEvent) (int64, error) {
-	if strings.TrimSpace(ev.CreatedAt) == "" {
-		ev.CreatedAt = time.Now().UTC().Format(time.RFC3339)
-	}
-	if strings.TrimSpace(ev.OccurredAt) == "" {
-		ev.OccurredAt = ev.CreatedAt
-	}
-	if strings.TrimSpace(ev.SchemaVersion) == "" {
-		ev.SchemaVersion = "fleet.event.v1"
-	}
-	if strings.TrimSpace(ev.Kind) == "" {
-		ev.Kind = "custom"
-	}
-	if strings.TrimSpace(ev.Visibility) == "" {
-		ev.Visibility = "private"
-	}
-	raw, err := json.Marshal(ev)
-	if err != nil {
-		return 0, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	res, err := s.db.ExecContext(ctx, `
-INSERT INTO inbox_stream_events(event_json, created_at)
-VALUES (?, ?)
-`, string(raw), ev.CreatedAt)
-	if err != nil {
-		return 0, err
-	}
-	return res.LastInsertId()
-}
-
-// ListStreamEventsAfter returns stored stream events with seq > afterSeq.
-func (s *TriageStore) ListStreamEventsAfter(ctx context.Context, afterSeq int64, limit int) ([]TriageStreamRecord, int64, error) {
-	if limit <= 0 {
-		limit = 100
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rows, err := s.db.QueryContext(ctx, `
-SELECT seq, event_json
-FROM inbox_stream_events
-WHERE seq > ?
-ORDER BY seq ASC
-LIMIT ?
-`, afterSeq, limit)
-	if err != nil {
-		return nil, afterSeq, err
-	}
-	defer func() { _ = rows.Close() }()
-
-	var out []TriageStreamRecord
-	maxSeq := afterSeq
-	for rows.Next() {
-		var seq int64
-		var raw string
-		if err := rows.Scan(&seq, &raw); err != nil {
-			return nil, maxSeq, err
-		}
-		var ev TriageBusEvent
-		if err := json.Unmarshal([]byte(raw), &ev); err != nil {
-			continue
-		}
-		out = append(out, TriageStreamRecord{Seq: seq, Event: ev})
-		if seq > maxSeq {
-			maxSeq = seq
-		}
-	}
-	return out, maxSeq, rows.Err()
 }
 
 func boolToInt(v bool) int {

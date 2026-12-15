@@ -76,7 +76,6 @@ func setupTestInboxTriager(
 			AudioGraceSeconds:   5,
 			DefaultMode:         defaultMode,
 			ConfidenceThreshold: 0.75,
-			ReviewThreshold:     0.45,
 			CustomInstructions:  customInstructions,
 			Routes:              routes,
 		},
@@ -109,15 +108,15 @@ func TestInboxTriageJevAutoFileAndUndo(t *testing.T) {
 			lower := strings.ToLower(req.State.Excerpt)
 			switch {
 			case strings.Contains(lower, "dune"):
-				_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"media_item","confidence":0.92},"action_mode":{"choice":"auto_file","confidence":0.9},"media_kind":{"choice":"Movies","confidence":0.95},"has_schedule":{"choice":"no","confidence":0.95}}}`))
+				_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"media_item","confidence":0.92},"media_kind":{"choice":"Movies","confidence":0.95}}}`))
 			case strings.Contains(lower, "sushi"):
-				_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"budget_expense","confidence":0.89},"action_mode":{"choice":"auto_file","confidence":0.88},"media_kind":{"choice":"none","confidence":0.95},"has_schedule":{"choice":"no","confidence":0.95}}}`))
+				_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"budget_expense","confidence":0.89},"media_kind":{"choice":"none","confidence":0.95}}}`))
 			case strings.Contains(lower, "oat milk"):
-				_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"grocery","confidence":0.94},"action_mode":{"choice":"auto_file","confidence":0.94},"media_kind":{"choice":"none","confidence":0.98},"has_schedule":{"choice":"no","confidence":0.98}}}`))
+				_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"grocery","confidence":0.94},"media_kind":{"choice":"none","confidence":0.98}}}`))
 			case strings.Contains(lower, "dentist"):
-				_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"todo_reminder","confidence":0.91},"action_mode":{"choice":"needs_assistant","confidence":0.85},"media_kind":{"choice":"none","confidence":0.95},"has_schedule":{"choice":"yes","confidence":0.93}}}`))
+				_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"todo_reminder","confidence":0.91},"media_kind":{"choice":"none","confidence":0.95}}}`))
 			default:
-				_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"unclear","confidence":0.30},"action_mode":{"choice":"needs_assistant","confidence":0.90},"media_kind":{"choice":"none","confidence":0.9},"has_schedule":{"choice":"no","confidence":0.9}}}`))
+				_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"unclear","confidence":0.30},"media_kind":{"choice":"none","confidence":0.9}}}`))
 			}
 		case strings.HasSuffix(r.URL.Path, "/chat/completions"):
 			rawStr := string(body)
@@ -147,6 +146,8 @@ func TestInboxTriageJevAutoFileAndUndo(t *testing.T) {
 				_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"itemName\":\"Sushi Spot Dinner\",\"cost\":42.50,\"effectiveDurationDays\":1,\"budgetCategory\":\"Essentials\",\"isOneTime\":true,\"date\":\"2026-12-14\",\"body\":\"Dinner with friend.\"}"}}]}`))
 			case strings.Contains(userMsg, "Route: grocery"):
 				_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"items\":[\"Oat milk\",\"Eggs\",\"Sourdough\"]}"}}]}`))
+			case strings.Contains(userMsg, "Route: todo"):
+				_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"items\":[\"Call dentist\"],\"dueDate\":\"2026-12-15\"}"}}]}`))
 			default:
 				_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{}"}}]}`))
 			}
@@ -175,7 +176,7 @@ func TestInboxTriageJevAutoFileAndUndo(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Write inbox notes: media, budget, grocery, scheduled reminder, hold note, and sync-conflict.
+	// Write inbox notes: media, budget, grocery, todo, unclear, hold note, and sync-conflict.
 	writeInbox := func(name, content string) {
 		if err := os.WriteFile(filepath.Join(vaultDir, "Inbox", name), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
@@ -185,6 +186,7 @@ func TestInboxTriageJevAutoFileAndUndo(t *testing.T) {
 	writeInbox("dinner.md", "Spent $42.50 at Sushi Spot tonight")
 	writeInbox("groceries.md", "Need oat milk, eggs, and sourdough")
 	writeInbox("dentist.md", "Call dentist tomorrow at 3pm")
+	writeInbox("vague.md", "Something for later maybe")
 	writeInbox("hold.md", "---\ntriage: hold\n---\nStill drafting this thought")
 	writeInbox("note.sync-conflict-123.md", "conflict copy")
 
@@ -192,8 +194,8 @@ func TestInboxTriageJevAutoFileAndUndo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ScanInboxNow failed: %v", err)
 	}
-	if count != 4 {
-		t.Fatalf("expected 4 eligible inbox items scanned (excluding hold & sync-conflict), got %d", count)
+	if count != 5 {
+		t.Fatalf("expected 5 eligible inbox items scanned (excluding hold & sync-conflict), got %d", count)
 	}
 
 	mu.Lock()
@@ -234,16 +236,23 @@ func TestInboxTriageJevAutoFileAndUndo(t *testing.T) {
 		t.Fatalf("unexpected grocery content:\n%s", grocText)
 	}
 
-	// 4. Verify Scheduled reminder escalated and stayed in Inbox untouched.
-	if _, err := os.Stat(filepath.Join(vaultDir, "Inbox", "dentist.md")); err != nil {
-		t.Fatalf("expected escalated dentist.md to remain in Inbox: %v", err)
+	// 4. Verify Todo (even with date/time) auto-filed cleanly to Lists/Todos.md, while unclear note stayed in Inbox.
+	todoBytes, err := os.ReadFile(filepath.Join(vaultDir, "Lists", "Todos.md"))
+	if err != nil {
+		t.Fatalf("expected Lists/Todos.md created: %v", err)
+	}
+	if !strings.Contains(string(todoBytes), "- [ ] Call dentist") {
+		t.Fatalf("unexpected Lists/Todos.md content:\n%s", string(todoBytes))
+	}
+	if _, err := os.Stat(filepath.Join(vaultDir, "Inbox", "vague.md")); err != nil {
+		t.Fatalf("expected unclear vague.md to remain untouched in Inbox: %v", err)
 	}
 	runs, _, err := triager.ListRuns(context.Background(), "", 20)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var mediaRunID, groceryRunID string
-	var sawDentistEscalated bool
+	var sawDentistApplied, sawVagueLeft bool
 	for _, r := range runs {
 		switch r.SourcePath {
 		case "Inbox/dune.md":
@@ -251,26 +260,23 @@ func TestInboxTriageJevAutoFileAndUndo(t *testing.T) {
 		case "Inbox/groceries.md":
 			groceryRunID = r.ID
 		case "Inbox/dentist.md":
-			if r.Status == TriageStatusEscalated && r.Reason == "scheduled_reminder" {
-				sawDentistEscalated = true
+			if r.Status == TriageStatusApplied && r.Route == RouteTodo {
+				sawDentistApplied = true
+			}
+		case "Inbox/vague.md":
+			if r.Status == TriageStatusLeftInInbox && r.Reason == "unclear_intent" {
+				sawVagueLeft = true
 			}
 		}
 	}
-	if !sawDentistEscalated {
-		t.Fatalf("expected dentist.md escalated with scheduled_reminder, runs=%+v", runs)
+	if !sawDentistApplied {
+		t.Fatalf("expected dentist.md applied to todo, runs=%+v", runs)
+	}
+	if !sawVagueLeft {
+		t.Fatalf("expected vague.md left_in_inbox with unclear_intent, runs=%+v", runs)
 	}
 
-	// 5. Verify SSE stream has events and supports replay from cursor=0.
-	rec := httptest.NewRecorder()
-	streamCtx, cancelStream := context.WithTimeout(context.Background(), 60*time.Millisecond)
-	defer cancelStream()
-	req := httptest.NewRequest(http.MethodGet, "/internal/stream/vault-inbox", nil).WithContext(streamCtx)
-	triager.StreamHandler().ServeHTTP(rec, req)
-	if !strings.Contains(rec.Body.String(), "bigboi.vault.inbox.needs_review") {
-		t.Fatalf("expected SSE stream to emit bigboi.vault.inbox.needs_review, got:\n%s", rec.Body.String())
-	}
-
-	// 6. Verify Undo restores Inbox/dune.md and removes target, and reverts grocery append.
+	// 5. Verify Undo restores Inbox/dune.md and removes target, and reverts grocery append.
 	if mediaRunID == "" || groceryRunID == "" {
 		t.Fatalf("missing run IDs: media=%q grocery=%q", mediaRunID, groceryRunID)
 	}
@@ -301,10 +307,10 @@ func TestInboxTriageSuggestModeDebounceAudioGraceAndMissingCost(t *testing.T) {
 	mockOR := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if strings.HasSuffix(r.URL.Path, "/api/alpha/decisions") {
-			_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"budget_expense","confidence":0.9},"action_mode":{"choice":"auto_file","confidence":0.9},"media_kind":{"choice":"none","confidence":0.9},"has_schedule":{"choice":"no","confidence":0.9}}}`))
+			_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"budget_expense","confidence":0.9},"media_kind":{"choice":"none","confidence":0.9}}}`))
 			return
 		}
-		// Budget item missing cost -> must escalate instead of creating invalid $0 item.
+		// Budget item missing cost -> must stay in Inbox instead of creating invalid $0 item.
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"itemName\":\"Coffee\",\"cost\":null,\"effectiveDurationDays\":1,\"budgetCategory\":\"Essentials\"}"}}]}`))
 	}))
 	defer mockOR.Close()
@@ -319,11 +325,11 @@ func TestInboxTriageSuggestModeDebounceAudioGraceAndMissingCost(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(vaultDir, "Inbox", "link.md"), []byte("https://example.com/article"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// 3. Budget note with missing cost escalates.
+	// 3. Budget note with missing cost stays in Inbox.
 	if err := os.WriteFile(filepath.Join(vaultDir, "Inbox", "coffee.md"), []byte("Bought coffee earlier"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// 4. Bare audio file with no sibling md escalates after grace.
+	// 4. Bare audio file with no sibling md stays in Inbox after grace.
 	if err := os.WriteFile(filepath.Join(vaultDir, "Inbox", "memo.m4a"), []byte("audio-bytes"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -346,11 +352,17 @@ func TestInboxTriageSuggestModeDebounceAudioGraceAndMissingCost(t *testing.T) {
 	if bySource["Inbox/link.md"].Status != TriageStatusPendingReview || bySource["Inbox/link.md"].Route != RouteReference {
 		t.Fatalf("expected link.md pending_review reference, got %+v", bySource["Inbox/link.md"])
 	}
-	if bySource["Inbox/coffee.md"].Status != TriageStatusEscalated || bySource["Inbox/coffee.md"].Reason != "missing_budget_cost" {
-		t.Fatalf("expected coffee.md escalated missing_budget_cost, got %+v", bySource["Inbox/coffee.md"])
+	if bySource["Inbox/coffee.md"].Status != TriageStatusLeftInInbox || bySource["Inbox/coffee.md"].Reason != "missing_budget_cost" {
+		t.Fatalf("expected coffee.md left_in_inbox missing_budget_cost, got %+v", bySource["Inbox/coffee.md"])
 	}
-	if bySource["Inbox/memo.m4a"].Status != TriageStatusEscalated || bySource["Inbox/memo.m4a"].Reason != "untranscribed_audio" {
-		t.Fatalf("expected memo.m4a escalated untranscribed_audio, got %+v", bySource["Inbox/memo.m4a"])
+	if bySource["Inbox/memo.m4a"].Status != TriageStatusLeftInInbox || bySource["Inbox/memo.m4a"].Reason != "untranscribed_audio" {
+		t.Fatalf("expected memo.m4a left_in_inbox untranscribed_audio, got %+v", bySource["Inbox/memo.m4a"])
+	}
+	if _, err := os.Stat(filepath.Join(vaultDir, "Inbox", "coffee.md")); err != nil {
+		t.Fatalf("expected coffee.md to stay in Inbox: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(vaultDir, "Inbox", "memo.m4a")); err != nil {
+		t.Fatalf("expected memo.m4a to stay in Inbox: %v", err)
 	}
 
 	// Applying the pending reference run executes SaveReference and archives source.
@@ -461,7 +473,7 @@ func TestEmptyNoteDeferralPruneUntitledAndRetry(t *testing.T) {
 			return
 		}
 		if strings.HasSuffix(r.URL.Path, "/api/alpha/decisions") {
-			_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"personal_note","confidence":0.9},"action_mode":{"choice":"auto_file","confidence":0.9},"media_kind":{"choice":"none","confidence":0.95},"has_schedule":{"choice":"no","confidence":0.95}}}`))
+			_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"personal_note","confidence":0.9},"media_kind":{"choice":"none","confidence":0.95}}}`))
 			return
 		}
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"title\":\"Recovered Note\",\"tags\":[\"note\"],\"body\":\"Finished note content.\"}"}}]}`))
@@ -571,7 +583,7 @@ func TestEmptyNoteDeferralPruneUntitledAndRetry(t *testing.T) {
 		t.Fatalf("expected run for Inbox/retry-me.md, got %+v", runs)
 	}
 
-	// Retry after backend recovers -> replaces escalated error run with pending_review run.
+	// Retry after backend recovers -> replaces left_in_inbox error run with pending_review run.
 	mu.Lock()
 	failJev = false
 	mu.Unlock()
@@ -589,7 +601,7 @@ func TestInboxTriageMediaCatalogOverridesLLMGenres(t *testing.T) {
 	mockOR := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if strings.HasSuffix(r.URL.Path, "/api/alpha/decisions") {
-			_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"media_item","confidence":0.95},"action_mode":{"choice":"auto_file","confidence":0.95},"media_kind":{"choice":"Manga","confidence":0.95},"has_schedule":{"choice":"no","confidence":0.95}}}`))
+			_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"media_item","confidence":0.95},"media_kind":{"choice":"Manga","confidence":0.95}}}`))
 			return
 		}
 		// Simulate LLM guessing wrong genres ("Horror", "Psychological") for an action manga.
@@ -670,213 +682,12 @@ func TestInboxTriageMediaCatalogOverridesLLMGenres(t *testing.T) {
 	}
 }
 
-func TestInboxTriageProjectOrTripEscalationAndReconcile(t *testing.T) {
+func TestInboxTriageCustomFolderMappingsAndFileTarget(t *testing.T) {
 	t.Parallel()
-	mockOR := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"project_or_trip","confidence":0.94},"action_mode":{"choice":"needs_assistant","confidence":0.92},"media_kind":{"choice":"none","confidence":0.95},"has_schedule":{"choice":"yes","confidence":0.88}}}`))
-	}))
-	defer mockOR.Close()
-
-	_, _, triager, vaultDir, _ := setupTestInboxTriager(t, mockOR.URL+"/api/v1", "auto", "", InboxRoutesConfig{})
-
-	src := filepath.Join(vaultDir, "Inbox", "sample-trip.md")
-	if err := os.WriteFile(src, []byte("Planning Sample Trip in October:\n- book flights\n- stay near station\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := triager.ScanInboxNow(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-
-	runs, _, err := triager.ListRuns(context.Background(), "", 20)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(runs) != 1 || runs[0].Status != TriageStatusEscalated || runs[0].Reason != "trip_or_project_planning" {
-		t.Fatalf("expected trip_or_project_planning escalation, got %+v", runs)
-	}
-
-	// Simulate manual move or external resolution outside Inbox.
-	travelDir := filepath.Join(vaultDir, "Guide", "Travel")
-	if err := os.MkdirAll(travelDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(src, filepath.Join(travelDir, "Sample Trip.md")); err != nil {
-		t.Fatal(err)
-	}
-
-	reconciledRuns, _, err := triager.ListRuns(context.Background(), TriageStatusResolvedExternally, 20)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(reconciledRuns) != 1 || reconciledRuns[0].ID != runs[0].ID || reconciledRuns[0].Status != TriageStatusResolvedExternally {
-		t.Fatalf("expected reconciled resolved_externally run, got %+v", reconciledRuns)
-	}
-}
-
-func TestInboxTriageExecutePlanBundleUndoAndRollback(t *testing.T) {
-	t.Parallel()
-	mockOR := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"project_or_trip","confidence":0.95},"action_mode":{"choice":"needs_assistant","confidence":0.95},"media_kind":{"choice":"none","confidence":0.95},"has_schedule":{"choice":"no","confidence":0.95}}}`))
-	}))
-	defer mockOR.Close()
-
-	_, store, triager, vaultDir, _ := setupTestInboxTriager(t, mockOR.URL+"/api/v1", "suggest", "", InboxRoutesConfig{})
-
-	todosPath := filepath.Join(vaultDir, "Lists", "Todos.md")
-	if err := os.MkdirAll(filepath.Dir(todosPath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	origTodos := "# Todos\n\n## Travel\n- [ ] Check passport\n\n## Errands\n- [ ] Buy stamps\n"
-	if err := os.WriteFile(todosPath, []byte(origTodos), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(vaultDir, "Inbox", "trip-dump.md"), []byte("Sample Trip notes + check hotels"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := triager.ScanInboxNow(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	runs, _, err := triager.ListRuns(context.Background(), TriageStatusEscalated, 10)
-	if err != nil || len(runs) != 1 {
-		t.Fatalf("expected 1 escalated run, got %d (err=%v)", len(runs), err)
-	}
-	runID := runs[0].ID
-
-	// Validation should reject partial bundle if any create_note target collides with an existing note.
-	if _, err := triager.ExecutePlan(context.Background(), InboxPlanRequest{
-		RunID:   runID,
-		Summary: "Should fail upfront",
-		Operations: []InboxPlanOperation{
-			{Op: "create_note", TargetPath: "Guide/Travel/Should Not Exist.md", Content: "# Temp\n"},
-			{Op: "create_note", TargetPath: "Lists/Todos.md", Content: "# Collision\n", Overwrite: false},
-		},
-	}); err == nil {
-		t.Fatal("expected collision validation error")
-	}
-	if _, err := os.Stat(filepath.Join(vaultDir, "Guide", "Travel", "Should Not Exist.md")); !os.IsNotExist(err) {
-		t.Fatal("failed validation should never create earlier bundle files")
-	}
-
-	// Valid multi-op bundle: Hub note + section append + new log file.
-	applied, err := triager.ExecutePlan(context.Background(), InboxPlanRequest{
-		RunID:   runID,
-		Summary: "Created Sample Trip hub note and added linked travel todo.",
-		Operations: []InboxPlanOperation{
-			{Op: "create_note", TargetPath: "Guide/Travel/Sample Trip.md", Content: "# Sample Trip\n\n## Itinerary\n- Day 1\n"},
-			{Op: "append_section", TargetPath: "Lists/Todos.md", Heading: "## Travel", Content: "- [ ] Research hotels [[Guide/Travel/Sample Trip]]"},
-			{Op: "append_lines", TargetPath: "Personal/Notes/Trip Log.md", Content: "- Planned Sample Trip"},
-		},
-	})
-	if err != nil {
-		t.Fatalf("ExecutePlan failed: %v", err)
-	}
-	if applied.Status != TriageStatusApplied || applied.TargetMode != "bundle" || applied.ArchivePath == "" {
-		t.Fatalf("unexpected applied run: %+v", applied)
-	}
-	if _, err := os.Stat(filepath.Join(vaultDir, "Inbox", "trip-dump.md")); !os.IsNotExist(err) {
-		t.Fatal("expected Inbox/trip-dump.md to be archived")
-	}
-	todosAfter, err := os.ReadFile(todosPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantTodos := "# Todos\n\n## Travel\n- [ ] Check passport\n- [ ] Research hotels [[Guide/Travel/Sample Trip]]\n\n## Errands\n- [ ] Buy stamps\n"
-	if string(todosAfter) != wantTodos {
-		t.Fatalf("unexpected Lists/Todos.md after append_section:\ngot:\n%s\nwant:\n%s", string(todosAfter), wantTodos)
-	}
-
-	// Verify filed stream event emitted.
-	streamRecs, _, err := store.ListStreamEventsAfter(context.Background(), 0, 20)
-	if err != nil {
-		t.Fatal(err)
-	}
-	foundFiled := false
-	for _, rec := range streamRecs {
-		if rec.Event.Type == "bigboi.vault.inbox.filed" {
-			foundFiled = true
-		}
-	}
-	if !foundFiled {
-		t.Fatalf("expected bigboi.vault.inbox.filed stream event, got %+v", streamRecs)
-	}
-
-	// Undo reverses all 3 operations and restores Inbox source.
-	undone, err := triager.UndoRun(context.Background(), runID)
-	if err != nil {
-		t.Fatalf("UndoRun failed: %v", err)
-	}
-	if undone.Status != TriageStatusUndone {
-		t.Fatalf("expected undone status, got %q", undone.Status)
-	}
-	if _, err := os.Stat(filepath.Join(vaultDir, "Guide", "Travel", "Sample Trip.md")); !os.IsNotExist(err) {
-		t.Fatal("expected created hub note deleted on undo")
-	}
-	if _, err := os.Stat(filepath.Join(vaultDir, "Personal", "Notes", "Trip Log.md")); !os.IsNotExist(err) {
-		t.Fatal("expected newly created log file deleted on undo")
-	}
-	todosRestored, err := os.ReadFile(todosPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(todosRestored) != origTodos {
-		t.Fatalf("expected Lists/Todos.md restored cleanly:\ngot:\n%s\nwant:\n%s", string(todosRestored), origTodos)
-	}
-	if _, err := os.Stat(filepath.Join(vaultDir, "Inbox", "trip-dump.md")); err != nil {
-		t.Fatalf("expected Inbox/trip-dump.md restored: %v", err)
-	}
-}
-
-func TestInboxTriageCompleteRunAndUndo(t *testing.T) {
-	t.Parallel()
-	mockOR := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"todo_reminder","confidence":0.95},"action_mode":{"choice":"needs_assistant","confidence":0.9},"media_kind":{"choice":"none","confidence":0.95},"has_schedule":{"choice":"yes","confidence":0.96}}}`))
-	}))
-	defer mockOR.Close()
-
-	_, _, triager, vaultDir, _ := setupTestInboxTriager(t, mockOR.URL+"/api/v1", "auto", "", InboxRoutesConfig{})
-
-	if err := os.WriteFile(filepath.Join(vaultDir, "Inbox", "dentist.md"), []byte("Dentist appointment Oct 18 2pm"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := triager.ScanInboxNow(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	runs, _, err := triager.ListRuns(context.Background(), TriageStatusEscalated, 10)
-	if err != nil || len(runs) != 1 {
-		t.Fatalf("expected 1 escalated run, got %d (err=%v)", len(runs), err)
-	}
-
-	completed, err := triager.CompleteRun(context.Background(), InboxPlanRequest{
-		RunID:   runs[0].ID,
-		Summary: "Scheduled calendar event for Oct 18 at 14:00",
-		ExternalOutputs: []InboxExternalOutput{
-			{Kind: "calendar_event", Summary: "Dentist appointment", Ref: "evt-sample-123"},
-		},
-	})
-	if err != nil {
-		t.Fatalf("CompleteRun failed: %v", err)
-	}
-	if completed.Status != TriageStatusApplied || completed.TargetMode != "complete" || !strings.Contains(completed.PreviewContent, "evt-sample-123") {
-		t.Fatalf("unexpected completed run: %+v", completed)
-	}
-	if _, err := os.Stat(filepath.Join(vaultDir, "Inbox", "dentist.md")); !os.IsNotExist(err) {
-		t.Fatal("expected Inbox/dentist.md archived after CompleteRun")
-	}
-
-	undone, err := triager.UndoRun(context.Background(), completed.ID)
-	if err != nil || undone.Status != TriageStatusUndone {
-		t.Fatalf("UndoRun after CompleteRun failed: run=%+v err=%v", undone, err)
-	}
-	if _, err := os.Stat(filepath.Join(vaultDir, "Inbox", "dentist.md")); err != nil {
-		t.Fatalf("expected Inbox/dentist.md restored after UndoRun: %v", err)
-	}
-}
-
-func TestInboxTriageActionModeGateAndConfidence(t *testing.T) {
-	t.Parallel()
+	var (
+		mu          sync.Mutex
+		sawCriteria map[string]string
+	)
 	mockOR := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
@@ -885,56 +696,262 @@ func TestInboxTriageActionModeGateAndConfidence(t *testing.T) {
 				State struct {
 					Filename string `json:"filename"`
 				} `json:"state"`
+				Questions map[string]struct {
+					Criteria map[string]string `json:"criteria"`
+				} `json:"questions"`
 			}
 			_ = json.Unmarshal(body, &req)
+			mu.Lock()
+			if q, ok := req.Questions["intent"]; ok {
+				sawCriteria = q.Criteria
+			}
+			mu.Unlock()
 			switch req.State.Filename {
-			case "clear-media.md":
-				_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"media_item","confidence":0.96},"action_mode":{"choice":"needs_assistant","confidence":0.85},"media_kind":{"choice":"Movies","confidence":0.95},"has_schedule":{"choice":"no","confidence":0.95}}}`))
-			case "budget-no-cost.md":
-				_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"budget_expense","confidence":0.92},"action_mode":{"choice":"needs_assistant","confidence":0.85},"media_kind":{"choice":"none","confidence":0.95},"has_schedule":{"choice":"no","confidence":0.95}}}`))
-			case "note-weak-assist.md":
-				_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"personal_note","confidence":0.88},"action_mode":{"choice":"needs_assistant","confidence":0.42},"media_kind":{"choice":"none","confidence":0.95},"has_schedule":{"choice":"no","confidence":0.95}}}`))
-			case "note-strong-assist.md":
-				_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"personal_note","confidence":0.88},"action_mode":{"choice":"needs_assistant","confidence":0.88},"media_kind":{"choice":"none","confidence":0.95},"has_schedule":{"choice":"no","confidence":0.95}}}`))
-			case "mid-media.md":
-				_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"media_item","confidence":0.60},"action_mode":{"choice":"needs_assistant","confidence":0.85},"media_kind":{"choice":"Movies","confidence":0.90},"has_schedule":{"choice":"no","confidence":0.95}}}`))
+			case "trip-note.md":
+				_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"custom:travel","confidence":0.91}}}`))
+			case "reading-idea.md":
+				_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"custom:reading-ideas","confidence":0.89}}}`))
 			default:
-				_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"unclear","confidence":0.30},"action_mode":{"choice":"needs_assistant","confidence":0.90}}}`))
+				_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"personal_note","confidence":0.40}}}`))
 			}
 			return
 		}
-
 		var req struct {
 			Messages []map[string]string `json:"messages"`
 		}
 		_ = json.Unmarshal(body, &req)
 		userMsg := req.Messages[len(req.Messages)-1]["content"]
 		switch {
-		case strings.Contains(userMsg, "Route: media"):
-			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"title\":\"Sample Clear Film\",\"mediaType\":\"Movies\",\"genres\":[\"Action\"],\"started\":true,\"consumed\":true,\"ended\":true,\"rating\":80,\"body\":\"Pretty good 80/100\"}"}}]}`))
-		case strings.Contains(userMsg, "Route: budget"):
-			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"itemName\":\"Coffee\",\"cost\":null,\"effectiveDurationDays\":1,\"budgetCategory\":\"Essentials\"}"}}]}`))
+		case strings.Contains(userMsg, "Source filename: frontmatter-travel.md"):
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"title\":\"Travel Note\",\"tags\":[\"travel\"],\"body\":\"Frontmatter routed trip note.\"}"}}]}`))
+		case strings.Contains(userMsg, "Route: custom:travel"):
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"title\":\"Sample Trip\",\"tags\":[\"travel\"],\"body\":\"Book train and hotel near station.\"}"}}]}`))
+		case strings.Contains(userMsg, "Route: custom:reading-ideas"):
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"items\":[\"Read distributed systems textbook\",\"Check queueing theory notes\"]}"}}]}`))
 		default:
-			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"title\":\"Quick Note\",\"tags\":[\"note\"],\"body\":\"Cleaned personal note.\"}"}}]}`))
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"title\":\"Travel Note\",\"tags\":[\"travel\"],\"body\":\"Frontmatter routed trip note.\"}"}}]}`))
 		}
 	}))
 	defer mockOR.Close()
 
-	_, _, triager, vaultDir, _ := setupTestInboxTriager(t, mockOR.URL+"/api/v1", "auto", "", InboxRoutesConfig{})
+	tmp := t.TempDir()
+	vaultDir := filepath.Join(tmp, "vault")
+	if err := os.MkdirAll(filepath.Join(vaultDir, "Inbox"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(vaultDir, "Lists"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(vaultDir, "Lists", "Reading Ideas.md"), []byte("# Reading Ideas\n- Existing entry\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfgStore := NewLocalConfigStore(filepath.Join(tmp, "plugin-config.json"))
+	mgr, err := NewManager(ManagerOptions{
+		Store:            cfgStore,
+		DataDir:          filepath.Join(tmp, "data"),
+		Debounce:         20 * time.Millisecond,
+		FallbackInterval: -1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mgr.Close() })
+
+	triageStore, err := OpenTriageStore(filepath.Join(tmp, "data", "vault-triage.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = triageStore.Close() })
+
+	triager := NewInboxTriager(TriageOptions{
+		Manager:           mgr,
+		Store:             triageStore,
+		OpenRouterAPIKey:  "test-key",
+		OpenRouterBaseURL: mockOR.URL + "/api/v1",
+	})
+
+	if err := mgr.UpdateVaultConfig(context.Background(), VaultConfig{
+		Enabled:       true,
+		Path:          vaultDir,
+		AutoWriteDirs: []string{"Inbox"},
+		Inbox: InboxTriageConfig{
+			Enabled:             true,
+			DefaultMode:         "auto",
+			ConfidenceThreshold: 0.75,
+			CustomRoutes: []InboxCustomRouteConfig{
+				{
+					Name:        "Travel",
+					Mode:        "auto",
+					Target:      "Guide/Travel",
+					Description: "Trip itineraries, flights, and hotel notes",
+				},
+				{
+					Name:        "Reading Ideas",
+					Mode:        "auto",
+					Target:      "Lists/Reading Ideas.md",
+					Description: "Books or topics to study later",
+				},
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	writeInbox := func(name, content string) {
 		if err := os.WriteFile(filepath.Join(vaultDir, "Inbox", name), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	writeInbox("clear-media.md", "Pretty good 80/100")
-	writeInbox("budget-no-cost.md", "Bought coffee")
-	writeInbox("note-weak-assist.md", "Random thought about architecture")
-	writeInbox("note-strong-assist.md", "Please research options and reply")
-	writeInbox("mid-media.md", "Maybe a movie or podcast?")
+	writeInbox("trip-note.md", "Sample trip plan: book train and hotel near station")
+	writeInbox("frontmatter-travel.md", "---\nroute: travel\n---\nPack light for weekend trip")
+	writeInbox("reading-idea.md", "Read distributed systems textbook and check queueing theory notes")
+	unclearSrc := filepath.Join(vaultDir, "Inbox", "unclear.md")
+	writeInbox("unclear.md", "Not sure where this belongs")
 
 	if _, err := triager.ScanInboxNow(context.Background()); err != nil {
 		t.Fatalf("ScanInboxNow failed: %v", err)
+	}
+
+	mu.Lock()
+	gotCriteria := sawCriteria
+	mu.Unlock()
+	if _, ok := gotCriteria["custom:travel"]; !ok {
+		t.Fatalf("expected custom:travel in Jev criteria, got %+v", gotCriteria)
+	}
+	if _, ok := gotCriteria["custom:reading-ideas"]; !ok {
+		t.Fatalf("expected custom:reading-ideas in Jev criteria, got %+v", gotCriteria)
+	}
+
+	// 1. Directory target created note and archived source.
+	tripBytes, err := os.ReadFile(filepath.Join(vaultDir, "Guide", "Travel", "Sample Trip.md"))
+	if err != nil {
+		t.Fatalf("expected Guide/Travel/Sample Trip.md created: %v", err)
+	}
+	if !strings.Contains(string(tripBytes), "Book train and hotel near station.") {
+		t.Fatalf("unexpected custom folder note content:\n%s", string(tripBytes))
+	}
+	if _, err := os.Stat(filepath.Join(vaultDir, "Inbox", "trip-note.md")); !os.IsNotExist(err) {
+		t.Fatal("expected Inbox/trip-note.md archived")
+	}
+
+	// 2. Frontmatter route: travel routed directly to Guide/Travel/.
+	if _, err := os.Stat(filepath.Join(vaultDir, "Guide", "Travel", "Travel Note.md")); err != nil {
+		t.Fatalf("expected frontmatter-routed custom note in Guide/Travel: %v", err)
+	}
+
+	// 3. Markdown file target appended lines cleanly.
+	readingBytes, err := os.ReadFile(filepath.Join(vaultDir, "Lists", "Reading Ideas.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(readingBytes), "- Existing entry\n- Read distributed systems textbook\n- Check queueing theory notes\n") {
+		t.Fatalf("unexpected appended content in Lists/Reading Ideas.md:\n%s", string(readingBytes))
+	}
+
+	// 4. Low-confidence note remained untouched in Inbox with left_in_inbox status.
+	if _, err := os.Stat(unclearSrc); err != nil {
+		t.Fatalf("expected unclear.md to remain in Inbox: %v", err)
+	}
+	runs, _, err := triager.ListRuns(context.Background(), "", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bySource := make(map[string]TriageRun, len(runs))
+	for _, r := range runs {
+		bySource[r.SourcePath] = r
+	}
+	if bySource["Inbox/unclear.md"].Status != TriageStatusLeftInInbox || bySource["Inbox/unclear.md"].Reason != "low_confidence" {
+		t.Fatalf("expected unclear.md left_in_inbox low_confidence, got %+v", bySource["Inbox/unclear.md"])
+	}
+
+	// 5. Undo custom directory and custom markdown file runs cleanly.
+	if _, err := triager.UndoRun(context.Background(), bySource["Inbox/trip-note.md"].ID); err != nil {
+		t.Fatalf("UndoRun trip-note failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(vaultDir, "Guide", "Travel", "Sample Trip.md")); !os.IsNotExist(err) {
+		t.Fatal("expected Sample Trip.md deleted on undo")
+	}
+	if _, err := os.Stat(filepath.Join(vaultDir, "Inbox", "trip-note.md")); err != nil {
+		t.Fatalf("expected Inbox/trip-note.md restored on undo: %v", err)
+	}
+	if _, err := triager.UndoRun(context.Background(), bySource["Inbox/reading-idea.md"].ID); err != nil {
+		t.Fatalf("UndoRun reading-idea failed: %v", err)
+	}
+	readingAfterUndo, err := os.ReadFile(filepath.Join(vaultDir, "Lists", "Reading Ideas.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(readingAfterUndo) != "# Reading Ideas\n- Existing entry\n" {
+		t.Fatalf("expected Lists/Reading Ideas.md reverted cleanly, got:\n%q", string(readingAfterUndo))
+	}
+
+	// 6. Moving an unsure file out of Inbox reconciles left_in_inbox -> resolved_externally.
+	if err := os.Rename(unclearSrc, filepath.Join(vaultDir, "Lists", "Moved Manually.md")); err != nil {
+		t.Fatal(err)
+	}
+	reconciled, _, err := triager.ListRuns(context.Background(), TriageStatusResolvedExternally, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reconciled) != 1 || reconciled[0].ID != bySource["Inbox/unclear.md"].ID {
+		t.Fatalf("expected unclear.md reconciled to resolved_externally, got %+v", reconciled)
+	}
+}
+
+func TestInboxTriageDisabledRouteAndLegacyAssistantMode(t *testing.T) {
+	t.Parallel()
+	var (
+		mu          sync.Mutex
+		sawCriteria map[string]string
+	)
+	mockOR := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/api/alpha/decisions") {
+			var req struct {
+				Questions map[string]struct {
+					Criteria map[string]string `json:"criteria"`
+				} `json:"questions"`
+			}
+			_ = json.Unmarshal(body, &req)
+			mu.Lock()
+			sawCriteria = req.Questions["intent"].Criteria
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"personal_note","confidence":0.92}}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"title\":\"Note From Legacy Mode\",\"tags\":[\"note\"],\"body\":\"Normalized mode inherits auto.\"}"}}]}`))
+	}))
+	defer mockOR.Close()
+
+	falseVal := false
+	routes := InboxRoutesConfig{
+		Budget: InboxRouteConfig{Enabled: &falseVal},
+		Todo:   InboxRouteConfig{Enabled: &falseVal},
+		Note:   InboxRouteConfig{Enabled: boolPtr(true), Mode: "assistant", Target: "Personal/Notes"},
+	}
+	_, _, triager, vaultDir, _ := setupTestInboxTriager(t, mockOR.URL+"/api/v1", "auto", "", routes)
+
+	if err := os.WriteFile(filepath.Join(vaultDir, "Inbox", "legacy-note.md"), []byte("Quick personal reflection"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(vaultDir, "Inbox", "disabled-budget.md"), []byte("---\nroute: budget\n---\nSpent $10"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := triager.ScanInboxNow(context.Background()); err != nil {
+		t.Fatalf("ScanInboxNow failed: %v", err)
+	}
+
+	mu.Lock()
+	gotCriteria := sawCriteria
+	mu.Unlock()
+	if _, ok := gotCriteria["budget_expense"]; ok {
+		t.Fatalf("expected disabled budget_expense omitted from Jev criteria, got %+v", gotCriteria)
+	}
+	if _, ok := gotCriteria["todo_reminder"]; ok {
+		t.Fatalf("expected disabled todo_reminder omitted from Jev criteria, got %+v", gotCriteria)
 	}
 
 	runs, _, err := triager.ListRuns(context.Background(), "", 20)
@@ -945,40 +962,13 @@ func TestInboxTriageActionModeGateAndConfidence(t *testing.T) {
 	for _, r := range runs {
 		bySource[r.SourcePath] = r
 	}
-
-	// 1. Clear media (96%) with needs_assistant still auto-files into Hall of Media/items and records ActionModeConfidence.
-	clearMedia := bySource["Inbox/clear-media.md"]
-	if clearMedia.Status != TriageStatusApplied || clearMedia.Route != RouteMedia {
-		t.Fatalf("expected clear-media.md applied media, got %+v", clearMedia)
+	if bySource["Inbox/legacy-note.md"].Status != TriageStatusApplied {
+		t.Fatalf("expected legacy assistant mode note to normalize and auto-file, got %+v", bySource["Inbox/legacy-note.md"])
 	}
-	if !strings.Contains(clearMedia.JevJSON, `"actionModeConfidence":0.85`) {
-		t.Fatalf("expected actionModeConfidence in JevJSON, got %s", clearMedia.JevJSON)
+	if bySource["Inbox/disabled-budget.md"].Status != TriageStatusLeftInInbox || bySource["Inbox/disabled-budget.md"].Reason != "route_disabled" {
+		t.Fatalf("expected disabled route note left_in_inbox with route_disabled, got %+v", bySource["Inbox/disabled-budget.md"])
 	}
-	if _, err := os.Stat(filepath.Join(vaultDir, "Hall of Media", "items", "Sample Clear Film.md")); err != nil {
-		t.Fatalf("expected auto-filed media note: %v", err)
-	}
-
-	// 2. Clear budget (92%) with needs_assistant reaches Stage 2 and escalates on missing_budget_cost.
-	budgetRun := bySource["Inbox/budget-no-cost.md"]
-	if budgetRun.Status != TriageStatusEscalated || budgetRun.Reason != "missing_budget_cost" {
-		t.Fatalf("expected budget-no-cost.md escalated missing_budget_cost, got %+v", budgetRun)
-	}
-
-	// 3a. Personal note with weak needs_assistant (0.42 < 0.65) does not escalate and auto-files.
-	weakNote := bySource["Inbox/note-weak-assist.md"]
-	if weakNote.Status != TriageStatusApplied || weakNote.Route != RouteNote {
-		t.Fatalf("expected note-weak-assist.md applied note, got %+v", weakNote)
-	}
-
-	// 3b. Personal note with strong needs_assistant (0.88 >= 0.65) escalates with assistant_requested.
-	strongNote := bySource["Inbox/note-strong-assist.md"]
-	if strongNote.Status != TriageStatusEscalated || strongNote.Reason != "assistant_requested" {
-		t.Fatalf("expected note-strong-assist.md escalated assistant_requested, got %+v", strongNote)
-	}
-
-	// 4. Mid-confidence media (0.60 < 0.75) with confident needs_assistant still escalates with assistant_requested.
-	midMedia := bySource["Inbox/mid-media.md"]
-	if midMedia.Status != TriageStatusEscalated || midMedia.Reason != "assistant_requested" {
-		t.Fatalf("expected mid-media.md escalated assistant_requested, got %+v", midMedia)
+	if _, err := os.Stat(filepath.Join(vaultDir, "Inbox", "disabled-budget.md")); err != nil {
+		t.Fatalf("expected disabled-budget.md to remain untouched in Inbox: %v", err)
 	}
 }

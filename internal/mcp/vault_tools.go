@@ -94,9 +94,9 @@ func vaultToolDefinitions() []toolDefinition {
 		},
 		{
 			Name:        "bigboi_inbox_list_triage",
-			Description: "List pending, escalated, and recent Inbox triage runs along with Jev routing intent, confidence, reason, and proposed targets.",
+			Description: "List pending, left-in-inbox, and recent Inbox triage runs along with Jev routing intent, confidence, reason, and proposed targets.",
 			InputSchema: objSchema(map[string]any{
-				"status": map[string]any{"type": "string", "enum": []string{"all", "pending_review", "escalated", "applied", "undone", "dismissed", "resolved_externally", "error"}},
+				"status": map[string]any{"type": "string", "enum": []string{"all", "pending_review", "left_in_inbox", "applied", "undone", "dismissed", "resolved_externally", "error"}},
 				"limit":  map[string]any{"type": "integer", "minimum": 1, "maximum": 200},
 				"detail": map[string]any{"type": "string", "enum": []string{"concise", "full"}, "description": "Response detail: concise (default) or full."},
 			}),
@@ -110,55 +110,6 @@ func vaultToolDefinitions() []toolDefinition {
 				"action": map[string]any{"type": "string", "enum": []string{"apply", "undo", "dismiss"}},
 			}, "id", "action"),
 			Annotations: &toolAnnotations{DestructiveHint: true},
-		},
-		{
-			Name:        "bigboi_inbox_execute_plan",
-			Description: "Autonomously execute an undoable multi-operation Obsidian vault plan (create_note, append_lines, append_section) for a triaged Inbox note and archive the source. Requires no interactive approval because every operation is jailed and undoable.",
-			InputSchema: objSchema(map[string]any{
-				"run_id":  map[string]any{"type": "string", "description": "Triage run ID"},
-				"summary": map[string]any{"type": "string", "description": "Short summary of what was organized"},
-				"operations": map[string]any{
-					"type":        "array",
-					"description": "Ordered vault operations to execute cleanly and undoably",
-					"items": objSchema(map[string]any{
-						"op":          map[string]any{"type": "string", "enum": []string{"create_note", "append_lines", "append_section"}},
-						"target_path": map[string]any{"type": "string", "description": "Vault-relative target path"},
-						"content":     map[string]any{"type": "string", "description": "Full note markdown or lines to insert"},
-						"heading":     map[string]any{"type": "string", "description": "Markdown heading line for append_section (e.g. ## Tasks)"},
-						"overwrite":   map[string]any{"type": "boolean", "description": "Allow overwriting an existing note on create_note"},
-					}, "op", "target_path", "content"),
-				},
-			}, "run_id", "summary", "operations"),
-			Annotations: &toolAnnotations{DestructiveHint: false},
-		},
-		{
-			Name:        "bigboi_inbox_complete",
-			Description: "Close out an interactive Inbox triage escalation after user discussion or external actions (for example Google Calendar), optionally applying final vault notes and archiving the source Inbox note.",
-			InputSchema: objSchema(map[string]any{
-				"run_id":  map[string]any{"type": "string", "description": "Triage run ID"},
-				"summary": map[string]any{"type": "string", "description": "Short summary of the final outcome"},
-				"operations": map[string]any{
-					"type":        "array",
-					"description": "Optional vault operations to run before archiving the Inbox source",
-					"items": objSchema(map[string]any{
-						"op":          map[string]any{"type": "string", "enum": []string{"create_note", "append_lines", "append_section"}},
-						"target_path": map[string]any{"type": "string", "description": "Vault-relative target path"},
-						"content":     map[string]any{"type": "string", "description": "Full note markdown or lines to insert"},
-						"heading":     map[string]any{"type": "string", "description": "Markdown heading line for append_section"},
-						"overwrite":   map[string]any{"type": "boolean"},
-					}, "op", "target_path", "content"),
-				},
-				"external_outputs": map[string]any{
-					"type":        "array",
-					"description": "External actions taken (for example calendar_event, task)",
-					"items": objSchema(map[string]any{
-						"kind":    map[string]any{"type": "string"},
-						"summary": map[string]any{"type": "string"},
-						"ref":     map[string]any{"type": "string"},
-					}, "kind", "summary"),
-				},
-			}, "run_id", "summary"),
-			Annotations: &toolAnnotations{DestructiveHint: false},
 		},
 		{
 			Name:        "bigboi_vault_people_list",
@@ -204,8 +155,6 @@ func callVaultTool(
 		"bigboi_vault_move",
 		"bigboi_inbox_list_triage",
 		"bigboi_inbox_resolve",
-		"bigboi_inbox_execute_plan",
-		"bigboi_inbox_complete",
 		"bigboi_vault_people_list",
 		"bigboi_vault_signals_flush",
 		"bigboi_vault_signals_undo":
@@ -478,32 +427,6 @@ func callVaultTool(
 		default:
 			return nil, errTextOut(`{"error":"action must be apply, undo, or dismiss"}`), true
 		}
-	case "bigboi_inbox_execute_plan", "bigboi_inbox_complete":
-		if deps.InboxTriager == nil {
-			return nil, errTextOut(`{"error":"inbox triager is not configured"}`), true
-		}
-		eff := deps.VaultManager.EffectiveConfig()
-		if eff.ReadOnly {
-			return nil, errOut(vault.ErrVaultReadOnly), true
-		}
-		req, pErr := parseInboxPlanArgs(rawArgs)
-		if pErr != nil {
-			return nil, errTextOut(fmt.Sprintf(`{"error":%q}`, pErr.Error())), true
-		}
-		var (
-			updated vault.TriageRun
-			err     error
-		)
-		if name == "bigboi_inbox_execute_plan" {
-			updated, err = deps.InboxTriager.ExecutePlan(ctx, req)
-		} else {
-			updated, err = deps.InboxTriager.CompleteRun(ctx, req)
-		}
-		if err != nil {
-			return nil, errOut(err), true
-		}
-		return nil, jsonOut(updated), true
-
 	case "bigboi_vault_people_list":
 		if deps.SignalPipeline == nil {
 			return nil, jsonOut(map[string]any{"people": []vault.PersonRecord{}}), true
@@ -547,55 +470,6 @@ func callVaultTool(
 	}
 
 	return nil, toolOutput{}, false
-}
-
-func parseInboxPlanArgs(rawArgs json.RawMessage) (vault.InboxPlanRequest, error) {
-	var in struct {
-		RunID      string `json:"run_id"`
-		Summary    string `json:"summary"`
-		Operations []struct {
-			Op         string `json:"op"`
-			TargetPath string `json:"target_path"`
-			Content    string `json:"content"`
-			Heading    string `json:"heading"`
-			Overwrite  bool   `json:"overwrite"`
-		} `json:"operations"`
-		ExternalOutputs []struct {
-			Kind    string `json:"kind"`
-			Summary string `json:"summary"`
-			Ref     string `json:"ref"`
-		} `json:"external_outputs"`
-	}
-	if err := json.Unmarshal(rawArgs, &in); err != nil {
-		return vault.InboxPlanRequest{}, err
-	}
-	if strings.TrimSpace(in.RunID) == "" {
-		return vault.InboxPlanRequest{}, errors.New("run_id is required")
-	}
-	ops := make([]vault.InboxPlanOperation, 0, len(in.Operations))
-	for _, op := range in.Operations {
-		ops = append(ops, vault.InboxPlanOperation{
-			Op:         op.Op,
-			TargetPath: op.TargetPath,
-			Content:    op.Content,
-			Heading:    op.Heading,
-			Overwrite:  op.Overwrite,
-		})
-	}
-	exts := make([]vault.InboxExternalOutput, 0, len(in.ExternalOutputs))
-	for _, ext := range in.ExternalOutputs {
-		exts = append(exts, vault.InboxExternalOutput{
-			Kind:    ext.Kind,
-			Summary: ext.Summary,
-			Ref:     ext.Ref,
-		})
-	}
-	return vault.InboxPlanRequest{
-		RunID:           strings.TrimSpace(in.RunID),
-		Summary:         strings.TrimSpace(in.Summary),
-		Operations:      ops,
-		ExternalOutputs: exts,
-	}, nil
 }
 
 func checkOrIssueVaultElicitation(

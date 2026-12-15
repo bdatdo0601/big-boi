@@ -416,6 +416,16 @@ func TestMoveArchiveRestoreAndInboxConfigValidation(t *testing.T) {
 						Target:     "Lists/Groceries.md",
 						PromptHint: "Group produce together.",
 					},
+					Note: InboxRouteConfig{
+						Mode: "assistant",
+					},
+				},
+				CustomRoutes: []InboxCustomRouteConfig{
+					{
+						Name:        "Travel",
+						Target:      "Guide/Travel",
+						Description: "Trip notes and itineraries",
+					},
 				},
 			},
 		},
@@ -430,11 +440,37 @@ func TestMoveArchiveRestoreAndInboxConfigValidation(t *testing.T) {
 	if eff.Inbox.Routes.Grocery.IsEnabled() {
 		t.Fatal("expected explicit grocery.enabled=false to be preserved")
 	}
+	if eff.Inbox.Routes.Note.Mode != "" {
+		t.Fatalf("expected legacy assistant mode to normalize to empty inherit, got %q", eff.Inbox.Routes.Note.Mode)
+	}
+	if len(eff.Inbox.CustomRoutes) != 1 || eff.Inbox.CustomRoutes[0].ID != "travel" || eff.Inbox.CustomRoutes[0].Target != "Guide/Travel" {
+		t.Fatalf("unexpected normalized customRoutes: %+v", eff.Inbox.CustomRoutes)
+	}
 	if !eff.Inbox.Routes.Media.IsEnabled() || eff.Inbox.Routes.Media.Target != "Hall of Media/items" {
 		t.Fatalf("unexpected default media route: %+v", eff.Inbox.Routes.Media)
 	}
 	if eff.Inbox.Routes.BlogDraft.Target != "Blog Post" {
 		t.Fatalf("expected blogDraft target to inherit draftsSubpath, got %+v", eff.Inbox.Routes.BlogDraft)
+	}
+
+	// Path traversal in custom route target must fail validation.
+	badCfg := cfg
+	badCfg.Vault.Inbox.CustomRoutes = []InboxCustomRouteConfig{{Name: "Bad", Target: "../escape"}}
+	if err := ValidatePluginConfig(badCfg); err == nil {
+		t.Fatal("expected ValidatePluginConfig to reject traversal in custom route target")
+	}
+
+	// Legacy persisted config fields (assistantChannel, reviewThreshold, mode: assistant) unmarshal and migrate cleanly.
+	legacyJSON := `{"vault":{"enabled":true,"path":"` + filepath.ToSlash(vaultDir) + `","inbox":{"enabled":true,"assistantChannel":"inbox","reviewThreshold":0.45,"routes":{"note":{"mode":"assistant"}}}}}`
+	var legacyCfg PluginConfig
+	if err := json.Unmarshal([]byte(legacyJSON), &legacyCfg); err != nil {
+		t.Fatalf("unmarshal legacy config: %v", err)
+	}
+	if err := ValidatePluginConfig(legacyCfg); err != nil {
+		t.Fatalf("ValidatePluginConfig failed on legacy config: %v", err)
+	}
+	if norm := NormalizeInboxTriageConfig(legacyCfg.Vault.Inbox, "", ""); norm.Routes.Note.Mode != "" {
+		t.Fatalf("expected legacy assistant mode to normalize cleanly, got %q", norm.Routes.Note.Mode)
 	}
 }
 

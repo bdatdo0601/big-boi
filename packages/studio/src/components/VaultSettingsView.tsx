@@ -28,7 +28,6 @@ export interface VaultSettingsViewProps {
   readonly onStateChange: (next: VaultConfigResponse) => void;
   readonly onRefresh: () => Promise<void>;
   readonly onToast: (message: string) => void;
-  readonly onOpenAssistant?: ((channel: string) => void) | undefined;
 }
 
 const SECTION_TABS: readonly {
@@ -105,8 +104,38 @@ export function VaultSettingsView(props: VaultSettingsViewProps) {
     setLocalError("");
 
     try {
-      const inboxPayload: InboxTriageConfig =
+      const rawInbox: InboxTriageConfig =
         draft.inbox ?? buildDefaultInboxConfig(draft.draftsSubpath, draft.mediaSubpath);
+
+      const cleanedCustomRoutes = [];
+
+      for (const route of rawInbox.customRoutes) {
+        const name = route.name.trim();
+        const target = route.target.trim();
+        const description = route.description.trim();
+
+        if (name.length === 0 && target.length === 0 && description.length === 0) {
+          continue;
+        }
+
+        if (target.length === 0) {
+          throw new Error(`Custom folder mapping "${name || description}" requires a target path.`);
+        }
+
+        cleanedCustomRoutes.push({
+          ...route,
+          id: route.id.trim(),
+          name,
+          target,
+          description,
+          promptHint: route.promptHint.trim(),
+        });
+      }
+
+      const inboxPayload: InboxTriageConfig = {
+        ...rawInbox,
+        customRoutes: cleanedCustomRoutes,
+      };
 
       const signalsPayload: VaultSignalsConfig = draft.signals ?? buildDefaultSignalsConfig();
 
@@ -580,7 +609,6 @@ export function VaultSettingsView(props: VaultSettingsViewProps) {
           onChange={(nextInbox) => setDraft({ ...draft, inbox: nextInbox })}
           onSave={handleSave}
           onToast={props.onToast}
-          onOpenAssistant={props.onOpenAssistant}
         />
       )}
 

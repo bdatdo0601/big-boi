@@ -1188,18 +1188,30 @@ export const ObsidianSyncConfigSchema = z.object({
 
 export type ObsidianSyncConfig = z.infer<typeof ObsidianSyncConfigSchema>;
 
-export const InboxRouteModeSchema = z.enum(["", "suggest", "auto", "assistant"]);
+export const InboxRouteModeSchema = z.enum(["", "suggest", "auto"]);
 
 export type InboxRouteMode = z.infer<typeof InboxRouteModeSchema>;
 
 export const InboxRouteConfigSchema = z.object({
   enabled: z.boolean().optional().default(true),
-  mode: InboxRouteModeSchema.optional().default(""),
+  mode: InboxRouteModeSchema.catch("").optional().default(""),
   target: z.string().optional().default(""),
   promptHint: z.string().optional().default(""),
 });
 
 export type InboxRouteConfig = z.infer<typeof InboxRouteConfigSchema>;
+
+export const InboxCustomRouteConfigSchema = z.object({
+  id: z.string().optional().default(""),
+  name: z.string().optional().default(""),
+  enabled: z.boolean().optional().default(true),
+  mode: InboxRouteModeSchema.catch("").optional().default(""),
+  target: z.string().optional().default(""),
+  description: z.string().optional().default(""),
+  promptHint: z.string().optional().default(""),
+});
+
+export type InboxCustomRouteConfig = z.infer<typeof InboxCustomRouteConfigSchema>;
 
 export const InboxRoutesConfigSchema = z.object({
   media: InboxRouteConfigSchema.optional().default({
@@ -1255,11 +1267,9 @@ export const InboxTriageConfigSchema = z.object({
   audioGraceSeconds: z.number().int().min(5).max(600).optional().default(45),
   emptyUntitledDeleteMinutes: z.number().int().min(0).max(1440).optional().default(10),
   defaultMode: z.enum(["suggest", "auto"]).optional().default("suggest"),
-  assistantChannel: z.string().optional().default("inbox"),
   jevModel: z.string().optional().default(""),
   extractModel: z.string().optional().default(""),
   confidenceThreshold: z.number().min(0.1).max(0.99).optional().default(0.75),
-  reviewThreshold: z.number().min(0.05).max(0.95).optional().default(0.45),
   customInstructions: z.string().optional().default(""),
   routes: InboxRoutesConfigSchema.optional().default({
     media: { enabled: true, mode: "", target: "Hall of Media/items", promptHint: "" },
@@ -1270,6 +1280,10 @@ export const InboxTriageConfigSchema = z.object({
     reference: { enabled: true, mode: "", target: "", promptHint: "" },
     note: { enabled: true, mode: "", target: "Personal/Notes", promptHint: "" },
   }),
+  customRoutes: z
+    .array(InboxCustomRouteConfigSchema)
+    .nullish()
+    .transform((val) => val ?? []),
 });
 
 export type InboxTriageConfig = z.infer<typeof InboxTriageConfigSchema>;

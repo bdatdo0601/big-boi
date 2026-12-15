@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -28,11 +29,9 @@ const (
 	defaultInboxSubpath       = "Inbox"
 	defaultInboxDebounceSec   = 20
 	defaultAudioGraceSec      = 45
-	defaultEmptyUntitledMin   = 10
-	defaultInboxChannel       = "inbox"
-	defaultConfidenceThresh   = 0.75
-	defaultReviewThresh       = 0.45
-	defaultBudgetTarget       = "Budgeting/items"
+	defaultEmptyUntitledMin      = 10
+	defaultConfidenceThresh      = 0.75
+	defaultBudgetTarget          = "Budgeting/items"
 	defaultTodoTarget            = "Lists/Todos.md"
 	defaultGroceryTarget         = "Lists/Groceries.md"
 	defaultPersonalNoteTarget    = "Personal/Notes"
@@ -65,6 +64,22 @@ func (r InboxRouteConfig) IsEnabled() bool {
 	return r.Enabled == nil || *r.Enabled
 }
 
+// InboxCustomRouteConfig configures a user-defined destination folder or markdown file for inbox triage.
+type InboxCustomRouteConfig struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Enabled     *bool  `json:"enabled,omitempty"`
+	Mode        string `json:"mode,omitempty"`
+	Target      string `json:"target"`
+	Description string `json:"description,omitempty"`
+	PromptHint  string `json:"promptHint,omitempty"`
+}
+
+// IsEnabled reports whether this custom route is enabled (nil defaults to true).
+func (r InboxCustomRouteConfig) IsEnabled() bool {
+	return r.Enabled == nil || *r.Enabled
+}
+
 // InboxRoutesConfig groups per-category route configurations for inbox triage.
 type InboxRoutesConfig struct {
 	Media     InboxRouteConfig `json:"media"`
@@ -78,19 +93,18 @@ type InboxRoutesConfig struct {
 
 // InboxTriageConfig configures the debounced Jev + LLM inbox triage pipeline.
 type InboxTriageConfig struct {
-	Enabled                    bool              `json:"enabled"`
-	InboxSubpath               string            `json:"inboxSubpath,omitempty"`
-	DebounceSeconds            int               `json:"debounceSeconds,omitempty"`
-	AudioGraceSeconds          int               `json:"audioGraceSeconds,omitempty"`
-	EmptyUntitledDeleteMinutes *int              `json:"emptyUntitledDeleteMinutes,omitempty"`
-	DefaultMode                string            `json:"defaultMode,omitempty"`
-	AssistantChannel    string            `json:"assistantChannel,omitempty"`
-	JevModel            string            `json:"jevModel,omitempty"`
-	ExtractModel        string            `json:"extractModel,omitempty"`
-	ConfidenceThreshold float64           `json:"confidenceThreshold,omitempty"`
-	ReviewThreshold     float64           `json:"reviewThreshold,omitempty"`
-	CustomInstructions  string            `json:"customInstructions,omitempty"`
-	Routes              InboxRoutesConfig `json:"routes"`
+	Enabled                    bool                     `json:"enabled"`
+	InboxSubpath               string                   `json:"inboxSubpath,omitempty"`
+	DebounceSeconds            int                      `json:"debounceSeconds,omitempty"`
+	AudioGraceSeconds          int                      `json:"audioGraceSeconds,omitempty"`
+	EmptyUntitledDeleteMinutes *int                     `json:"emptyUntitledDeleteMinutes,omitempty"`
+	DefaultMode                string                   `json:"defaultMode,omitempty"`
+	JevModel                   string                   `json:"jevModel,omitempty"`
+	ExtractModel               string                   `json:"extractModel,omitempty"`
+	ConfidenceThreshold        float64                  `json:"confidenceThreshold,omitempty"`
+	CustomInstructions         string                   `json:"customInstructions,omitempty"`
+	Routes                     InboxRoutesConfig        `json:"routes"`
+	CustomRoutes               []InboxCustomRouteConfig `json:"customRoutes,omitempty"`
 }
 
 // VaultSignalsConfig configures automatic signal buffering, identity resolution, Jev gating, and Auto/ note writing.
@@ -218,9 +232,7 @@ func DefaultInboxTriageConfig() InboxTriageConfig {
 		AudioGraceSeconds:          defaultAudioGraceSec,
 		EmptyUntitledDeleteMinutes: intPtr(defaultEmptyUntitledMin),
 		DefaultMode:                "suggest",
-		AssistantChannel:    defaultInboxChannel,
-		ConfidenceThreshold: defaultConfidenceThresh,
-		ReviewThreshold:     defaultReviewThresh,
+		ConfidenceThreshold:        defaultConfidenceThresh,
 		Routes: InboxRoutesConfig{
 			Media:     InboxRouteConfig{Enabled: boolPtr(true), Target: "Hall of Media/items"},
 			Budget:    InboxRouteConfig{Enabled: boolPtr(true), Target: defaultBudgetTarget},
@@ -241,12 +253,106 @@ func normalizeInboxRoute(r InboxRouteConfig, defTarget string, allowEmptyTarget 
 		PromptHint: strings.TrimSpace(r.PromptHint),
 	}
 	switch out.Mode {
-	case "", "suggest", "auto", "assistant":
+	case "", "suggest", "auto":
 	default:
 		out.Mode = ""
 	}
 	if out.Target == "" && !allowEmptyTarget {
 		out.Target = defTarget
+	}
+	return out
+}
+
+func slugifyCustomRouteID(raw string) string {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	var b strings.Builder
+	lastDash := false
+	for _, r := range lower {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_':
+			b.WriteRune(r)
+			lastDash = false
+		case r == '-':
+			if b.Len() > 0 && !lastDash {
+				b.WriteByte('-')
+				lastDash = true
+			}
+		default:
+			if b.Len() > 0 && !lastDash {
+				b.WriteByte('-')
+				lastDash = true
+			}
+		}
+	}
+	slug := strings.Trim(b.String(), "-")
+	if slug == "" {
+		return "folder"
+	}
+	return slug
+}
+
+func normalizeCustomInboxRoutes(routes []InboxCustomRouteConfig) []InboxCustomRouteConfig {
+	if len(routes) == 0 {
+		return nil
+	}
+	out := make([]InboxCustomRouteConfig, 0, len(routes))
+	seen := make(map[string]int, len(routes))
+	for _, r := range routes {
+		target := strings.Trim(strings.ReplaceAll(strings.TrimSpace(r.Target), `\`, "/"), "/")
+		if target == "" {
+			continue
+		}
+		name := strings.TrimSpace(r.Name)
+		if name == "" {
+			name = path.Base(target)
+			if name == "" || name == "." || name == "/" {
+				name = target
+			}
+		}
+		mode := strings.ToLower(strings.TrimSpace(r.Mode))
+		switch mode {
+		case "", "suggest", "auto":
+		default:
+			mode = ""
+		}
+		rawID := strings.TrimSpace(r.ID)
+		if rawID == "" {
+			rawID = name
+		}
+		if rawID == "" {
+			rawID = target
+		}
+		baseID := slugifyCustomRouteID(rawID)
+		id := baseID
+		if count, exists := seen[baseID]; exists {
+			count++
+			seen[baseID] = count
+			id = fmt.Sprintf("%s-%d", baseID, count)
+			for {
+				if _, dup := seen[id]; !dup {
+					break
+				}
+				count++
+				seen[baseID] = count
+				id = fmt.Sprintf("%s-%d", baseID, count)
+			}
+		} else {
+			seen[baseID] = 1
+		}
+		seen[id] = 1
+
+		out = append(out, InboxCustomRouteConfig{
+			ID:          id,
+			Name:        name,
+			Enabled:     boolPtr(r.IsEnabled()),
+			Mode:        mode,
+			Target:      target,
+			Description: strings.TrimSpace(r.Description),
+			PromptHint:  strings.TrimSpace(r.PromptHint),
+		})
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }
@@ -277,10 +383,6 @@ func NormalizeInboxTriageConfig(cfg InboxTriageConfig, draftsSubpath, mediaSubpa
 	if out.DefaultMode != "auto" {
 		out.DefaultMode = "suggest"
 	}
-	out.AssistantChannel = strings.TrimSpace(out.AssistantChannel)
-	if out.AssistantChannel == "" {
-		out.AssistantChannel = defaultInboxChannel
-	}
 	out.JevModel = strings.TrimSpace(out.JevModel)
 	out.ExtractModel = strings.TrimSpace(out.ExtractModel)
 	out.CustomInstructions = strings.TrimSpace(out.CustomInstructions)
@@ -291,16 +393,6 @@ func NormalizeInboxTriageConfig(cfg InboxTriageConfig, draftsSubpath, mediaSubpa
 		out.ConfidenceThreshold = 0.1
 	} else if out.ConfidenceThreshold > 0.99 {
 		out.ConfidenceThreshold = 0.99
-	}
-	if out.ReviewThreshold <= 0 {
-		out.ReviewThreshold = defaultReviewThresh
-	} else if out.ReviewThreshold < 0.05 {
-		out.ReviewThreshold = 0.05
-	} else if out.ReviewThreshold > 0.95 {
-		out.ReviewThreshold = 0.95
-	}
-	if out.ReviewThreshold > out.ConfidenceThreshold {
-		out.ReviewThreshold = out.ConfidenceThreshold
 	}
 
 	draftsTarget := strings.Trim(strings.ReplaceAll(strings.TrimSpace(draftsSubpath), `\`, "/"), "/")
@@ -318,6 +410,7 @@ func NormalizeInboxTriageConfig(cfg InboxTriageConfig, draftsSubpath, mediaSubpa
 		Reference: normalizeInboxRoute(cfg.Routes.Reference, "", true),
 		Note:      normalizeInboxRoute(cfg.Routes.Note, defaultPersonalNoteTarget, false),
 	}
+	out.CustomRoutes = normalizeCustomInboxRoutes(cfg.CustomRoutes)
 	return out
 }
 
@@ -687,6 +780,11 @@ func ValidatePluginConfig(cfg PluginConfig) error {
 	normalized, err := validateAndNormalizeSiteSettings(normalizePluginConfigForWire(cfg))
 	if err != nil {
 		return err
+	}
+	for _, cr := range normalized.Vault.Inbox.CustomRoutes {
+		if _, rErr := NormalizeRelPath(cr.Target); rErr != nil {
+			return fmt.Errorf("invalid custom inbox route %q target %q: %w", cr.Name, cr.Target, rErr)
+		}
 	}
 	raw, err := json.Marshal(normalized)
 	if err != nil {

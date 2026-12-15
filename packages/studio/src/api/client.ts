@@ -1228,18 +1228,6 @@ export async function undoInboxTriage(id: string): Promise<InboxTriageRun> {
   });
 }
 
-export async function escalateInboxTriage(id: string, reason = ""): Promise<InboxTriageRun> {
-  return fetchJson(
-    `/api/vault/inbox/triage/${encodeURIComponent(id)}/escalate`,
-    InboxTriageRunSchema,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ reason }),
-    },
-  );
-}
-
 export async function dismissInboxTriage(id: string): Promise<InboxTriageRun> {
   return fetchJson(
     `/api/vault/inbox/triage/${encodeURIComponent(id)}/dismiss`,

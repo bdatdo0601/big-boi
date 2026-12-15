@@ -20,11 +20,11 @@ const (
 
 // RenderedInboxOutput describes the deterministic vault mutation produced by Stage 2.
 type RenderedInboxOutput struct {
-	TargetPath       string
-	TargetMode       string
-	PreviewContent   string
-	NeedsEscalation  bool
-	EscalationReason string
+	TargetPath     string
+	TargetMode     string
+	PreviewContent string
+	LeaveInInbox   bool
+	LeaveReason    string
 }
 
 // RenderInboxRoute deterministically renders an extracted payload into the vault's exact templates/formats.
@@ -40,11 +40,14 @@ func RenderInboxRoute(
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
+	if customCfg, isCustom := CustomRouteConfigFor(eff.Inbox, route); isCustom {
+		return renderCustomRoute(vaultDir, customCfg, sourceRel, parsed, ext, now)
+	}
 	routeCfg, ok := RouteConfigFor(eff.Inbox, route)
 	if !ok {
 		return RenderedInboxOutput{
-			NeedsEscalation:  true,
-			EscalationReason: "unsupported_route",
+			LeaveInInbox: true,
+			LeaveReason:  "unsupported_route",
 		}, nil
 	}
 
@@ -53,8 +56,8 @@ func RenderInboxRoute(
 		title := strings.TrimSpace(ext.Title)
 		if title == "" {
 			return RenderedInboxOutput{
-				NeedsEscalation:  true,
-				EscalationReason: "missing_media_title",
+				LeaveInInbox: true,
+				LeaveReason:  "missing_media_title",
 			}, nil
 		}
 		mediaType := canonicalVaultMediaTag(ext.MediaType)
@@ -71,8 +74,8 @@ func RenderInboxRoute(
 	case RouteBudget:
 		if ext.Cost == nil || *ext.Cost <= 0 {
 			return RenderedInboxOutput{
-				NeedsEscalation:  true,
-				EscalationReason: "missing_budget_cost",
+				LeaveInInbox: true,
+				LeaveReason:  "missing_budget_cost",
 			}, nil
 		}
 		name := strings.TrimSpace(ext.ItemName)
@@ -120,8 +123,8 @@ func RenderInboxRoute(
 		refURL := strings.TrimSpace(cmp.Or(ext.URL, parsed.BareURL))
 		if refURL == "" {
 			return RenderedInboxOutput{
-				NeedsEscalation:  true,
-				EscalationReason: "missing_reference_url",
+				LeaveInInbox: true,
+				LeaveReason:  "missing_reference_url",
 			}, nil
 		}
 		return RenderedInboxOutput{
@@ -147,10 +150,70 @@ func RenderInboxRoute(
 
 	default:
 		return RenderedInboxOutput{
-			NeedsEscalation:  true,
-			EscalationReason: "unknown_route",
+			LeaveInInbox: true,
+			LeaveReason:  "unknown_route",
 		}, nil
 	}
+}
+
+func renderCustomRoute(
+	vaultDir string,
+	customCfg InboxCustomRouteConfig,
+	sourceRel string,
+	parsed ParsedInboxNote,
+	ext ExtractedInboxPayload,
+	now time.Time,
+) (RenderedInboxOutput, error) {
+	normTarget, err := NormalizeRelPath(customCfg.Target)
+	if err != nil {
+		return RenderedInboxOutput{
+			LeaveInInbox: true,
+			LeaveReason:  "invalid_custom_target",
+		}, nil
+	}
+	if isMarkdownTargetPath(normTarget) {
+		var lines []string
+		for _, rawItem := range ext.Items {
+			item := strings.TrimSpace(rawItem)
+			if item == "" {
+				continue
+			}
+			if strings.HasPrefix(item, "- ") || strings.HasPrefix(item, "* ") {
+				lines = append(lines, item)
+			} else {
+				lines = append(lines, "- "+item)
+			}
+		}
+		content := strings.Join(lines, "\n")
+		if content == "" {
+			content = preserveAudioEmbeds(cmp.Or(strings.TrimSpace(ext.Body), parsed.Body), parsed.AudioEmbeds)
+		}
+		if strings.TrimSpace(content) == "" {
+			return RenderedInboxOutput{
+				LeaveInInbox: true,
+				LeaveReason:  "empty_custom_content",
+			}, nil
+		}
+		return RenderedInboxOutput{
+			TargetPath:     normTarget,
+			TargetMode:     TargetModeAppendLines,
+			PreviewContent: strings.TrimRight(content, "\n") + "\n",
+		}, nil
+	}
+
+	title := strings.TrimSpace(ext.Title)
+	if title == "" {
+		title = strings.TrimSuffix(filepath.Base(sourceRel), filepath.Ext(sourceRel))
+	}
+	fileName := sanitizeObsidianFilename(title) + ".md"
+	targetRel := uniqueVaultFilePath(vaultDir, path.Join(normTarget, fileName), now)
+	body := preserveAudioEmbeds(cmp.Or(strings.TrimSpace(ext.Body), parsed.Body), parsed.AudioEmbeds)
+	rendered := renderPersonalNoteMarkdown(ext.Tags, body, now)
+	return RenderedInboxOutput{
+		TargetPath:     targetRel,
+		TargetMode:     TargetModeCreateFile,
+		PreviewContent: rendered,
+	}, nil
 }
 
 func renderMediaItemMarkdown(mediaType string, ext ExtractedInboxPayload, body string, now time.Time) string {
@@ -267,10 +330,10 @@ func renderPersonalNoteMarkdown(tags []string, body string, now time.Time) strin
 func renderChecklistAppend(vaultDir, targetRel string, items []string, dueDate, kind, rawBody string) (RenderedInboxOutput, error) {
 	normTarget, err := NormalizeRelPath(targetRel)
 	if err != nil {
-		return RenderedInboxOutput{NeedsEscalation: true, EscalationReason: "invalid_list_target"}, nil
+		return RenderedInboxOutput{LeaveInInbox: true, LeaveReason: "invalid_list_target"}, nil
 	}
 	if len(items) == 0 {
-		return RenderedInboxOutput{NeedsEscalation: true, EscalationReason: "empty_" + kind + "_items"}, nil
+		return RenderedInboxOutput{LeaveInInbox: true, LeaveReason: "empty_" + kind + "_items"}, nil
 	}
 
 	existing := make(map[string]bool)

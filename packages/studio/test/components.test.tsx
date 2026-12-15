@@ -260,7 +260,6 @@ describe("Studio UI components", () => {
         onStateChange={noopVaultChange}
         onRefresh={noopRefresh}
         onToast={noopToast}
-        onOpenAssistant={() => {}}
       />,
     );
 
@@ -281,7 +280,6 @@ describe("Studio UI components", () => {
         onStateChange={noopVaultChange}
         onRefresh={noopRefresh}
         onToast={noopToast}
-        onOpenAssistant={() => {}}
       />,
     );
 
@@ -308,12 +306,16 @@ describe("Studio UI components", () => {
         onChange={() => {}}
         onSave={noopRefresh}
         onToast={noopToast}
-        onOpenAssistant={() => {}}
       />,
     );
 
     expect(panelHtml).toContain("Inbox Triage Queue &amp; Log");
+    expect(panelHtml).toContain("Custom Known Folder Mappings");
+    expect(panelHtml).toContain("Left in Inbox");
     expect(panelHtml).toContain("Resolved Externally");
+    expect(panelHtml).not.toContain("Assistant Only");
+    expect(panelHtml).not.toContain("Escalation Threshold");
+    expect(panelHtml).not.toContain("Fleet Assistant Channel");
   });
 
   it("renders GalleryView, MediaView, ReferencesEventsView, and IntegrationsView", () => {

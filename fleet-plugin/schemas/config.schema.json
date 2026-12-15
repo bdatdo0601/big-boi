@@ -140,7 +140,7 @@
         "inbox": {
           "type": "object",
           "title": "Inbox Triage Pipeline",
-          "description": "Debounced Jev + fast LLM inbox triage, structured auto-filing, and Fleet Assistant escalation.",
+          "description": "Debounced Jev + fast LLM inbox triage into known vault destinations; uncertain notes stay untouched in Inbox.",
           "additionalProperties": false,
           "properties": {
             "enabled": {
@@ -180,11 +180,6 @@
               "enum": ["suggest", "auto"],
               "default": "suggest"
             },
-            "assistantChannel": {
-              "type": "string",
-              "title": "Fleet Assistant Channel",
-              "default": "inbox"
-            },
             "jevModel": {
               "type": "string",
               "title": "Jev Router Model"
@@ -195,17 +190,10 @@
             },
             "confidenceThreshold": {
               "type": "number",
-              "title": "Auto-File Confidence Threshold",
+              "title": "Minimum Confidence Threshold",
               "minimum": 0.1,
               "maximum": 0.99,
               "default": 0.75
-            },
-            "reviewThreshold": {
-              "type": "number",
-              "title": "Assistant Escalation Threshold",
-              "minimum": 0.05,
-              "maximum": 0.95,
-              "default": 0.45
             },
             "customInstructions": {
               "type": "string",
@@ -224,6 +212,11 @@
                 "reference": { "$ref": "#/$defs/inboxRoute" },
                 "note": { "$ref": "#/$defs/inboxRoute" }
               }
+            },
+            "customRoutes": {
+              "type": "array",
+              "title": "Custom Known Folder Mappings",
+              "items": { "$ref": "#/$defs/inboxCustomRoute" }
             }
           }
         },
@@ -341,10 +334,42 @@
         },
         "mode": {
           "type": "string",
-          "enum": ["", "suggest", "auto", "assistant"],
+          "enum": ["", "suggest", "auto"],
           "default": ""
         },
         "target": {
+          "type": "string"
+        },
+        "promptHint": {
+          "type": "string"
+        }
+      }
+    },
+    "inboxCustomRoute": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target"],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["", "suggest", "auto"],
+          "default": ""
+        },
+        "target": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
           "type": "string"
         },
         "promptHint": {

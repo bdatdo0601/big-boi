@@ -230,7 +230,7 @@ func TestVaultInboxTriageHTTPAPI(t *testing.T) {
 	}
 	runID := listResp.Runs[0].ID
 
-	// 3. Apply -> Undo -> Escalate -> Dismiss lifecycle.
+	// 3. Apply -> Undo -> Dismiss -> Retry lifecycle, and confirm removed escalation/stream endpoints.
 	applyRec := httptest.NewRecorder()
 	h.ServeHTTP(applyRec, httptest.NewRequest(http.MethodPost, "/api/vault/inbox/triage/"+runID+"/apply", nil))
 	if applyRec.Code != http.StatusOK {
@@ -246,10 +246,22 @@ func TestVaultInboxTriageHTTPAPI(t *testing.T) {
 		t.Fatalf("undo failed: %d %s", undoRec.Code, undoRec.Body.String())
 	}
 
+	isUnregistered := func(rec *httptest.ResponseRecorder) bool {
+		return rec.Code == http.StatusNotFound ||
+			rec.Code == http.StatusMethodNotAllowed ||
+			strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html")
+	}
+
 	escRec := httptest.NewRecorder()
 	h.ServeHTTP(escRec, httptest.NewRequest(http.MethodPost, "/api/vault/inbox/triage/"+runID+"/escalate", strings.NewReader(`{"reason":"check manually"}`)))
-	if escRec.Code != http.StatusOK {
-		t.Fatalf("escalate failed: %d %s", escRec.Code, escRec.Body.String())
+	if !isUnregistered(escRec) {
+		t.Fatalf("expected /escalate endpoint removed, got %d (%s)", escRec.Code, escRec.Header().Get("Content-Type"))
+	}
+
+	streamRec := httptest.NewRecorder()
+	h.ServeHTTP(streamRec, httptest.NewRequest(http.MethodGet, "/internal/stream/vault-inbox", nil))
+	if !isUnregistered(streamRec) {
+		t.Fatalf("expected /internal/stream/vault-inbox removed, got %d (%s)", streamRec.Code, streamRec.Header().Get("Content-Type"))
 	}
 
 	disRec := httptest.NewRecorder()
