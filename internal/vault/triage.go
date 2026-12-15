@@ -18,7 +18,10 @@ import (
 	"time"
 )
 
-const sseKeepaliveInterval = 25 * time.Second
+const (
+	sseKeepaliveInterval         = 25 * time.Second
+	minAssistantActionConfidence = 0.65
+)
 
 // SaveReferenceFunc persists a bare URL / reference item into Big Boi's References store.
 type SaveReferenceFunc func(ctx context.Context, rawURL, title, notes string, tags []string) (refID string, err error)
@@ -364,11 +367,12 @@ func (t *InboxTriager) processQueuedItem(ctx context.Context, eff EffectiveVault
 	route := decision.MappedRoute
 
 	// Check escalation gates before Stage 2 extraction.
+	assistantEscalation := shouldEscalateAssistantRequested(decision, eff)
 	if route == "" ||
 		decision.Intent == "project_or_trip" ||
 		decision.Intent == "multi_item" ||
 		decision.Intent == "unclear" ||
-		decision.ActionMode == "needs_assistant" ||
+		assistantEscalation ||
 		decision.Confidence < eff.Inbox.ReviewThreshold ||
 		(route == RouteTodo && decision.HasSchedule) {
 		reason := "ambiguous_or_low_confidence"
@@ -379,7 +383,7 @@ func (t *InboxTriager) processQueuedItem(ctx context.Context, eff EffectiveVault
 			reason = "scheduled_reminder"
 		case decision.Intent == "multi_item":
 			reason = "multi_item"
-		case decision.ActionMode == "needs_assistant":
+		case assistantEscalation:
 			reason = "assistant_requested"
 		}
 		return t.createEscalatedRun(ctx, eff, normRel, shaHex, reason, parsed.Excerpt, jevRaw, decision), true
@@ -487,6 +491,22 @@ func (t *InboxTriager) processQueuedItem(ctx context.Context, eff EffectiveVault
 	}
 	t.notifyUpdate(run)
 	return run, true
+}
+
+func shouldEscalateAssistantRequested(decision JevRouteDecision, eff EffectiveVaultConfig) bool {
+	if decision.ActionMode != "needs_assistant" {
+		return false
+	}
+	if decision.ActionModeConfidence > 0 && decision.ActionModeConfidence < minAssistantActionConfidence {
+		return false
+	}
+	switch decision.MappedRoute {
+	case RouteMedia, RouteBudget, RouteGrocery, RouteReference:
+		if decision.Confidence >= eff.Inbox.ConfidenceThreshold {
+			return false
+		}
+	}
+	return true
 }
 
 func (t *InboxTriager) createEscalatedRun(

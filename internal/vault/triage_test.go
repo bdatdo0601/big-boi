@@ -874,3 +874,111 @@ func TestInboxTriageCompleteRunAndUndo(t *testing.T) {
 		t.Fatalf("expected Inbox/dentist.md restored after UndoRun: %v", err)
 	}
 }
+
+func TestInboxTriageActionModeGateAndConfidence(t *testing.T) {
+	t.Parallel()
+	mockOR := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/api/alpha/decisions") {
+			var req struct {
+				State struct {
+					Filename string `json:"filename"`
+				} `json:"state"`
+			}
+			_ = json.Unmarshal(body, &req)
+			switch req.State.Filename {
+			case "clear-media.md":
+				_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"media_item","confidence":0.96},"action_mode":{"choice":"needs_assistant","confidence":0.85},"media_kind":{"choice":"Movies","confidence":0.95},"has_schedule":{"choice":"no","confidence":0.95}}}`))
+			case "budget-no-cost.md":
+				_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"budget_expense","confidence":0.92},"action_mode":{"choice":"needs_assistant","confidence":0.85},"media_kind":{"choice":"none","confidence":0.95},"has_schedule":{"choice":"no","confidence":0.95}}}`))
+			case "note-weak-assist.md":
+				_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"personal_note","confidence":0.88},"action_mode":{"choice":"needs_assistant","confidence":0.42},"media_kind":{"choice":"none","confidence":0.95},"has_schedule":{"choice":"no","confidence":0.95}}}`))
+			case "note-strong-assist.md":
+				_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"personal_note","confidence":0.88},"action_mode":{"choice":"needs_assistant","confidence":0.88},"media_kind":{"choice":"none","confidence":0.95},"has_schedule":{"choice":"no","confidence":0.95}}}`))
+			case "mid-media.md":
+				_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"media_item","confidence":0.60},"action_mode":{"choice":"needs_assistant","confidence":0.85},"media_kind":{"choice":"Movies","confidence":0.90},"has_schedule":{"choice":"no","confidence":0.95}}}`))
+			default:
+				_, _ = w.Write([]byte(`{"answers":{"intent":{"choice":"unclear","confidence":0.30},"action_mode":{"choice":"needs_assistant","confidence":0.90}}}`))
+			}
+			return
+		}
+
+		var req struct {
+			Messages []map[string]string `json:"messages"`
+		}
+		_ = json.Unmarshal(body, &req)
+		userMsg := req.Messages[len(req.Messages)-1]["content"]
+		switch {
+		case strings.Contains(userMsg, "Route: media"):
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"title\":\"Sample Clear Film\",\"mediaType\":\"Movies\",\"genres\":[\"Action\"],\"started\":true,\"consumed\":true,\"ended\":true,\"rating\":80,\"body\":\"Pretty good 80/100\"}"}}]}`))
+		case strings.Contains(userMsg, "Route: budget"):
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"itemName\":\"Coffee\",\"cost\":null,\"effectiveDurationDays\":1,\"budgetCategory\":\"Essentials\"}"}}]}`))
+		default:
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"title\":\"Quick Note\",\"tags\":[\"note\"],\"body\":\"Cleaned personal note.\"}"}}]}`))
+		}
+	}))
+	defer mockOR.Close()
+
+	_, _, triager, vaultDir, _ := setupTestInboxTriager(t, mockOR.URL+"/api/v1", "auto", "", InboxRoutesConfig{})
+
+	writeInbox := func(name, content string) {
+		if err := os.WriteFile(filepath.Join(vaultDir, "Inbox", name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeInbox("clear-media.md", "Pretty good 80/100")
+	writeInbox("budget-no-cost.md", "Bought coffee")
+	writeInbox("note-weak-assist.md", "Random thought about architecture")
+	writeInbox("note-strong-assist.md", "Please research options and reply")
+	writeInbox("mid-media.md", "Maybe a movie or podcast?")
+
+	if _, err := triager.ScanInboxNow(context.Background()); err != nil {
+		t.Fatalf("ScanInboxNow failed: %v", err)
+	}
+
+	runs, _, err := triager.ListRuns(context.Background(), "", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bySource := make(map[string]TriageRun, len(runs))
+	for _, r := range runs {
+		bySource[r.SourcePath] = r
+	}
+
+	// 1. Clear media (96%) with needs_assistant still auto-files into Hall of Media/items and records ActionModeConfidence.
+	clearMedia := bySource["Inbox/clear-media.md"]
+	if clearMedia.Status != TriageStatusApplied || clearMedia.Route != RouteMedia {
+		t.Fatalf("expected clear-media.md applied media, got %+v", clearMedia)
+	}
+	if !strings.Contains(clearMedia.JevJSON, `"actionModeConfidence":0.85`) {
+		t.Fatalf("expected actionModeConfidence in JevJSON, got %s", clearMedia.JevJSON)
+	}
+	if _, err := os.Stat(filepath.Join(vaultDir, "Hall of Media", "items", "Sample Clear Film.md")); err != nil {
+		t.Fatalf("expected auto-filed media note: %v", err)
+	}
+
+	// 2. Clear budget (92%) with needs_assistant reaches Stage 2 and escalates on missing_budget_cost.
+	budgetRun := bySource["Inbox/budget-no-cost.md"]
+	if budgetRun.Status != TriageStatusEscalated || budgetRun.Reason != "missing_budget_cost" {
+		t.Fatalf("expected budget-no-cost.md escalated missing_budget_cost, got %+v", budgetRun)
+	}
+
+	// 3a. Personal note with weak needs_assistant (0.42 < 0.65) does not escalate and auto-files.
+	weakNote := bySource["Inbox/note-weak-assist.md"]
+	if weakNote.Status != TriageStatusApplied || weakNote.Route != RouteNote {
+		t.Fatalf("expected note-weak-assist.md applied note, got %+v", weakNote)
+	}
+
+	// 3b. Personal note with strong needs_assistant (0.88 >= 0.65) escalates with assistant_requested.
+	strongNote := bySource["Inbox/note-strong-assist.md"]
+	if strongNote.Status != TriageStatusEscalated || strongNote.Reason != "assistant_requested" {
+		t.Fatalf("expected note-strong-assist.md escalated assistant_requested, got %+v", strongNote)
+	}
+
+	// 4. Mid-confidence media (0.60 < 0.75) with confident needs_assistant still escalates with assistant_requested.
+	midMedia := bySource["Inbox/mid-media.md"]
+	if midMedia.Status != TriageStatusEscalated || midMedia.Reason != "assistant_requested" {
+		t.Fatalf("expected mid-media.md escalated assistant_requested, got %+v", midMedia)
+	}
+}

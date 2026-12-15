@@ -34,14 +34,15 @@ const (
 
 // JevRouteDecision holds Stage 0 / Stage 1 classification outputs.
 type JevRouteDecision struct {
-	Intent        string             `json:"intent"`
-	ActionMode    string             `json:"actionMode"`
-	MediaKind     string             `json:"mediaKind,omitempty"`
-	HasSchedule   bool               `json:"hasSchedule"`
-	Confidence    float64            `json:"confidence"`
-	Probabilities map[string]float64 `json:"probabilities,omitempty"`
-	Source        string             `json:"source"` // "frontmatter" | "bare_url" | "jev" | "heuristic"
-	MappedRoute   string             `json:"mappedRoute,omitempty"`
+	Intent               string             `json:"intent"`
+	ActionMode           string             `json:"actionMode"`
+	ActionModeConfidence float64            `json:"actionModeConfidence,omitempty"`
+	MediaKind            string             `json:"mediaKind,omitempty"`
+	HasSchedule          bool               `json:"hasSchedule"`
+	Confidence           float64            `json:"confidence"`
+	Probabilities        map[string]float64 `json:"probabilities,omitempty"`
+	Source               string             `json:"source"` // "frontmatter" | "bare_url" | "jev" | "heuristic"
+	MappedRoute          string             `json:"mappedRoute,omitempty"`
 }
 
 // ParsedInboxNote holds extracted frontmatter and signal flags for Stage 0 and Stage 1.
@@ -367,11 +368,11 @@ func ClassifyInboxWithJev(
 		},
 		"action_mode": map[string]any{
 			"type":         "choice",
-			"instructions": "Decide whether this can be deterministically structured and filed or needs an AI assistant.",
+			"instructions": "Decide whether this note can be structured and filed by the automated extraction pipeline (which normalizes titles, media types, genres, and tags) or genuinely requires an interactive AI assistant.",
 			"criteria": map[string]string{
-				"auto_file":        "Clear single category with enough details to file using a template",
-				"needs_enrichment": "Clear category that benefits from light metadata normalization before filing",
-				"needs_assistant":  "Ambiguous, multi-topic, missing critical fields, or requires calendar/research/external action",
+				"auto_file":        "Clear single category that can be filed directly using a template, even if brief",
+				"needs_enrichment": "Clear single category (such as a brief movie/book/game rating, expense, list, link, or note) where automated extraction and catalog lookup can fill in canonical title, media type, genres, or tags",
+				"needs_assistant":  "Genuinely ambiguous intent, multiple unrelated topics/destinations, trip or project planning, or requires external actions like calendar scheduling or web research",
 			},
 		},
 		"media_kind": map[string]any{
@@ -435,8 +436,9 @@ func ClassifyInboxWithJev(
 		dec.MappedRoute = MapIntentToRoute(dec.Intent)
 	}
 	if ans, ok := out.Answers["action_mode"]; ok {
-		choice, _ := pickJevChoice(ans.Choice, ans.Value, ans.Confidence, ans.Probabilities)
+		choice, conf := pickJevChoice(ans.Choice, ans.Value, ans.Confidence, ans.Probabilities)
 		dec.ActionMode = strings.ToLower(strings.TrimSpace(choice))
+		dec.ActionModeConfidence = conf
 	}
 	if ans, ok := out.Answers["media_kind"]; ok {
 		choice, conf := pickJevChoice(ans.Choice, ans.Value, ans.Confidence, ans.Probabilities)
