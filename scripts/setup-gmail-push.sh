@@ -42,7 +42,7 @@ Options:
   --inbox-domain HOST     Fleet inbox hostname (auto-detected from AWS stack DomainName output if omitted)
   --inbox-token TOKEN     Fleet inbox secret path token (auto-detected from AWS Lambda INGEST_TOKEN if omitted)
   --inbox-stack NAME      Fleet inbox CloudFormation stack name (default: fleet-inbox)
-  --aws-region REGION     AWS region (default: AWS_REGION, aws configure get region, or us-east-1)
+  --aws-region REGION     AWS region (default: AWS_REGION, fleet events inbox-status, aws configure get region, or us-east-1)
   --aws-profile PROFILE   Optional AWS CLI profile
   --zone-id ID            Optional Route 53 hosted zone ID for fleet events inbox-deploy
   --audience URL          Expected OIDC aud claim (default: https://<inbox-domain>/gsuite-push)
@@ -221,6 +221,9 @@ if [[ -z "${GCP_PROJECT}" ]]; then
   exit 1
 fi
 
+if [[ -z "${AWS_REGION}" ]] && command -v fleet >/dev/null 2>&1; then
+  AWS_REGION="$(fleet events inbox-status --json 2>/dev/null | sed -n 's/.*"aws_region"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 || true)"
+fi
 if [[ -z "${AWS_REGION}" ]] && command -v aws >/dev/null 2>&1; then
   AWS_REGION="$(aws_cmd configure get region 2>/dev/null || true)"
 fi
@@ -263,11 +266,11 @@ if [[ -z "${INBOX_DOMAIN}" || -z "${INBOX_TOKEN}" ]]; then
 fi
 
 if [[ -z "${INBOX_DOMAIN}" ]]; then
-  echo "Error: could not resolve --inbox-domain from stack '${INBOX_STACK}'. Pass --inbox-domain <host>." >&2
+  echo "Error: could not resolve --inbox-domain from stack '${INBOX_STACK}' in region '${AWS_REGION}'. Pass --aws-region <region> or --inbox-domain <host>." >&2
   exit 1
 fi
 if [[ -z "${INBOX_TOKEN}" ]]; then
-  echo "Error: could not resolve --inbox-token from stack '${INBOX_STACK}'. Pass --inbox-token <token>." >&2
+  echo "Error: could not resolve --inbox-token from stack '${INBOX_STACK}' in region '${AWS_REGION}'. Pass --aws-region <region> or --inbox-token <token>." >&2
   exit 1
 fi
 
