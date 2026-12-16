@@ -1637,6 +1637,10 @@ export const GSuiteExtrasStatusSchema = z.object({
   flightsBinPath: z.string().optional(),
   flightsSource: z.string().optional(),
   flightsManagedDir: z.string().optional(),
+  pushConfigured: z.boolean().optional(),
+  pubsubTopic: z.string().optional(),
+  watchActiveCount: z.number().optional(),
+  nextWatchExpiry: z.string().optional(),
 });
 
 export type GSuiteExtrasStatus = z.infer<typeof GSuiteExtrasStatusSchema>;

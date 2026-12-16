@@ -35,6 +35,11 @@ Use `mcp__big-boi-gsuite__*` tools to search/read/send email, manage calendar ev
 - Read-only flight and date search tools are proxied from Big Boi's managed `fli-mcp` runtime (`${DATA_DIR}/runtimes/fli-mcp`, overridable via `BIGBOI_GOOGLE_FLIGHTS_MCP_BIN`).
 - Pairs with Gmail booking confirmations, Calendar trip events, and Google Maps airport/hotel routing inside the same `big-boi-gsuite` server.
 
+## Real-Time Gmail Push (Pub/Sub -> Fleet Inbox)
+
+- `big-boi` supports real-time Gmail `users.watch` push notifications via Fleet's `gsuite` `push_source` (`/internal/webhooks/gsuite`), keeping `/internal/pull/gsuite` as a 5-minute Calendar + fallback reconciliation pass.
+- Configure `google_pubsub_topic` (`BIGBOI_GOOGLE_PUBSUB_TOPIC`), plus OIDC verification (`BIGBOI_GOOGLE_PUBSUB_AUDIENCE` / `BIGBOI_GOOGLE_PUBSUB_SERVICE_ACCOUNT`) or a shared secret (`BIGBOI_GSUITE_WEBHOOK_SECRET`), and point the Google Cloud Pub/Sub Push subscription to `https://<inbox-domain>/in/<token>/gsuite`.
+
 ## Safety
 
 - Google Maps and Google Flights tools are read-only and auto-allowed under `writes_only`.

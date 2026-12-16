@@ -261,6 +261,34 @@
         "description": "Optional Google Workspace OAuth 2.0 Client Secret for GSuite token exchange"
       },
       {
+        "env": "BIGBOI_GOOGLE_PUBSUB_TOPIC",
+        "field": "google_pubsub_topic",
+        "required": false,
+        "concealed": false,
+        "description": "Optional GCP Pub/Sub topic (projects/<project>/topics/<topic>) for Gmail users.watch push notifications"
+      },
+      {
+        "env": "BIGBOI_GOOGLE_PUBSUB_AUDIENCE",
+        "field": "google_pubsub_audience",
+        "required": false,
+        "concealed": false,
+        "description": "Optional expected OIDC audience claim on Google Pub/Sub Push JWTs (usually the push webhook URL)"
+      },
+      {
+        "env": "BIGBOI_GOOGLE_PUBSUB_SERVICE_ACCOUNT",
+        "field": "google_pubsub_service_account",
+        "required": false,
+        "concealed": false,
+        "description": "Optional expected GCP service account email claim on Google Pub/Sub Push OIDC JWTs"
+      },
+      {
+        "env": "BIGBOI_GSUITE_WEBHOOK_SECRET",
+        "field": "gsuite_webhook_secret",
+        "required": false,
+        "concealed": true,
+        "description": "Optional shared webhook secret for GSuite X-Fleet-Signature HMAC-SHA256 or Bearer token verification"
+      },
+      {
         "env": "BIGBOI_GOOGLE_MAPS_API_KEY",
         "field": "google_maps_api_key",
         "required": false,
@@ -467,6 +495,14 @@
         "forward_only": true,
         "forward_url": "http://127.0.0.1:7810/internal/webhooks/github",
         "default_channel": "fleet-ops"
+      },
+      {
+        "name": "gsuite",
+        "kind": "plugin_webhook",
+        "allow_unsigned": true,
+        "forward_only": true,
+        "forward_url": "http://127.0.0.1:7810/internal/webhooks/gsuite",
+        "default_channel": "general"
       }
     ],
     "stream": {

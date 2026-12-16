@@ -810,6 +810,11 @@ export function IntegrationsView(props: IntegrationsViewProps) {
                             ? `Google Flights (${googleExtras.flightsSource ?? "ready"})`
                             : "fli-mcp missing"}
                         </Badge>
+                        {googleExtras.pushConfigured && (
+                          <Badge variant={(googleExtras.watchActiveCount ?? 0) > 0 ? "ok" : "warn"}>
+                            Gmail Push ({googleExtras.watchActiveCount ?? 0} watch)
+                          </Badge>
+                        )}
                       </>
                     )}
                     {cli && (

@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -34,6 +35,7 @@ const (
 	defaultGoogleUserInfoURL = "https://www.googleapis.com/oauth2/v2/userinfo"
 	defaultGmailBaseURL      = "https://gmail.googleapis.com/gmail/v1"
 	defaultCalendarBaseURL   = "https://www.googleapis.com/calendar/v3"
+	defaultGoogleJWKSURL     = "https://www.googleapis.com/oauth2/v3/certs"
 
 	maxEmailAttachmentBytes      = 20 << 20
 	gmailMultipartThresholdBytes = 4 << 20
@@ -51,12 +53,22 @@ type GSuiteClient struct {
 	GmailBaseURL                string
 	CalendarBaseURL             string
 	MapsMCPURL                  string
+	GoogleJWKSURL               string
 	HTTPClient                  *http.Client
 	RuntimeInstallFn            RuntimeInstallFn
 	DisableDefaultFlightsLookup bool
 	SessionSecret               string
 	pkceMu                      sync.Mutex
 	pkcePending                 map[string]pendingGSuiteOAuth
+	jwksMu                      sync.Mutex
+	jwksKeys                    map[string]*rsa.PublicKey
+	jwksFetchedAt               time.Time
+	jwksLastRefreshAttempt      time.Time
+	watchMu                     sync.Mutex
+	watchStarted                bool
+	watchCancel                 context.CancelFunc
+	watchWG                     sync.WaitGroup
+	watchReloadCh               chan struct{}
 	mapsProxy                   *googleMapsHTTPProxy
 	flightsProxy                *googleFlightsStdioProxy
 	flightsInstallMu            sync.Mutex
@@ -80,9 +92,11 @@ func NewGSuiteClient(store *Store, sessionSecret string, httpClient *http.Client
 		GmailBaseURL:    defaultGmailBaseURL,
 		CalendarBaseURL: defaultCalendarBaseURL,
 		MapsMCPURL:      defaultGoogleMapsMCPURL,
+		GoogleJWKSURL:   defaultGoogleJWKSURL,
 		HTTPClient:      httpClient,
 		SessionSecret:   sessionSecret,
 		pkcePending:     make(map[string]pendingGSuiteOAuth),
+		watchReloadCh:   make(chan struct{}, 1),
 		mapsProxy:       &googleMapsHTTPProxy{},
 		flightsProxy:    &googleFlightsStdioProxy{},
 		nowFn:           time.Now,
@@ -240,7 +254,12 @@ func (c *GSuiteClient) CompleteOAuth(ctx context.Context, state, code string) (A
 		TokenExpiry:  expiry,
 		Scopes:       scopes,
 	}
-	return c.Store.Upsert(acct)
+	saved, err := c.Store.Upsert(acct)
+	if err != nil {
+		return Account{}, err
+	}
+	c.ReloadWatches()
+	return saved, nil
 }
 
 type googleTokenResponse struct {
@@ -387,13 +406,14 @@ func (c *GSuiteClient) TestAccount(ctx context.Context, accountID string) (map[s
 
 // GmailMessageSummary holds metadata and snippet for a Gmail message.
 type GmailMessageSummary struct {
-	ID       string `json:"id"`
-	ThreadID string `json:"threadId"`
-	From     string `json:"from,omitempty"`
-	To       string `json:"to,omitempty"`
-	Subject  string `json:"subject,omitempty"`
-	Date     string `json:"date,omitempty"`
-	Snippet  string `json:"snippet,omitempty"`
+	ID       string   `json:"id"`
+	ThreadID string   `json:"threadId"`
+	LabelIDs []string `json:"labelIds,omitempty"`
+	From     string   `json:"from,omitempty"`
+	To       string   `json:"to,omitempty"`
+	Subject  string   `json:"subject,omitempty"`
+	Date     string   `json:"date,omitempty"`
+	Snippet  string   `json:"snippet,omitempty"`
 }
 
 // SearchMessages searches Gmail messages matching query for the resolved account.
@@ -1049,7 +1069,29 @@ func (c *GSuiteClient) PullEvents(ctx context.Context, cursor string) (PullRespo
 			continue
 		}
 		var acctErrs []string
-		msgs, mErr := c.SearchMessages(ctx, acct.ID, "is:unread newer_than:1d", 10)
+		var (
+			msgs []GmailMessageSummary
+			mErr error
+		)
+		prevHistoryID := strings.TrimSpace(acct.Metadata["gmail_history_id"])
+		if prevHistoryID != "" {
+			var newHistoryID string
+			msgs, newHistoryID, mErr = c.FetchMessagesSinceHistory(ctx, acct, prevHistoryID, 10)
+			if mErr == nil && newHistoryID != "" && compareHistoryID(newHistoryID, prevHistoryID) > 0 {
+				_ = c.Store.MergeMetadata(ProviderGSuite, acct.ID, map[string]string{
+					"gmail_history_id": newHistoryID,
+				})
+			}
+		} else {
+			msgs, mErr = c.SearchMessages(ctx, acct.ID, "is:unread newer_than:1d", 10)
+			if mErr == nil && strings.TrimSpace(acct.Metadata["gmail_watch_expiration"]) != "" {
+				if profHistory, pErr := c.fetchProfileHistoryID(ctx, acct); pErr == nil && profHistory != "" {
+					_ = c.Store.MergeMetadata(ProviderGSuite, acct.ID, map[string]string{
+						"gmail_history_id": profHistory,
+					})
+				}
+			}
+		}
 		if mErr != nil {
 			acctErrs = append(acctErrs, mErr.Error())
 		} else {
@@ -1426,9 +1468,10 @@ func (c *GSuiteClient) verifyState(signed string) (string, bool) {
 
 func decodeGmailSummary(raw []byte) GmailMessageSummary {
 	var payload struct {
-		ID       string `json:"id"`
-		ThreadID string `json:"threadId"`
-		Snippet  string `json:"snippet"`
+		ID       string   `json:"id"`
+		ThreadID string   `json:"threadId"`
+		LabelIDs []string `json:"labelIds"`
+		Snippet  string   `json:"snippet"`
 		Payload  struct {
 			Headers []struct {
 				Name  string `json:"name"`
@@ -1440,6 +1483,7 @@ func decodeGmailSummary(raw []byte) GmailMessageSummary {
 	out := GmailMessageSummary{
 		ID:       payload.ID,
 		ThreadID: payload.ThreadID,
+		LabelIDs: payload.LabelIDs,
 		Snippet:  payload.Snippet,
 	}
 	for _, h := range payload.Payload.Headers {

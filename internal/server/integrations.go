@@ -53,10 +53,14 @@ func registerIntegrationRoutes(
 	store := cfg.IntegrationsStore
 	if store == nil {
 		store = integrations.NewStore(cfg.DataDir, cfg.Auth.SessionSecret, integrations.EnvDefaults{
-			GoogleClientID:       cmp.Or(strings.TrimSpace(cfg.GoogleClientID), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_CLIENT_ID"))),
-			GoogleClientSecret:   cmp.Or(strings.TrimSpace(cfg.GoogleClientSecret), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_CLIENT_SECRET"))),
-			GoogleRedirectURI:    cmp.Or(callbacks.GoogleRedirectURI, strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_REDIRECT_URI"))),
-			GoogleMapsAPIKey:     cmp.Or(strings.TrimSpace(cfg.GoogleMapsAPIKey), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_MAPS_API_KEY")), strings.TrimSpace(os.Getenv("GOOGLE_MAPS_API_KEY"))),
+			GoogleClientID:             cmp.Or(strings.TrimSpace(cfg.GoogleClientID), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_CLIENT_ID"))),
+			GoogleClientSecret:         cmp.Or(strings.TrimSpace(cfg.GoogleClientSecret), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_CLIENT_SECRET"))),
+			GoogleRedirectURI:          cmp.Or(callbacks.GoogleRedirectURI, strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_REDIRECT_URI"))),
+			GooglePubSubTopic:          cmp.Or(strings.TrimSpace(cfg.GooglePubSubTopic), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_PUBSUB_TOPIC"))),
+			GooglePubSubAudience:       cmp.Or(strings.TrimSpace(cfg.GooglePubSubAudience), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_PUBSUB_AUDIENCE"))),
+			GooglePubSubServiceAccount: cmp.Or(strings.TrimSpace(cfg.GooglePubSubServiceAccount), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_PUBSUB_SERVICE_ACCOUNT"))),
+			GSuiteWebhookSecret:        cmp.Or(strings.TrimSpace(cfg.GSuiteWebhookSecret), strings.TrimSpace(os.Getenv("BIGBOI_GSUITE_WEBHOOK_SECRET"))),
+			GoogleMapsAPIKey:           cmp.Or(strings.TrimSpace(cfg.GoogleMapsAPIKey), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_MAPS_API_KEY")), strings.TrimSpace(os.Getenv("GOOGLE_MAPS_API_KEY"))),
 			GoogleMapsMCPURL:     cmp.Or(strings.TrimSpace(cfg.GoogleMapsMCPURL), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_MAPS_MCP_URL"))),
 			GoogleFlightsMCPBin:  cmp.Or(strings.TrimSpace(cfg.GoogleFlightsMCPBin), strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_FLIGHTS_MCP_BIN")), strings.TrimSpace(os.Getenv("FLI_MCP_BIN"))),
 			GitHubClientID:       cmp.Or(strings.TrimSpace(cfg.GitHubClientID), strings.TrimSpace(os.Getenv("BIGBOI_GITHUB_CLIENT_ID"))),
@@ -216,6 +220,40 @@ func registerIntegrationRoutes(
 		})
 	}))
 
+	// Forwarded Google Cloud Pub/Sub push webhook receiver for Gmail notifications.
+	mux.HandleFunc("POST /internal/webhooks/gsuite", requireLocalOrAuth(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "failed to read request body"})
+			return
+		}
+		res, err := gsClient.HandlePubSubWebhook(r.Context(), r.Header, body)
+		if err != nil {
+			if errors.Is(err, integrations.ErrWebhookUnauthorized) {
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
+				return
+			}
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		emittedCount := 0
+		if fleetEmitter != nil {
+			for _, env := range res.Events {
+				if eErr := fleetEmitter.Emit(r.Context(), env); eErr != nil {
+					writeJSON(w, http.StatusBadGateway, map[string]string{"error": eErr.Error()})
+					return
+				}
+				emittedCount++
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"emitted":   emittedCount,
+			"account":   res.AccountID,
+			"historyId": res.HistoryID,
+			"ignored":   res.Ignored,
+		})
+	}))
+
 	// Authenticated Studio Integrations Hub APIs.
 	mux.HandleFunc("GET /api/integrations", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
@@ -268,6 +306,9 @@ func registerIntegrationRoutes(
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
+		if provider == integrations.ProviderGSuite {
+			gsClient.ReloadWatches()
+		}
 		if provider == integrations.ProviderSignal {
 			sigClient.Reload()
 		}
@@ -315,6 +356,9 @@ func registerIntegrationRoutes(
 		if err != nil {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 			return
+		}
+		if provider == integrations.ProviderGSuite {
+			gsClient.ReloadWatches()
 		}
 		if provider == integrations.ProviderSignal {
 			sigClient.Reload()
@@ -453,6 +497,15 @@ func registerIntegrationRoutes(
 			"googleExtras": status,
 			"toolCount":    len(tools),
 			"tools":        tools,
+		})
+	}))
+
+	mux.HandleFunc("POST /api/integrations/gsuite/watch/renew", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		results := gsClient.EnsureActiveWatches(r.Context())
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":           true,
+			"watches":      results,
+			"googleExtras": gsClient.ExtrasStatus(r.Context()),
 		})
 	}))
 
@@ -655,16 +708,23 @@ func buildIntegrationSummaries(
 		gmSummary = itoa(len(gmStatus.ConnectedAccounts)) + " connected Google Messages session" + pluralSuffix(len(gmStatus.ConnectedAccounts))
 	}
 
+	gsuiteEventSource := "pull:gsuite"
+	gsuiteEventTransport := "pull"
+	if gsExtras.PushConfigured {
+		gsuiteEventSource = "push:gsuite"
+		gsuiteEventTransport = "push"
+	}
+
 	out := []IntegrationProviderSummary{
 		{
 			ID:              "gsuite",
 			Name:            "Google Workspace",
-			Description:     "Personal Gmail & Calendar OAuth accounts, Google Maps & Google Flights MCP tools, and inbox polling.",
+			Description:     "Personal Gmail & Calendar OAuth accounts, Google Maps & Google Flights MCP tools, Gmail Pub/Sub push webhooks, and polling fallback.",
 			Category:        "domain",
 			MCPServer:       "big-boi-gsuite",
 			SkillName:       "big-boi-gsuite",
-			EventSource:     "pull:gsuite",
-			EventTransport:  "pull",
+			EventSource:     gsuiteEventSource,
+			EventTransport:  gsuiteEventTransport,
 			SupportsOAuth:   true,
 			OAuthConfigured: gsClient.OAuthConfigured(),
 			StatusSummary:   summarizeAccountCount(gsAccounts, "OAuth account"),

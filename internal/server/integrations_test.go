@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
@@ -404,6 +405,12 @@ func TestIMessageAndSignalRoutesAndManifestSafety(t *testing.T) {
 			RequireApprovalTools []string `json:"require_approval_tools"`
 		} `json:"mcp_servers"`
 		Events struct {
+			PushSources []struct {
+				Name        string `json:"name"`
+				Kind        string `json:"kind"`
+				ForwardOnly bool   `json:"forward_only"`
+				ForwardURL  string `json:"forward_url"`
+			} `json:"push_sources"`
 			StreamSources []struct {
 				Name string   `json:"name"`
 				OS   []string `json:"os"`
@@ -434,9 +441,21 @@ func TestIMessageAndSignalRoutesAndManifestSafety(t *testing.T) {
 	}
 	for _, r := range manifest.Events.Stream.Rules {
 		low := strings.ToLower(r.Expr)
-		if strings.Contains(low, "imessage") || strings.Contains(low, "signal") || strings.Contains(low, "gmessages") {
-			t.Fatalf("public stream rule %q must never match imessage, signal, or gmessages events", r.ID)
+		if strings.Contains(low, "imessage") || strings.Contains(low, "signal") || strings.Contains(low, "gmessages") || strings.Contains(low, "gsuite") {
+			t.Fatalf("public stream rule %q must never match private messaging or gsuite events", r.ID)
 		}
+	}
+	var sawGSuitePush bool
+	for _, ps := range manifest.Events.PushSources {
+		if ps.Name == "gsuite" {
+			sawGSuitePush = true
+			if ps.Kind != "plugin_webhook" || !ps.ForwardOnly || ps.ForwardURL != "http://127.0.0.1:7810/internal/webhooks/gsuite" {
+				t.Fatalf("unexpected gsuite push_source config: %+v", ps)
+			}
+		}
+	}
+	if !sawGSuitePush {
+		t.Fatal("missing gsuite push_source in manifest")
 	}
 	var sawMessagesMCP bool
 	for _, s := range manifest.MCPServers {
@@ -509,5 +528,90 @@ func TestIMessageAndSignalRoutesAndManifestSafety(t *testing.T) {
 		if !ok || spec.Transport != "sse" || !spec.Enabled {
 			t.Fatalf("expected enabled SSE outbound spec for %s, got %+v ok=%v", wantType, spec, ok)
 		}
+	}
+}
+
+func TestGSuiteWebhookAndWatchRenewRoutes(t *testing.T) {
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+
+	gmailSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/users/me/watch":
+			_, _ = w.Write([]byte(`{"historyId":"300","expiration":"1893456000000"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/users/me/history":
+			_, _ = w.Write([]byte(`{"history":[{"id":"305","messagesAdded":[{"message":{"id":"gm-1","threadId":"gt-1","labelIds":["INBOX"]}}]}],"historyId":"305"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/users/me/messages/gm-1":
+			_, _ = w.Write([]byte(`{"id":"gm-1","threadId":"gt-1","labelIds":["INBOX"],"snippet":"Webhook snippet","payload":{"headers":[{"name":"Subject","value":"Server Push Mail"},{"name":"From","value":"sender@example.com"}]}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer gmailSrv.Close()
+
+	intStore := integrations.NewStore(t.TempDir(), "s", integrations.EnvDefaults{
+		GooglePubSubTopic:   "projects/demo-project/topics/gmail-push",
+		GSuiteWebhookSecret: "srv-gsuite-secret",
+		GoogleFlightsMCPBin: "none",
+	})
+	_, err = intStore.Upsert(integrations.Account{
+		ID:          "personal",
+		Provider:    integrations.ProviderGSuite,
+		Email:       "user@example.com",
+		Enabled:     true,
+		AccessToken: "tok",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	gsClient := integrations.NewGSuiteClient(intStore, "s", gmailSrv.Client())
+	gsClient.GmailBaseURL = gmailSrv.URL
+	defer func() { _ = gsClient.Close() }()
+
+	emitter := &spyIntegrationEmitter{}
+	h := NewHandler(Config{
+		Repo: repo,
+		Auth: auth.Config{
+			SessionSecret: "s",
+			DevBypassAuth: true,
+		},
+		FleetEmitter:      emitter,
+		IntegrationsStore: intStore,
+		GSuiteClient:      gsClient,
+	})
+
+	// 1. Renew Gmail watches via Studio endpoint.
+	renewRec := httptest.NewRecorder()
+	h.ServeHTTP(renewRec, httptest.NewRequest(http.MethodPost, "/api/integrations/gsuite/watch/renew", nil))
+	if renewRec.Code != http.StatusOK || !strings.Contains(renewRec.Body.String(), `"action":"renewed"`) || !strings.Contains(renewRec.Body.String(), `"pushConfigured":true`) {
+		t.Fatalf("POST /api/integrations/gsuite/watch/renew unexpected: %d %s", renewRec.Code, renewRec.Body.String())
+	}
+
+	// 2. Unauthorized webhook rejected with 401.
+	inner := base64.StdEncoding.EncodeToString([]byte(`{"emailAddress":"user@example.com","historyId":"305"}`))
+	psBody := `{"message":{"data":"` + inner + `","messageId":"m-srv-1"}}`
+	badReq := httptest.NewRequest(http.MethodPost, "/internal/webhooks/gsuite", strings.NewReader(psBody))
+	badReq.RemoteAddr = "127.0.0.1:12345"
+	badReq.Header.Set("Authorization", "Bearer wrong")
+	badRec := httptest.NewRecorder()
+	h.ServeHTTP(badRec, badReq)
+	if badRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on bad gsuite webhook auth, got %d", badRec.Code)
+	}
+
+	// 3. Authorized webhook emits bigboi.gsuite.email.received to Fleet.
+	goodReq := httptest.NewRequest(http.MethodPost, "/internal/webhooks/gsuite", strings.NewReader(psBody))
+	goodReq.RemoteAddr = "127.0.0.1:12345"
+	goodReq.Header.Set("Authorization", "Bearer srv-gsuite-secret")
+	goodRec := httptest.NewRecorder()
+	h.ServeHTTP(goodRec, goodReq)
+	if goodRec.Code != http.StatusOK || len(emitter.events) != 1 || emitter.events[0].Type != "bigboi.gsuite.email.received" {
+		t.Fatalf("expected gsuite webhook emission, got %d body=%s events=%+v", goodRec.Code, goodRec.Body.String(), emitter.events)
 	}
 }

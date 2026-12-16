@@ -133,12 +133,16 @@ type Config struct {
 	InterestPoller       *interest.Poller
 	FleetEventsFetcher   interest.FleetEventsFetcher
 	PublicSiteOrigin     string
-	GoogleClientID       string
-	GoogleClientSecret   string
-	GoogleRedirectURI    string
-	GoogleMapsAPIKey     string
-	GoogleMapsMCPURL     string
-	GoogleFlightsMCPBin  string
+	GoogleClientID             string
+	GoogleClientSecret         string
+	GoogleRedirectURI          string
+	GooglePubSubTopic          string
+	GooglePubSubAudience       string
+	GooglePubSubServiceAccount string
+	GSuiteWebhookSecret        string
+	GoogleMapsAPIKey           string
+	GoogleMapsMCPURL           string
+	GoogleFlightsMCPBin        string
 	GitHubClientID       string
 	GitHubClientSecret   string
 	GitHubRedirectURI    string

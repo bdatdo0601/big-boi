@@ -42,12 +42,16 @@ var validAccountIDRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._@-]{0,63}$`)
 
 // EnvDefaults provides environment-level fallback credentials and OAuth settings.
 type EnvDefaults struct {
-	GoogleClientID       string
-	GoogleClientSecret   string
-	GoogleRedirectURI    string
-	GoogleMapsAPIKey     string
-	GoogleMapsMCPURL     string
-	GoogleFlightsMCPBin  string
+	GoogleClientID             string
+	GoogleClientSecret         string
+	GoogleRedirectURI          string
+	GooglePubSubTopic          string
+	GooglePubSubAudience       string
+	GooglePubSubServiceAccount string
+	GSuiteWebhookSecret        string
+	GoogleMapsAPIKey           string
+	GoogleMapsMCPURL           string
+	GoogleFlightsMCPBin        string
 	GitHubClientID       string
 	GitHubClientSecret   string
 	GitHubRedirectURI    string
@@ -530,6 +534,53 @@ func (s *Store) Patch(provider, id string, patch AccountPatch) (Account, error) 
 		return Account{}, err
 	}
 	return acct, nil
+}
+
+// MergeMetadata merges key/value updates into an existing account's metadata map without clobbering unrelated keys.
+// Empty values delete the corresponding metadata key.
+func (s *Store) MergeMetadata(provider, id string, updates map[string]string) error {
+	if s == nil {
+		return errors.New("integrations store is not initialized")
+	}
+	if len(updates) == 0 {
+		return nil
+	}
+	prov := NormalizeProvider(provider)
+	wantID := strings.TrimSpace(id)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	idx := -1
+	for i := range s.accounts {
+		if s.accounts[i].Provider == prov && s.accounts[i].ID == wantID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return fmt.Errorf("%s account %q not found", prov, wantID)
+	}
+
+	meta := cloneMap(s.accounts[idx].Metadata)
+	if meta == nil {
+		meta = make(map[string]string, len(updates))
+	}
+	for k, v := range updates {
+		cleanKey := strings.TrimSpace(k)
+		if cleanKey == "" {
+			continue
+		}
+		cleanVal := strings.TrimSpace(v)
+		if cleanVal == "" {
+			delete(meta, cleanKey)
+		} else {
+			meta[cleanKey] = cleanVal
+		}
+	}
+	s.accounts[idx].Metadata = meta
+	s.accounts[idx].UpdatedAt = s.nowFn().UTC().Format(time.RFC3339)
+	return s.saveLocked()
 }
 
 // Delete removes one persisted account by provider and id.

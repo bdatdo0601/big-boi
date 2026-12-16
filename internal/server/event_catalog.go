@@ -100,9 +100,9 @@ var catalogOutboundSpecs = []OutboundEventSpec{
 	},
 	{
 		Type:        "bigboi.gsuite.email.received",
-		Label:       "Gmail Messages (Pull)",
-		Description: "Pulled every 5 minutes by Fleet from /internal/pull/gsuite across connected GSuite accounts.",
-		Transport:   "pull",
+		Label:       "Gmail Messages",
+		Description: "Pushed in real time from Gmail Pub/Sub webhooks at /internal/webhooks/gsuite with /internal/pull/gsuite fallback.",
+		Transport:   "push",
 		Enabled:     true,
 	},
 	{

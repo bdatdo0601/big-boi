@@ -32,7 +32,7 @@ const (
 // RuntimeInstallFn provisions a Python virtual environment containing fli-mcp (injected in tests).
 type RuntimeInstallFn func(ctx context.Context, venvDir string) error
 
-// GSuiteExtrasStatus describes Google Maps MCP and Google Flights (fli-mcp) availability inside big-boi-gsuite.
+// GSuiteExtrasStatus describes Google Maps MCP, Google Flights (fli-mcp), and Gmail push availability inside big-boi-gsuite.
 type GSuiteExtrasStatus struct {
 	MapsConfigured     bool   `json:"mapsConfigured"`
 	MapsMCPURL         string `json:"mapsMcpUrl,omitempty"`
@@ -42,21 +42,30 @@ type GSuiteExtrasStatus struct {
 	FlightsBinPath     string `json:"flightsBinPath,omitempty"`
 	FlightsSource      string `json:"flightsSource,omitempty"` // "managed" | "env" | "host" | ""
 	FlightsManagedDir  string `json:"flightsManagedDir,omitempty"`
+	PushConfigured     bool   `json:"pushConfigured"`
+	PubSubTopic        string `json:"pubsubTopic,omitempty"`
+	WatchActiveCount   int    `json:"watchActiveCount"`
+	NextWatchExpiry    string `json:"nextWatchExpiry,omitempty"`
 }
 
-// Close shuts down any active Google Flights stdio child process.
+// Close shuts down the Gmail watch supervisor and any active Google Flights stdio child process.
 func (c *GSuiteClient) Close() error {
-	if c == nil || c.flightsProxy == nil {
+	if c == nil {
+		return nil
+	}
+	c.stopWatchSupervisor()
+	if c.flightsProxy == nil {
 		return nil
 	}
 	return c.flightsProxy.close()
 }
 
-// ExtrasStatus inspects Google Maps API key/URL availability and fli-mcp runtime detection.
+// ExtrasStatus inspects Google Maps API key/URL availability, fli-mcp runtime detection, and Gmail push watch state.
 func (c *GSuiteClient) ExtrasStatus(_ context.Context) GSuiteExtrasStatus {
 	mapsURL := c.resolveMapsMCPURL()
 	key, keySource, err := c.resolveMapsAPIKey()
 	flightsBin, flightsSource := c.resolveFlightsMCPBinWithSource()
+	pushCfg, topic, activeWatches, nextExpiry := c.pushStatusSummary()
 	return GSuiteExtrasStatus{
 		MapsConfigured:     err == nil && key != "" && mapsURL != "",
 		MapsMCPURL:         mapsURL,
@@ -66,6 +75,10 @@ func (c *GSuiteClient) ExtrasStatus(_ context.Context) GSuiteExtrasStatus {
 		FlightsBinPath:     flightsBin,
 		FlightsSource:      flightsSource,
 		FlightsManagedDir:  c.managedFlightsVenvDir(),
+		PushConfigured:     pushCfg,
+		PubSubTopic:        topic,
+		WatchActiveCount:   activeWatches,
+		NextWatchExpiry:    nextExpiry,
 	}
 }
 

@@ -650,6 +650,10 @@ func runServe(args []string) error {
 	if googleRedirectURI == "" && studioBase != "" {
 		googleRedirectURI = studioBase + "/api/integrations/gsuite/oauth/callback"
 	}
+	googlePubSubTopic := strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_PUBSUB_TOPIC"))
+	googlePubSubAudience := strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_PUBSUB_AUDIENCE"))
+	googlePubSubServiceAccount := strings.TrimSpace(os.Getenv("BIGBOI_GOOGLE_PUBSUB_SERVICE_ACCOUNT"))
+	gsuiteWebhookSecret := strings.TrimSpace(os.Getenv("BIGBOI_GSUITE_WEBHOOK_SECRET"))
 	googleMapsAPIKey := firstNonEmptyEnv("BIGBOI_GOOGLE_MAPS_API_KEY", "GOOGLE_MAPS_API_KEY")
 	googleMapsMCPURL := os.Getenv("BIGBOI_GOOGLE_MAPS_MCP_URL")
 	googleFlightsMCPBin := firstNonEmptyEnv("BIGBOI_GOOGLE_FLIGHTS_MCP_BIN", "FLI_MCP_BIN")
@@ -686,12 +690,16 @@ func runServe(args []string) error {
 	signalAccount := os.Getenv("BIGBOI_SIGNAL_ACCOUNT")
 
 	integrationsStore := integrations.NewStore(dataDir, sessionSecret, integrations.EnvDefaults{
-		GoogleClientID:       googleClientID,
-		GoogleClientSecret:   googleClientSecret,
-		GoogleRedirectURI:    googleRedirectURI,
-		GoogleMapsAPIKey:     googleMapsAPIKey,
-		GoogleMapsMCPURL:     googleMapsMCPURL,
-		GoogleFlightsMCPBin:  googleFlightsMCPBin,
+		GoogleClientID:             googleClientID,
+		GoogleClientSecret:         googleClientSecret,
+		GoogleRedirectURI:          googleRedirectURI,
+		GooglePubSubTopic:          googlePubSubTopic,
+		GooglePubSubAudience:       googlePubSubAudience,
+		GooglePubSubServiceAccount: googlePubSubServiceAccount,
+		GSuiteWebhookSecret:        gsuiteWebhookSecret,
+		GoogleMapsAPIKey:           googleMapsAPIKey,
+		GoogleMapsMCPURL:           googleMapsMCPURL,
+		GoogleFlightsMCPBin:        googleFlightsMCPBin,
 		GitHubClientID:       githubClientID,
 		GitHubClientSecret:   githubClientSecret,
 		GitHubRedirectURI:    githubRedirectURI,
@@ -714,6 +722,7 @@ func runServe(args []string) error {
 		FleetAPIURL:          fleetAPIURL,
 	})
 	gsuiteClient := integrations.NewGSuiteClient(integrationsStore, sessionSecret, nil)
+	gsuiteClient.StartWatchSupervisor(ctx)
 	defer func() { _ = gsuiteClient.Close() }()
 	imessageClient := integrations.NewIMessageClient(integrationsStore)
 	defer func() { _ = imessageClient.Close() }()
@@ -788,13 +797,17 @@ func runServe(args []string) error {
 		ResumeAgent:        resumeAgent,
 		InterestPoller:     interestPoller,
 		FleetEventsFetcher:   fleetEventsFetcher,
-		PublicSiteOrigin:     publicSiteOrigin,
-		GoogleClientID:       googleClientID,
-		GoogleClientSecret:   googleClientSecret,
-		GoogleRedirectURI:    googleRedirectURI,
-		GoogleMapsAPIKey:     googleMapsAPIKey,
-		GoogleMapsMCPURL:     googleMapsMCPURL,
-		GoogleFlightsMCPBin:  googleFlightsMCPBin,
+		PublicSiteOrigin:           publicSiteOrigin,
+		GoogleClientID:             googleClientID,
+		GoogleClientSecret:         googleClientSecret,
+		GoogleRedirectURI:          googleRedirectURI,
+		GooglePubSubTopic:          googlePubSubTopic,
+		GooglePubSubAudience:       googlePubSubAudience,
+		GooglePubSubServiceAccount: googlePubSubServiceAccount,
+		GSuiteWebhookSecret:        gsuiteWebhookSecret,
+		GoogleMapsAPIKey:           googleMapsAPIKey,
+		GoogleMapsMCPURL:           googleMapsMCPURL,
+		GoogleFlightsMCPBin:        googleFlightsMCPBin,
 		GitHubClientID:       githubClientID,
 		GitHubClientSecret:   githubClientSecret,
 		GitHubRedirectURI:    githubRedirectURI,
