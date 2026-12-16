@@ -262,6 +262,22 @@ if [[ -z "${INBOX_DOMAIN}" || -z "${INBOX_TOKEN}" ]]; then
         fi
       fi
     fi
+    if [[ -z "${INBOX_TOKEN}" ]]; then
+      API_ID="$(aws_cmd cloudformation describe-stacks \
+        --region "${AWS_REGION}" \
+        --stack-name "${INBOX_STACK}" \
+        --query "Stacks[0].Outputs[?OutputKey=='ApiId'].OutputValue | [0]" \
+        --output text 2>/dev/null || true)"
+      if [[ -n "${API_ID}" && "${API_ID}" != "None" ]]; then
+        INBOX_TOKEN="$(aws_cmd apigatewayv2 get-routes \
+          --region "${AWS_REGION}" \
+          --api-id "${API_ID}" \
+          --query "Items[*].RouteKey" \
+          --output text 2>/dev/null | tr '\t' '\n' | awk -F/ '
+            $2 == "in" && length($3) >= 16 && $3 !~ /[{}]/ { print $3; exit }
+          ' || true)"
+      fi
+    fi
   fi
 fi
 
