@@ -39,6 +39,7 @@ Use `mcp__big-boi-gsuite__*` tools to search/read/send email, manage calendar ev
 
 - `big-boi` supports real-time Gmail `users.watch` push notifications via Fleet's `gsuite` `push_source` (`/internal/webhooks/gsuite`), keeping `/internal/pull/gsuite` as a 5-minute Calendar + fallback reconciliation pass.
 - Configure `google_pubsub_topic` (`BIGBOI_GOOGLE_PUBSUB_TOPIC`), plus OIDC verification (`BIGBOI_GOOGLE_PUBSUB_AUDIENCE` / `BIGBOI_GOOGLE_PUBSUB_SERVICE_ACCOUNT`) or a shared secret (`BIGBOI_GSUITE_WEBHOOK_SECRET`), and point the Google Cloud Pub/Sub Push subscription to `https://<inbox-domain>/in/<token>/gsuite`.
+- Run `scripts/setup-gmail-push.sh` to automate the Fleet inbox redeploy, GCP Pub/Sub topic/subscription + OIDC setup, and `fleet plugin setup` configuration.
 
 ## Safety
 
