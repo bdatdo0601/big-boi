@@ -798,3 +798,102 @@ func TestPollerSkipsUnchangedFeedSourceUpserts(t *testing.T) {
 		t.Fatalf("expected cleared LastError and updated LastFetchedAt, got %+v", clearedSrc)
 	}
 }
+
+func TestPollerIgnoresVolatileSummaryScoreChurn(t *testing.T) {
+	ctx := context.Background()
+	repo := openTestRepo(t)
+
+	var (
+		mu          sync.Mutex
+		itemTitle   = "Interesting Systems Essay"
+		itemSummary = "Article URL: https://example.com/story Comments URL: https://news.example.com/item?id=1 Points: 101 # Comments: 89"
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		title := itemTitle
+		desc := itemSummary
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/rss+xml")
+		_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Example Link Feed</title>
+  <item>
+    <guid>story-1</guid>
+    <title>` + title + `</title>
+    <link>https://example.com/story</link>
+    <description>` + desc + `</description>
+    <pubDate>Thu, 17 Dec 2026 10:00:00 +0000</pubDate>
+  </item>
+</channel></rss>`))
+	}))
+	defer srv.Close()
+
+	src, err := repo.UpsertFeedSource(ctx, model.FeedSource{
+		ID:      DeterministicSourceID(srv.URL),
+		Name:    "Example Link Feed",
+		URL:     srv.URL,
+		Enabled: true,
+	})
+	if err != nil {
+		t.Fatalf("UpsertFeedSource: %v", err)
+	}
+
+	now := time.Date(2026, 12, 17, 10, 5, 0, 0, time.UTC)
+	var emitted []SyncedEvent
+	poller := &Poller{
+		Repo:              repo,
+		AllowPrivateHosts: true,
+		Now:               func() time.Time { return now },
+		OnSynced: func(_ context.Context, evt SyncedEvent) error {
+			emitted = append(emitted, evt)
+			return nil
+		},
+	}
+
+	// 1. Initial poll adds 1 item and emits 1 event.
+	res1, err := poller.PollSource(ctx, src)
+	if err != nil {
+		t.Fatalf("PollSource #1: %v", err)
+	}
+	if res1.Added != 1 || res1.Updated != 0 || res1.Upserted != 1 {
+		t.Fatalf("expected Added=1 on initial poll, got %+v", res1)
+	}
+	if len(emitted) != 1 {
+		t.Fatalf("expected 1 emitted event on initial poll, got %d", len(emitted))
+	}
+
+	// 2. Only Points/Comments counts change -> ignored as unchanged with 0 emitted events.
+	mu.Lock()
+	itemSummary = "Article URL: https://example.com/story Comments URL: https://news.example.com/item?id=1 Points: 250 # Comments: 190"
+	mu.Unlock()
+	now = now.Add(15 * time.Minute)
+	emitted = nil
+
+	res2, err := poller.PollSource(ctx, src)
+	if err != nil {
+		t.Fatalf("PollSource #2: %v", err)
+	}
+	if res2.Added != 0 || res2.Updated != 0 || res2.Unchanged != 1 || res2.Upserted != 0 {
+		t.Fatalf("expected volatile score/comment change to be ignored, got %+v", res2)
+	}
+	if len(emitted) != 0 {
+		t.Fatalf("expected 0 emitted events for volatile score/comment churn, got %+v", emitted)
+	}
+
+	// 3. Meaningful non-stats text change still registers as Updated=1 and emits 1 event.
+	mu.Lock()
+	itemSummary = "Article URL: https://example.com/story Revised note Comments URL: https://news.example.com/item?id=1 Points: 250 # Comments: 190"
+	mu.Unlock()
+	now = now.Add(15 * time.Minute)
+	emitted = nil
+
+	res3, err := poller.PollSource(ctx, src)
+	if err != nil {
+		t.Fatalf("PollSource #3: %v", err)
+	}
+	if res3.Added != 0 || res3.Updated != 1 || res3.Upserted != 1 {
+		t.Fatalf("expected Updated=1 on non-stats summary change, got %+v", res3)
+	}
+	if len(emitted) != 1 {
+		t.Fatalf("expected 1 emitted event on meaningful update, got %d", len(emitted))
+	}
+}

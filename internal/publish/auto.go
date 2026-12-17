@@ -243,6 +243,7 @@ func (a *AutoPublisher) runPublish(ctx context.Context, reason string, onlyIfDue
 	a.lastError = ""
 	startStatus := a.statusLocked()
 	cfg := a.cfg.BaseConfig
+	cfg.Trigger = trigger
 	a.stateMu.Unlock()
 
 	a.notifyState(startStatus)

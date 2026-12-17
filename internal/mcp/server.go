@@ -1011,6 +1011,7 @@ func callTool(ctx context.Context, deps Deps, name string, rawArgs json.RawMessa
 		}
 		pubCfg := deps.PublishConfig
 		pubCfg.Repo = deps.Repo
+		pubCfg.Trigger = "mcp.publish"
 		if pubCfg.FleetEmitter == nil {
 			pubCfg.FleetEmitter = deps.FleetEmitter
 		}

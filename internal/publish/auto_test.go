@@ -11,9 +11,10 @@ import (
 
 func TestAutoPublisherCoalescesAndFlushesOnMaxWait(t *testing.T) {
 	var (
-		mu       sync.Mutex
-		calls    int
-		triggers []string
+		mu             sync.Mutex
+		calls          int
+		triggers       []string
+		configTriggers []string
 	)
 	publishedCh := make(chan string, 10)
 
@@ -21,9 +22,10 @@ func TestAutoPublisherCoalescesAndFlushesOnMaxWait(t *testing.T) {
 		Enabled:  true,
 		Debounce: 60 * time.Millisecond,
 		MaxWait:  130 * time.Millisecond,
-		PublishFunc: func(_ context.Context, _ Config) (Outcome, error) {
+		PublishFunc: func(_ context.Context, cfg Config) (Outcome, error) {
 			mu.Lock()
 			calls++
+			configTriggers = append(configTriggers, cfg.Trigger)
 			mu.Unlock()
 			return Outcome{UploadedFiles: 2, Invalidated: true}, nil
 		},
@@ -57,6 +59,9 @@ func TestAutoPublisherCoalescesAndFlushesOnMaxWait(t *testing.T) {
 	mu.Lock()
 	if calls != 1 {
 		t.Fatalf("expected 1 coalesced publish, got %d", calls)
+	}
+	if len(configTriggers) != 1 || configTriggers[0] != "post.updated,media.updated" {
+		t.Fatalf("expected PublishFunc to receive coalesced Trigger, got %v", configTriggers)
 	}
 	mu.Unlock()
 
@@ -119,15 +124,20 @@ func TestAutoPublisherReschedulesDirtyEditsDuringPublish(t *testing.T) {
 
 func TestAutoPublisherManualPublishCancelsTimerAndHandlesErrors(t *testing.T) {
 	var (
-		calls   atomic.Int32
-		failRun atomic.Bool
+		calls          atomic.Int32
+		failRun        atomic.Bool
+		mu             sync.Mutex
+		configTriggers []string
 	)
 	ap := NewAutoPublisher(AutoPublishConfig{
 		Enabled:  true,
 		Debounce: 250 * time.Millisecond,
 		MaxWait:  500 * time.Millisecond,
-		PublishFunc: func(_ context.Context, _ Config) (Outcome, error) {
+		PublishFunc: func(_ context.Context, cfg Config) (Outcome, error) {
 			calls.Add(1)
+			mu.Lock()
+			configTriggers = append(configTriggers, cfg.Trigger)
+			mu.Unlock()
 			if failRun.Load() {
 				return Outcome{}, errors.New("boom")
 			}
@@ -152,6 +162,12 @@ func TestAutoPublisherManualPublishCancelsTimerAndHandlesErrors(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatalf("expected 1 total publish after PublishNow cancelled timer, got %d", calls.Load())
 	}
+	mu.Lock()
+	if len(configTriggers) != 1 || configTriggers[0] != "studio.manual" {
+		mu.Unlock()
+		t.Fatalf("expected PublishNow to pass Trigger=studio.manual, got %v", configTriggers)
+	}
+	mu.Unlock()
 
 	// Error transitions state to error, and subsequent success clears it back to idle.
 	failRun.Store(true)

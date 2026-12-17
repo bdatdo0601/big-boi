@@ -63,10 +63,11 @@ func SyncLivePublicEvents(ctx context.Context, repo *store.Repository, putter Li
 			publicEvents = append(publicEvents, *pe)
 		}
 	}
-	if now.IsZero() {
-		now = time.Now().UTC()
+	fallback := "2026-01-01T00:00:00Z"
+	if len(publicEvents) == 0 && !now.IsZero() {
+		fallback = now.UTC().Format(time.RFC3339)
 	}
-	nowISO := now.UTC().Format(time.RFC3339)
+	generatedAt := latestPublicEventTimestamp(publicEvents, fallback)
 
 	const eventPageSize = 50
 	totalPages := (len(publicEvents) + eventPageSize - 1) / eventPageSize
@@ -85,7 +86,7 @@ func SyncLivePublicEvents(ctx context.Context, repo *store.Repository, putter Li
 		}
 		hasMore := end < len(publicEvents)
 		pf := model.PublicEventFeed{
-			GeneratedAt: nowISO,
+			GeneratedAt: generatedAt,
 			Events:      slice,
 			TotalCount:  len(publicEvents),
 			Page:        page,
@@ -175,6 +176,7 @@ type Config struct {
 	CacheDir       string
 	SiteBucket     string
 	DistributionID string
+	Trigger        string
 	SiteConfig     templates.SiteConfig
 	SiteConfigFunc func() templates.SiteConfig
 	Changelogs     []model.ChangelogEntry
@@ -249,13 +251,17 @@ func PublishSite(ctx context.Context, cfg Config) (Outcome, error) {
 		}
 	}
 
+	var changedPaths []string
+	if s3Configured {
+		changedPaths = syncRes.ChangedPaths
+	} else if buildReport.RenderedFiles > 0 {
+		changedPaths = expandInvalidationPaths(buildReport.ChangedPaths)
+	}
+
 	var paths []string
-	if cfg.CloudFront != nil && cfg.DistributionID != "" && cfg.DistributionID != "UNCONFIGURED" {
-		if s3Configured {
-			paths = syncRes.ChangedPaths
-		} else if buildReport.RenderedFiles > 0 {
-			paths = expandInvalidationPaths(buildReport.ChangedPaths)
-		}
+	if cfg.CloudFront != nil && cfg.DistributionID != "" && cfg.DistributionID != "UNCONFIGURED" &&
+		!isOnlyInterestPollPublish(cfg.Trigger, changedPaths) {
+		paths = changedPaths
 		if len(paths) > 20 {
 			paths = []string{"/*"}
 		}
@@ -307,7 +313,7 @@ func PublishSite(ctx context.Context, cfg Config) (Outcome, error) {
 			invalidated = true
 		}()
 	}
-	if hasChanges && cfg.AppSync != nil && len(evts) > 0 {
+	if hasChanges && cfg.AppSync != nil && len(evts) > 0 && shouldPublishAppSyncEvent(cfg.Trigger, changedPaths) {
 		if pe := model.ToPublicEvent(evts[0]); pe != nil {
 			postWG.Add(1)
 			go func() {
@@ -321,7 +327,32 @@ func PublishSite(ctx context.Context, cfg Config) (Outcome, error) {
 			}()
 		}
 	}
-	if hasChanges && cfg.FleetEmitter != nil {
+	if hasChanges && cfg.FleetEmitter != nil && shouldEmitFleetPublishEvent(cfg.Trigger) {
+		trigger := strings.TrimSpace(cfg.Trigger)
+		payload := map[string]any{
+			"exportedPosts":      len(posts),
+			"exportedDocs":       len(docs),
+			"exportedReferences": len(refs),
+			"exportedEvents":     len(evts),
+			"exportedMedia":      len(mediaItems),
+			"uploadedFiles":      syncRes.UploadedFiles,
+			"deletedFiles":       syncRes.DeletedFiles,
+		}
+		if trigger != "" {
+			payload["trigger"] = trigger
+		}
+		if len(changedPaths) > 0 {
+			limit := min(len(changedPaths), 20)
+			payload["changedPaths"] = append([]string(nil), changedPaths[:limit]...)
+		}
+		var summary string
+		if trigger != "" {
+			if s3Configured {
+				summary = fmt.Sprintf("Trigger: %s (%d uploaded, %d deleted)", trigger, syncRes.UploadedFiles, syncRes.DeletedFiles)
+			} else {
+				summary = fmt.Sprintf("Trigger: %s (%d rendered, %d removed)", trigger, buildReport.RenderedFiles, buildReport.RemovedFiles)
+			}
+		}
 		postWG.Add(1)
 		go func() {
 			defer postWG.Done()
@@ -333,17 +364,11 @@ func PublishSite(ctx context.Context, cfg Config) (Outcome, error) {
 				Subject:       "public-site",
 				Severity:      "info",
 				Title:         "Published Big Boi public site",
+				Summary:       summary,
 				Visibility:    "public",
 				OccurredAt:    nowISO,
 				DedupeKey:     "publish:" + nowISO,
-				Payload: map[string]any{
-					"exportedPosts":      len(posts),
-					"exportedDocs":       len(docs),
-					"exportedReferences": len(refs),
-					"exportedEvents":     len(evts),
-					"exportedMedia":      len(mediaItems),
-					"uploadedFiles":      syncRes.UploadedFiles,
-				},
+				Payload:       payload,
 			}); err != nil {
 				log.Printf("emit fleet publish event warning: %v", err)
 			}
@@ -895,4 +920,110 @@ func expandInvalidationPaths(raw []string) []string {
 		seen[p] = true
 	}
 	return sortedKeys(seen)
+}
+
+func latestPublicEventTimestamp(events []model.PublicEvent, fallback string) string {
+	var bestTime time.Time
+	hasBest := false
+	for _, ev := range events {
+		s := strings.TrimSpace(ev.Timestamp)
+		if s == "" {
+			continue
+		}
+		if t, err := time.Parse(time.RFC3339, s); err == nil {
+			if !hasBest || t.After(bestTime) {
+				bestTime = t.UTC()
+				hasBest = true
+			}
+		}
+	}
+	if hasBest {
+		return bestTime.Format(time.RFC3339)
+	}
+	return fallback
+}
+
+func splitTriggerReasons(trigger string) []string {
+	if strings.TrimSpace(trigger) == "" {
+		return nil
+	}
+	parts := strings.Split(trigger, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		clean := strings.ToLower(strings.TrimSpace(part))
+		if clean != "" {
+			out = append(out, clean)
+		}
+	}
+	return out
+}
+
+func isBackgroundSyncTrigger(reason string) bool {
+	switch reason {
+	case "interest.poll",
+		"interest.refresh",
+		"event.stream_upserted",
+		"event.stream_deleted",
+		"event.stream_reconciled",
+		"event.public_ingested",
+		"social.media_backfilled",
+		"social.meta_backfilled":
+		return true
+	default:
+		return false
+	}
+}
+
+func shouldEmitFleetPublishEvent(trigger string) bool {
+	reasons := splitTriggerReasons(trigger)
+	if len(reasons) == 0 {
+		return true
+	}
+	for _, r := range reasons {
+		if !isBackgroundSyncTrigger(r) {
+			return true
+		}
+	}
+	return false
+}
+
+func isOnlyInterestPollPublish(trigger string, changedPaths []string) bool {
+	reasons := splitTriggerReasons(trigger)
+	if len(reasons) == 0 || len(changedPaths) == 0 {
+		return false
+	}
+	for _, r := range reasons {
+		if r != "interest.poll" {
+			return false
+		}
+	}
+	for _, p := range changedPaths {
+		if !strings.HasPrefix(p, "/interest/") {
+			return false
+		}
+	}
+	return true
+}
+
+func shouldPublishAppSyncEvent(trigger string, changedPaths []string) bool {
+	hasEventsChange := false
+	for _, p := range changedPaths {
+		if strings.HasPrefix(p, "/data/events/") {
+			hasEventsChange = true
+			break
+		}
+	}
+	if !hasEventsChange {
+		return false
+	}
+	reasons := splitTriggerReasons(trigger)
+	if len(reasons) == 0 {
+		return true
+	}
+	for _, r := range reasons {
+		if r != "event.stream_upserted" && r != "event.public_ingested" {
+			return true
+		}
+	}
+	return false
 }

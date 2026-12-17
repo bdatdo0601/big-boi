@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -487,13 +488,19 @@ func (p *Poller) PollAll(ctx context.Context) (PollBatchResult, error) {
 	return out, nil
 }
 
+var volatileFeedSummaryStatsRe = regexp.MustCompile(`(?i)\s+Points:\s*\d+\s+#\s*Comments:\s*\d+\s*$`)
+
+func normalizeFeedSummaryForComparison(summary string) string {
+	return strings.TrimSpace(volatileFeedSummaryStatsRe.ReplaceAllString(strings.TrimSpace(summary), ""))
+}
+
 func feedItemContentEqual(prev, next model.FeedItem) bool {
 	return prev.SourceID == next.SourceID &&
 		prev.SourceName == next.SourceName &&
 		prev.GUID == next.GUID &&
 		prev.Title == next.Title &&
 		prev.URL == next.URL &&
-		prev.Summary == next.Summary &&
+		normalizeFeedSummaryForComparison(prev.Summary) == normalizeFeedSummaryForComparison(next.Summary) &&
 		prev.Author == next.Author &&
 		prev.PublishedAt == next.PublishedAt &&
 		slices.Equal(prev.Tags, next.Tags)

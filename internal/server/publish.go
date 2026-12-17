@@ -34,6 +34,7 @@ func registerPublishRoutes(mux *http.ServeMux, d *serverDeps) {
 		}
 		pubCfg := d.cfg.PublishConfig
 		pubCfg.Repo = d.cfg.Repo
+		pubCfg.Trigger = "studio.manual"
 		if pubCfg.FleetEmitter == nil {
 			pubCfg.FleetEmitter = d.cfg.FleetEmitter
 		}

@@ -6,6 +6,7 @@ import (
 	"crypto/md5"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -107,11 +108,11 @@ func TestS3DiffSyncSkipsUnchangedAndDeletesStaleManagedOnly(t *testing.T) {
 	manifestBytes, _ := json.Marshal(siteKeysManifest{Keys: []string{"index.html", "stale.html", "assets/legacy/PHOTO_UPLOAD/paintball.jpeg"}})
 	fake := &fakeS3API{
 		objects: map[string][]byte{
-			"index.html":                                 []byte("<h1>Hi</h1>"),
-			"stale.html":                                 []byte("old"),
-			"images/legacy-pic.jpg":                      []byte("keep-me"),
+			"index.html":            []byte("<h1>Hi</h1>"),
+			"stale.html":            []byte("old"),
+			"images/legacy-pic.jpg": []byte("keep-me"),
 			"assets/legacy/PHOTO_UPLOAD/paintball.jpeg": []byte("keep-legacy-gallery"),
-			s3SiteManifestKey:                            manifestBytes,
+			s3SiteManifestKey: manifestBytes,
 		},
 	}
 
@@ -338,5 +339,291 @@ func TestPublishSiteSkipsInvalidationWhenBuildVersionChangesWithoutOutputDiff(t 
 	}
 	if outcome2.Build.RenderedFiles == 0 || outcome2.UploadedFiles != 0 || outcome2.Invalidated || len(cf.paths) != 1 || len(emitter.events) != 1 {
 		t.Fatalf("expected re-render without upload or invalidation on PublishSite #2, got %+v cf=%+v emitted=%d", outcome2, cf.paths, len(emitter.events))
+	}
+}
+
+type fakeAppSyncPublisher struct {
+	mu       sync.Mutex
+	channels []string
+	events   []any
+}
+
+func (f *fakeAppSyncPublisher) Publish(_ context.Context, channel string, payload any) error {
+	f.mu.Lock()
+	f.channels = append(f.channels, channel)
+	f.events = append(f.events, payload)
+	f.mu.Unlock()
+	return nil
+}
+
+func TestPublishSiteSuppressesBackgroundSyncFleetEventsAndEnrichesTrigger(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	if err := store.SeedLocalStoreIfEmpty(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := repo.SaveInterestConfig(ctx, model.InterestConfig{
+		Title:               "Interest Stream",
+		Visibility:          "public",
+		MaxItems:            50,
+		PollIntervalMinutes: 15,
+	}); err != nil {
+		t.Fatalf("SaveInterestConfig: %v", err)
+	}
+	if _, err := repo.UpsertFeedSource(ctx, model.FeedSource{
+		ID:      "src-example-1",
+		Name:    "Example Feed",
+		URL:     "https://feed.example.com/rss.xml",
+		Enabled: true,
+	}); err != nil {
+		t.Fatalf("UpsertFeedSource: %v", err)
+	}
+	if _, err := repo.UpsertFeedItem(ctx, model.FeedItem{
+		ID:          "fi-1",
+		SourceID:    "src-example-1",
+		SourceName:  "Example Feed",
+		GUID:        "item-1",
+		Title:       "First Story",
+		URL:         "https://example.com/1",
+		PublishedAt: "2026-12-10T10:00:00Z",
+		FetchedAt:   "2026-12-10T10:00:00Z",
+	}); err != nil {
+		t.Fatalf("UpsertFeedItem fi-1: %v", err)
+	}
+
+	fake := &fakeS3API{objects: map[string][]byte{}}
+	s3Client := &AWSS3SyncClient{Client: fake}
+	cf := &fakeCF{}
+	appSync := &fakeAppSyncPublisher{}
+	emitter := &fakeFleetEmitter{}
+	outDir := filepath.Join(t.TempDir(), "site")
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+
+	baseCfg := Config{
+		Repo:           repo,
+		OutDir:         outDir,
+		CacheDir:       cacheDir,
+		SiteBucket:     "test-bucket",
+		DistributionID: "DIST123",
+		S3Sync:         s3Client,
+		CloudFront:     cf,
+		AppSync:        appSync,
+		FleetEmitter:   emitter,
+	}
+
+	// 1. Manual publish emits enriched bigboi.public.published with trigger, summary, and changedPaths.
+	cfg1 := baseCfg
+	cfg1.Trigger = "studio.manual"
+	cfg1.Now = time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	outcome1, err := PublishSite(ctx, cfg1)
+	if err != nil {
+		t.Fatalf("PublishSite #1: %v", err)
+	}
+	if outcome1.UploadedFiles == 0 || !outcome1.Invalidated || len(cf.paths) != 1 || len(emitter.events) != 1 {
+		t.Fatalf("unexpected PublishSite #1 outcome: %+v cf=%+v emitted=%d", outcome1, cf.paths, len(emitter.events))
+	}
+	ev1 := emitter.events[0]
+	if !strings.Contains(ev1.Summary, "studio.manual") {
+		t.Fatalf("expected studio.manual in Summary, got %q", ev1.Summary)
+	}
+	if ev1.Payload["trigger"] != "studio.manual" {
+		t.Fatalf("expected payload trigger studio.manual, got %#v", ev1.Payload["trigger"])
+	}
+	if paths, ok := ev1.Payload["changedPaths"].([]string); !ok || len(paths) == 0 {
+		t.Fatalf("expected non-empty payload changedPaths, got %#v", ev1.Payload["changedPaths"])
+	}
+
+	// 2. RSS interest.poll publish updates the 3 /interest/* files without CloudFront invalidation, AppSync, or Fleet emit.
+	if _, err := repo.UpsertFeedItem(ctx, model.FeedItem{
+		ID:          "fi-2",
+		SourceID:    "src-example-1",
+		SourceName:  "Example Feed",
+		GUID:        "item-2",
+		Title:       "Second Story",
+		URL:         "https://example.com/2",
+		PublishedAt: "2026-12-10T11:00:00Z",
+		FetchedAt:   "2026-12-10T11:00:00Z",
+	}); err != nil {
+		t.Fatalf("UpsertFeedItem fi-2: %v", err)
+	}
+	appSyncBefore := len(appSync.events)
+	cfBefore := len(cf.paths)
+	emittedBefore := len(emitter.events)
+
+	cfg2 := baseCfg
+	cfg2.Trigger = "interest.poll"
+	cfg2.Now = time.Date(2026, 12, 10, 12, 15, 0, 0, time.UTC)
+	outcome2, err := PublishSite(ctx, cfg2)
+	if err != nil {
+		t.Fatalf("PublishSite #2 (interest.poll): %v", err)
+	}
+	if outcome2.UploadedFiles != 3 {
+		t.Fatalf("expected 3 uploaded /interest/* files on interest.poll, got %d (%+v)", outcome2.UploadedFiles, outcome2.Sync.ChangedPaths)
+	}
+	if outcome2.Invalidated || len(cf.paths) != cfBefore {
+		t.Fatalf("expected interest.poll to skip CloudFront invalidation, invalidated=%t cf=%+v", outcome2.Invalidated, cf.paths)
+	}
+	if len(appSync.events) != appSyncBefore {
+		t.Fatalf("expected 0 new AppSync calls on interest.poll, got %d", len(appSync.events)-appSyncBefore)
+	}
+	if len(emitter.events) != emittedBefore {
+		t.Fatalf("expected 0 new Fleet events on interest.poll, got %+v", emitter.events[emittedBefore:])
+	}
+
+	// 3. event.stream_upserted uploads and invalidates CloudFront, without re-publishing AppSync or Fleet bigboi.public.published.
+	if _, err := repo.UpsertEvent(ctx, model.Event{
+		ID:        "pub-evt-999",
+		Kind:      "code",
+		Source:    "example/repo",
+		Title:     "Merged PR #999",
+		Public:    true,
+		Timestamp: "2026-12-10T11:30:00Z",
+	}); err != nil {
+		t.Fatalf("UpsertEvent: %v", err)
+	}
+	appSyncBefore = len(appSync.events)
+	cfBefore = len(cf.paths)
+	emittedBefore = len(emitter.events)
+
+	cfg3 := baseCfg
+	cfg3.Trigger = "event.stream_upserted"
+	cfg3.Now = time.Date(2026, 12, 10, 12, 20, 0, 0, time.UTC)
+	outcome3, err := PublishSite(ctx, cfg3)
+	if err != nil {
+		t.Fatalf("PublishSite #3 (event.stream_upserted): %v", err)
+	}
+	if outcome3.UploadedFiles == 0 || !outcome3.Invalidated || len(cf.paths) != cfBefore+1 {
+		t.Fatalf("expected upload and CloudFront invalidation on event.stream_upserted, got %+v cf=%+v", outcome3, cf.paths)
+	}
+	if len(appSync.events) != appSyncBefore {
+		t.Fatalf("expected 0 new AppSync calls on event.stream_upserted, got %d", len(appSync.events)-appSyncBefore)
+	}
+	if len(emitter.events) != emittedBefore {
+		t.Fatalf("expected 0 new Fleet events on event.stream_upserted, got %+v", emitter.events[emittedBefore:])
+	}
+
+	// 4. Coalesced interest.poll + post.published DOES invalidate and emit bigboi.public.published.
+	if _, err := repo.UpsertFeedItem(ctx, model.FeedItem{
+		ID:          "fi-3",
+		SourceID:    "src-example-1",
+		SourceName:  "Example Feed",
+		GUID:        "item-3",
+		Title:       "Third Story",
+		URL:         "https://example.com/3",
+		PublishedAt: "2026-12-10T12:00:00Z",
+		FetchedAt:   "2026-12-10T12:00:00Z",
+	}); err != nil {
+		t.Fatalf("UpsertFeedItem fi-3: %v", err)
+	}
+	if _, err := repo.UpsertPost(ctx, model.Post{
+		ID:          "post-mix-1",
+		Slug:        "post-mix-1",
+		Title:       "Mixed Trigger Post",
+		Kind:        "article",
+		Source:      "studio",
+		Status:      "published",
+		Published:   true,
+		Body:        "Hello world",
+		PublishedAt: "2026-12-10T12:00:00Z",
+		UpdatedAt:   "2026-12-10T12:00:00Z",
+	}); err != nil {
+		t.Fatalf("UpsertPost: %v", err)
+	}
+	cfBefore = len(cf.paths)
+	emittedBefore = len(emitter.events)
+
+	cfg4 := baseCfg
+	cfg4.Trigger = "interest.poll,post.published"
+	cfg4.Now = time.Date(2026, 12, 10, 12, 30, 0, 0, time.UTC)
+	outcome4, err := PublishSite(ctx, cfg4)
+	if err != nil {
+		t.Fatalf("PublishSite #4 (mixed): %v", err)
+	}
+	if !outcome4.Invalidated || len(cf.paths) != cfBefore+1 {
+		t.Fatalf("expected CloudFront invalidation on mixed trigger, got %+v cf=%+v", outcome4, cf.paths)
+	}
+	if len(emitter.events) != emittedBefore+1 {
+		t.Fatalf("expected 1 new Fleet event on mixed trigger, got %d", len(emitter.events)-emittedBefore)
+	}
+	evMixed := emitter.events[emittedBefore]
+	if evMixed.Payload["trigger"] != "interest.poll,post.published" || !strings.Contains(evMixed.Summary, "interest.poll,post.published") {
+		t.Fatalf("unexpected mixed trigger Fleet event metadata: summary=%q payload=%+v", evMixed.Summary, evMixed.Payload)
+	}
+}
+
+func TestSyncLivePublicEventsMatchesBuilderTimestampDeterminism(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	if err := store.SeedLocalStoreIfEmpty(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+
+	baseTime := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for i := range 55 {
+		ts := baseTime.Add(time.Duration(i) * time.Minute).Format(time.RFC3339)
+		if _, err := repo.UpsertEvent(ctx, model.Event{
+			ID:        fmt.Sprintf("pub-evt-det-%03d", i),
+			Kind:      "code",
+			Source:    "example/repo",
+			Title:     fmt.Sprintf("Deterministic Event %d", i),
+			Public:    true,
+			Timestamp: ts,
+		}); err != nil {
+			t.Fatalf("UpsertEvent %d: %v", i, err)
+		}
+	}
+
+	fake := &fakeS3API{objects: map[string][]byte{}}
+	s3Client := &AWSS3SyncClient{Client: fake}
+	outDir := filepath.Join(t.TempDir(), "site")
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+
+	outcome1, err := PublishSite(ctx, Config{
+		Repo:       repo,
+		OutDir:     outDir,
+		CacheDir:   cacheDir,
+		SiteBucket: "test-bucket",
+		S3Sync:     s3Client,
+		Now:        time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("PublishSite #1: %v", err)
+	}
+	if outcome1.UploadedFiles == 0 {
+		t.Fatal("expected initial PublishSite to upload files")
+	}
+	if _, ok := fake.objects["data/events/page-1.json"]; !ok {
+		t.Fatal("expected data/events/page-1.json to be uploaded")
+	}
+
+	// SyncLivePublicEvents at a later wall-clock time must emit the exact same GeneratedAt as Builder.Build.
+	if err := SyncLivePublicEvents(ctx, repo, s3Client, "test-bucket", time.Date(2026, 12, 10, 15, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatalf("SyncLivePublicEvents: %v", err)
+	}
+
+	outcome2, err := PublishSite(ctx, Config{
+		Repo:       repo,
+		OutDir:     outDir,
+		CacheDir:   cacheDir,
+		SiteBucket: "test-bucket",
+		S3Sync:     s3Client,
+		Now:        time.Date(2026, 12, 10, 15, 5, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("PublishSite #2: %v", err)
+	}
+	if outcome2.UploadedFiles != 0 {
+		t.Fatalf("expected 0 uploaded files after SyncLivePublicEvents with no event changes, got %d (%+v)", outcome2.UploadedFiles, outcome2.Sync.ChangedPaths)
 	}
 }
