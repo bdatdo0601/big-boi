@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/auth"
 	"github.com/bdatdo0601/big-boi/internal/interest"
 	"github.com/bdatdo0601/big-boi/internal/model"
+	"github.com/bdatdo0601/big-boi/internal/publish"
 	"github.com/bdatdo0601/big-boi/internal/store"
 )
 
@@ -58,6 +60,19 @@ func TestInterestEndpoints(t *testing.T) {
 
 	dataDir := t.TempDir()
 	emitter := &spyFleetEmitter{}
+	var pubCalls atomic.Int32
+	autoPub := publish.NewAutoPublisher(publish.AutoPublishConfig{
+		Enabled:  true,
+		Debounce: 15 * time.Millisecond,
+		MaxWait:  30 * time.Millisecond,
+		PublishFunc: func(_ context.Context, _ publish.Config) (publish.Outcome, error) {
+			pubCalls.Add(1)
+			return publish.Outcome{}, nil
+		},
+	})
+	autoPub.Start(ctx)
+	defer autoPub.Stop()
+
 	h := NewHandler(Config{
 		Repo: repo,
 		Auth: auth.Config{
@@ -68,6 +83,7 @@ func TestInterestEndpoints(t *testing.T) {
 		DataDir:          dataDir,
 		MediaDir:         dataDir,
 		FleetEmitter:     emitter,
+		AutoPublisher:    autoPub,
 		InterestPoller:   &interest.Poller{Repo: repo, AllowPrivateHosts: true},
 		PublicSiteOrigin: "https://example.com",
 		StudioFS: fstest.MapFS{
@@ -108,11 +124,6 @@ func TestInterestEndpoints(t *testing.T) {
 		} `json:"poll"`
 		State struct {
 			MergedItems []model.MergedFeedItem `json:"mergedItems"`
-			FeedURLs    struct {
-				PublicRSS  string `json:"publicRss"`
-				PublicJSON string `json:"publicJson"`
-				PublicPage string `json:"publicPage"`
-			} `json:"feedUrls"`
 		} `json:"state"`
 	}
 	if err := json.Unmarshal(addResp.Body.Bytes(), &addOut); err != nil {
@@ -120,9 +131,6 @@ func TestInterestEndpoints(t *testing.T) {
 	}
 	if addOut.Poll.Upserted != 2 || len(addOut.State.MergedItems) != 4 {
 		t.Fatalf("expected 2 upserted RSS + 1 private event + 1 seeded event = 4 merged items, got %+v", addOut)
-	}
-	if addOut.State.FeedURLs.PublicRSS != "https://example.com/interest/rss.xml" {
-		t.Fatalf("expected public RSS URL, got %+v", addOut.State.FeedURLs)
 	}
 	if types := emitter.types(); len(types) != 1 || types[0] != interest.EventTypeInterestSynced {
 		t.Fatalf("expected 1 batched %s event on source add, got %+v", interest.EventTypeInterestSynced, types)
@@ -141,7 +149,7 @@ func TestInterestEndpoints(t *testing.T) {
 		t.Fatalf("expected 200 muting item, got %d: %s", muteResp.Code, muteResp.Body.String())
 	}
 
-	// 3. Update config.
+	// 3. Update config (visibility always stays Studio-only private).
 	cfgResp := doStudio(http.MethodPut, "/api/interest/config", map[string]any{
 		"title":               "Custom Stream",
 		"visibility":          "public",
@@ -151,6 +159,15 @@ func TestInterestEndpoints(t *testing.T) {
 	})
 	if cfgResp.Code != http.StatusOK {
 		t.Fatalf("expected 200 updating config, got %d: %s", cfgResp.Code, cfgResp.Body.String())
+	}
+	var cfgOut struct {
+		Config model.InterestConfig `json:"config"`
+	}
+	if err := json.Unmarshal(cfgResp.Body.Bytes(), &cfgOut); err != nil {
+		t.Fatalf("decode cfgResp: %v", err)
+	}
+	if cfgOut.Config.Visibility != "private" {
+		t.Fatalf("expected visibility normalized to private, got %q", cfgOut.Config.Visibility)
 	}
 
 	// 4. Removed private feed & token rotation endpoints fall through (not served as RSS/JSON/401).
@@ -191,5 +208,9 @@ func TestInterestEndpoints(t *testing.T) {
 	itemsAfterDel, _ := repo.ListFeedItems(ctx, addOut.Source.ID)
 	if len(itemsAfterDel) != 0 {
 		t.Fatalf("expected source items deleted, got %d", len(itemsAfterDel))
+	}
+	time.Sleep(50 * time.Millisecond)
+	if pubCalls.Load() != 0 {
+		t.Fatalf("expected 0 site publishes triggered by Studio-only interest routes, got %d", pubCalls.Load())
 	}
 }

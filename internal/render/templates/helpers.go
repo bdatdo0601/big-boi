@@ -47,7 +47,6 @@ type SiteConfig struct {
 	SiteCSSPath        string
 	AppJSPath          string
 	BuildVersion       string
-	InterestPublic     bool
 }
 
 // NavItem represents a header/drawer navigation entry.
@@ -1355,21 +1354,4 @@ func TotalChangelogCommits(items []RenderedChangelog) int {
 		}
 	}
 	return total
-}
-
-// UniqueInterestSources returns sorted distinct source names across merged interest items.
-func UniqueInterestSources(items []model.MergedFeedItem) []string {
-	seen := make(map[string]bool)
-	var out []string
-	for _, item := range items {
-		name := strings.TrimSpace(item.SourceName)
-		if name != "" && !seen[name] {
-			seen[name] = true
-			out = append(out, name)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool {
-		return strings.ToLower(out[i]) < strings.ToLower(out[j])
-	})
-	return out
 }

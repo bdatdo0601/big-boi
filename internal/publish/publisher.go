@@ -259,8 +259,7 @@ func PublishSite(ctx context.Context, cfg Config) (Outcome, error) {
 	}
 
 	var paths []string
-	if cfg.CloudFront != nil && cfg.DistributionID != "" && cfg.DistributionID != "UNCONFIGURED" &&
-		!isOnlyInterestPollPublish(cfg.Trigger, changedPaths) {
+	if cfg.CloudFront != nil && cfg.DistributionID != "" && cfg.DistributionID != "UNCONFIGURED" {
 		paths = changedPaths
 		if len(paths) > 20 {
 			paths = []string{"/*"}
@@ -960,9 +959,7 @@ func splitTriggerReasons(trigger string) []string {
 
 func isBackgroundSyncTrigger(reason string) bool {
 	switch reason {
-	case "interest.poll",
-		"interest.refresh",
-		"event.stream_upserted",
+	case "event.stream_upserted",
 		"event.stream_deleted",
 		"event.stream_reconciled",
 		"event.public_ingested",
@@ -985,24 +982,6 @@ func shouldEmitFleetPublishEvent(trigger string) bool {
 		}
 	}
 	return false
-}
-
-func isOnlyInterestPollPublish(trigger string, changedPaths []string) bool {
-	reasons := splitTriggerReasons(trigger)
-	if len(reasons) == 0 || len(changedPaths) == 0 {
-		return false
-	}
-	for _, r := range reasons {
-		if r != "interest.poll" {
-			return false
-		}
-	}
-	for _, p := range changedPaths {
-		if !strings.HasPrefix(p, "/interest/") {
-			return false
-		}
-	}
-	return true
 }
 
 func shouldPublishAppSyncEvent(trigger string, changedPaths []string) bool {

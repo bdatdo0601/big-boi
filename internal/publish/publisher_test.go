@@ -439,7 +439,7 @@ func TestPublishSiteSuppressesBackgroundSyncFleetEventsAndEnrichesTrigger(t *tes
 		t.Fatalf("expected non-empty payload changedPaths, got %#v", ev1.Payload["changedPaths"])
 	}
 
-	// 2. RSS interest.poll publish updates the 3 /interest/* files without CloudFront invalidation, AppSync, or Fleet emit.
+	// 2. Adding an RSS FeedItem leaves public site untouched (0 uploads, no /interest/* keys).
 	if _, err := repo.UpsertFeedItem(ctx, model.FeedItem{
 		ID:          "fi-2",
 		SourceID:    "src-example-1",
@@ -457,23 +457,28 @@ func TestPublishSiteSuppressesBackgroundSyncFleetEventsAndEnrichesTrigger(t *tes
 	emittedBefore := len(emitter.events)
 
 	cfg2 := baseCfg
-	cfg2.Trigger = "interest.poll"
+	cfg2.Trigger = "studio.manual"
 	cfg2.Now = time.Date(2026, 12, 10, 12, 15, 0, 0, time.UTC)
 	outcome2, err := PublishSite(ctx, cfg2)
 	if err != nil {
-		t.Fatalf("PublishSite #2 (interest.poll): %v", err)
+		t.Fatalf("PublishSite #2 (feed item only): %v", err)
 	}
-	if outcome2.UploadedFiles != 3 {
-		t.Fatalf("expected 3 uploaded /interest/* files on interest.poll, got %d (%+v)", outcome2.UploadedFiles, outcome2.Sync.ChangedPaths)
+	if outcome2.UploadedFiles != 0 {
+		t.Fatalf("expected 0 uploaded files when only RSS feed item changed, got %d (%+v)", outcome2.UploadedFiles, outcome2.Sync.ChangedPaths)
+	}
+	for key := range fake.objects {
+		if strings.HasPrefix(key, "interest/") {
+			t.Fatalf("unexpected public interest key written to S3: %s", key)
+		}
 	}
 	if outcome2.Invalidated || len(cf.paths) != cfBefore {
-		t.Fatalf("expected interest.poll to skip CloudFront invalidation, invalidated=%t cf=%+v", outcome2.Invalidated, cf.paths)
+		t.Fatalf("expected no CloudFront invalidation on zero-change publish, invalidated=%t cf=%+v", outcome2.Invalidated, cf.paths)
 	}
 	if len(appSync.events) != appSyncBefore {
-		t.Fatalf("expected 0 new AppSync calls on interest.poll, got %d", len(appSync.events)-appSyncBefore)
+		t.Fatalf("expected 0 new AppSync calls on zero-change publish, got %d", len(appSync.events)-appSyncBefore)
 	}
 	if len(emitter.events) != emittedBefore {
-		t.Fatalf("expected 0 new Fleet events on interest.poll, got %+v", emitter.events[emittedBefore:])
+		t.Fatalf("expected 0 new Fleet events on zero-change publish, got %+v", emitter.events[emittedBefore:])
 	}
 
 	// 3. event.stream_upserted uploads and invalidates CloudFront, without re-publishing AppSync or Fleet bigboi.public.published.
@@ -508,18 +513,16 @@ func TestPublishSiteSuppressesBackgroundSyncFleetEventsAndEnrichesTrigger(t *tes
 		t.Fatalf("expected 0 new Fleet events on event.stream_upserted, got %+v", emitter.events[emittedBefore:])
 	}
 
-	// 4. Coalesced interest.poll + post.published DOES invalidate and emit bigboi.public.published.
-	if _, err := repo.UpsertFeedItem(ctx, model.FeedItem{
-		ID:          "fi-3",
-		SourceID:    "src-example-1",
-		SourceName:  "Example Feed",
-		GUID:        "item-3",
-		Title:       "Third Story",
-		URL:         "https://example.com/3",
-		PublishedAt: "2026-12-10T12:00:00Z",
-		FetchedAt:   "2026-12-10T12:00:00Z",
+	// 4. Coalesced event.stream_upserted + post.published DOES invalidate and emit bigboi.public.published.
+	if _, err := repo.UpsertEvent(ctx, model.Event{
+		ID:        "pub-evt-1000",
+		Kind:      "code",
+		Source:    "example/repo",
+		Title:     "Merged PR #1000",
+		Public:    true,
+		Timestamp: "2026-12-10T12:00:00Z",
 	}); err != nil {
-		t.Fatalf("UpsertFeedItem fi-3: %v", err)
+		t.Fatalf("UpsertEvent #1000: %v", err)
 	}
 	if _, err := repo.UpsertPost(ctx, model.Post{
 		ID:          "post-mix-1",
@@ -539,7 +542,7 @@ func TestPublishSiteSuppressesBackgroundSyncFleetEventsAndEnrichesTrigger(t *tes
 	emittedBefore = len(emitter.events)
 
 	cfg4 := baseCfg
-	cfg4.Trigger = "interest.poll,post.published"
+	cfg4.Trigger = "event.stream_upserted,post.published"
 	cfg4.Now = time.Date(2026, 12, 10, 12, 30, 0, 0, time.UTC)
 	outcome4, err := PublishSite(ctx, cfg4)
 	if err != nil {
@@ -552,7 +555,7 @@ func TestPublishSiteSuppressesBackgroundSyncFleetEventsAndEnrichesTrigger(t *tes
 		t.Fatalf("expected 1 new Fleet event on mixed trigger, got %d", len(emitter.events)-emittedBefore)
 	}
 	evMixed := emitter.events[emittedBefore]
-	if evMixed.Payload["trigger"] != "interest.poll,post.published" || !strings.Contains(evMixed.Summary, "interest.poll,post.published") {
+	if evMixed.Payload["trigger"] != "event.stream_upserted,post.published" || !strings.Contains(evMixed.Summary, "event.stream_upserted,post.published") {
 		t.Fatalf("unexpected mixed trigger Fleet event metadata: summary=%q payload=%+v", evMixed.Summary, evMixed.Payload)
 	}
 }

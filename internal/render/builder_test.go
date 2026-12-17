@@ -865,7 +865,7 @@ func TestBuilderRendersEmbeddedChangelogsAndBuildVersion(t *testing.T) {
 	}
 }
 
-func TestBuilderInterestVisibilityGate(t *testing.T) {
+func TestBuilderNeverEmitsPublicInterestFiles(t *testing.T) {
 	ctx := context.Background()
 	st, err := store.OpenLocalStore(":memory:")
 	if err != nil {
@@ -893,89 +893,59 @@ func TestBuilderInterestVisibilityGate(t *testing.T) {
 		Public:    true,
 		Timestamp: "2026-12-11T11:00:00Z",
 	})
+	_, _ = repo.UpsertFeedSource(ctx, model.FeedSource{
+		ID:      "src-example-1",
+		Name:    "Example Feed",
+		URL:     "https://feed.example.com/rss.xml",
+		Enabled: true,
+	})
+	_, _ = repo.UpsertFeedItem(ctx, model.FeedItem{
+		ID:          "fi-1",
+		SourceID:    "src-example-1",
+		SourceName:  "Example Feed",
+		GUID:        "item-1",
+		Title:       "Studio Only Feed Item",
+		URL:         "https://example.com/item-1",
+		PublishedAt: "2026-12-11T11:30:00Z",
+		FetchedAt:   "2026-12-11T11:30:00Z",
+	})
+
+	savedCfg, err := repo.SaveInterestConfig(ctx, model.InterestConfig{
+		Title:               "Interest",
+		Visibility:          "public",
+		MaxItems:            50,
+		PollIntervalMinutes: 15,
+		IncludeStoredEvents: true,
+	})
+	if err != nil {
+		t.Fatalf("save interest config: %v", err)
+	}
+	if savedCfg.Visibility != "private" {
+		t.Fatalf("expected SaveInterestConfig to normalize visibility to private, got %q", savedCfg.Visibility)
+	}
 
 	outDir := filepath.Join(t.TempDir(), "site")
 	cacheDir := filepath.Join(t.TempDir(), "cache")
 	builder := NewBuilder(repo)
 
-	// Default config is private: must NOT emit any /interest/* files.
 	if _, err := builder.Build(ctx, BuildOptions{
 		OutDir:   outDir,
 		CacheDir: cacheDir,
 		Now:      time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC),
 	}); err != nil {
-		t.Fatalf("Build private: %v", err)
+		t.Fatalf("Build: %v", err)
 	}
 	for _, rel := range []string{"interest/rss.xml", "interest/feed.json", "interest/index.html"} {
 		if _, err := os.Stat(filepath.Join(outDir, rel)); !os.IsNotExist(err) {
-			t.Fatalf("expected %s to not exist in private mode, err=%v", rel, err)
+			t.Fatalf("expected %s to not exist, err=%v", rel, err)
 		}
 	}
-	homePrivateBytes, err := os.ReadFile(filepath.Join(outDir, "index.html"))
+	homeBytes, err := os.ReadFile(filepath.Join(outDir, "index.html"))
 	if err != nil {
-		t.Fatalf("read private index.html: %v", err)
+		t.Fatalf("read index.html: %v", err)
 	}
-	if strings.Contains(string(homePrivateBytes), `href="/interest"`) {
-		t.Fatalf("expected private mode index.html to omit /interest nav link")
-	}
-
-	// Switch to public: emits RSS, JSON Feed, and HTML reader with only public items.
-	if _, err := repo.SaveInterestConfig(ctx, model.InterestConfig{
-		Title:               "Public Interest",
-		Visibility:          "public",
-		MaxItems:            50,
-		PollIntervalMinutes: 15,
-		IncludeStoredEvents: true,
-	}); err != nil {
-		t.Fatalf("save public interest config: %v", err)
-	}
-	if _, err := builder.Build(ctx, BuildOptions{
-		OutDir:   outDir,
-		CacheDir: cacheDir,
-		Now:      time.Date(2026, 12, 11, 12, 1, 0, 0, time.UTC),
-	}); err != nil {
-		t.Fatalf("Build public: %v", err)
-	}
-
-	rssBytes, err := os.ReadFile(filepath.Join(outDir, "interest/rss.xml"))
-	if err != nil {
-		t.Fatalf("read interest/rss.xml: %v", err)
-	}
-	if !strings.Contains(string(rssBytes), "Public Release v2.1") || strings.Contains(string(rssBytes), "Top Secret Private Event") {
-		t.Fatalf("unexpected public RSS contents:\n%s", string(rssBytes))
-	}
-	if _, err := os.ReadFile(filepath.Join(outDir, "interest/feed.json")); err != nil {
-		t.Fatalf("read interest/feed.json: %v", err)
-	}
-	htmlBytes, err := os.ReadFile(filepath.Join(outDir, "interest/index.html"))
-	if err != nil {
-		t.Fatalf("read interest/index.html: %v", err)
-	}
-	if !strings.Contains(string(htmlBytes), "Public Release v2.1") || strings.Contains(string(htmlBytes), "Top Secret Private Event") {
-		t.Fatalf("unexpected public interest HTML contents")
-	}
-	if !strings.Contains(string(htmlBytes), "data-interest-view") || !strings.Contains(string(htmlBytes), "data-copy-rss-url") {
-		t.Fatalf("expected interactive filter and copy controls in interest/index.html")
-	}
-	homePublicBytes, err := os.ReadFile(filepath.Join(outDir, "index.html"))
-	if err != nil {
-		t.Fatalf("read public index.html: %v", err)
-	}
-	if !strings.Contains(string(homePublicBytes), `href="/interest"`) {
-		t.Fatalf("expected public mode index.html to include /interest nav link")
-	}
-
-	// Second build with advanced Now should be an incremental no-op.
-	repNoOp, err := builder.Build(ctx, BuildOptions{
-		OutDir:   outDir,
-		CacheDir: cacheDir,
-		Now:      time.Date(2026, 12, 11, 12, 10, 0, 0, time.UTC),
-	})
-	if err != nil {
-		t.Fatalf("Build public repeat: %v", err)
-	}
-	if repNoOp.RenderedFiles != 0 {
-		t.Fatalf("expected incremental no-op when Now advances, got %+v", repNoOp)
+	if strings.Contains(string(homeBytes), `href="/interest"`) || strings.Contains(string(homeBytes), "/interest/rss.xml") {
+		t.Fatalf("expected index.html to omit /interest links")
 	}
 }
 

@@ -33,18 +33,11 @@ func NewInterestSyncEmitter(emitter publish.FleetEventEmitter) func(context.Cont
 	}
 }
 
-type interestFeedURLs struct {
-	PublicRSS  string `json:"publicRss"`
-	PublicJSON string `json:"publicJson"`
-	PublicPage string `json:"publicPage"`
-}
-
 type interestStatePayload struct {
 	Config      model.InterestConfig   `json:"config"`
 	Sources     []model.FeedSource     `json:"sources"`
 	Items       []model.FeedItem       `json:"items"`
 	MergedItems []model.MergedFeedItem `json:"mergedItems"`
-	FeedURLs    interestFeedURLs       `json:"feedUrls"`
 }
 
 func registerInterestRoutes(
@@ -53,7 +46,6 @@ func registerInterestRoutes(
 ) {
 	cfg := d.cfg
 	broker := d.broker
-	schedulePublish := d.schedulePublish
 	requireAuth := d.requireAuth
 	poller := cfg.InterestPoller
 	if poller == nil {
@@ -70,10 +62,9 @@ func registerInterestRoutes(
 	buildState := func(ctx context.Context) (interestStatePayload, error) {
 		publicOrigin := d.resolvePublicOrigin()
 		stream, err := interest.BuildMergedStream(ctx, cfg.Repo, interest.BuildOptions{
-			ForcePublicOnly: false,
-			FeedBaseURL:     publicOrigin,
-			FleetFetcher:    cfg.FleetEventsFetcher,
-			Now:             time.Now().UTC(),
+			FeedBaseURL:  publicOrigin,
+			FleetFetcher: cfg.FleetEventsFetcher,
+			Now:          time.Now().UTC(),
 		})
 		if err != nil {
 			return interestStatePayload{}, err
@@ -96,11 +87,6 @@ func registerInterestRoutes(
 			Sources:     sources,
 			Items:       items,
 			MergedItems: merged,
-			FeedURLs: interestFeedURLs{
-				PublicRSS:  publicOrigin + "/interest/rss.xml",
-				PublicJSON: publicOrigin + "/interest/feed.json",
-				PublicPage: publicOrigin + "/interest/",
-			},
 		}, nil
 	}
 
@@ -123,18 +109,10 @@ func registerInterestRoutes(
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
 			return
 		}
-		prev, err := cfg.Repo.GetInterestConfig(r.Context())
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
 		saved, err := cfg.Repo.SaveInterestConfig(r.Context(), in)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
-		}
-		if saved.Visibility == "public" || prev.Visibility == "public" {
-			schedulePublish("interest.config")
 		}
 		broadcastUpdated()
 		state, sErr := buildState(r.Context())
@@ -202,9 +180,6 @@ func registerInterestRoutes(
 			}
 			saved = poller.OverlayLastFetched([]model.FeedSource{saved})[0]
 		}
-		if interestCfg, cErr := cfg.Repo.GetInterestConfig(r.Context()); cErr == nil && interestCfg.Visibility == "public" {
-			schedulePublish("interest.source_added")
-		}
 		broadcastUpdated()
 		state, sErr := buildState(r.Context())
 		if sErr != nil {
@@ -261,9 +236,6 @@ func registerInterestRoutes(
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		if interestCfg, cErr := cfg.Repo.GetInterestConfig(r.Context()); cErr == nil && interestCfg.Visibility == "public" {
-			schedulePublish("interest.source_updated")
-		}
 		broadcastUpdated()
 		writeJSON(w, http.StatusOK, map[string]any{"source": saved})
 	}))
@@ -277,9 +249,6 @@ func registerInterestRoutes(
 		if err := cfg.Repo.DeleteFeedSource(r.Context(), id); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
-		}
-		if interestCfg, cErr := cfg.Repo.GetInterestConfig(r.Context()); cErr == nil && interestCfg.Visibility == "public" {
-			schedulePublish("interest.source_deleted")
 		}
 		broadcastUpdated()
 		writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
@@ -318,11 +287,6 @@ func registerInterestRoutes(
 			}
 		}
 
-		if batch.Changed {
-			if interestCfg, cErr := cfg.Repo.GetInterestConfig(r.Context()); cErr == nil && interestCfg.Visibility == "public" {
-				schedulePublish("interest.refresh")
-			}
-		}
 		broadcastUpdated()
 		state, err := buildState(r.Context())
 		if err != nil {
@@ -354,10 +318,8 @@ func registerInterestRoutes(
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
 			return
 		}
-		mutedChanged := false
-		if patch.Muted != nil && existing.Muted != *patch.Muted {
+		if patch.Muted != nil {
 			existing.Muted = *patch.Muted
-			mutedChanged = true
 		}
 		if patch.Read != nil {
 			existing.Read = *patch.Read
@@ -366,11 +328,6 @@ func registerInterestRoutes(
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
-		}
-		if mutedChanged {
-			if interestCfg, cErr := cfg.Repo.GetInterestConfig(r.Context()); cErr == nil && interestCfg.Visibility == "public" {
-				schedulePublish("interest.item_muted")
-			}
 		}
 		broadcastUpdated()
 		writeJSON(w, http.StatusOK, map[string]any{"item": saved})

@@ -1071,7 +1071,7 @@ export const InterestConfigSchema = z.object({
   id: z.string().min(1),
   title: z.string().min(1),
   description: z.string().optional().default(""),
-  visibility: z.enum(["private", "public"]),
+  visibility: z.literal("private").catch("private"),
   maxItems: z.number().int().min(10).max(200),
   pollIntervalMinutes: z.number().int().min(5).max(1440),
   includeStoredEvents: z.boolean().default(true),
@@ -1154,14 +1154,6 @@ export const MergedFeedItemSchema = z.object({
 
 export type MergedFeedItem = z.infer<typeof MergedFeedItemSchema>;
 
-export const InterestFeedURLsSchema = z.object({
-  publicRss: z.string().min(1),
-  publicJson: z.string().min(1),
-  publicPage: z.string().min(1),
-});
-
-export type InterestFeedURLs = z.infer<typeof InterestFeedURLsSchema>;
-
 export const InterestStateResponseSchema = z.object({
   config: InterestConfigSchema,
   sources: z
@@ -1176,7 +1168,6 @@ export const InterestStateResponseSchema = z.object({
     .array(MergedFeedItemSchema)
     .nullish()
     .transform((val) => val ?? []),
-  feedUrls: InterestFeedURLsSchema,
 });
 
 export type InterestStateResponse = z.infer<typeof InterestStateResponseSchema>;

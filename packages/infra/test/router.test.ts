@@ -124,23 +124,6 @@ describe("CloudFront subdomain router", () => {
     });
   });
 
-  it("rewrites public interest feed aliases and redirects /interest from subdomains", () => {
-    const rssAlias = invokeRouter("example.com", "/interest/rss");
-    const jsonAlias = invokeRouter("example.com", "/interest/json/");
-    const interestPage = invokeRouter("example.com", "/interest");
-    const blogToInterest = invokeRouter("blogs.example.com", "/interest/rss");
-
-    expect("uri" in rssAlias && rssAlias.uri).toBe("/interest/rss.xml");
-    expect("uri" in jsonAlias && jsonAlias.uri).toBe("/interest/feed.json");
-    expect("uri" in interestPage && interestPage.uri).toBe("/interest/index.html");
-    expect(blogToInterest).toMatchObject({
-      statusCode: 302,
-      headers: {
-        location: { value: "https://example.com/interest/rss.xml" },
-      },
-    });
-  });
-
   it("rewrites dotted content slugs to clean index.html while keeping static files intact", () => {
     const docsVersion = invokeRouter("example.com", "/docs/v2.0");
     const docsSubdomainVersion = invokeRouter("docs.example.com", "/v2.0");

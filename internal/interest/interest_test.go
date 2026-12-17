@@ -2,8 +2,6 @@ package interest
 
 import (
 	"context"
-	"encoding/json"
-	"encoding/xml"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -261,13 +259,13 @@ func (f fakeFleetFetcher) ListFleetEvents(_ context.Context, _ int) ([]FleetBusE
 	return f.items, nil
 }
 
-func TestBuildMergedStreamAndRenders(t *testing.T) {
+func TestBuildMergedStream(t *testing.T) {
 	ctx := context.Background()
 	repo := openTestRepo(t)
 	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 
 	_, err := repo.SaveInterestConfig(ctx, model.InterestConfig{
-		Title:                 "Dat's Stream",
+		Title:                 "Sample Stream",
 		Visibility:            "private",
 		MaxItems:              50,
 		PollIntervalMinutes:   15,
@@ -374,50 +372,6 @@ func TestBuildMergedStreamAndRenders(t *testing.T) {
 	}
 	if privStream.Items[0].ID != "fleet-102" {
 		t.Fatalf("expected newest item fleet-102 first, got %s", privStream.Items[0].ID)
-	}
-
-	// Render RSS and JSON Feed with limit=2.
-	rssBytes, err := RenderRSSXML(privStream, "https://datbdo.com/interest/rss.xml", 2)
-	if err != nil {
-		t.Fatalf("render rss: %v", err)
-	}
-	var parsedRSS struct {
-		Channel struct {
-			Items []struct {
-				Title string `xml:"title"`
-			} `xml:"item"`
-		} `xml:"channel"`
-	}
-	if err := xml.Unmarshal(rssBytes, &parsedRSS); err != nil {
-		t.Fatalf("unmarshal rendered rss: %v", err)
-	}
-	if len(parsedRSS.Channel.Items) != 2 {
-		t.Fatalf("expected 2 RSS items with limit=2, got %d", len(parsedRSS.Channel.Items))
-	}
-
-	jsonBytes, err := RenderJSONFeed(privStream, "https://datbdo.com/interest/feed.json", 2)
-	if err != nil {
-		t.Fatalf("render json feed: %v", err)
-	}
-	var parsedJF JSONFeedDocument
-	if err := json.Unmarshal(jsonBytes, &parsedJF); err != nil {
-		t.Fatalf("unmarshal json feed: %v", err)
-	}
-	if parsedJF.Count != 2 || len(parsedJF.Items) != 2 {
-		t.Fatalf("expected 2 JSON feed items, got %+v", parsedJF)
-	}
-
-	// ForcePublicOnly must strip private events, Fleet bus events, and private references.
-	pubStream, err := BuildMergedStream(ctx, repo, BuildOptions{
-		ForcePublicOnly: true,
-		FleetFetcher:    fetcher,
-		Now:             now,
-	})
-	if err != nil {
-		t.Fatalf("build public stream: %v", err)
-	}
-	if len(pubStream.Items) != 3 {
-		t.Fatalf("expected 3 public items (RSS + pub evt + post), got %d: %+v", len(pubStream.Items), pubStream.Items)
 	}
 }
 

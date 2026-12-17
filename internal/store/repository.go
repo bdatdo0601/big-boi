@@ -759,9 +759,7 @@ func (r *Repository) GetInterestConfig(ctx context.Context) (model.InterestConfi
 	if cfg.Title == "" {
 		cfg.Title = "Interest Stream"
 	}
-	if cfg.Visibility == "" {
-		cfg.Visibility = "private"
-	}
+	cfg.Visibility = "private"
 	if cfg.MaxItems < 10 {
 		cfg.MaxItems = 50
 	} else if cfg.MaxItems > 200 {
@@ -781,9 +779,7 @@ func (r *Repository) SaveInterestConfig(ctx context.Context, cfg model.InterestC
 	if strings.TrimSpace(cfg.Title) == "" {
 		cfg.Title = "Interest Stream"
 	}
-	if cfg.Visibility != "public" {
-		cfg.Visibility = "private"
-	}
+	cfg.Visibility = "private"
 	if cfg.MaxItems < 10 {
 		cfg.MaxItems = 10
 	} else if cfg.MaxItems > 200 {

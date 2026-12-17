@@ -35,8 +35,7 @@ Big Boi v2 splits responsibilities strictly between a **Private Realm** (running
 │  CloudFront (OAC + ACM TLS + JS 2.0 viewer-request router.js)           │
 │   ├── /*, /assets/*, /images/*, /data/* -> S3: big-public-site-<stage>  │
 │   │    (Landing, Resume + /resume.pdf, Blogs + Giscus + RSS/JSON feeds, │
-│   │     Docs & Changelogs, Thoughts, Hall of Media, Public Interest     │
-│   │     [/interest/, /interest/rss.xml, /interest/feed.json], /events)  │
+│   │     Docs & Changelogs, Thoughts, Hall of Media, /events)            │
 │   └── /media/*          -> S3: big-media-<stage> (OAC restricted        │
 │                            strictly to /public/* prefix)                │
 │                                                                         │
@@ -68,7 +67,7 @@ Big Boi v2 splits responsibilities strictly between a **Private Realm** (running
 ### 3. Real-Time Public Event Stream, References & Interest Stream
 
 - **AppSync Events**: Lighthouse pushes sanitized `PublicEvent` and `PublicReference` messages to the `/public` namespace (`IAM` SigV4 publish auth). Static clients load `/data/events/*.json` and `/data/references.json` from CloudFront and subscribe via AppSync Events WebSocket for live updates.
-- **References & Interest Stream (`internal/ingest`, `internal/interest`)**: Public references render at `reference.<domain>` (and `/share-target` jumps into Studio when on Nebula). Interest RSS/Atom feeds (`internal/interest`) are polled by Lighthouse for Studio curation; when Interest visibility is set to `public`, `internal/render` statically emits `/interest/`, `/interest/rss.xml`, and `/interest/feed.json` onto the public site bucket behind CloudFront with zero backend compute.
+- **References & Interest Stream (`internal/ingest`, `internal/interest`)**: Public references render at `reference.<domain>` (and `/share-target` jumps into Studio when on Nebula). Interest RSS/Atom feeds (`internal/interest`) are polled by Lighthouse for Studio-only curation and are never published to the public site.
 
 ### 4. Fleet Plugin Perimeter, VPN Detection & Assistant Integration
 

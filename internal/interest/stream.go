@@ -2,10 +2,7 @@ package interest
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"encoding/xml"
 	"fmt"
 	"io"
 	"net/http"
@@ -22,20 +19,20 @@ import (
 
 // FleetBusEventItem represents one raw Fleet bus event (fleet.event.v1) fetched from /v1/events.
 type FleetBusEventItem struct {
-	SchemaVersion string   `json:"schema_version,omitempty"`
-	ID            int64    `json:"id"`
-	Type          string   `json:"type"`
-	Kind          string   `json:"kind,omitempty"`
-	Source        string   `json:"source"`
-	Actor         string   `json:"actor,omitempty"`
-	Subject       string   `json:"subject,omitempty"`
-	Title         string   `json:"title,omitempty"`
-	Summary       string   `json:"summary,omitempty"`
-	Tags          []string `json:"tags,omitempty"`
-	Visibility    string   `json:"visibility,omitempty"`
-	OccurredAt    string   `json:"occurred_at,omitempty"`
+	SchemaVersion string         `json:"schema_version,omitempty"`
+	ID            int64          `json:"id"`
+	Type          string         `json:"type"`
+	Kind          string         `json:"kind,omitempty"`
+	Source        string         `json:"source"`
+	Actor         string         `json:"actor,omitempty"`
+	Subject       string         `json:"subject,omitempty"`
+	Title         string         `json:"title,omitempty"`
+	Summary       string         `json:"summary,omitempty"`
+	Tags          []string       `json:"tags,omitempty"`
+	Visibility    string         `json:"visibility,omitempty"`
+	OccurredAt    string         `json:"occurred_at,omitempty"`
 	Payload       map[string]any `json:"payload,omitempty"`
-	CreatedAt     string   `json:"created_at"`
+	CreatedAt     string         `json:"created_at"`
 }
 
 // FleetEventsFetcher lists recent events from the Fleet Event Bus.
@@ -122,10 +119,9 @@ func (f *HTTPFleetEventsFetcher) ListFleetEvents(ctx context.Context, limit int)
 
 // BuildOptions controls how BuildMergedStream aggregates items.
 type BuildOptions struct {
-	ForcePublicOnly bool
-	FeedBaseURL     string
-	FleetFetcher    FleetEventsFetcher
-	Now             time.Time
+	FeedBaseURL  string
+	FleetFetcher FleetEventsFetcher
+	Now          time.Time
 }
 
 // BuildMergedStream constructs the single merged, deduplicated, chronologically sorted Interest Stream.
@@ -140,7 +136,6 @@ func BuildMergedStream(ctx context.Context, repo *store.Repository, opts BuildOp
 	if err != nil {
 		return model.MergedFeedStream{}, err
 	}
-	publicOnly := opts.ForcePublicOnly || cfg.Visibility == "public"
 
 	sources, err := repo.ListFeedSources(ctx)
 	if err != nil {
@@ -193,7 +188,7 @@ func BuildMergedStream(ctx context.Context, repo *store.Repository, opts BuildOp
 	// 2. Stored plugin events.
 	seenFleetEventIDs := make(map[int64]bool)
 	if cfg.IncludeStoredEvents {
-		evts, eErr := repo.ListEvents(ctx, publicOnly)
+		evts, eErr := repo.ListEvents(ctx, false)
 		if eErr != nil {
 			return model.MergedFeedStream{}, eErr
 		}
@@ -230,15 +225,12 @@ func BuildMergedStream(ctx context.Context, repo *store.Repository, opts BuildOp
 		}
 	}
 
-	// 3. Optional raw Fleet Event Bus events (private mode only).
-	if !publicOnly && cfg.IncludeFleetBusEvents && opts.FleetFetcher != nil {
+	// 3. Optional raw Fleet Event Bus events (Studio-only).
+	if cfg.IncludeFleetBusEvents && opts.FleetFetcher != nil {
 		busEvents, bErr := opts.FleetFetcher.ListFleetEvents(ctx, 100)
 		if bErr == nil {
 			for _, fe := range busEvents {
 				if fe.ID > 0 && seenFleetEventIDs[fe.ID] {
-					continue
-				}
-				if publicOnly && strings.EqualFold(strings.TrimSpace(fe.Visibility), "private") {
 					continue
 				}
 				if len(cfg.EventTypes) == 0 && strings.EqualFold(strings.TrimSpace(fe.Type), EventTypeInterestSynced) {
@@ -306,18 +298,11 @@ func BuildMergedStream(ctx context.Context, repo *store.Repository, opts BuildOp
 
 	// 5. Optional references.
 	if cfg.IncludeReferences {
-		visFilter := ""
-		if publicOnly {
-			visFilter = "public"
-		}
-		refs, rErr := repo.ListReferences(ctx, visFilter)
+		refs, rErr := repo.ListReferences(ctx, "")
 		if rErr != nil {
 			return model.MergedFeedStream{}, rErr
 		}
 		for _, r := range refs {
-			if publicOnly && r.Visibility != "public" {
-				continue
-			}
 			pubAt := firstNonEmpty(r.CreatedAt, r.UpdatedAt, nowISO)
 			items = append(items, model.MergedFeedItem{
 				ID:          "ref-" + r.ID,
@@ -434,210 +419,4 @@ func normalizeISO(raw, fallback string) string {
 		return fallback
 	}
 	return t.UTC().Format(time.RFC3339)
-}
-
-type rss2Document struct {
-	XMLName xml.Name    `xml:"rss"`
-	Version string      `xml:"version,attr"`
-	AtomNS  string      `xml:"xmlns:atom,attr"`
-	Channel rss2Channel `xml:"channel"`
-}
-
-type rss2Channel struct {
-	Title         string        `xml:"title"`
-	Link          string        `xml:"link"`
-	Description   string        `xml:"description"`
-	LastBuildDate string        `xml:"lastBuildDate"`
-	AtomLink      *rss2AtomLink `xml:"atom:link,omitempty"`
-	Items         []rss2Item    `xml:"item"`
-}
-
-type rss2AtomLink struct {
-	Href string `xml:"href,attr"`
-	Rel  string `xml:"rel,attr"`
-	Type string `xml:"type,attr"`
-}
-
-type rss2GUID struct {
-	IsPermaLink string `xml:"isPermaLink,attr"`
-	Value       string `xml:",chardata"`
-}
-
-type rss2Item struct {
-	Title       string   `xml:"title"`
-	Link        string   `xml:"link,omitempty"`
-	GUID        rss2GUID `xml:"guid"`
-	PubDate     string   `xml:"pubDate"`
-	Author      string   `xml:"author,omitempty"`
-	Categories  []string `xml:"category,omitempty"`
-	Description string   `xml:"description,omitempty"`
-}
-
-// RenderRSSXML encodes stream into an RSS 2.0 XML document, optionally capped by limit > 0.
-func RenderRSSXML(stream model.MergedFeedStream, feedSelfURL string, limit int) ([]byte, error) {
-	items := applyItemLimit(stream.Items, limit)
-	genTime := ParseFeedTime(stream.GeneratedAt, time.Now().UTC())
-
-	rssItems := make([]rss2Item, 0, len(items))
-	for _, it := range items {
-		t := ParseFeedTime(it.PublishedAt, genTime)
-		cats := make([]string, 0, 1+len(it.Tags))
-		if it.SourceName != "" {
-			cats = append(cats, it.SourceName)
-		}
-		cats = append(cats, it.Tags...)
-		cats = cleanTags(cats)
-
-		guidVal := it.GUID
-		if guidVal == "" {
-			sum := sha256.Sum256([]byte(it.ID + it.Title))
-			guidVal = hex.EncodeToString(sum[:12])
-		}
-		desc := it.Summary
-		if desc == "" {
-			desc = it.Title
-		}
-		rssItems = append(rssItems, rss2Item{
-			Title: it.Title,
-			Link:  it.URL,
-			GUID: rss2GUID{
-				IsPermaLink: "false",
-				Value:       guidVal,
-			},
-			PubDate:     t.UTC().Format(time.RFC1123Z),
-			Author:      it.Author,
-			Categories:  cats,
-			Description: desc,
-		})
-	}
-
-	title := stream.Config.Title
-	if title == "" {
-		title = "Interest Stream"
-	}
-	desc := stream.Config.Description
-	if desc == "" {
-		desc = "Merged RSS feeds and curated plugin activity stream."
-	}
-	ch := rss2Channel{
-		Title:         title,
-		Link:          interestHomePageURL(feedSelfURL),
-		Description:   desc,
-		LastBuildDate: genTime.UTC().Format(time.RFC1123Z),
-		Items:         rssItems,
-	}
-	if strings.TrimSpace(feedSelfURL) != "" {
-		ch.AtomLink = &rss2AtomLink{
-			Href: strings.TrimSpace(feedSelfURL),
-			Rel:  "self",
-			Type: "application/rss+xml",
-		}
-	}
-
-	doc := rss2Document{
-		Version: "2.0",
-		AtomNS:  "http://www.w3.org/2005/Atom",
-		Channel: ch,
-	}
-	raw, err := xml.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return nil, err
-	}
-	return append([]byte(xml.Header), raw...), nil
-}
-
-// JSONFeedDocument represents JSON Feed 1.1 with compact TRMNL-friendly fields.
-type JSONFeedDocument struct {
-	Version     string         `json:"version"`
-	Title       string         `json:"title"`
-	Description string         `json:"description,omitempty"`
-	HomePageURL string         `json:"home_page_url,omitempty"`
-	FeedURL     string         `json:"feed_url,omitempty"`
-	GeneratedAt string         `json:"generated_at"`
-	Count       int            `json:"count"`
-	Items       []JSONFeedItem `json:"items"`
-}
-
-// JSONFeedAuthor represents a JSON Feed 1.1 author entry.
-type JSONFeedAuthor struct {
-	Name string `json:"name"`
-}
-
-// JSONFeedItem represents a single entry in a JSON Feed 1.1 payload.
-type JSONFeedItem struct {
-	ID            string           `json:"id"`
-	URL           string           `json:"url,omitempty"`
-	Title         string           `json:"title"`
-	ContentText   string           `json:"content_text,omitempty"`
-	Summary       string           `json:"summary,omitempty"`
-	DatePublished string           `json:"date_published"`
-	Authors       []JSONFeedAuthor `json:"authors,omitempty"`
-	Tags          []string         `json:"tags,omitempty"`
-	Source        string           `json:"source"`
-	Kind          string           `json:"kind"`
-}
-
-// RenderJSONFeed encodes stream into JSON Feed 1.1 bytes, optionally capped by limit > 0.
-func RenderJSONFeed(stream model.MergedFeedStream, feedSelfURL string, limit int) ([]byte, error) {
-	items := applyItemLimit(stream.Items, limit)
-	outItems := make([]JSONFeedItem, 0, len(items))
-	for _, it := range items {
-		var authors []JSONFeedAuthor
-		if strings.TrimSpace(it.Author) != "" {
-			authors = []JSONFeedAuthor{{Name: strings.TrimSpace(it.Author)}}
-		}
-		summary := it.Summary
-		if summary == "" {
-			summary = it.Title
-		}
-		outItems = append(outItems, JSONFeedItem{
-			ID:            firstNonEmpty(it.GUID, it.ID),
-			URL:           it.URL,
-			Title:         it.Title,
-			ContentText:   summary,
-			Summary:       summary,
-			DatePublished: it.PublishedAt,
-			Authors:       authors,
-			Tags:          it.Tags,
-			Source:        it.SourceName,
-			Kind:          it.Kind,
-		})
-	}
-	title := stream.Config.Title
-	if title == "" {
-		title = "Interest Stream"
-	}
-	doc := JSONFeedDocument{
-		Version:     "https://jsonfeed.org/version/1.1",
-		Title:       title,
-		Description: stream.Config.Description,
-		HomePageURL: interestHomePageURL(feedSelfURL),
-		FeedURL:     strings.TrimSpace(feedSelfURL),
-		GeneratedAt: stream.GeneratedAt,
-		Count:       len(outItems),
-		Items:       outItems,
-	}
-	raw, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return nil, err
-	}
-	return append(raw, '\n'), nil
-}
-
-func interestHomePageURL(feedSelfURL string) string {
-	trimmed := strings.TrimSpace(feedSelfURL)
-	if trimmed == "" {
-		return "/interest/"
-	}
-	if idx := strings.LastIndex(trimmed, "/"); idx > len("https://") {
-		return trimmed[:idx+1]
-	}
-	return trimmed
-}
-
-func applyItemLimit(items []model.MergedFeedItem, limit int) []model.MergedFeedItem {
-	if limit <= 0 || limit >= len(items) {
-		return items
-	}
-	return items[:limit]
 }

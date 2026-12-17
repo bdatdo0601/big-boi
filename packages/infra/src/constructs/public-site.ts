@@ -248,10 +248,7 @@ export class PublicSiteConstruct extends Construct {
       // SiteBucket uses least-privilege OAC (s3:GetObject only, without s3:ListBucket) so
       // /assets/, /images/, and /data/ cannot expose S3 XML directory listings. Missing S3
       // keys therefore return 403 AccessDenied, which we map to /404.html (HTTP 404).
-      // Note: CloudFront CustomErrorResponses are distribution-wide. The /api/interest/*
-      // Lambda Function URL returns 401 (not 403) for auth errors, so 403 -> /404.html does
-      // not affect API auth failures; however, distribution-wide 404 -> /404.html also
-      // catches Lambda 404s (e.g. unpublished feeds or unknown /api/ingest/* routes).
+      // CloudFront CustomErrorResponses are distribution-wide, so missing routes render /404.html.
       errorResponses: [
         {
           httpStatus: 403,
