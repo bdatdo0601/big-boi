@@ -36,7 +36,7 @@ const (
 	googleJWKSCacheTTL          = time.Hour
 	googleJWKSRefreshCooldown   = 30 * time.Second
 	googleJWTClockSkew          = 60 * time.Second
-	gmailMetadataFetchSuffixFmt = "/users/me/messages/%s?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Date"
+	gmailMetadataFetchSuffixFmt = "/users/me/messages/%s?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Date&metadataHeaders=Message-ID"
 )
 
 // GmailWatchResult summarizes a Gmail users.watch registration response.
@@ -598,8 +598,40 @@ func (c *GSuiteClient) HandlePubSubWebhook(
 	}, nil
 }
 
+func buildGSuiteEmailLinks(acct Account, m GmailMessageSummary) (string, []publish.FleetEventLink) {
+	acctSeg := "0"
+	if cleanEmail := strings.TrimSpace(acct.Email); cleanEmail != "" {
+		acctSeg = url.PathEscape(cleanEmail)
+	}
+	targetID := cmp.Or(strings.TrimSpace(m.ThreadID), strings.TrimSpace(m.ID))
+	var webURL string
+	if targetID != "" {
+		webURL = fmt.Sprintf("https://mail.google.com/mail/u/%s/#all/%s", acctSeg, url.PathEscape(targetID))
+	}
+	var appURLs map[string]string
+	if cleanRFC := strings.TrimSpace(m.RFCMessageID); cleanRFC != "" {
+		wrapped := "<" + strings.Trim(cleanRFC, "<>") + ">"
+		if wrapped != "<>" {
+			appURLs = map[string]string{
+				"macos": "message://" + url.PathEscape(wrapped),
+			}
+		}
+	}
+	if webURL == "" && len(appURLs) == 0 {
+		return "", nil
+	}
+	return webURL, []publish.FleetEventLink{{
+		Rel:      "source",
+		Provider: "gmail",
+		Label:    "Gmail",
+		URL:      webURL,
+		AppURLs:  appURLs,
+	}}
+}
+
 func (c *GSuiteClient) buildGSuiteEmailEvent(acct Account, m GmailMessageSummary, historyID string) publish.FleetEventEnvelope {
 	occurredAt := parseEmailTimestampRFC3339(m.Date, c.now().UTC())
+	webURL, links := buildGSuiteEmailLinks(acct, m)
 	return publish.FleetEventEnvelope{
 		SchemaVersion: publish.FleetEventSchemaVersion,
 		Type:          "bigboi.gsuite.email.received",
@@ -610,6 +642,8 @@ func (c *GSuiteClient) buildGSuiteEmailEvent(acct Account, m GmailMessageSummary
 		Severity:      "info",
 		Title:         cmp.Or(m.Subject, "(no subject)"),
 		Summary:       m.Snippet,
+		URL:           webURL,
+		Links:         links,
 		Visibility:    "private",
 		OccurredAt:    occurredAt,
 		Entity: &publish.FleetEventEntity{

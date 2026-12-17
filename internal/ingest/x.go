@@ -1364,6 +1364,15 @@ func toXFleetPullItem(tw xTweet, username string, mediaByKey map[string]xMedia) 
 		payload["public_metrics"] = tw.PublicMetrics
 	}
 
+	var links []model.FleetEventLink
+	if postURL != "" {
+		links = []model.FleetEventLink{{
+			Rel:      "source",
+			Provider: "x",
+			Label:    "X",
+			URL:      postURL,
+		}}
+	}
 	return FleetPullItem{
 		SchemaVersion: "fleet.event.v1",
 		Type:          "x.post",
@@ -1376,6 +1385,7 @@ func toXFleetPullItem(tw xTweet, username string, mediaByKey map[string]xMedia) 
 		Summary:       text,
 		Body:          text,
 		URL:           postURL,
+		Links:         links,
 		Actor:         handle,
 		Visibility:    "public",
 		Timestamp:     tsStr,

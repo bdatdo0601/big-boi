@@ -33,9 +33,10 @@ type FleetPullItem struct {
 	Source        string         `json:"source"`
 	Title         string         `json:"title"`
 	Summary       string         `json:"summary,omitempty"`
-	Body          string         `json:"body,omitempty"`
-	URL           string         `json:"url,omitempty"`
-	Actor         string         `json:"actor,omitempty"`
+	Body          string                 `json:"body,omitempty"`
+	URL           string                 `json:"url,omitempty"`
+	Links         []model.FleetEventLink `json:"links,omitempty"`
+	Actor         string                 `json:"actor,omitempty"`
 	Visibility    string         `json:"visibility,omitempty"`
 	Tags          []string       `json:"tags,omitempty"`
 	Timestamp     string         `json:"timestamp,omitempty"`
@@ -329,6 +330,15 @@ func toFleetPullItem(post bskyPostView, fallbackHandle string, ts time.Time) Fle
 	if post.BookmarkCount > 0 {
 		payload["bookmarks"] = post.BookmarkCount
 	}
+	var links []model.FleetEventLink
+	if postURL != "" {
+		links = []model.FleetEventLink{{
+			Rel:      "source",
+			Provider: "bluesky",
+			Label:    "Bluesky",
+			URL:      postURL,
+		}}
+	}
 	return FleetPullItem{
 		SchemaVersion: "fleet.event.v1",
 		Type:          "bluesky.post",
@@ -341,6 +351,7 @@ func toFleetPullItem(post bskyPostView, fallbackHandle string, ts time.Time) Fle
 		Summary:       text,
 		Body:          text,
 		URL:           postURL,
+		Links:         links,
 		Actor:         authorHandle,
 		Visibility:    "public",
 		Timestamp:     tsStr,

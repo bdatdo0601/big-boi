@@ -878,6 +878,7 @@ func (c *IMessageClient) fetchEventsAfter(ctx context.Context, cursor string, li
 			DedupeKey: fmt.Sprintf("imessage:%s:%d", acct.ID, rowID),
 			Title:     title,
 			Summary:   summary,
+			Links:     buildIMessageEventLinks(isGroup, sender, chatID),
 			CreatedAt: createdAt,
 			Payload: map[string]any{
 				"visibility": "private",

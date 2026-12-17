@@ -143,6 +143,9 @@ type FleetEventEntity struct {
 	ThreadID  string `json:"thread_id,omitempty"`
 }
 
+// FleetEventLink aliases model.FleetEventLink for fleet.event.v1 links payloads.
+type FleetEventLink = model.FleetEventLink
+
 // FleetEventEnvelope matches Fleet's /v1/events POST body (fleet.event.v1).
 type FleetEventEnvelope struct {
 	SchemaVersion string            `json:"schema_version,omitempty"`
@@ -155,6 +158,8 @@ type FleetEventEnvelope struct {
 	Severity      string            `json:"severity"`
 	Title         string            `json:"title"`
 	Summary       string            `json:"summary,omitempty"`
+	URL           string            `json:"url,omitempty"`
+	Links         []FleetEventLink  `json:"links,omitempty"`
 	Tags          []string          `json:"tags,omitempty"`
 	Visibility    string            `json:"visibility,omitempty"`
 	OccurredAt    string            `json:"occurred_at,omitempty"`
@@ -383,6 +388,7 @@ type RawFleetBusEvent struct {
 	Trust         *FleetEventTrust  `json:"trust,omitempty"`
 	Entity        *FleetEventEntity `json:"entity,omitempty"`
 	URL           string            `json:"url,omitempty"`
+	Links         []FleetEventLink  `json:"links,omitempty"`
 	Repo          string            `json:"repo,omitempty"`
 	RepoPrivate   *bool             `json:"repo_private,omitempty"`
 	Tags          []string          `json:"tags,omitempty"`
@@ -422,9 +428,24 @@ func (r RawFleetBusEvent) EffectiveRepoPrivate() bool {
 	return false
 }
 
-// EffectiveURL resolves the external URL from top-level fields or payload.
+// EffectiveURL resolves the external URL from top-level fields, links, or payload.
 func (r RawFleetBusEvent) EffectiveURL() string {
-	return cmp.Or(strings.TrimSpace(r.URL), payloadStr(r.Payload, "url"), payloadStr(r.Payload, "html_url"))
+	if u := strings.TrimSpace(r.URL); u != "" {
+		return u
+	}
+	for _, l := range r.Links {
+		if strings.EqualFold(strings.TrimSpace(l.Rel), "source") {
+			if u := strings.TrimSpace(l.URL); u != "" {
+				return u
+			}
+		}
+	}
+	for _, l := range r.Links {
+		if u := strings.TrimSpace(l.URL); u != "" {
+			return u
+		}
+	}
+	return cmp.Or(payloadStr(r.Payload, "url"), payloadStr(r.Payload, "html_url"))
 }
 
 // EffectiveVisibility resolves visibility from top-level fields or payload.

@@ -595,6 +595,8 @@ func (c *GitHubClient) ParseAndVerifyWebhook(headers http.Header, body []byte) (
 		Subject:       repoFullName,
 		Severity:      "info",
 		Title:         title,
+		URL:           htmlURL,
+		Links:         buildGitHubWebhookLinks(eventName, repoFullName, htmlURL, raw),
 		Visibility:    visibility,
 		OccurredAt:    time.Now().UTC().Format(time.RFC3339),
 		Entity: &publish.FleetEventEntity{
@@ -605,6 +607,60 @@ func (c *GitHubClient) ParseAndVerifyWebhook(headers http.Header, body []byte) (
 		DedupeKey: dedupeKey,
 		Payload:   payload,
 	}, matchedAcct, nil
+}
+
+func nestedMapInt(raw map[string]any, outer, inner string) int {
+	if m, ok := raw[outer].(map[string]any); ok {
+		if n, ok := m[inner].(float64); ok && n > 0 {
+			return int(n)
+		}
+	}
+	return 0
+}
+
+func githubPrimaryLinkLabel(eventName, repoFullName string, raw map[string]any) string {
+	switch eventName {
+	case "pull_request", "pull_request_review", "pull_request_review_comment":
+		if n := nestedMapInt(raw, "pull_request", "number"); n > 0 {
+			return fmt.Sprintf("PR #%d", n)
+		}
+	case "issues", "issue_comment":
+		if n := nestedMapInt(raw, "issue", "number"); n > 0 {
+			return fmt.Sprintf("Issue #%d", n)
+		}
+	case "release":
+		if rel, ok := raw["release"].(map[string]any); ok {
+			if tag, _ := rel["tag_name"].(string); strings.TrimSpace(tag) != "" {
+				return "Release " + strings.TrimSpace(tag)
+			}
+		}
+	case "workflow_run", "workflow_job", "check_run":
+		return "CI"
+	}
+	return cmp.Or(repoFullName, "GitHub")
+}
+
+func buildGitHubWebhookLinks(eventName, repoFullName, htmlURL string, raw map[string]any) []publish.FleetEventLink {
+	var links []publish.FleetEventLink
+	if strings.TrimSpace(htmlURL) != "" {
+		links = append(links, publish.FleetEventLink{
+			Rel:      "source",
+			Provider: "github",
+			Label:    githubPrimaryLinkLabel(eventName, repoFullName, raw),
+			URL:      strings.TrimSpace(htmlURL),
+		})
+	}
+	if repoMap, ok := raw["repository"].(map[string]any); ok {
+		if repoURL, _ := repoMap["html_url"].(string); strings.TrimSpace(repoURL) != "" && strings.TrimSpace(repoURL) != strings.TrimSpace(htmlURL) {
+			links = append(links, publish.FleetEventLink{
+				Rel:      "related",
+				Provider: "github",
+				Label:    cmp.Or(repoFullName, "GitHub"),
+				URL:      strings.TrimSpace(repoURL),
+			})
+		}
+	}
+	return links
 }
 
 func (c *GitHubClient) verifyWebhookSignature(sigHeader string, body []byte) (string, bool) {

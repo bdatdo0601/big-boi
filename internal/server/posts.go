@@ -103,7 +103,7 @@ func registerPostRoutes(mux *http.ServeMux, d *serverDeps) {
 		b, _ := json.Marshal(dto)
 		d.broker.Publish("post.updated", string(b))
 		if saved.Published {
-			emitPublishedPostEvent(r.Context(), d.fleetEmitter, saved)
+			emitPublishedPostEvent(r.Context(), d.fleetEmitter, d.resolvePublicOrigin(), saved)
 			d.schedulePublish("post.published")
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{"post": dto})
@@ -229,7 +229,7 @@ func registerPostRoutes(mux *http.ServeMux, d *serverDeps) {
 		b, _ := json.Marshal(dto)
 		d.broker.Publish("post.updated", string(b))
 		if saved.Published {
-			emitPublishedPostEvent(r.Context(), d.fleetEmitter, saved)
+			emitPublishedPostEvent(r.Context(), d.fleetEmitter, d.resolvePublicOrigin(), saved)
 		}
 		if wasPublished || saved.Published {
 			d.schedulePublish("post.updated")
@@ -312,20 +312,34 @@ func registerPostRoutes(mux *http.ServeMux, d *serverDeps) {
 	}))
 }
 
-func emitPublishedPostEvent(ctx context.Context, emitter publish.FleetEventEmitter, post model.Post) {
+func emitPublishedPostEvent(ctx context.Context, emitter publish.FleetEventEmitter, publicOrigin string, post model.Post) {
 	if emitter == nil || !post.Published {
 		return
 	}
 	evType := "bigboi.post.published"
+	label := "Post"
 	switch strings.ToLower(strings.TrimSpace(post.Kind)) {
 	case "thought":
 		evType = "bigboi.thought.posted"
+		label = "Thought"
 	case "doc":
 		evType = "bigboi.doc.published"
+		label = "Doc"
 	}
 	postPath := "/blogs/" + url.PathEscape(post.Slug)
 	if evType == "bigboi.doc.published" {
 		postPath = "/docs/" + url.PathEscape(post.Slug)
+	}
+	var externalURL string
+	var links []publish.FleetEventLink
+	if u, err := url.Parse(strings.TrimSpace(publicOrigin)); err == nil && strings.EqualFold(u.Scheme, "https") && u.Host != "" {
+		externalURL = strings.TrimRight(u.String(), "/") + postPath
+		links = []publish.FleetEventLink{{
+			Rel:      "source",
+			Provider: "web",
+			Label:    label,
+			URL:      externalURL,
+		}}
 	}
 	if emitErr := emitter.Emit(ctx, publish.FleetEventEnvelope{
 		Type:      evType,
@@ -333,6 +347,8 @@ func emitPublishedPostEvent(ctx context.Context, emitter publish.FleetEventEmitt
 		Subject:   "bigboi:post:" + post.ID,
 		Severity:  "info",
 		Title:     post.Title,
+		URL:       externalURL,
+		Links:     links,
 		DedupeKey: fmt.Sprintf("%s:%s:%s", evType, post.ID, post.ContentHash),
 		Payload: map[string]any{
 			"id":         post.ID,

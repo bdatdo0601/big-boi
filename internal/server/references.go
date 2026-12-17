@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -211,12 +212,25 @@ func emitReferenceEvent(ctx context.Context, emitter publish.FleetEventEmitter, 
 	if emitter == nil {
 		return
 	}
+	var externalURL string
+	var links []publish.FleetEventLink
+	if u, err := url.Parse(strings.TrimSpace(ref.URL)); err == nil && strings.EqualFold(u.Scheme, "https") && u.Host != "" {
+		externalURL = u.String()
+		links = []publish.FleetEventLink{{
+			Rel:      "source",
+			Provider: "web",
+			Label:    cmp.Or(u.Hostname(), "Reference"),
+			URL:      externalURL,
+		}}
+	}
 	if emitErr := emitter.Emit(ctx, publish.FleetEventEnvelope{
 		Type:      evType,
 		Source:    "plugin:big-boi",
 		Subject:   "bigboi:ref:" + ref.ID,
 		Severity:  "info",
 		Title:     ref.Title,
+		URL:       externalURL,
+		Links:     links,
 		DedupeKey: fmt.Sprintf("%s:%s:%s", evType, ref.ID, ref.UpdatedAt),
 		Payload: map[string]any{
 			"id":         ref.ID,

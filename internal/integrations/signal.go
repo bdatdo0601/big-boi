@@ -1064,6 +1064,7 @@ func (c *SignalClient) recordSignalEvent(
 	tsStr := strconv.FormatInt(tsMs, 10)
 	createdAt := time.UnixMilli(tsMs).UTC().Format(time.RFC3339)
 
+	signalLinks := buildSignalEventLinks(isGroup, chatID, sender)
 	switch {
 	case remoteDelete != nil && remoteDelete.TargetSentTimestamp > 0:
 		targetTS := strconv.FormatInt(remoteDelete.TargetSentTimestamp, 10)
@@ -1087,6 +1088,7 @@ func (c *SignalClient) recordSignalEvent(
 			Subject:   fmt.Sprintf("signal:%s:%s:%s", acctID, chatID, targetTS),
 			DedupeKey: fmt.Sprintf("signal:%s:del:%s:%s", acctID, chatID, targetTS),
 			Title:     fmt.Sprintf("Signal message deleted in %s", cmp.Or(chatName, chatID)),
+			Links:     signalLinks,
 			CreatedAt: createdAt,
 			Payload: map[string]any{
 				"visibility": "private",
@@ -1134,6 +1136,7 @@ func (c *SignalClient) recordSignalEvent(
 			DedupeKey: fmt.Sprintf("signal:%s:react:%s:%s:%s:%s", acctID, chatID, sender, tsStr, emoji),
 			Title:     fmt.Sprintf("Signal reaction %s in %s", emoji, cmp.Or(chatName, chatID)),
 			Summary:   fmt.Sprintf("%s reacted %s", cmp.Or(senderName, "someone"), emoji),
+			Links:     signalLinks,
 			CreatedAt: createdAt,
 			Payload: map[string]any{
 				"visibility": "private",
@@ -1192,6 +1195,7 @@ func (c *SignalClient) recordSignalEvent(
 			DedupeKey: fmt.Sprintf("signal:%s:msg:%s:%s:%s", acctID, chatID, sender, tsStr),
 			Title:     title,
 			Summary:   truncatePreview(cleanText, 240),
+			Links:     signalLinks,
 			CreatedAt: createdAt,
 			Payload: map[string]any{
 				"visibility": "private",

@@ -406,14 +406,15 @@ func (c *GSuiteClient) TestAccount(ctx context.Context, accountID string) (map[s
 
 // GmailMessageSummary holds metadata and snippet for a Gmail message.
 type GmailMessageSummary struct {
-	ID       string   `json:"id"`
-	ThreadID string   `json:"threadId"`
-	LabelIDs []string `json:"labelIds,omitempty"`
-	From     string   `json:"from,omitempty"`
-	To       string   `json:"to,omitempty"`
-	Subject  string   `json:"subject,omitempty"`
-	Date     string   `json:"date,omitempty"`
-	Snippet  string   `json:"snippet,omitempty"`
+	ID           string   `json:"id"`
+	ThreadID     string   `json:"threadId"`
+	RFCMessageID string   `json:"rfcMessageId,omitempty"`
+	LabelIDs     []string `json:"labelIds,omitempty"`
+	From         string   `json:"from,omitempty"`
+	To           string   `json:"to,omitempty"`
+	Subject      string   `json:"subject,omitempty"`
+	Date         string   `json:"date,omitempty"`
+	Snippet      string   `json:"snippet,omitempty"`
 }
 
 // SearchMessages searches Gmail messages matching query for the resolved account.
@@ -446,7 +447,7 @@ func (c *GSuiteClient) SearchMessages(ctx context.Context, accountID, query stri
 	}
 	out := make([]GmailMessageSummary, 0, len(listResp.Messages))
 	for _, m := range listResp.Messages {
-		metaURL := fmt.Sprintf("%s/users/me/messages/%s?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Date",
+		metaURL := fmt.Sprintf("%s/users/me/messages/%s?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Date&metadataHeaders=Message-ID",
 			gmailBase, url.PathEscape(m.ID))
 		mRaw, mErr := c.doGoogleJSON(ctx, acct, http.MethodGet, metaURL, nil)
 		if mErr != nil {
@@ -1496,6 +1497,8 @@ func decodeGmailSummary(raw []byte) GmailMessageSummary {
 			out.Subject = h.Value
 		case "date":
 			out.Date = h.Value
+		case "message-id":
+			out.RFCMessageID = strings.TrimSpace(h.Value)
 		}
 	}
 	return out

@@ -690,6 +690,7 @@ func (c *GMessagesClient) emitMessageEvent(
 		"send_tool":    gmessagesSendToolName,
 	}
 
+	gmURL, gmLinks := buildGMessagesEventLinks(chatID)
 	var ev FleetBusEvent
 	switch {
 	case deleted:
@@ -702,6 +703,8 @@ func (c *GMessagesClient) emitMessageEvent(
 			Subject:   fmt.Sprintf("gmessages:%s:%s:%s", acctID, chatID, msgID),
 			DedupeKey: fmt.Sprintf("gmessages:%s:del:%s:%s", acctID, chatID, msgID),
 			Title:     fmt.Sprintf("Google Messages deleted in %s", displayChat),
+			URL:       gmURL,
+			Links:     gmLinks,
 			CreatedAt: tsStr,
 			Payload: map[string]any{
 				"visibility":   "private",
@@ -727,6 +730,8 @@ func (c *GMessagesClient) emitMessageEvent(
 					DedupeKey: fmt.Sprintf("gmessages:%s:react:%s:%s:%s", acctID, chatID, msgID, emoji),
 					Title:     fmt.Sprintf("Google Messages reaction %s in %s", emoji, displayChat),
 					Summary:   fmt.Sprintf("%s reacted %s", actor, emoji),
+					URL:       gmURL,
+					Links:     gmLinks,
 					CreatedAt: tsStr,
 					Payload: map[string]any{
 						"visibility":   "private",
@@ -760,6 +765,8 @@ func (c *GMessagesClient) emitMessageEvent(
 			DedupeKey: fmt.Sprintf("gmessages:%s:msg:%s:%s:%d", acctID, chatID, msgID, tsMs),
 			Title:     title,
 			Summary:   truncatePreview(cleanText, 240),
+			URL:       gmURL,
+			Links:     gmLinks,
 			CreatedAt: tsStr,
 			Payload: map[string]any{
 				"visibility":   "private",
