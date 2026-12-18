@@ -599,14 +599,17 @@ func (c *GSuiteClient) HandlePubSubWebhook(
 }
 
 func buildGSuiteEmailLinks(acct Account, m GmailMessageSummary) (string, []publish.FleetEventLink) {
-	acctSeg := "0"
-	if cleanEmail := strings.TrimSpace(acct.Email); cleanEmail != "" {
-		acctSeg = url.PathEscape(cleanEmail)
-	}
 	targetID := cmp.Or(strings.TrimSpace(m.ThreadID), strings.TrimSpace(m.ID))
 	var webURL string
 	if targetID != "" {
-		webURL = fmt.Sprintf("https://mail.google.com/mail/u/%s/#all/%s", acctSeg, url.PathEscape(targetID))
+		escapedTarget := url.PathEscape(targetID)
+		if cleanEmail := strings.TrimSpace(acct.Email); cleanEmail != "" {
+			q := url.Values{}
+			q.Set("authuser", cleanEmail)
+			webURL = fmt.Sprintf("https://mail.google.com/mail/?%s#all/%s", q.Encode(), escapedTarget)
+		} else {
+			webURL = fmt.Sprintf("https://mail.google.com/mail/u/0/#all/%s", escapedTarget)
+		}
 	}
 	var appURLs map[string]string
 	if cleanRFC := strings.TrimSpace(m.RFCMessageID); cleanRFC != "" {

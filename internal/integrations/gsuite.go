@@ -1097,6 +1097,7 @@ func (c *GSuiteClient) PullEvents(ctx context.Context, cursor string) (PullRespo
 			acctErrs = append(acctErrs, mErr.Error())
 		} else {
 			for _, m := range msgs {
+				webURL, links := buildGSuiteEmailLinks(acct, m)
 				out.Events = append(out.Events, ingest.FleetPullItem{
 					Type:       "bigboi.gsuite.email.received",
 					EventType:  "bigboi.gsuite.email.received",
@@ -1106,6 +1107,8 @@ func (c *GSuiteClient) PullEvents(ctx context.Context, cursor string) (PullRespo
 					Actor:      m.From,
 					Title:      cmp.Or(m.Subject, "(no subject)"),
 					Summary:    m.Snippet,
+					URL:        webURL,
+					Links:      links,
 					Timestamp:  m.Date,
 					Payload: map[string]any{
 						"account":   acct.ID,

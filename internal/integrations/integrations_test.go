@@ -208,6 +208,13 @@ func TestGSuiteOAuthRefreshToolsFromGmailGuardAndPull(t *testing.T) {
 	if len(pullRes.Events) != 2 {
 		t.Fatalf("expected 2 pulled events (1 gmail + 1 calendar), got %d", len(pullRes.Events))
 	}
+	wantPulledGmailURL := "https://mail.google.com/mail/?authuser=dat%40example.com#all/thr-1"
+	if pullRes.Events[0].URL != wantPulledGmailURL ||
+		len(pullRes.Events[0].Links) != 1 ||
+		pullRes.Events[0].Links[0].Provider != "gmail" ||
+		pullRes.Events[0].Links[0].URL != wantPulledGmailURL {
+		t.Fatalf("unexpected pulled Gmail event links: url=%q links=%+v", pullRes.Events[0].URL, pullRes.Events[0].Links)
+	}
 
 	// Guard against adding attendees to fromGmail calendar reservation.
 	_, err = gs.UpdateEvent(context.Background(), acct.ID, "primary", "evt-fromgmail", map[string]any{

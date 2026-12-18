@@ -27,9 +27,12 @@ func TestGSuiteEmailEventEmitsWebAndMailLinks(t *testing.T) {
 	}
 
 	ev := gs.buildGSuiteEmailEvent(acct, msg, "999")
-	wantWeb := "https://mail.google.com/mail/u/user@example.com/#all/thr-100"
+	wantWeb := "https://mail.google.com/mail/?authuser=user%40example.com#all/thr-100"
 	if ev.URL != wantWeb {
 		t.Fatalf("expected URL %q, got %q", wantWeb, ev.URL)
+	}
+	if strings.Contains(ev.URL, "/mail/u/user@example.com") {
+		t.Fatalf("expected Gmail URL not to use email in /mail/u/ path segment, got %q", ev.URL)
 	}
 	if len(ev.Links) != 1 {
 		t.Fatalf("expected 1 Gmail link, got %+v", ev.Links)
@@ -40,6 +43,30 @@ func TestGSuiteEmailEventEmitsWebAndMailLinks(t *testing.T) {
 	wantMail := "message://%3Ccab-123@example.com%3E"
 	if ev.Links[0].AppURLs["macos"] != wantMail {
 		t.Fatalf("expected Apple Mail macOS link %q, got %+v", wantMail, ev.Links[0].AppURLs)
+	}
+
+	plusAcct := Account{
+		ID:       "work-plus",
+		Provider: ProviderGSuite,
+		Email:    "user+work@example.com",
+	}
+	plusEv := gs.buildGSuiteEmailEvent(plusAcct, msg, "1000")
+	wantPlusWeb := "https://mail.google.com/mail/?authuser=user%2Bwork%40example.com#all/thr-100"
+	if plusEv.URL != wantPlusWeb || len(plusEv.Links) != 1 || plusEv.Links[0].URL != wantPlusWeb {
+		t.Fatalf("expected plus-addressed URL %q, got url=%q links=%+v", wantPlusWeb, plusEv.URL, plusEv.Links)
+	}
+
+	fallbackAcct := Account{
+		ID:       "default",
+		Provider: ProviderGSuite,
+	}
+	fallbackMsg := GmailMessageSummary{
+		ID: "gm-100",
+	}
+	fallbackEv := gs.buildGSuiteEmailEvent(fallbackAcct, fallbackMsg, "1001")
+	wantFallbackWeb := "https://mail.google.com/mail/u/0/#all/gm-100"
+	if fallbackEv.URL != wantFallbackWeb || len(fallbackEv.Links) != 1 || fallbackEv.Links[0].URL != wantFallbackWeb {
+		t.Fatalf("expected empty-email fallback URL %q, got url=%q links=%+v", wantFallbackWeb, fallbackEv.URL, fallbackEv.Links)
 	}
 }
 
