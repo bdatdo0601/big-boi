@@ -12,6 +12,7 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/interest"
 	"github.com/bdatdo0601/big-boi/internal/model"
 	"github.com/bdatdo0601/big-boi/internal/publish"
+	"github.com/bdatdo0601/big-boi/internal/store"
 )
 
 // NewInterestSyncEmitter adapts an interest.SyncedEvent callback to a FleetEventEmitter.
@@ -33,11 +34,40 @@ func NewInterestSyncEmitter(emitter publish.FleetEventEmitter) func(context.Cont
 	}
 }
 
+// NewLiveInterestSyncer builds a debounced S3 + AppSync live syncer for public Interest RSS/JSON feeds.
+func NewLiveInterestSyncer(
+	repo *store.Repository,
+	s3Sync publish.S3SyncClient,
+	bucket string,
+	originFn func() string,
+	appSync publish.AppSyncPublisher,
+) *DebouncedSyncer {
+	putter, ok := s3Sync.(publish.LiveObjectPutter)
+	cleanBucket := strings.TrimSpace(bucket)
+	if !ok || putter == nil || cleanBucket == "" || cleanBucket == "UNCONFIGURED" {
+		return nil
+	}
+	return NewDebouncedSyncer("live public interest s3 sync", 500*time.Millisecond, 15*time.Second, func(ctx context.Context) error {
+		origin := ""
+		if originFn != nil {
+			origin = originFn()
+		}
+		return publish.SyncLivePublicInterest(ctx, repo, putter, cleanBucket, origin, appSync, time.Now().UTC())
+	})
+}
+
+type interestFeedURLs struct {
+	PublicRSS  string `json:"publicRss"`
+	PublicJSON string `json:"publicJson"`
+	PublicPage string `json:"publicPage"`
+}
+
 type interestStatePayload struct {
 	Config      model.InterestConfig   `json:"config"`
 	Sources     []model.FeedSource     `json:"sources"`
 	Items       []model.FeedItem       `json:"items"`
 	MergedItems []model.MergedFeedItem `json:"mergedItems"`
+	FeedURLs    interestFeedURLs       `json:"feedUrls"`
 }
 
 func registerInterestRoutes(
@@ -87,6 +117,11 @@ func registerInterestRoutes(
 			Sources:     sources,
 			Items:       items,
 			MergedItems: merged,
+			FeedURLs: interestFeedURLs{
+				PublicRSS:  publicOrigin + "/interest/rss.xml",
+				PublicJSON: publicOrigin + "/interest/feed.json",
+				PublicPage: publicOrigin + "/interest/",
+			},
 		}, nil
 	}
 
@@ -109,10 +144,17 @@ func registerInterestRoutes(
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
 			return
 		}
+		prev, prevErr := cfg.Repo.GetInterestConfig(r.Context())
 		saved, err := cfg.Repo.SaveInterestConfig(r.Context(), in)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
+		}
+		// Only trigger a full site publish when public shell/navigation visibility or page header copy changes.
+		if prevErr == nil && (prev.Visibility != saved.Visibility || (saved.Visibility == "public" && (prev.Title != saved.Title || prev.Description != saved.Description))) {
+			d.schedulePublish("interest.config")
+		} else if saved.Visibility == "public" {
+			d.scheduleLiveInterestSync()
 		}
 		broadcastUpdated()
 		state, sErr := buildState(r.Context())
@@ -179,6 +221,9 @@ func registerInterestRoutes(
 				saved = *refreshed
 			}
 			saved = poller.OverlayLastFetched([]model.FeedSource{saved})[0]
+			if pollRes.Upserted > 0 || pollRes.Pruned > 0 {
+				d.scheduleLiveInterestSync()
+			}
 		}
 		broadcastUpdated()
 		state, sErr := buildState(r.Context())
@@ -236,6 +281,7 @@ func registerInterestRoutes(
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
+		d.scheduleLiveInterestSync()
 		broadcastUpdated()
 		writeJSON(w, http.StatusOK, map[string]any{"source": saved})
 	}))
@@ -250,6 +296,7 @@ func registerInterestRoutes(
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
+		d.scheduleLiveInterestSync()
 		broadcastUpdated()
 		writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 	}))
@@ -287,6 +334,9 @@ func registerInterestRoutes(
 			}
 		}
 
+		if batch.Changed {
+			d.scheduleLiveInterestSync()
+		}
 		broadcastUpdated()
 		state, err := buildState(r.Context())
 		if err != nil {
@@ -318,8 +368,10 @@ func registerInterestRoutes(
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
 			return
 		}
-		if patch.Muted != nil {
+		mutedChanged := false
+		if patch.Muted != nil && existing.Muted != *patch.Muted {
 			existing.Muted = *patch.Muted
+			mutedChanged = true
 		}
 		if patch.Read != nil {
 			existing.Read = *patch.Read
@@ -328,6 +380,9 @@ func registerInterestRoutes(
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
+		}
+		if mutedChanged {
+			d.scheduleLiveInterestSync()
 		}
 		broadcastUpdated()
 		writeJSON(w, http.StatusOK, map[string]any{"item": saved})

@@ -244,6 +244,18 @@ export class PublicSiteConstruct extends Construct {
           cachePolicy: liveDataCachePolicy,
           responseHeadersPolicy: securityHeadersPolicy,
         },
+        "/interest/rss.xml": {
+          origin: s3Origin,
+          viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+          cachePolicy: liveDataCachePolicy,
+          responseHeadersPolicy: securityHeadersPolicy,
+        },
+        "/interest/feed.json": {
+          origin: s3Origin,
+          viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+          cachePolicy: liveDataCachePolicy,
+          responseHeadersPolicy: securityHeadersPolicy,
+        },
       },
       // SiteBucket uses least-privilege OAC (s3:GetObject only, without s3:ListBucket) so
       // /assets/, /images/, and /data/ cannot expose S3 XML directory listings. Missing S3

@@ -912,7 +912,7 @@ func TestBuilderNeverEmitsPublicInterestFiles(t *testing.T) {
 
 	savedCfg, err := repo.SaveInterestConfig(ctx, model.InterestConfig{
 		Title:               "Interest",
-		Visibility:          "public",
+		Visibility:          "private",
 		MaxItems:            50,
 		PollIntervalMinutes: 15,
 		IncludeStoredEvents: true,
@@ -921,7 +921,7 @@ func TestBuilderNeverEmitsPublicInterestFiles(t *testing.T) {
 		t.Fatalf("save interest config: %v", err)
 	}
 	if savedCfg.Visibility != "private" {
-		t.Fatalf("expected SaveInterestConfig to normalize visibility to private, got %q", savedCfg.Visibility)
+		t.Fatalf("expected private visibility, got %q", savedCfg.Visibility)
 	}
 
 	outDir := filepath.Join(t.TempDir(), "site")
@@ -933,11 +933,11 @@ func TestBuilderNeverEmitsPublicInterestFiles(t *testing.T) {
 		CacheDir: cacheDir,
 		Now:      time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC),
 	}); err != nil {
-		t.Fatalf("Build: %v", err)
+		t.Fatalf("Build (private): %v", err)
 	}
 	for _, rel := range []string{"interest/rss.xml", "interest/feed.json", "interest/index.html"} {
 		if _, err := os.Stat(filepath.Join(outDir, rel)); !os.IsNotExist(err) {
-			t.Fatalf("expected %s to not exist, err=%v", rel, err)
+			t.Fatalf("expected %s to not exist when private, err=%v", rel, err)
 		}
 	}
 	homeBytes, err := os.ReadFile(filepath.Join(outDir, "index.html"))
@@ -945,7 +945,67 @@ func TestBuilderNeverEmitsPublicInterestFiles(t *testing.T) {
 		t.Fatalf("read index.html: %v", err)
 	}
 	if strings.Contains(string(homeBytes), `href="/interest"`) || strings.Contains(string(homeBytes), "/interest/rss.xml") {
-		t.Fatalf("expected index.html to omit /interest links")
+		t.Fatalf("expected index.html to omit /interest links when private")
+	}
+
+	// Switch visibility to public: builds static shell + initial RSS/JSON feeds without private items.
+	if _, err := repo.SaveInterestConfig(ctx, model.InterestConfig{
+		Title:               "Interest",
+		Description:         "Curated public stream",
+		Visibility:          "public",
+		MaxItems:            50,
+		PollIntervalMinutes: 15,
+		IncludeStoredEvents: true,
+	}); err != nil {
+		t.Fatalf("save public interest config: %v", err)
+	}
+	if _, err := builder.Build(ctx, BuildOptions{
+		OutDir:   outDir,
+		CacheDir: cacheDir,
+		Now:      time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("Build (public): %v", err)
+	}
+	for _, rel := range []string{"interest/rss.xml", "interest/feed.json", "interest/index.html"} {
+		if _, err := os.Stat(filepath.Join(outDir, rel)); err != nil {
+			t.Fatalf("expected %s to exist when public: %v", rel, err)
+		}
+	}
+	rssBytes, _ := os.ReadFile(filepath.Join(outDir, "interest/rss.xml"))
+	if !strings.Contains(string(rssBytes), "Studio Only Feed Item") || !strings.Contains(string(rssBytes), "Public Release v2.1") || strings.Contains(string(rssBytes), "Top Secret Private Event") {
+		t.Fatalf("unexpected public interest/rss.xml contents:\n%s", string(rssBytes))
+	}
+	pageBytes, _ := os.ReadFile(filepath.Join(outDir, "interest/index.html"))
+	if !strings.Contains(string(pageBytes), `data-interest-feed-url="/interest/feed.json"`) || strings.Contains(string(pageBytes), "Studio Only Feed Item") {
+		t.Fatalf("expected interest/index.html to be a static hydration shell without baked feed items")
+	}
+
+	// Adding a new RSS item updates only interest/rss.xml + interest/feed.json, NOT interest/index.html.
+	_, _ = repo.UpsertFeedItem(ctx, model.FeedItem{
+		ID:          "fi-2",
+		SourceID:    "src-example-1",
+		SourceName:  "Example Feed",
+		GUID:        "item-2",
+		Title:       "Brand New Feed Item",
+		URL:         "https://example.com/item-2",
+		PublishedAt: "2026-12-11T11:45:00Z",
+		FetchedAt:   "2026-12-11T11:45:00Z",
+	})
+	rep2, err := builder.Build(ctx, BuildOptions{
+		OutDir:   outDir,
+		CacheDir: cacheDir,
+		Now:      time.Date(2026, 12, 11, 12, 5, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("Build #2 (public after new item): %v", err)
+	}
+	for _, changed := range rep2.ChangedPaths {
+		if changed == "interest/index.html" {
+			t.Fatalf("expected interest/index.html to NOT be rerendered when new RSS item arrives; changed=%v", rep2.ChangedPaths)
+		}
+	}
+	if len(rep2.ChangedPaths) != 2 {
+		t.Fatalf("expected only interest/rss.xml and interest/feed.json to change, got %v", rep2.ChangedPaths)
 	}
 }
 

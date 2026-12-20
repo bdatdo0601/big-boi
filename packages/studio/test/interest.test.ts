@@ -35,9 +35,15 @@ describe("Interest stream Studio schemas", () => {
           publishedAt: "2026-12-11T11:30:00Z",
         },
       ],
+      feedUrls: {
+        publicRss: "https://example.com/interest/rss.xml",
+        publicJson: "https://example.com/interest/feed.json",
+        publicPage: "https://example.com/interest/",
+      },
     });
 
     expect(parsed.config.visibility).toBe("private");
+    expect(parsed.feedUrls.publicRss).toBe("https://example.com/interest/rss.xml");
     expect(parsed.config.eventTypes).toEqual([]);
     expect(parsed.config.eventSources).toEqual([]);
     expect(parsed.sources).toEqual([]);

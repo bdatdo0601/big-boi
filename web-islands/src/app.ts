@@ -7,6 +7,7 @@ import { cleanupDocsIsland, initDocsIsland } from "./docs.js";
 import { cleanupEventsIsland, initEventsIsland } from "./events.js";
 import { cleanupGraphIsland, initGraphIsland } from "./graph.js";
 import { initHeader } from "./header.js";
+import { cleanupInterestIsland, initInterestIsland } from "./interest.js";
 import { cleanupMediaIsland, initMediaIsland } from "./media.js";
 import {
   initMeshBanner,
@@ -36,6 +37,7 @@ export function cleanupPageIslands(): void {
   cleanupMediaIsland();
   cleanupReferencesIsland();
   cleanupEventsIsland();
+  cleanupInterestIsland();
   cleanupDocsIsland();
   cleanupCanvasIslands();
   cleanupGraphIsland();
@@ -51,6 +53,7 @@ export function initPageIslands(): void {
   initMediaIsland();
   initReferencesIsland();
   initEventsIsland();
+  initInterestIsland();
   initDocsIsland();
   initCanvasIslands();
   initGraphIsland();

@@ -844,4 +844,143 @@ func ReferencesPage(refs []model.PublicReference, cfg SiteConfig) templ.Componen
 	})
 }
 
+func InterestPage(interestCfg model.InterestConfig, cfg SiteConfig) templ.Component {
+	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
+		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
+		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
+			return templ_7745c5c3_CtxErr
+		}
+		templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
+		if !templ_7745c5c3_IsBuffer {
+			defer func() {
+				templ_7745c5c3_BufErr := templruntime.ReleaseBuffer(templ_7745c5c3_Buffer)
+				if templ_7745c5c3_Err == nil {
+					templ_7745c5c3_Err = templ_7745c5c3_BufErr
+				}
+			}()
+		}
+		ctx = templ.InitializeContext(ctx)
+		ctx = templ.ClearChildren(ctx)
+		templ_7745c5c3_Var35 := templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
+			templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
+			templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
+			if !templ_7745c5c3_IsBuffer {
+				defer func() {
+					templ_7745c5c3_BufErr := templruntime.ReleaseBuffer(templ_7745c5c3_Buffer)
+					if templ_7745c5c3_Err == nil {
+						templ_7745c5c3_Err = templ_7745c5c3_BufErr
+					}
+				}()
+			}
+			ctx = templ.InitializeContext(ctx)
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 87, "<div class=\"space-y-4\"><header class=\"flex flex-wrap items-baseline justify-between gap-2\"><div class=\"space-y-0.5\"><div class=\"flex flex-wrap items-baseline gap-2.5\"><h1 class=\"fn-heading text-2xl font-bold text-foreground sm:text-3xl\">")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var36 string
+			templ_7745c5c3_Var36, templ_7745c5c3_Err = templ.JoinStringErrs(interestCfg.Title)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/streams.templ`, Line: 302, Col: 95}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var36))
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 88, "</h1><span data-interest-counts class=\"font-mono text-xs text-muted-foreground\">Loading stream…</span> <span data-interest-status data-status-state=\"idle\" title=\"Static snapshot synced on poll\" class=\"hidden items-center gap-1.5 text-[11px] font-medium text-muted-foreground/75\"><span class=\"relative flex h-2 w-2\"><span data-interest-status-ping class=\"hidden absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-75\"></span> <span data-interest-status-core class=\"relative inline-flex h-2 w-2 rounded-full bg-muted-foreground/45\"></span></span> <span data-interest-status-label class=\"sr-only sm:not-sr-only\">Recent</span></span></div>")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			if interestCfg.Description != "" {
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 89, "<p class=\"text-xs text-muted-foreground\">")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				var templ_7745c5c3_Var37 string
+				templ_7745c5c3_Var37, templ_7745c5c3_Err = templ.JoinStringErrs(interestCfg.Description)
+				if templ_7745c5c3_Err != nil {
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/streams.templ`, Line: 320, Col: 72}
+				}
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var37))
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 90, "</p>")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 91, "</div><div class=\"flex flex-wrap items-center gap-1.5 font-mono text-xs\"><a href=\"/interest/rss.xml\" data-no-swup class=\"inline-flex items-center gap-1 rounded-md border border-border-subtle bg-surface px-2 py-1 text-foreground transition-colors hover:border-primary hover:text-primary\">")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = UIcon("rss", "h-3 w-3 shrink-0 text-primary").Render(ctx, templ_7745c5c3_Buffer)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 92, "<span>RSS</span></a> <a href=\"/interest/feed.json\" data-no-swup class=\"inline-flex items-center rounded-md border border-border-subtle bg-surface px-2 py-1 text-muted-foreground transition-colors hover:border-primary hover:text-primary\">JSON</a> <button type=\"button\" data-copy-rss-url=\"/interest/rss.xml\" class=\"cursor-pointer inline-flex items-center rounded-md border border-border-subtle bg-surface px-2 py-1 text-muted-foreground transition-colors hover:border-primary hover:text-primary\">Copy URL</button></div></header><div data-interest-view data-interest-feed-url=\"/interest/feed.json\" data-appsync-realtime=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var38 string
+			templ_7745c5c3_Var38, templ_7745c5c3_Err = templruntime.NewAttributeExpression(cfg.AppSyncRealtimeDNS).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/streams.templ`, Line: 339, Col: 50}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var38)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 93, "\" data-appsync-http=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var39 string
+			templ_7745c5c3_Var39, templ_7745c5c3_Err = templruntime.NewAttributeExpression(cfg.AppSyncHTTPDNS).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/streams.templ`, Line: 340, Col: 42}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var39)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 94, "\" data-appsync-key=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var40 string
+			templ_7745c5c3_Var40, templ_7745c5c3_Err = templruntime.NewAttributeExpression(cfg.AppSyncAPIKey).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/render/templates/streams.templ`, Line: 341, Col: 40}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var40)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 95, "\" class=\"ui-card overflow-hidden\"><div class=\"space-y-2 border-b border-border-subtle bg-surface-alt/40 px-3 py-2.5\"><div class=\"relative\"><span class=\"pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-muted-foreground\">")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = UIcon("search", "h-3.5 w-3.5").Render(ctx, templ_7745c5c3_Buffer)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 96, "</span> <input data-interest-search type=\"search\" placeholder=\"Filter items...\" class=\"w-full rounded-md border border-border-subtle bg-background/80 py-1 pl-8 pr-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none\"></div><div data-interest-filters class=\"hidden flex-wrap items-center gap-1\" role=\"group\" aria-label=\"Filter stream items by source\"></div></div><div data-interest-loading class=\"px-3.5 py-5 text-center text-xs text-muted-foreground\">Loading stream items…</div><div data-interest-empty class=\"hidden px-3.5 py-5 text-center text-xs text-muted-foreground\">No items match your current filter.</div><div data-interest-list class=\"divide-y divide-border-subtle\"></div><noscript><div class=\"px-3.5 py-4 text-xs text-muted-foreground\">JavaScript is disabled. Subscribe directly via <a href=\"/interest/rss.xml\" class=\"underline hover:text-primary\">RSS 2.0</a> or <a href=\"/interest/feed.json\" class=\"underline hover:text-primary\">JSON Feed</a>.</div></noscript></div></div>")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			return nil
+		})
+		templ_7745c5c3_Err = Layout(PageMeta{
+			Title:       pageTitle(interestCfg.Title, cfg),
+			Description: interestCfg.Description,
+			CurrentPath: "/interest",
+			EmbedJSON:   BuildEmbedJSONForOrigin(cfg.PublicOrigin, "interest", interestCfg.Title, "/interest", "", interestCfg.Description),
+		}, cfg).Render(templ.WithChildren(ctx, templ_7745c5c3_Var35), templ_7745c5c3_Buffer)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		return nil
+	})
+}
+
 var _ = templruntime.GeneratedTemplate

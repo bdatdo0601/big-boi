@@ -1,17 +1,66 @@
 [
   {
-    "id": "v2-2026-12-15",
+    "id": "v2-2026-12-18",
     "repo": "bdatdo0601/big-boi",
     "series": "v2",
-    "version": "v2 · 2026-12-15",
-    "title": "tighten Jev action_mode criteria and guard needs_assistant escalation",
-    "bodyMarkdown": "### Bug Fixes\n\n* **vault:** tighten Jev action_mode criteria and guard needs_assistant escalation ([08041d1](https://github.com/bdatdo0601/big-boi/commit/08041d1140a233d3efb6a1ed9eadd23086840327))",
-    "releaseUrl": "https://github.com/bdatdo0601/big-boi/commit/08041d1140a233d3efb6a1ed9eadd23086840327",
-    "publishedAt": "2026-12-15T16:41:30Z",
+    "version": "v2 · 2026-12-18",
+    "title": "use authuser query param for Gmail event links",
+    "bodyMarkdown": "### Bug Fixes\n\n* **gsuite:** use authuser query param for Gmail event links ([d014893](https://github.com/bdatdo0601/big-boi/commit/d014893f61e3505083493cf3c1a2c8fab6b06d0a))",
+    "releaseUrl": "https://github.com/bdatdo0601/big-boi/commit/d014893f61e3505083493cf3c1a2c8fab6b06d0a",
+    "publishedAt": "2026-12-18T12:34:11Z",
     "categories": [
       "fix"
     ],
     "commitCount": 1
+  },
+  {
+    "id": "v2-2026-12-17",
+    "repo": "bdatdo0601/big-boi",
+    "series": "v2",
+    "version": "v2 · 2026-12-17",
+    "title": "3 updates — 1 feature, 1 fix, 1 improvement",
+    "bodyMarkdown": "### Features\n\n* emit standardized external links across fleet events ([8c8115b](https://github.com/bdatdo0601/big-boi/commit/8c8115be0393aee1ddd5f25a2da42a7827439d24))\n\n### Bug Fixes\n\n* **publish,interest:** silence background sync publish events and attach publish triggers ([c6599b8](https://github.com/bdatdo0601/big-boi/commit/c6599b8635e7f7b51029e7a342433bf2b9030ccd))\n\n### Improvements\n\n* **interest,render,infra,studio:** make Interest Stream Studio-only and remove public /interest publishing ([a67b2a7](https://github.com/bdatdo0601/big-boi/commit/a67b2a7725d79d7e1e181c9ba06b3799d445550b))",
+    "releaseUrl": "https://github.com/bdatdo0601/big-boi/compare/48ecad92f412e389706c6f42da9b09ed71d12351...a67b2a7725d79d7e1e181c9ba06b3799d445550b",
+    "compareUrl": "https://github.com/bdatdo0601/big-boi/compare/48ecad92f412e389706c6f42da9b09ed71d12351...a67b2a7725d79d7e1e181c9ba06b3799d445550b",
+    "publishedAt": "2026-12-17T23:46:41Z",
+    "categories": [
+      "feat",
+      "fix",
+      "improve"
+    ],
+    "commitCount": 3
+  },
+  {
+    "id": "v2-2026-12-16",
+    "repo": "bdatdo0601/big-boi",
+    "series": "v2",
+    "version": "v2 · 2026-12-16",
+    "title": "4 updates — 2 features, 2 fixes",
+    "bodyMarkdown": "### Features\n\n* **scripts:** add setup-gmail-push.sh for Pub/Sub and Fleet inbox setup ([4a05ee5](https://github.com/bdatdo0601/big-boi/commit/4a05ee52990fc25195d57fec67f3df94fd38d114))\n* **gsuite:** add Gmail Pub/Sub push watch, history delta sync, and webhook receiver ([12b37fc](https://github.com/bdatdo0601/big-boi/commit/12b37fc532d7f5477ebdaa1098dd72051e8b9ca8))\n\n### Bug Fixes\n\n* **scripts:** fall back to legacy API Gateway route keys for inbox token ([48ecad9](https://github.com/bdatdo0601/big-boi/commit/48ecad92f412e389706c6f42da9b09ed71d12351))\n* **scripts:** auto-detect AWS region from fleet events inbox-status ([341291e](https://github.com/bdatdo0601/big-boi/commit/341291eab4865fac51dc0b553807485944b2b43a))",
+    "releaseUrl": "https://github.com/bdatdo0601/big-boi/compare/6cb25c0bf39b5eda0965577e3feb7e355b690c37...48ecad92f412e389706c6f42da9b09ed71d12351",
+    "compareUrl": "https://github.com/bdatdo0601/big-boi/compare/6cb25c0bf39b5eda0965577e3feb7e355b690c37...48ecad92f412e389706c6f42da9b09ed71d12351",
+    "publishedAt": "2026-12-16T01:05:00Z",
+    "categories": [
+      "feat",
+      "fix"
+    ],
+    "commitCount": 4
+  },
+  {
+    "id": "v2-2026-12-15",
+    "repo": "bdatdo0601/big-boi",
+    "series": "v2",
+    "version": "v2 · 2026-12-15",
+    "title": "2 updates — 1 feature, 1 fix",
+    "bodyMarkdown": "### Features\n\n* **vault,mcp,studio:** replace inbox assistant escalation with custom folder mappings and leave unsure notes in inbox ([6cb25c0](https://github.com/bdatdo0601/big-boi/commit/6cb25c0bf39b5eda0965577e3feb7e355b690c37))\n\n### Bug Fixes\n\n* **vault:** tighten Jev action_mode criteria and guard needs_assistant escalation ([08041d1](https://github.com/bdatdo0601/big-boi/commit/08041d1140a233d3efb6a1ed9eadd23086840327))",
+    "releaseUrl": "https://github.com/bdatdo0601/big-boi/compare/1eb120cfb5b8fa007d32fccbfc4d1da04dd7e09b...6cb25c0bf39b5eda0965577e3feb7e355b690c37",
+    "compareUrl": "https://github.com/bdatdo0601/big-boi/compare/1eb120cfb5b8fa007d32fccbfc4d1da04dd7e09b...6cb25c0bf39b5eda0965577e3feb7e355b690c37",
+    "publishedAt": "2026-12-15T23:30:42Z",
+    "categories": [
+      "feat",
+      "fix"
+    ],
+    "commitCount": 2
   },
   {
     "id": "v2-2026-12-14",

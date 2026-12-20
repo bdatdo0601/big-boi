@@ -35,7 +35,8 @@ Big Boi v2 splits responsibilities strictly between a **Private Realm** (running
 │  CloudFront (OAC + ACM TLS + JS 2.0 viewer-request router.js)           │
 │   ├── /*, /assets/*, /images/*, /data/* -> S3: big-public-site-<stage>  │
 │   │    (Landing, Resume + /resume.pdf, Blogs + Giscus + RSS/JSON feeds, │
-│   │     Docs & Changelogs, Thoughts, Hall of Media, /events)            │
+│   │     Docs & Changelogs, Thoughts, Hall of Media, Public Interest     │
+│   │     [/interest/, /interest/rss.xml, /interest/feed.json], /events)  │
 │   └── /media/*          -> S3: big-media-<stage> (OAC restricted        │
 │                            strictly to /public/* prefix)                │
 │                                                                         │
@@ -43,7 +44,7 @@ Big Boi v2 splits responsibilities strictly between a **Private Realm** (running
 │   └── Litestream SQLite backups (BLOCK_ALL public access, IAM write)    │
 │                                                                         │
 │  AppSync Events (big-boi-events-<stage>):                               │
-│   └── /public/events & /public/references (IAM publish, API_KEY/IAM sub)│
+│   └── /public/events, /public/references & /public/interest             │
 │                                                                         │
 │  Route 53 (<HOSTED_ZONE_ID>):                                           │
 │   └── <domain>, www, reference, docs, blogs (fleet.* untouched)         │
@@ -67,7 +68,7 @@ Big Boi v2 splits responsibilities strictly between a **Private Realm** (running
 ### 3. Real-Time Public Event Stream, References & Interest Stream
 
 - **AppSync Events**: Lighthouse pushes sanitized `PublicEvent` and `PublicReference` messages to the `/public` namespace (`IAM` SigV4 publish auth). Static clients load `/data/events/*.json` and `/data/references.json` from CloudFront and subscribe via AppSync Events WebSocket for live updates.
-- **References & Interest Stream (`internal/ingest`, `internal/interest`)**: Public references render at `reference.<domain>` (and `/share-target` jumps into Studio when on Nebula). Interest RSS/Atom feeds (`internal/interest`) are polled by Lighthouse for Studio-only curation and are never published to the public site.
+- **References & Interest Stream (`internal/ingest`, `internal/interest`)**: Public references render at `reference.<domain>` (and `/share-target` jumps into Studio when on Nebula). Interest RSS/Atom feeds (`internal/interest`) are polled by Lighthouse for Studio curation; when visibility is set to `public`, `internal/render` emits a static `/interest/` shell plus `/interest/rss.xml` and `/interest/feed.json`, and subsequent RSS updates sync only `interest/rss.xml` and `interest/feed.json` via `LiveObjectPutter` + `/public/interest` AppSync notifications without rerendering `interest/index.html`.
 
 ### 4. Fleet Plugin Perimeter, VPN Detection & Assistant Integration
 

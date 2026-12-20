@@ -53,6 +53,11 @@ import {
 import { isNavTargetActive, resolveEffectiveNavPath } from "../src/header.js";
 import { eventIconSvg, uiIconSvg } from "../src/icons.js";
 import {
+  interestCardMatches,
+  parseInterestJsonFeed,
+  uniqueInterestSources,
+} from "../src/interest.js";
+import {
   computeBubblePosition,
   countActiveMediaFilters,
   formatMediaCountText,
@@ -942,5 +947,41 @@ describe("web-islands utilities", () => {
     const pages = docs?.pages ?? [];
     expect(filterDocSearch(pages, "Gateway")).toHaveLength(1);
     expect(filterDocSearch(pages, "secret_json_token")).toHaveLength(0);
+  });
+
+  it("parses JSON Feed 1.1 payloads and filters interest stream cards", () => {
+    const parsed = parseInterestJsonFeed({
+      version: "https://jsonfeed.org/version/1.1",
+      title: "Interest Stream",
+      generated_at: "2026-12-11T12:00:00Z",
+      items: [
+        {
+          id: "item-1",
+          url: "https://hn.example/1",
+          title: "Go 1.25 Release",
+          summary: "Compiler improvements",
+          date_published: "2026-12-11T11:00:00Z",
+          source: "HN",
+          kind: "feed",
+          tags: ["go"],
+        },
+        {
+          id: "item-2",
+          url: "https://lobsters.example/2",
+          title: "Rust Async Notes",
+          content_text: "Pinning details",
+          date_published: "2026-12-11T10:00:00Z",
+          source: "Lobsters",
+          kind: "feed",
+        },
+      ],
+    });
+
+    expect(parsed).not.toBeNull();
+    expect(parsed?.items).toHaveLength(2);
+    expect(uniqueInterestSources(parsed?.items ?? [])).toEqual(["HN", "Lobsters"]);
+    expect(interestCardMatches("HN", "go 1.25 release hn", "all", "compiler")).toBe(false);
+    expect(interestCardMatches("HN", "go 1.25 release compiler hn", "HN", "compiler")).toBe(true);
+    expect(interestCardMatches("Lobsters", "rust async notes", "HN", "")).toBe(false);
   });
 });

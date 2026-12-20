@@ -1,4 +1,6 @@
 import {
+  Check,
+  Copy,
   ExternalLink,
   Eye,
   EyeOff,
@@ -84,6 +86,7 @@ export function InterestStreamView(props: InterestStreamViewProps) {
 
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [localError, setLocalError] = useState("");
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const [draftConfig, setDraftConfig] = useState<InterestConfig | null>(null);
   const [eventTypesText, setEventTypesText] = useState("");
@@ -288,8 +291,10 @@ export function InterestStreamView(props: InterestStreamViewProps) {
     }
   }
 
-  async function handleSaveConfig(): Promise<void> {
-    if (draftConfig === null) {
+  async function handleSaveConfig(override?: InterestConfig): Promise<void> {
+    const target = override ?? draftConfig;
+
+    if (target === null) {
       return;
     }
 
@@ -298,9 +303,9 @@ export function InterestStreamView(props: InterestStreamViewProps) {
 
     try {
       const payload: InterestConfig = {
-        ...draftConfig,
-        visibility: "private",
-        includeFleetBusEvents: draftConfig.includeFleetBusEvents,
+        ...target,
+        includeFleetBusEvents:
+          target.visibility === "public" ? false : target.includeFleetBusEvents,
         eventTypes: splitCsv(eventTypesText),
         eventSources: splitCsv(eventSourcesText),
       };
@@ -316,6 +321,19 @@ export function InterestStreamView(props: InterestStreamViewProps) {
     }
   }
 
+  async function handleCopyText(key: string, value: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedKey(key);
+      props.onToast("Copied URL to clipboard.");
+      setTimeout(() => {
+        setCopiedKey((current) => (current === key ? null : current));
+      }, 2000);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Clipboard write failed");
+    }
+  }
+
   if (props.state === null || draftConfig === null) {
     return (
       <div className="rounded-lg border border-border bg-card p-6 text-sm text-muted-foreground">
@@ -323,6 +341,9 @@ export function InterestStreamView(props: InterestStreamViewProps) {
       </div>
     );
   }
+
+  const state = props.state;
+  const isPublic = draftConfig.visibility === "public";
 
   return (
     <div className="space-y-4">
@@ -335,7 +356,9 @@ export function InterestStreamView(props: InterestStreamViewProps) {
               <Rss className="h-4 w-4 text-primary" />
               <h2 className="text-sm font-bold text-primary">Interest Visual Reader</h2>
               <Badge variant="info">{String(readerItems.length)}</Badge>
-              <Badge variant="neutral">Studio only</Badge>
+              <Badge variant={isPublic ? "ok" : "neutral"}>
+                {isPublic ? "Public" : "Studio only"}
+              </Badge>
             </div>
             <button
               type="button"
@@ -482,6 +505,103 @@ export function InterestStreamView(props: InterestStreamViewProps) {
 
         <aside className="min-w-0 space-y-4 lg:col-span-4">
           <section className="space-y-3 rounded-lg border border-border bg-card p-4 shadow-md">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-primary">Public Feed &amp; TRMNL</h3>
+              <Badge variant={isPublic ? "ok" : "neutral"}>
+                {isPublic ? "Published" : "Studio only"}
+              </Badge>
+            </div>
+
+            <div className="space-y-1.5 text-xs">
+              <label className="block font-semibold text-foreground">Stream Visibility</label>
+              <select
+                aria-label="Stream visibility"
+                value={draftConfig.visibility}
+                onChange={(e) => {
+                  const vis = e.target.value === "public" ? "public" : "private";
+
+                  const updated: InterestConfig = {
+                    ...draftConfig,
+                    visibility: vis,
+                    includeFleetBusEvents:
+                      vis === "public" ? false : draftConfig.includeFleetBusEvents,
+                  };
+
+                  setDraftConfig(updated);
+                  void handleSaveConfig(updated);
+                }}
+                className="w-full rounded border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground"
+              >
+                <option value="private">Studio only — Not published publicly</option>
+                <option value="public">
+                  Public — Live feeds (/interest/rss.xml &amp; /interest/)
+                </option>
+              </select>
+            </div>
+
+            {isPublic ? (
+              <div className="space-y-2 text-xs">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-foreground">Public RSS 2.0 URL</span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyText("rss", state.feedUrls.publicRss)}
+                      className="inline-flex items-center gap-1 text-primary hover:underline"
+                    >
+                      {copiedKey === "rss" ? (
+                        <Check className="h-3 w-3" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                      <span>{copiedKey === "rss" ? "Copied" : "Copy"}</span>
+                    </button>
+                  </div>
+                  <input
+                    readOnly
+                    value={state.feedUrls.publicRss}
+                    aria-label="Public RSS 2.0 URL"
+                    className="w-full rounded border border-border bg-popover px-2 py-1 font-mono text-[11px] text-popover-foreground"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-foreground">Public JSON Feed URL</span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyText("json", state.feedUrls.publicJson)}
+                      className="inline-flex items-center gap-1 text-primary hover:underline"
+                    >
+                      {copiedKey === "json" ? (
+                        <Check className="h-3 w-3" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                      <span>{copiedKey === "json" ? "Copied" : "Copy"}</span>
+                    </button>
+                  </div>
+                  <input
+                    readOnly
+                    value={state.feedUrls.publicJson}
+                    aria-label="Public JSON Feed URL"
+                    className="w-full rounded border border-border bg-popover px-2 py-1 font-mono text-[11px] text-popover-foreground"
+                  />
+                </div>
+
+                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                  New RSS items sync directly to <code>interest/rss.xml</code> and{" "}
+                  <code>interest/feed.json</code> without rerendering the public HTML page.
+                </p>
+              </div>
+            ) : (
+              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                The Interest Stream stays inside Studio only until visibility is switched to Public.
+              </p>
+            )}
+          </section>
+
+          <section className="space-y-3 rounded-lg border border-border bg-card p-4 shadow-md">
             <h3 className="text-sm font-bold text-primary">RSS / Atom Sources</h3>
 
             <div className="space-y-2 rounded border border-border bg-popover/40 p-2.5 text-xs">
@@ -590,15 +710,20 @@ export function InterestStreamView(props: InterestStreamViewProps) {
                 <span>Stored Plugin Events</span>
               </label>
 
-              <label className="flex cursor-pointer items-center gap-2">
+              <label
+                className={`flex items-center gap-2 ${
+                  isPublic ? "cursor-not-allowed opacity-60" : "cursor-pointer"
+                }`}
+              >
                 <input
                   type="checkbox"
-                  checked={draftConfig.includeFleetBusEvents}
+                  disabled={isPublic}
+                  checked={isPublic ? false : draftConfig.includeFleetBusEvents}
                   onChange={(e) =>
                     setDraftConfig({ ...draftConfig, includeFleetBusEvents: e.target.checked })
                   }
                 />
-                <span>All Fleet Bus Events</span>
+                <span>All Fleet Bus Events {isPublic ? "(Studio-only mode)" : ""}</span>
               </label>
 
               <label className="flex cursor-pointer items-center gap-2">

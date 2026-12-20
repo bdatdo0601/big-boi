@@ -47,6 +47,7 @@ type SiteConfig struct {
 	SiteCSSPath        string
 	AppJSPath          string
 	BuildVersion       string
+	InterestPublic     bool
 }
 
 // NavItem represents a header/drawer navigation entry.

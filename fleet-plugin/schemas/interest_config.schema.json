@@ -11,7 +11,7 @@
     "description": { "type": "string" },
     "visibility": {
       "type": "string",
-      "enum": ["private"]
+      "enum": ["private", "public"]
     },
     "maxItems": {
       "type": "integer",

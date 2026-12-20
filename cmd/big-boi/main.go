@@ -742,6 +742,13 @@ func runServe(args []string) error {
 	defer func() { _ = gmessagesClient.Close() }()
 
 	devBypass := *local || os.Getenv("BIGBOI_DEV_BYPASS_AUTH") == "true"
+	liveInterestSyncer := server.NewLiveInterestSyncer(
+		repo,
+		pubCfg.S3Sync,
+		pubCfg.SiteBucket,
+		func() string { return publicSiteOrigin },
+		pubCfg.AppSync,
+	)
 	handler := server.NewHandler(server.Config{
 		Repo: repo,
 		Auth: auth.Config{
@@ -797,6 +804,7 @@ func runServe(args []string) error {
 		ResumeAgent:                resumeAgent,
 		InterestPoller:             interestPoller,
 		FleetEventsFetcher:         fleetEventsFetcher,
+		LiveInterestSyncer:         liveInterestSyncer,
 		PublicSiteOrigin:           publicSiteOrigin,
 		GoogleClientID:             googleClientID,
 		GoogleClientSecret:         googleClientSecret,
@@ -854,7 +862,11 @@ func runServe(args []string) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			runInterestPollerLoop(ctx, repo, interestPoller, sseBroker)
+			runInterestPollerLoop(ctx, repo, interestPoller, sseBroker, func() {
+				if liveInterestSyncer != nil {
+					liveInterestSyncer.Schedule()
+				}
+			})
 		}()
 	}
 
@@ -1389,6 +1401,7 @@ func runInterestPollerLoop(
 	repo *store.Repository,
 	poller *interest.Poller,
 	broker *server.SSEBroker,
+	onChanged func(),
 ) {
 	startupTimer := time.NewTimer(5 * time.Second)
 	select {
@@ -1411,8 +1424,13 @@ func runInterestPollerLoop(
 				changed = true
 			}
 		}
-		if changed && broker != nil {
-			broker.Publish("interest.updated", `{"ok":true}`)
+		if changed {
+			if broker != nil {
+				broker.Publish("interest.updated", `{"ok":true}`)
+			}
+			if onChanged != nil {
+				onChanged()
+			}
 		}
 	}
 

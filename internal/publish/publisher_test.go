@@ -21,6 +21,7 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/media"
 	"github.com/bdatdo0601/big-boi/internal/model"
 	"github.com/bdatdo0601/big-boi/internal/render"
+	"github.com/bdatdo0601/big-boi/internal/render/templates"
 	"github.com/bdatdo0601/big-boi/internal/store"
 )
 
@@ -370,7 +371,7 @@ func TestPublishSiteSuppressesBackgroundSyncFleetEventsAndEnrichesTrigger(t *tes
 
 	if _, err := repo.SaveInterestConfig(ctx, model.InterestConfig{
 		Title:               "Interest Stream",
-		Visibility:          "public",
+		Visibility:          "private",
 		MaxItems:            50,
 		PollIntervalMinutes: 15,
 	}); err != nil {
@@ -628,5 +629,131 @@ func TestSyncLivePublicEventsMatchesBuilderTimestampDeterminism(t *testing.T) {
 	}
 	if outcome2.UploadedFiles != 0 {
 		t.Fatalf("expected 0 uploaded files after SyncLivePublicEvents with no event changes, got %d (%+v)", outcome2.UploadedFiles, outcome2.Sync.ChangedPaths)
+	}
+}
+
+func TestSyncLivePublicInterestMatchesBuilderAndSkipsHTMLRerender(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenLocalStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	repo := store.NewRepository(st)
+	if err := store.SeedLocalStoreIfEmpty(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := repo.SaveInterestConfig(ctx, model.InterestConfig{
+		Title:               "Public Stream",
+		Description:         "Live RSS stream",
+		Visibility:          "public",
+		MaxItems:            50,
+		PollIntervalMinutes: 15,
+	}); err != nil {
+		t.Fatalf("SaveInterestConfig: %v", err)
+	}
+	_, _ = repo.UpsertFeedSource(ctx, model.FeedSource{
+		ID:      "src-live-1",
+		Name:    "Live Feed",
+		URL:     "https://feed.example.com/rss.xml",
+		Enabled: true,
+	})
+	_, _ = repo.UpsertFeedItem(ctx, model.FeedItem{
+		ID:          "fi-live-1",
+		SourceID:    "src-live-1",
+		SourceName:  "Live Feed",
+		GUID:        "live-1",
+		Title:       "First Live Item",
+		URL:         "https://example.com/live-1",
+		PublishedAt: "2026-12-10T10:00:00Z",
+		FetchedAt:   "2026-12-10T10:00:00Z",
+	})
+
+	fake := &fakeS3API{objects: map[string][]byte{}}
+	s3Client := &AWSS3SyncClient{Client: fake}
+	cf := &fakeCF{}
+	appSync := &fakeAppSyncPublisher{}
+	outDir := filepath.Join(t.TempDir(), "site")
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+
+	outcome1, err := PublishSite(ctx, Config{
+		Repo:           repo,
+		OutDir:         outDir,
+		CacheDir:       cacheDir,
+		SiteBucket:     "test-bucket",
+		DistributionID: "DIST123",
+		S3Sync:         s3Client,
+		CloudFront:     cf,
+		AppSync:        appSync,
+		SiteConfig: templates.SiteConfig{
+			PublicOrigin: "https://example.com",
+		},
+		Now: time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("PublishSite #1: %v", err)
+	}
+	if outcome1.UploadedFiles == 0 {
+		t.Fatal("expected initial PublishSite to upload files")
+	}
+	htmlBefore := append([]byte(nil), fake.objects["interest/index.html"]...)
+	if len(htmlBefore) == 0 {
+		t.Fatal("expected interest/index.html to be uploaded on initial public publish")
+	}
+
+	// SyncLivePublicInterest with no new items stays byte-identical to PublishSite.
+	if err := SyncLivePublicInterest(ctx, repo, s3Client, "test-bucket", "https://example.com", appSync, time.Date(2026, 12, 10, 13, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatalf("SyncLivePublicInterest (unchanged): %v", err)
+	}
+	outcomeUnchanged, err := PublishSite(ctx, Config{
+		Repo:       repo,
+		OutDir:     outDir,
+		CacheDir:   cacheDir,
+		SiteBucket: "test-bucket",
+		S3Sync:     s3Client,
+		SiteConfig: templates.SiteConfig{
+			PublicOrigin: "https://example.com",
+		},
+		Now: time.Date(2026, 12, 10, 13, 5, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("PublishSite #2: %v", err)
+	}
+	if outcomeUnchanged.UploadedFiles != 0 {
+		t.Fatalf("expected 0 uploaded files after unchanged SyncLivePublicInterest, got %d (%+v)", outcomeUnchanged.UploadedFiles, outcomeUnchanged.Sync.ChangedPaths)
+	}
+
+	// New RSS item arrives -> SyncLivePublicInterest updates only rss.xml + feed.json and pushes /public/interest,
+	// without modifying interest/index.html or invoking CloudFront invalidation.
+	_, _ = repo.UpsertFeedItem(ctx, model.FeedItem{
+		ID:          "fi-live-2",
+		SourceID:    "src-live-1",
+		SourceName:  "Live Feed",
+		GUID:        "live-2",
+		Title:       "Second Live Item",
+		URL:         "https://example.com/live-2",
+		PublishedAt: "2026-12-10T14:00:00Z",
+		FetchedAt:   "2026-12-10T14:00:00Z",
+	})
+	cfBefore := len(cf.paths)
+	appSyncBefore := len(appSync.events)
+	if err := SyncLivePublicInterest(ctx, repo, s3Client, "test-bucket", "https://example.com", appSync, time.Date(2026, 12, 10, 14, 5, 0, 0, time.UTC)); err != nil {
+		t.Fatalf("SyncLivePublicInterest (new item): %v", err)
+	}
+	if len(cf.paths) != cfBefore {
+		t.Fatalf("expected 0 CloudFront invalidations from SyncLivePublicInterest, got %v", cf.paths[cfBefore:])
+	}
+	if !strings.Contains(string(fake.objects["interest/rss.xml"]), "Second Live Item") {
+		t.Fatalf("expected interest/rss.xml to contain Second Live Item")
+	}
+	if !strings.Contains(string(fake.objects["interest/feed.json"]), "Second Live Item") {
+		t.Fatalf("expected interest/feed.json to contain Second Live Item")
+	}
+	if !bytes.Equal(fake.objects["interest/index.html"], htmlBefore) {
+		t.Fatalf("expected interest/index.html to remain completely unchanged on live RSS sync")
+	}
+	if len(appSync.events) != appSyncBefore+1 || appSync.channels[appSyncBefore] != "/public/interest" {
+		t.Fatalf("expected 1 AppSync event on /public/interest, got channels=%+v events=%+v", appSync.channels[appSyncBefore:], appSync.events[appSyncBefore:])
 	}
 }

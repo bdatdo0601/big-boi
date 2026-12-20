@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"log"
 	"mime"
 	"net/http"
 	"os"
@@ -132,6 +133,7 @@ type Config struct {
 	ResumeAgent          resume.TailorAgent
 	InterestPoller       *interest.Poller
 	FleetEventsFetcher   interest.FleetEventsFetcher
+	LiveInterestSyncer   *DebouncedSyncer
 	PublicSiteOrigin     string
 	GoogleClientID             string
 	GoogleClientSecret         string
@@ -193,8 +195,9 @@ type serverDeps struct {
 	emitStore      *EventEmitStore
 	xUserCache     *ingest.XUserCache
 	xTokenStore    *ingest.XOAuth2TokenStore
-	fleetEmitter   publish.FleetEventEmitter
-	liveSyncer     *liveEventsSyncer
+	fleetEmitter       publish.FleetEventEmitter
+	liveSyncer         *DebouncedSyncer
+	liveInterestSyncer *DebouncedSyncer
 }
 
 func (d *serverDeps) isLocalOrAuthAllowed(r *http.Request) bool {
@@ -253,6 +256,54 @@ func (d *serverDeps) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// DebouncedSyncer coalesces rapid live S3 sync triggers onto a debounced background pass.
+type DebouncedSyncer struct {
+	mu       sync.Mutex
+	timer    *time.Timer
+	debounce time.Duration
+	timeout  time.Duration
+	label    string
+	fn       func(context.Context) error
+}
+
+// NewDebouncedSyncer creates a debounced syncer that invokes fn after quiet debounce duration.
+func NewDebouncedSyncer(label string, debounce, timeout time.Duration, fn func(context.Context) error) *DebouncedSyncer {
+	if fn == nil {
+		return nil
+	}
+	if debounce <= 0 {
+		debounce = 500 * time.Millisecond
+	}
+	if timeout <= 0 {
+		timeout = 15 * time.Second
+	}
+	return &DebouncedSyncer{
+		label:    label,
+		debounce: debounce,
+		timeout:  timeout,
+		fn:       fn,
+	}
+}
+
+// Schedule schedules (or reschedules) one debounced sync execution.
+func (s *DebouncedSyncer) Schedule() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.timer != nil {
+		s.timer.Stop()
+	}
+	s.timer = time.AfterFunc(s.debounce, func() {
+		ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
+		defer cancel()
+		if err := s.fn(ctx); err != nil {
+			log.Printf("%s warning: %v", s.label, err)
+		}
+	})
+}
+
 func (d *serverDeps) schedulePublish(reason string) {
 	if d.cfg.AutoPublisher != nil {
 		d.cfg.AutoPublisher.Schedule(reason)
@@ -262,6 +313,15 @@ func (d *serverDeps) schedulePublish(reason string) {
 func (d *serverDeps) scheduleLiveEventsSync() {
 	if d.liveSyncer != nil {
 		d.liveSyncer.Schedule()
+	}
+	if d.liveInterestSyncer != nil {
+		d.liveInterestSyncer.Schedule()
+	}
+}
+
+func (d *serverDeps) scheduleLiveInterestSync() {
+	if d.liveInterestSyncer != nil {
+		d.liveInterestSyncer.Schedule()
 	}
 }
 
@@ -373,6 +433,17 @@ func NewHandler(cfg Config) http.Handler {
 		xTokenStore:    xTokenStore,
 		fleetEmitter:   fleetEmitter,
 		liveSyncer:     newLiveEventsSyncer(cfg.Repo, cfg.PublishConfig.S3Sync, cfg.PublishConfig.SiteBucket),
+	}
+	if cfg.LiveInterestSyncer != nil {
+		deps.liveInterestSyncer = cfg.LiveInterestSyncer
+	} else {
+		deps.liveInterestSyncer = NewLiveInterestSyncer(
+			cfg.Repo,
+			cfg.PublishConfig.S3Sync,
+			cfg.PublishConfig.SiteBucket,
+			deps.resolvePublicOrigin,
+			cfg.PublishConfig.AppSync,
+		)
 	}
 
 	mcpHandler := mcp.Handler(mcp.Deps{

@@ -373,6 +373,46 @@ func TestBuildMergedStream(t *testing.T) {
 	if privStream.Items[0].ID != "fleet-102" {
 		t.Fatalf("expected newest item fleet-102 first, got %s", privStream.Items[0].ID)
 	}
+
+	pubStream, err := BuildMergedStream(ctx, repo, BuildOptions{
+		ForcePublicOnly: true,
+		FeedBaseURL:     "https://example.com",
+		FleetFetcher:    fetcher,
+		Now:             now,
+	})
+	if err != nil {
+		t.Fatalf("build public merged stream: %v", err)
+	}
+	if len(pubStream.Items) != 3 {
+		t.Fatalf("expected 3 merged items in public mode (RSS + pub evt + post), got %d: %+v", len(pubStream.Items), pubStream.Items)
+	}
+	for _, it := range pubStream.Items {
+		if it.ID == "evt-evt-priv" || it.ID == "fleet-102" || it.ID == "ref-ref-priv" {
+			t.Fatalf("private item %s leaked into public stream", it.ID)
+		}
+	}
+
+	rssBytes, err := RenderRSSXML(pubStream, "https://example.com/interest/rss.xml", 2)
+	if err != nil {
+		t.Fatalf("RenderRSSXML: %v", err)
+	}
+	rssText := string(rssBytes)
+	if !strings.Contains(rssText, `<atom:link href="https://example.com/interest/rss.xml"`) ||
+		!strings.Contains(rssText, "Visible RSS Story") ||
+		strings.Contains(rssText, "Private Repo PR") {
+		t.Fatalf("unexpected RSS XML output:\n%s", rssText)
+	}
+
+	jsonBytes, err := RenderJSONFeed(pubStream, "https://example.com/interest/feed.json", 2)
+	if err != nil {
+		t.Fatalf("RenderJSONFeed: %v", err)
+	}
+	jsonText := string(jsonBytes)
+	if !strings.Contains(jsonText, `"version": "https://jsonfeed.org/version/1.1"`) ||
+		!strings.Contains(jsonText, `"count": 2`) ||
+		!strings.Contains(jsonText, "Visible RSS Story") {
+		t.Fatalf("unexpected JSON Feed output:\n%s", jsonText)
+	}
 }
 
 func TestPollerDiffingAndBatchedSyncEvents(t *testing.T) {

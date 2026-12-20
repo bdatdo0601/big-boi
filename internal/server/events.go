@@ -859,44 +859,14 @@ func publishLivePublicEventRemovalsAsync(publisher publish.AppSyncPublisher, ids
 	wg.Wait()
 }
 
-type liveEventsSyncer struct {
-	mu       sync.Mutex
-	timer    *time.Timer
-	repo     *store.Repository
-	putter   publish.LiveObjectPutter
-	bucket   string
-	debounce time.Duration
-}
-
-func newLiveEventsSyncer(repo *store.Repository, s3Sync publish.S3SyncClient, bucket string) *liveEventsSyncer {
+func newLiveEventsSyncer(repo *store.Repository, s3Sync publish.S3SyncClient, bucket string) *DebouncedSyncer {
 	putter, ok := s3Sync.(publish.LiveObjectPutter)
 	cleanBucket := strings.TrimSpace(bucket)
 	if !ok || putter == nil || cleanBucket == "" || cleanBucket == "UNCONFIGURED" {
 		return nil
 	}
-	return &liveEventsSyncer{
-		repo:     repo,
-		putter:   putter,
-		bucket:   cleanBucket,
-		debounce: 500 * time.Millisecond,
-	}
-}
-
-func (s *liveEventsSyncer) Schedule() {
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.timer != nil {
-		s.timer.Stop()
-	}
-	s.timer = time.AfterFunc(s.debounce, func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		if err := publish.SyncLivePublicEvents(ctx, s.repo, s.putter, s.bucket, time.Now().UTC()); err != nil {
-			log.Printf("live public events s3 sync warning: %v", err)
-		}
+	return NewDebouncedSyncer("live public events s3 sync", 500*time.Millisecond, 15*time.Second, func(ctx context.Context) error {
+		return publish.SyncLivePublicEvents(ctx, repo, putter, cleanBucket, time.Now().UTC())
 	})
 }
 

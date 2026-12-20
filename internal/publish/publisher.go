@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/bdatdo0601/big-boi/internal/content"
+	"github.com/bdatdo0601/big-boi/internal/interest"
 	"github.com/bdatdo0601/big-boi/internal/media"
 	"github.com/bdatdo0601/big-boi/internal/model"
 	"github.com/bdatdo0601/big-boi/internal/render"
@@ -104,6 +105,80 @@ func SyncLivePublicEvents(ctx context.Context, repo *store.Repository, putter Li
 		key := fmt.Sprintf("data/events/page-%d.json", page)
 		if pErr := putter.PutObject(ctx, bucketName, key, "application/json; charset=utf-8", cacheControl, raw); pErr != nil {
 			return fmt.Errorf("put live events feed %s: %w", key, pErr)
+		}
+	}
+	return nil
+}
+
+// SyncLivePublicInterest rebuilds interest/rss.xml and interest/feed.json and uploads only those feed objects to S3
+// when Interest Stream visibility is "public", without rerendering interest/index.html or triggering CloudFront invalidations.
+func SyncLivePublicInterest(
+	ctx context.Context,
+	repo *store.Repository,
+	putter LiveObjectPutter,
+	bucketName string,
+	publicOrigin string,
+	appSync AppSyncPublisher,
+	now time.Time,
+) error {
+	if repo == nil || putter == nil || strings.TrimSpace(bucketName) == "" || bucketName == "UNCONFIGURED" {
+		return nil
+	}
+	cfg, err := repo.GetInterestConfig(ctx)
+	if err != nil {
+		return err
+	}
+	if cfg.Visibility != "public" {
+		return nil
+	}
+
+	fallbackTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if now.IsZero() {
+		now = fallbackTime
+	}
+	feedBase := strings.TrimRight(strings.TrimSpace(publicOrigin), "/")
+	stream, err := interest.BuildMergedStream(ctx, repo, interest.BuildOptions{
+		ForcePublicOnly: true,
+		FeedBaseURL:     feedBase,
+		Now:             fallbackTime,
+	})
+	if err != nil {
+		return err
+	}
+	detTime := interest.LatestStreamTime(stream, fallbackTime)
+	stream.GeneratedAt = detTime.UTC().Format(time.RFC3339)
+
+	rssURL := "/interest/rss.xml"
+	jsonURL := "/interest/feed.json"
+	if feedBase != "" {
+		rssURL = feedBase + rssURL
+		jsonURL = feedBase + jsonURL
+	}
+
+	rssBytes, err := interest.RenderRSSXML(stream, rssURL, 0)
+	if err != nil {
+		return fmt.Errorf("render live interest rss: %w", err)
+	}
+	jsonBytes, err := interest.RenderJSONFeed(stream, jsonURL, 0)
+	if err != nil {
+		return fmt.Errorf("render live interest json: %w", err)
+	}
+
+	const cacheControl = "public, max-age=0, s-maxage=30, must-revalidate"
+	if err := putter.PutObject(ctx, bucketName, "interest/rss.xml", "application/rss+xml; charset=utf-8", cacheControl, rssBytes); err != nil {
+		return fmt.Errorf("put live interest rss: %w", err)
+	}
+	if err := putter.PutObject(ctx, bucketName, "interest/feed.json", "application/feed+json; charset=utf-8", cacheControl, jsonBytes); err != nil {
+		return fmt.Errorf("put live interest json: %w", err)
+	}
+
+	if appSync != nil {
+		if err := appSync.Publish(ctx, "/public/interest", map[string]any{
+			"kind":        "public.interest.updated",
+			"generatedAt": stream.GeneratedAt,
+			"count":       len(stream.Items),
+		}); err != nil {
+			log.Printf("publish appsync interest warning: %v", err)
 		}
 	}
 	return nil

@@ -43,13 +43,15 @@ func TestInterestEndpoints(t *testing.T) {
 		Timestamp: "2026-12-11T10:30:00Z",
 	})
 
-	rssSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/rss+xml")
-		_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>
+	var rssBody atomic.Value
+	rssBody.Store(`<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0"><channel><title>Go Feed</title>
   <item><guid>go-a</guid><title>Article A</title><link>https://go.example/a</link><pubDate>Fri, 11 Dec 2026 11:00:00 +0000</pubDate></item>
   <item><guid>go-b</guid><title>Article B</title><link>https://go.example/b</link><pubDate>Fri, 11 Dec 2026 09:00:00 +0000</pubDate></item>
-</channel></rss>`))
+</channel></rss>`)
+	rssSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/rss+xml")
+		_, _ = w.Write([]byte(rssBody.Load().(string)))
 	}))
 	defer rssSrv.Close()
 
@@ -60,6 +62,10 @@ func TestInterestEndpoints(t *testing.T) {
 
 	dataDir := t.TempDir()
 	emitter := &spyFleetEmitter{}
+	liveS3 := &spyLiveS3Sync{
+		objects:  make(map[string][]byte),
+		notified: make(chan struct{}, 16),
+	}
 	var pubCalls atomic.Int32
 	autoPub := publish.NewAutoPublisher(publish.AutoPublishConfig{
 		Enabled:  true,
@@ -86,6 +92,10 @@ func TestInterestEndpoints(t *testing.T) {
 		AutoPublisher:    autoPub,
 		InterestPoller:   &interest.Poller{Repo: repo, AllowPrivateHosts: true},
 		PublicSiteOrigin: "https://example.com",
+		PublishConfig: publish.Config{
+			SiteBucket: "test-bucket",
+			S3Sync:     liveS3,
+		},
 		StudioFS: fstest.MapFS{
 			"index.html": {Data: []byte("<html>studio</html>")},
 		},
@@ -149,7 +159,7 @@ func TestInterestEndpoints(t *testing.T) {
 		t.Fatalf("expected 200 muting item, got %d: %s", muteResp.Code, muteResp.Body.String())
 	}
 
-	// 3. Update config (visibility always stays Studio-only private).
+	// 3. Update config to public: preserves visibility, returns public feedUrls, and triggers 1 full publish for shell/nav.
 	cfgResp := doStudio(http.MethodPut, "/api/interest/config", map[string]any{
 		"title":               "Custom Stream",
 		"visibility":          "public",
@@ -161,16 +171,53 @@ func TestInterestEndpoints(t *testing.T) {
 		t.Fatalf("expected 200 updating config, got %d: %s", cfgResp.Code, cfgResp.Body.String())
 	}
 	var cfgOut struct {
-		Config model.InterestConfig `json:"config"`
+		Config   model.InterestConfig `json:"config"`
+		FeedURLs struct {
+			PublicRSS  string `json:"publicRss"`
+			PublicJSON string `json:"publicJson"`
+			PublicPage string `json:"publicPage"`
+		} `json:"feedUrls"`
 	}
 	if err := json.Unmarshal(cfgResp.Body.Bytes(), &cfgOut); err != nil {
 		t.Fatalf("decode cfgResp: %v", err)
 	}
-	if cfgOut.Config.Visibility != "private" {
-		t.Fatalf("expected visibility normalized to private, got %q", cfgOut.Config.Visibility)
+	if cfgOut.Config.Visibility != "public" {
+		t.Fatalf("expected visibility public, got %q", cfgOut.Config.Visibility)
+	}
+	if cfgOut.FeedURLs.PublicRSS != "https://example.com/interest/rss.xml" || cfgOut.FeedURLs.PublicJSON != "https://example.com/interest/feed.json" {
+		t.Fatalf("unexpected feedUrls: %+v", cfgOut.FeedURLs)
+	}
+	time.Sleep(60 * time.Millisecond)
+	pubAfterPublicToggle := pubCalls.Load()
+	if pubAfterPublicToggle != 1 {
+		t.Fatalf("expected 1 full site publish when flipping visibility private->public, got %d", pubAfterPublicToggle)
 	}
 
-	// 4. Removed private feed & token rotation endpoints fall through (not served as RSS/JSON/401).
+	// 4. Refresh with a new RSS item in public mode updates live S3 feeds WITHOUT triggering another site publish.
+	rssBody.Store(`<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Go Feed</title>
+  <item><guid>go-a</guid><title>Article A</title><link>https://go.example/a</link><pubDate>Fri, 11 Dec 2026 11:00:00 +0000</pubDate></item>
+  <item><guid>go-b</guid><title>Article B</title><link>https://go.example/b</link><pubDate>Fri, 11 Dec 2026 09:00:00 +0000</pubDate></item>
+  <item><guid>go-c</guid><title>Article C Live</title><link>https://go.example/c</link><pubDate>Fri, 11 Dec 2026 12:00:00 +0000</pubDate></item>
+</channel></rss>`)
+	refNewResp := doStudio(http.MethodPost, "/api/interest/refresh", map[string]any{})
+	if refNewResp.Code != http.StatusOK {
+		t.Fatalf("expected 200 on refresh with new item, got %d: %s", refNewResp.Code, refNewResp.Body.String())
+	}
+	rssBytes := liveS3.waitKey(t, "interest/rss.xml")
+	jsonBytes := liveS3.waitKey(t, "interest/feed.json")
+	if !strings.Contains(string(rssBytes), "Article C Live") || !strings.Contains(string(jsonBytes), "Article C Live") {
+		t.Fatalf("expected live S3 interest feeds to contain Article C Live")
+	}
+	if strings.Contains(string(rssBytes), "Private Repo Commit") || strings.Contains(string(rssBytes), "Article A") {
+		t.Fatalf("expected private/muted items to be excluded from public live feeds")
+	}
+	time.Sleep(60 * time.Millisecond)
+	if pubCalls.Load() != pubAfterPublicToggle {
+		t.Fatalf("expected 0 additional site publishes on RSS refresh, got %d -> %d", pubAfterPublicToggle, pubCalls.Load())
+	}
+
+	// 5. Removed private feed & token rotation endpoints fall through (not served as RSS/JSON/401).
 	feedResp := doStudio(http.MethodGet, "/api/interest/rss.xml", nil)
 	if strings.Contains(feedResp.Header().Get("Content-Type"), "rss+xml") || strings.Contains(feedResp.Body.String(), "<rss") {
 		t.Fatalf("expected removed /api/interest/rss.xml to not serve RSS XML, got %d (%s)", feedResp.Code, feedResp.Body.String())
@@ -180,7 +227,7 @@ func TestInterestEndpoints(t *testing.T) {
 		t.Fatalf("expected removed /api/interest/token/rotate to not serve JSON token, got %d (%s)", rotResp.Code, rotResp.Body.String())
 	}
 
-	// 5. Refresh endpoint (unchanged feed emits 0 additional events & overlays in-memory lastFetchedAt) & source delete cleanup.
+	// 6. Refresh endpoint (unchanged feed emits 0 additional events & overlays in-memory lastFetchedAt) & source delete cleanup.
 	countBeforeRefresh := len(emitter.types())
 	time.Sleep(1100 * time.Millisecond)
 	refResp := doStudio(http.MethodPost, "/api/interest/refresh", map[string]any{})
@@ -209,8 +256,8 @@ func TestInterestEndpoints(t *testing.T) {
 	if len(itemsAfterDel) != 0 {
 		t.Fatalf("expected source items deleted, got %d", len(itemsAfterDel))
 	}
-	time.Sleep(50 * time.Millisecond)
-	if pubCalls.Load() != 0 {
-		t.Fatalf("expected 0 site publishes triggered by Studio-only interest routes, got %d", pubCalls.Load())
+	time.Sleep(60 * time.Millisecond)
+	if pubCalls.Load() != pubAfterPublicToggle {
+		t.Fatalf("expected source delete to trigger 0 full site publishes, got %d -> %d", pubAfterPublicToggle, pubCalls.Load())
 	}
 }

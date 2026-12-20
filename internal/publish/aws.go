@@ -647,6 +647,12 @@ func inferCacheControl(key string) string {
 	if strings.HasPrefix(key, "assets/") || strings.HasPrefix(key, "images/") {
 		return "public, max-age=31536000, immutable"
 	}
+	if key == "interest/rss.xml" || key == "interest/feed.json" {
+		return "public, max-age=0, s-maxage=30, must-revalidate"
+	}
+	if strings.HasPrefix(key, "data/events/page-") && strings.HasSuffix(key, ".json") {
+		return "public, max-age=0, s-maxage=5, must-revalidate"
+	}
 	return "public, max-age=60"
 }
 

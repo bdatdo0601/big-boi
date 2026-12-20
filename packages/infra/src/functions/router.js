@@ -19,6 +19,7 @@ var APEX_ONLY_PREFIXES = [
   "/privacy",
   "/terms",
   "/events",
+  "/interest",
   "/hall-of-media",
   "/changelogs",
   "/change-logs",
@@ -83,6 +84,12 @@ function normalizeLegacyAliases(uri) {
   }
   if (uri.indexOf("/change-logs/") === 0) {
     return "/changelogs" + uri.slice("/change-logs".length);
+  }
+  if (uri === "/interest/rss" || uri === "/interest/rss/") {
+    return "/interest/rss.xml";
+  }
+  if (uri === "/interest/json" || uri === "/interest/json/") {
+    return "/interest/feed.json";
   }
   return uri;
 }
