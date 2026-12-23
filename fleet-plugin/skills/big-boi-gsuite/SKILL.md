@@ -16,6 +16,9 @@ Use `mcp__big-boi-gsuite__*` tools to search/read/send email, manage calendar ev
 
 ## Email Attachments
 
+- `gsuite_get_attachment` downloads and base64url-decodes Gmail attachments (`message_id`, `attachment_id`, optional `save_path`, optional `max_chars` default 100,000):
+  - Text-like attachments (`text/plain`, `text/html`, `text/csv`, `application/json`, etc.) return decoded text inline.
+  - `application/pdf` attachments save to `/work/in/<filename>` (fallback `gmail-attachment-<attachment_id>.pdf`), extract text via `pdftotext`/`pypdf`, and return both path and extracted text.
 - `gsuite_send_email` accepts an optional `attachments` array (up to 20 MB total decoded size).
 - Pass `{ "filename": "<name>", "content_base64": "<base64>" }` for inline bytes (recommended from isolated sandboxes), or `{ "path": "<absolute-host-path>" }` for files readable by `big-boi`.
 - `mimeType` is optional and inferred from the filename extension (`pdf`, `png`, `jpg`, `jpeg`, `gif`, `csv`, `txt`, `md`, `zip`, `docx`, `xlsx`, `pptx`, `ics`, etc.) or file content when omitted.

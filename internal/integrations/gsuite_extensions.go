@@ -420,6 +420,9 @@ func (c *GSuiteClient) dispatchMCPTool(ctx context.Context, name string, rawArgs
 			})
 			return mcpTextResult(txt, isErr), nil
 		}
+		if name == "gsuite_get_attachment" {
+			return c.callGetAttachmentMCP(ctx, rawArgs), nil
+		}
 		txt, isErr := c.callMCPTool(ctx, name, rawArgs)
 		return mcpTextResult(txt, isErr), nil
 	}
