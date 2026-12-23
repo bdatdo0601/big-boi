@@ -215,6 +215,10 @@ func TestGSuiteOAuthRefreshToolsFromGmailGuardAndPull(t *testing.T) {
 		pullRes.Events[0].Links[0].URL != wantPulledGmailURL {
 		t.Fatalf("unexpected pulled Gmail event links: url=%q links=%+v", pullRes.Events[0].URL, pullRes.Events[0].Links)
 	}
+	if pullRes.Events[0].Links[0].AppURLs["ios"] != "googlegmail:///" ||
+		!strings.HasPrefix(pullRes.Events[0].Links[0].AppURLs["android"], "intent://mail.google.com/mail/?authuser=dat%40example.com#Intent;scheme=https;package=com.google.android.gm;") {
+		t.Fatalf("unexpected pulled Gmail mobile app links: %+v", pullRes.Events[0].Links[0].AppURLs)
+	}
 
 	// Guard against adding attendees to fromGmail calendar reservation.
 	_, err = gs.UpdateEvent(context.Background(), acct.ID, "primary", "evt-fromgmail", map[string]any{

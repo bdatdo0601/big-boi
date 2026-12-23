@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -44,6 +45,13 @@ func TestGSuiteEmailEventEmitsWebAndMailLinks(t *testing.T) {
 	if ev.Links[0].AppURLs["macos"] != wantMail {
 		t.Fatalf("expected Apple Mail macOS link %q, got %+v", wantMail, ev.Links[0].AppURLs)
 	}
+	if ev.Links[0].AppURLs["ios"] != "googlegmail:///" {
+		t.Fatalf("expected iOS Gmail link %q, got %+v", "googlegmail:///", ev.Links[0].AppURLs)
+	}
+	wantAndroid := "intent://mail.google.com/mail/?authuser=user%40example.com#Intent;scheme=https;package=com.google.android.gm;S.browser_fallback_url=" + url.QueryEscape(wantWeb) + ";end"
+	if got := ev.Links[0].AppURLs["android"]; got != wantAndroid || strings.Count(got, "#") != 1 {
+		t.Fatalf("expected Android Gmail intent link %q, got %q", wantAndroid, got)
+	}
 
 	plusAcct := Account{
 		ID:       "work-plus",
@@ -52,8 +60,12 @@ func TestGSuiteEmailEventEmitsWebAndMailLinks(t *testing.T) {
 	}
 	plusEv := gs.buildGSuiteEmailEvent(plusAcct, msg, "1000")
 	wantPlusWeb := "https://mail.google.com/mail/?authuser=user%2Bwork%40example.com#all/thr-100"
+	wantPlusAndroid := "intent://mail.google.com/mail/?authuser=user%2Bwork%40example.com#Intent;scheme=https;package=com.google.android.gm;S.browser_fallback_url=" + url.QueryEscape(wantPlusWeb) + ";end"
 	if plusEv.URL != wantPlusWeb || len(plusEv.Links) != 1 || plusEv.Links[0].URL != wantPlusWeb {
 		t.Fatalf("expected plus-addressed URL %q, got url=%q links=%+v", wantPlusWeb, plusEv.URL, plusEv.Links)
+	}
+	if plusEv.Links[0].AppURLs["ios"] != "googlegmail:///" || plusEv.Links[0].AppURLs["android"] != wantPlusAndroid {
+		t.Fatalf("unexpected plus-addressed mobile app links: %+v", plusEv.Links[0].AppURLs)
 	}
 
 	fallbackAcct := Account{
@@ -65,8 +77,15 @@ func TestGSuiteEmailEventEmitsWebAndMailLinks(t *testing.T) {
 	}
 	fallbackEv := gs.buildGSuiteEmailEvent(fallbackAcct, fallbackMsg, "1001")
 	wantFallbackWeb := "https://mail.google.com/mail/u/0/#all/gm-100"
+	wantFallbackAndroid := "intent://mail.google.com/mail/u/0/#Intent;scheme=https;package=com.google.android.gm;S.browser_fallback_url=" + url.QueryEscape(wantFallbackWeb) + ";end"
 	if fallbackEv.URL != wantFallbackWeb || len(fallbackEv.Links) != 1 || fallbackEv.Links[0].URL != wantFallbackWeb {
 		t.Fatalf("expected empty-email fallback URL %q, got url=%q links=%+v", wantFallbackWeb, fallbackEv.URL, fallbackEv.Links)
+	}
+	if fallbackEv.Links[0].AppURLs["ios"] != "googlegmail:///" || fallbackEv.Links[0].AppURLs["android"] != wantFallbackAndroid {
+		t.Fatalf("unexpected empty-email mobile app links: %+v", fallbackEv.Links[0].AppURLs)
+	}
+	if _, hasMacOS := fallbackEv.Links[0].AppURLs["macos"]; hasMacOS {
+		t.Fatalf("expected no macos link without RFCMessageID, got %+v", fallbackEv.Links[0].AppURLs)
 	}
 }
 

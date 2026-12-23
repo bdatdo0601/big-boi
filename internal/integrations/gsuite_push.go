@@ -598,6 +598,22 @@ func (c *GSuiteClient) HandlePubSubWebhook(
 	}, nil
 }
 
+func buildAndroidGmailIntentURL(webURL string) string {
+	u, err := url.Parse(webURL)
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || !strings.EqualFold(u.Hostname(), "mail.google.com") {
+		return ""
+	}
+	authorityPathQuery := u.Host + u.EscapedPath()
+	if u.RawQuery != "" {
+		authorityPathQuery += "?" + u.RawQuery
+	}
+	return fmt.Sprintf(
+		"intent://%s#Intent;scheme=https;package=com.google.android.gm;S.browser_fallback_url=%s;end",
+		authorityPathQuery,
+		url.QueryEscape(webURL),
+	)
+}
+
 func buildGSuiteEmailLinks(acct Account, m GmailMessageSummary) (string, []publish.FleetEventLink) {
 	targetID := cmp.Or(strings.TrimSpace(m.ThreadID), strings.TrimSpace(m.ID))
 	var webURL string
@@ -611,14 +627,21 @@ func buildGSuiteEmailLinks(acct Account, m GmailMessageSummary) (string, []publi
 			webURL = fmt.Sprintf("https://mail.google.com/mail/u/0/#all/%s", escapedTarget)
 		}
 	}
-	var appURLs map[string]string
+	appURLs := make(map[string]string)
+	if webURL != "" {
+		appURLs["ios"] = "googlegmail:///"
+		if androidIntent := buildAndroidGmailIntentURL(webURL); androidIntent != "" {
+			appURLs["android"] = androidIntent
+		}
+	}
 	if cleanRFC := strings.TrimSpace(m.RFCMessageID); cleanRFC != "" {
 		wrapped := "<" + strings.Trim(cleanRFC, "<>") + ">"
 		if wrapped != "<>" {
-			appURLs = map[string]string{
-				"macos": "message://" + url.PathEscape(wrapped),
-			}
+			appURLs["macos"] = "message://" + url.PathEscape(wrapped)
 		}
+	}
+	if len(appURLs) == 0 {
+		appURLs = nil
 	}
 	if webURL == "" && len(appURLs) == 0 {
 		return "", nil
