@@ -72,6 +72,8 @@ type GSuiteClient struct {
 	mapsProxy                   *googleMapsHTTPProxy
 	flightsProxy                *googleFlightsStdioProxy
 	flightsInstallMu            sync.Mutex
+	AttachmentSandboxDir        string
+	PDFExtractFn                func(ctx context.Context, pdfPath string) (string, error)
 	nowFn                       func() time.Time
 }
 
@@ -559,6 +561,10 @@ func (c *GSuiteClient) SendEmail(ctx context.Context, accountID, to, subject, bo
 }
 
 func (c *GSuiteClient) doGoogleJSONWithTimeout(ctx context.Context, acct Account, method, fullURL string, reqBody any, defaultTimeout time.Duration) ([]byte, error) {
+	return c.doGoogleJSONWithLimit(ctx, acct, method, fullURL, reqBody, defaultTimeout, 4<<20)
+}
+
+func (c *GSuiteClient) doGoogleJSONWithLimit(ctx context.Context, acct Account, method, fullURL string, reqBody any, defaultTimeout time.Duration, maxRespBytes int64) ([]byte, error) {
 	fresh, err := c.EnsureFreshToken(ctx, acct)
 	if err != nil {
 		return nil, err
@@ -579,7 +585,7 @@ func (c *GSuiteClient) doGoogleJSONWithTimeout(ctx context.Context, acct Account
 	if reqBody != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	return c.executeGoogleRequest(req, method, defaultTimeout)
+	return c.executeGoogleRequestWithLimit(req, method, defaultTimeout, maxRespBytes)
 }
 
 func (c *GSuiteClient) sendGmailMultipart(ctx context.Context, acct Account, gmailBase, threadID string, rawMIME []byte) ([]byte, error) {
@@ -628,7 +634,21 @@ func (c *GSuiteClient) sendGmailMultipart(ctx context.Context, acct Account, gma
 	return c.executeGoogleRequest(req, http.MethodPost, 60*time.Second)
 }
 
+type googleAPIError struct {
+	StatusCode int
+	Method     string
+	Body       string
+}
+
+func (e *googleAPIError) Error() string {
+	return fmt.Sprintf("google API %s returned HTTP %d: %s", e.Method, e.StatusCode, e.Body)
+}
+
 func (c *GSuiteClient) executeGoogleRequest(req *http.Request, method string, defaultTimeout time.Duration) ([]byte, error) {
+	return c.executeGoogleRequestWithLimit(req, method, defaultTimeout, 4<<20)
+}
+
+func (c *GSuiteClient) executeGoogleRequestWithLimit(req *http.Request, method string, defaultTimeout time.Duration, maxBytes int64) ([]byte, error) {
 	client := c.HTTPClient
 	if client == nil {
 		client = &http.Client{Timeout: defaultTimeout}
@@ -638,16 +658,22 @@ func (c *GSuiteClient) executeGoogleRequest(req *http.Request, method string, de
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if maxBytes <= 0 {
+		maxBytes = 4 << 20
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
 		return nil, err
+	}
+	if int64(len(raw)) > maxBytes {
+		return nil, fmt.Errorf("google API %s response exceeded %d byte limit", method, maxBytes)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		msg := strings.TrimSpace(string(raw))
 		if len(msg) > 400 {
 			msg = msg[:400] + "..."
 		}
-		return nil, fmt.Errorf("google API %s returned HTTP %d: %s", method, resp.StatusCode, msg)
+		return nil, &googleAPIError{StatusCode: resp.StatusCode, Method: method, Body: msg}
 	}
 	return raw, nil
 }
@@ -1196,6 +1222,22 @@ func gsuiteToolCatalog() []mcpToolDefinition {
 				"properties": map[string]any{
 					"account":   acctProp,
 					"messageId": map[string]any{"type": "string"},
+				},
+			},
+			Annotations: &mcpToolAnnotations{ReadOnlyHint: true},
+		},
+		{
+			Name:        "gsuite_get_attachment",
+			Description: "Download and decode a Gmail attachment by message_id and attachment_id. Returns text for text-like files, or writes PDFs to /work/in/<filename> (or save_path) with extracted text.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"message_id", "attachment_id"},
+				"properties": map[string]any{
+					"account":       acctProp,
+					"message_id":    map[string]any{"type": "string", "description": "Gmail message ID containing the attachment"},
+					"attachment_id": map[string]any{"type": "string", "description": "Gmail attachment ID from payload.parts[].body.attachmentId"},
+					"save_path":     map[string]any{"type": "string", "description": "Optional path to write decoded attachment bytes (defaults to /work/in/<filename> for PDFs)"},
+					"max_chars":     map[string]any{"type": "integer", "description": "Optional maximum characters of decoded or extracted text to return (default 100000)"},
 				},
 			},
 			Annotations: &mcpToolAnnotations{ReadOnlyHint: true},

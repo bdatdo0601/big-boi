@@ -626,8 +626,8 @@ done
 		}
 		toolMap[tool.Name] = tool
 	}
-	if len(toolMap) != 11 {
-		t.Fatalf("expected 11 merged tools (9 core + 1 maps + 1 flights), got %d: %s", len(toolMap), listBody)
+	if len(toolMap) != 12 {
+		t.Fatalf("expected 12 merged tools (10 core + 1 maps + 1 flights), got %d: %s", len(toolMap), listBody)
 	}
 	if toolMap["search_places"].Annotations == nil || !toolMap["search_places"].Annotations.ReadOnlyHint {
 		t.Fatalf("expected search_places readOnlyHint=true, got %+v", toolMap["search_places"].Annotations)
@@ -688,8 +688,8 @@ done
 			Tools []mcpToolDefinition `json:"tools"`
 		} `json:"result"`
 	}
-	if err := json.Unmarshal(degRec.Body.Bytes(), &degParsed); err != nil || len(degParsed.Result.Tools) != 9 {
-		t.Fatalf("expected 9 core tools in degraded mode, got %d err=%v body=%s", len(degParsed.Result.Tools), err, degRec.Body.String())
+	if err := json.Unmarshal(degRec.Body.Bytes(), &degParsed); err != nil || len(degParsed.Result.Tools) != 10 {
+		t.Fatalf("expected 10 core tools in degraded mode, got %d err=%v body=%s", len(degParsed.Result.Tools), err, degRec.Body.String())
 	}
 }
 
