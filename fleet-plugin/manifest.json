@@ -429,6 +429,91 @@
     "index_url": "http://127.0.0.1:7810/internal/wiki/index",
     "ingest_url": "http://127.0.0.1:7810/internal/wiki/ingest"
   },
+  "tool_provider": {
+    "protocol": "mcp-http",
+    "endpoint": "http://127.0.0.1:7810/mcp"
+  },
+  "packs": [
+    {
+      "slug": "big-boi",
+      "skill_dir": "./skills/big-boi",
+      "endpoint": "http://127.0.0.1:7810/mcp",
+      "exposure": {
+        "profile": "personal",
+        "tags": {
+          "any": ["personal"]
+        }
+      },
+      "approval": {
+        "default": "never"
+      }
+    },
+    {
+      "slug": "big-boi-gsuite",
+      "skill_dir": "./skills/big-boi-gsuite",
+      "endpoint": "http://127.0.0.1:7810/mcp/gsuite",
+      "exposure": {
+        "profile": "personal",
+        "tags": {
+          "any": ["personal"]
+        }
+      },
+      "approval": {
+        "default": "writes_only",
+        "require_approval_tools": [
+          "gsuite_send_email",
+          "gsuite_create_event",
+          "gsuite_update_event",
+          "gsuite_delete_event"
+        ]
+      }
+    },
+    {
+      "slug": "big-boi-github",
+      "skill_dir": "./skills/big-boi-github",
+      "endpoint": "http://127.0.0.1:7810/mcp/github",
+      "exposure": {
+        "profile": "personal",
+        "tags": {
+          "any": ["personal"]
+        }
+      },
+      "approval": {
+        "default": "writes_only",
+        "require_approval_tools": ["github_create_issue", "github_comment_issue", "github_merge_pr"]
+      }
+    },
+    {
+      "slug": "big-boi-doordash",
+      "skill_dir": "./skills/big-boi-doordash",
+      "endpoint": "http://127.0.0.1:7810/mcp/doordash",
+      "exposure": {
+        "profile": "personal",
+        "tags": {
+          "any": ["personal"]
+        }
+      },
+      "approval": {
+        "default": "never",
+        "require_approval_tools": ["doordash_submit_order", "doordash_delete_cart"]
+      }
+    },
+    {
+      "slug": "big-boi-messages",
+      "skill_dir": "./skills/big-boi-messages",
+      "endpoint": "http://127.0.0.1:7810/mcp/messages",
+      "exposure": {
+        "profile": "personal",
+        "tags": {
+          "any": ["personal"]
+        }
+      },
+      "approval": {
+        "default": "writes_only",
+        "require_approval_tools": ["messages_send_message", "messages_send_reaction"]
+      }
+    }
+  ],
   "mcp": {
     "url": "http://127.0.0.1:7810/mcp",
     "transport": "streamable-http",
