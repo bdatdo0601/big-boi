@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/bdatdo0601/big-boi/fleet-plugin/schemas"
+	"github.com/bdatdo0601/big-boi/internal/fleethttp"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
@@ -977,6 +978,7 @@ func (s *FleetConfigStore) Load(ctx context.Context) (PluginConfig, error) {
 		req.Header.Set("X-Fleet-Admin-Token", tok)
 		req.Header.Set("Authorization", "Bearer "+tok)
 	}
+	fleethttp.AttachLoopbackEdgeHeaders(req, s.tokenFile)
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
 		return s.loadFallback(fmt.Errorf("fleet config GET failed: %w", err))
@@ -1049,6 +1051,7 @@ func (s *FleetConfigStore) Save(ctx context.Context, cfg PluginConfig) error {
 		req.Header.Set("X-Fleet-Admin-Token", tok)
 		req.Header.Set("Authorization", "Bearer "+tok)
 	}
+	fleethttp.AttachLoopbackEdgeHeaders(req, s.tokenFile)
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("fleet config PUT failed: %w", err)

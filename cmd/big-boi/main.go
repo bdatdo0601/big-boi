@@ -24,6 +24,7 @@ import (
 	"github.com/bdatdo0601/big-boi/internal/auth"
 	"github.com/bdatdo0601/big-boi/internal/content"
 	"github.com/bdatdo0601/big-boi/internal/fleetassistant"
+	"github.com/bdatdo0601/big-boi/internal/fleethttp"
 	"github.com/bdatdo0601/big-boi/internal/ingest"
 	"github.com/bdatdo0601/big-boi/internal/integrations"
 	"github.com/bdatdo0601/big-boi/internal/interest"
@@ -159,6 +160,7 @@ func detectFleetDomain(ctx context.Context, fleetAPIURL string) string {
 		req.Header.Set("X-Fleet-Admin-Token", tok)
 		req.Header.Set("Authorization", "Bearer "+tok)
 	}
+	fleethttp.AttachLoopbackEdgeHeaders(req, "")
 	resp, err := (&http.Client{Timeout: 2 * time.Second}).Do(req)
 	if err != nil {
 		return ""
@@ -1181,10 +1183,10 @@ func runDoctor(_ []string) error {
 	mediaBucket := envOrDefault("BIGBOI_MEDIA_BUCKET", "UNCONFIGURED")
 	distID := envOrDefault("BIGBOI_DISTRIBUTION_ID", "UNCONFIGURED")
 
-	fleetStatus := checkHTTP(strings.TrimRight(fleetURL, "/") + "/v1/plugins/big-boi/store/collections")
+	fleetStatus := checkFleetHTTP(docCtx, strings.TrimRight(fleetURL, "/")+"/v1/plugins/big-boi/store/collections")
 	jwksStatus := "unconfigured"
 	if jwksURL != "" {
-		jwksStatus = checkHTTP(jwksURL)
+		jwksStatus = checkFleetHTTP(docCtx, jwksURL)
 	}
 	localStatus := checkHTTP("http://127.0.0.1:" + port + "/healthz")
 
@@ -1219,6 +1221,25 @@ func cmpOr(v, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func checkFleetHTTP(ctx context.Context, target string) string {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return err.Error()
+	}
+	if tok := resolveFleetAdminToken(); tok != "" {
+		req.Header.Set("X-Fleet-Admin-Token", tok)
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	fleethttp.AttachLoopbackEdgeHeaders(req, "")
+	c := &http.Client{Timeout: 2 * time.Second}
+	resp, err := c.Do(req)
+	if err != nil {
+		return err.Error()
+	}
+	_ = resp.Body.Close()
+	return fmt.Sprintf("HTTP %d", resp.StatusCode)
 }
 
 func checkHTTP(target string) string {

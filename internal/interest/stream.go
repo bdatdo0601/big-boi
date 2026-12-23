@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bdatdo0601/big-boi/internal/fleethttp"
 	"github.com/bdatdo0601/big-boi/internal/model"
 	"github.com/bdatdo0601/big-boi/internal/store"
 )
@@ -91,6 +92,7 @@ func (f *HTTPFleetEventsFetcher) ListFleetEvents(ctx context.Context, limit int)
 	if tok != "" {
 		req.Header.Set("X-Fleet-Admin-Token", tok)
 	}
+	fleethttp.AttachLoopbackEdgeHeaders(req, f.TokenFile)
 	client := f.HTTPClient
 	if client == nil {
 		client = &http.Client{Timeout: 10 * time.Second}

@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bdatdo0601/big-boi/internal/fleethttp"
 )
 
 const defaultPollInterval = 750 * time.Millisecond
@@ -150,6 +152,7 @@ func (c *Client) applyHeaders(req *http.Request, hasJSONBody bool) {
 		req.Header.Set("X-Fleet-Admin-Token", tok)
 		req.Header.Set("Authorization", "Bearer "+tok)
 	}
+	fleethttp.AttachLoopbackEdgeHeaders(req, c.tokenFile)
 }
 
 func (c *Client) httpClient() *http.Client {

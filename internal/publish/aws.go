@@ -26,6 +26,7 @@ import (
 	cftypes "github.com/aws/aws-sdk-go-v2/service/cloudfront/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/bdatdo0601/big-boi/internal/fleethttp"
 )
 
 const (
@@ -574,6 +575,7 @@ func (e *HTTPFleetEventEmitter) Emit(ctx context.Context, evt FleetEventEnvelope
 	if tok != "" {
 		req.Header.Set("X-Fleet-Admin-Token", tok)
 	}
+	fleethttp.AttachLoopbackEdgeHeaders(req, e.TokenFile)
 	client := e.HTTPClient
 	if client == nil {
 		client = &http.Client{Timeout: 10 * time.Second}

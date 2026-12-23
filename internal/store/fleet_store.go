@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/bdatdo0601/big-boi/internal/fleethttp"
 )
 
 const fleetTokenCacheTTL = 30 * time.Second
@@ -121,6 +123,7 @@ func (f *FleetStore) doRequest(ctx context.Context, method, targetURL string, bo
 		req.Header.Set("X-Fleet-Admin-Token", tok)
 		req.Header.Set("Authorization", "Bearer "+tok)
 	}
+	fleethttp.AttachLoopbackEdgeHeaders(req, f.tokenFile)
 	resp, err := f.httpClient.Do(req)
 	if err != nil {
 		return 0, nil, err

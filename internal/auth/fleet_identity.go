@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/bdatdo0601/big-boi/internal/fleethttp"
 )
 
 const (
@@ -244,6 +246,7 @@ func (v *jwksIdentityVerifier) fetchJWKS(ctx context.Context, now time.Time) err
 	if err != nil {
 		return err
 	}
+	fleethttp.AttachLoopbackEdgeHeaders(req, "")
 	resp, err := v.client.Do(req)
 	if err != nil {
 		return fmt.Errorf("fetch fleet JWKS: %w", err)

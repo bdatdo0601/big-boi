@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bdatdo0601/big-boi/internal/fleethttp"
 )
 
 const (
@@ -242,6 +244,7 @@ func (c *FleetRawEventConsumer) consumeSSEOnce(ctx context.Context, wakeCh chan<
 	if tok := c.adminToken(); tok != "" {
 		req.Header.Set("X-Fleet-Admin-Token", tok)
 	}
+	fleethttp.AttachLoopbackEdgeHeaders(req, c.TokenFile)
 	req.Header.Set("Accept", "text/event-stream")
 	resp, err := streamClient.Do(req)
 	if err != nil {
@@ -331,6 +334,7 @@ func (c *FleetRawEventConsumer) doJSON(ctx context.Context, method, targetURL st
 	if tok := c.adminToken(); tok != "" {
 		req.Header.Set("X-Fleet-Admin-Token", tok)
 	}
+	fleethttp.AttachLoopbackEdgeHeaders(req, c.TokenFile)
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
 		return err

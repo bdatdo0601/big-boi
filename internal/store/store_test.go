@@ -123,6 +123,45 @@ func TestFleetStoreHTTPClient(t *testing.T) {
 	}
 }
 
+func TestFleetStoreStrictLoopbackEdgeToken(t *testing.T) {
+	const (
+		wantAdmin = "admin-tok"
+		wantEdge  = "edge-proxy-tok"
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Fleet-Edge-Token") != wantEdge || r.Header.Get("X-Fleet-Client-IP") != "127.0.0.1" {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":"direct loopback access requires edge proxy token"}`))
+			return
+		}
+		if r.Header.Get("X-Fleet-Admin-Token") != wantAdmin {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"missing or invalid admin token"}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"records":[{"collection":"posts","id":"p1","data":{"id":"p1","title":"Strict"},"created_at":"2026-12-23T12:00:00Z","updated_at":"2026-12-23T12:00:00Z"}]}`))
+	}))
+	defer srv.Close()
+
+	// Without edge token, strict Fleet server rejects direct loopback calls with 403.
+	t.Setenv("FLEET_EDGE_TOKEN", "")
+	t.Setenv("FLEET_EDGE_TOKEN_FILE", "")
+	t.Setenv("FLEET_ADMIN_TOKEN_FILE", "")
+	fsNoEdge := NewFleetStore(srv.URL, "big-boi", wantAdmin)
+	if _, err := fsNoEdge.List(context.Background(), CollectionPosts, ListOptions{}); err == nil || !strings.Contains(err.Error(), "direct loopback access requires edge proxy token") {
+		t.Fatalf("expected 403 loopback edge token error, got %v", err)
+	}
+
+	// With FLEET_EDGE_TOKEN set, FleetStore attaches X-Fleet-Edge-Token and X-Fleet-Client-IP.
+	t.Setenv("FLEET_EDGE_TOKEN", wantEdge)
+	fsWithEdge := NewFleetStore(srv.URL, "big-boi", wantAdmin)
+	recs, err := fsWithEdge.List(context.Background(), CollectionPosts, ListOptions{})
+	if err != nil || len(recs) != 1 || recs[0].ID != "p1" {
+		t.Fatalf("expected strict loopback list to succeed, got recs=%+v err=%v", recs, err)
+	}
+}
+
 func TestSaveListAndDeleteArtifact(t *testing.T) {
 	ctx := context.Background()
 	st, err := OpenLocalStore(":memory:")
